@@ -31,7 +31,7 @@ pub enum Level {
 pub struct Settings {
     /// The level of the keys, tokens and passwords.
     pub secrets: Level,
-    /// The level of card, IBAN and CPR numbers.
+    /// The level of card, IBAN and national identity numbers.
     pub personal_numbers: Level,
     /// The SHA-256 of each matched text that the owner allowed as a false alarm.
     pub allowed: BTreeSet<String>,

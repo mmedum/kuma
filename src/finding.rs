@@ -35,7 +35,7 @@ pub enum Rule {
     InvalidDatedLine,
     /// K010: a key, a token or a password.
     Secret,
-    /// K011: a number that looks like a card, an IBAN or a Danish CPR number.
+    /// K011: a number that looks like a card, an IBAN or a national identity number.
     PersonalNumber,
     /// K012: a page over 500 lines or 40,000 characters.
     PageTooLong,

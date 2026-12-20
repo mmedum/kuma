@@ -477,14 +477,15 @@ The store holds no secret, only a reference to where it is kept, such as "in the
 | Category | Rules | Default level |
 |---|---|---|
 | `secrets` | The rules of Betterleaks for the keys and tokens of named services, and Kuma's own rule for a password | `block` |
-| `personal_numbers` | Kuma's own rules for card numbers and national identity numbers | `warn` |
+| `personal_numbers` | Kuma's own rules for card numbers, IBANs and national identity numbers | `warn` |
 
 - A level is `block`, `warn` or `off`. `block` refuses the save, `warn` shows the finding and lets the save go ahead, and `off` skips the category. The owner sets the levels in `.kuma.toml` (D-18).
 - `kuma` runs the `betterleaks` command at one pinned version, on copies of the files under neutral names, with no environment variable but `PATH` (D-19).
 - Three rules of Betterleaks are left out because they match ordinary prose: `generic-api-key`, `generic-username` and `generic-password`.
 - A missing `betterleaks`, another version, other rules than its built-in ones, an error or an unfinished scan stops the check, so nothing is saved. With `secrets = "off"`, `kuma` does not run `betterleaks`.
 - Kuma's password rule finds a cue word followed by `:`, `=`, `is` or `er` and one word of 4 or more characters with a digit or a symbol, such as "Wifi password is Sommer2024!". The cue words are password, passwd, pwd, pw, passphrase, adgangskode, kodeord, pin and pinkode; after pin or pinkode, the word is 4 to 8 digits. Other forms rest on Claude's judgment.
-- A false alarm is allowed by adding the SHA-256 of the matched text to `allowed` under `[never]`. The hash allows that text in every file and under every rule. A card, IBAN or CPR number is hashed without its spaces and dashes. A line carries no marker that turns a rule off (D-20).
+- The national identity numbers are the Danish CPR number, the Swedish personnummer, the Norwegian fødselsnummer, the Finnish henkilötunnus, the US Social Security number, the UK National Insurance number and the German tax ID. Each must pass its date, its check digit or its letter rules, so that ordinary numbers rarely match.
+- A false alarm is allowed by adding the SHA-256 of the matched text to `allowed` under `[never]`. The hash allows that text in every file and under every rule. A card, IBAN or national identity number is hashed without its spaces and dashes. A line carries no marker that turns a rule off (D-20).
 - A finding names the rule and the line, and never repeats the matched text.
 
 Claude changes neither a level nor the allowance list without the owner's yes, and a hook in the store enforces part of that (D-32).
