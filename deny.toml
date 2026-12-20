@@ -1,0 +1,15 @@
+[advisories]
+yanked = "deny"
+
+[bans]
+multiple-versions = "deny"
+# jiff 1.1.1 and clap 4.6 need different Windows-only link crates; neither builds on Linux.
+skip = [
+  { crate = "windows-link@0.2.1", reason = "jiff 1.1.1 depends on it; clap's windows-sys needs 0.101" },
+  { crate = "windows-sys@0.61.2", reason = "tempfile 3.27 depends on it through rustix; clap needs 0.101" },
+]
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

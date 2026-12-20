@@ -1,0 +1,8 @@
+# typos flags known misspellings only, so names and words in other languages pass.
+[files]
+ignore-hidden = false
+extend-exclude = ["/.git/"]
+
+[default.extend-words]
+# The file-name slug spells ü as "ue".
+ue = "ue"

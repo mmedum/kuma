@@ -1,0 +1,42 @@
+[stamp]
+default = "fact"
+revision = 1
+
+[texts]
+what = "One item per fact about the owner that belongs to no single person or project, such as an address, a size or a standing preference. Not a person; use `person`. Not a choice with reasons; use `decision`."
+when = "The owner states something about themselves that later sessions need."
+name = "short-name, such as `shoe-size`"
+
+[kind]
+folder = "facts"
+page = false
+status = true
+verified = true
+file_name = "short-name"
+
+[fields.aliases]
+list = true
+
+[fields.rests_on]
+type = "path"
+list = true
+
+[fields.replaces]
+type = "path"
+target = "same"
+
+[fields.replaced_by]
+type = "path"
+target = "same"
+
+[[sections]]
+name = "Fact"
+about = "The fact in one or two sentences."
+
+[[sections]]
+name = "Basis"
+about = "Who stated it and when, or the live source that it was checked against."
+
+[[sections]]
+name = "Topics"
+about = "One link per concept page that this item belongs to."

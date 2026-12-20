@@ -1,0 +1,74 @@
+# Kuma
+
+Kuma is a persistent memory that Claude keeps for one person.
+The memory is a store: a private git repository of markdown files, one file per item.
+The `kuma` program guards the store. It creates the store, checks the items against Kuma's rules and, in a later version, saves each change.
+
+The program holds nothing about the person who uses it. Each user creates a store of their own with `kuma init`.
+
+## Install
+
+```sh
+cargo install --path .
+```
+
+`kuma init` needs git, and `kuma edit` needs `VISUAL` or `EDITOR` set.
+`kuma check` needs [betterleaks](https://github.com/betterleaks/betterleaks) 2.0.3 on `PATH`, which finds the keys and tokens of named services. A store that sets `secrets = "off"` does not need it.
+
+## Use
+
+```sh
+kuma init              # Create a store in ~/.local/share/kuma.
+kuma init ~/brain      # Create it elsewhere; the settings file then names it.
+kuma use ~/brain       # Point the settings at an existing store, such as a clone on a second machine.
+kuma path              # Print the path of the store.
+kuma edit              # Open the store in $VISUAL, else $EDITOR.
+kuma check             # Check every item. Exit 0 when clean, 1 on an error, 2 when the check cannot run.
+```
+
+kuma finds the store in this order:
+
+1. The `--store` flag.
+2. The `KUMA_STORE` variable.
+3. The `store` key in `~/.config/kuma/config.toml`, or in `$XDG_CONFIG_HOME/kuma/config.toml` when that variable is set.
+4. The default, `~/.local/share/kuma`, or `$XDG_DATA_HOME/kuma` when that variable is set.
+
+A folder is a store when it holds a `.kuma.toml` with `store_format = 1`.
+kuma refuses a store of another format, and names the version that it needs.
+
+## A store
+
+| Path | Content |
+|---|---|
+| `kinds/` | The kinds: one definition and one template per kind. |
+| `people/`, `projects/`, `concepts/`, `decisions/`, `facts/`, `sources/`, `history/` | The items of the default kinds. One item is one file, and the folder is the kind of the item. |
+| `log/` | The running record: one file per session, with one dated line per event. |
+| `hot.md` | The core that every session reads first. |
+| `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
+| `.kuma.toml` | The store format, and the levels and the allowance list of the never rules. |
+| `.rumdl.toml` | The markdown rules of the items. |
+
+`kinds/` in this repository holds the default kinds, and `kinds/README.md` defines the keys of a kind.
+
+## Develop
+
+Requirements:
+
+- [rustup](https://rustup.rs). It installs the Rust version that `rust-toolchain.toml` names.
+- [rumdl](https://github.com/rvben/rumdl), which lints the markdown files and the links between them.
+- [betterleaks](https://github.com/betterleaks/betterleaks) 2.0.3, which the tests of `kuma check` run.
+- [just](https://github.com/casey/just), which runs the checks.
+- [tombi](https://github.com/tombi-toml/tombi), which formats and lints the TOML files.
+
+```sh
+just setup    # Turn on the pre-commit hook. Run it once per clone.
+just check    # Run the checks that need the tools above.
+just --list   # Show every recipe.
+```
+
+The pre-commit hook runs the markdown check on every commit, the TOML check when a TOML file is staged, and the Rust checks when a Rust file is staged.
+GitHub Actions runs every check again, including typos, actionlint and cargo-deny.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

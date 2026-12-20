@@ -1,0 +1,342 @@
+//! The `kuma` command.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command as Process, ExitCode};
+
+use clap::{Parser, Subcommand};
+use kuma::check;
+use kuma::finding::Severity;
+use kuma::items::{self, NewError, NewItem};
+use kuma::kind::is_date;
+use kuma::location::{self, Env, Outcome};
+
+/// Creates, checks and saves the items of a Kuma store.
+#[derive(Parser)]
+#[command(version, about)]
+struct Cli {
+    /// The store folder. By default, `KUMA_STORE`, then the `store` key of the settings file, then `~/.local/share/kuma`.
+    #[arg(long, global = true)]
+    store: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Check items against Kuma's own rules. Exit 0 when no error is found, 1 when one is, 2 when the check cannot run.
+    ///
+    /// Paths in fields are checked in the whole store, because a deletion breaks paths in files that did not change.
+    Check {
+        /// The files to check, items or raw files. By default, every file in the store.
+        paths: Vec<PathBuf>,
+    },
+    /// Create a store in a new or empty folder, as a git repository. By default, in the store that kuma would use.
+    ///
+    /// A store outside the default place is written into the settings file, so that later commands find it.
+    Init {
+        /// The folder of the new store.
+        path: Option<PathBuf>,
+    },
+    /// Point the settings file at an existing store, such as a clone on a second machine.
+    Use {
+        /// The folder of the store.
+        path: PathBuf,
+    },
+    /// Print the path of the store.
+    Path,
+    /// Open the store in $VISUAL, else $EDITOR.
+    Edit,
+    /// Print the texts, fields and sections of every kind, and how each relates to the defaults.
+    ///
+    /// Exit 0, or 1 when a kind file breaks a rule; the readable kinds print either way.
+    Kinds,
+    /// Create an item from the template of its kind, and print its path and the kind.
+    ///
+    /// The item starts `current` when the owner supplied it, else `proposed`. It is checked
+    /// at once and not kept when it breaks a rule (exit 1).
+    New {
+        /// The kind, such as `person`.
+        kind: String,
+        /// The title.
+        #[arg(long)]
+        title: String,
+        /// One line that names what is inside.
+        #[arg(long)]
+        summary: String,
+        /// Who supplied it: owner, claude or external.
+        #[arg(long)]
+        origin: String,
+        /// A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat.
+        #[arg(long = "field", value_name = "KEY=VALUE")]
+        fields: Vec<String>,
+        /// The short name of the file. By default, made from the title.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Print every item, one per line: path, kind, status and title, separated by tabs.
+    List {
+        /// Only items of this kind.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Only items with this status.
+        #[arg(long)]
+        status: Option<String>,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let env = match Env::from_process() {
+        Ok(env) => env,
+        Err(error) => return fail("kuma", &format!("cannot read the current folder: {error}")),
+    };
+    let flag = cli.store.as_deref();
+    match cli.command {
+        Command::Check { paths } => run_check(flag, &env, &paths),
+        Command::Init { path } => report(
+            "kuma init",
+            &env,
+            location::init(path.as_deref(), flag, &env),
+            "Created the Kuma store at",
+        ),
+        Command::Use { path } => report(
+            "kuma use",
+            &env,
+            location::use_store(&path, &env),
+            "Kuma now uses the store at",
+        ),
+        Command::Path => match location::open(flag, &env) {
+            Ok(store) => {
+                println!("{}", store.display());
+                ExitCode::SUCCESS
+            }
+            Err(error) => fail("kuma path", &error.to_string()),
+        },
+        Command::Edit => run_edit(flag, &env),
+        Command::Kinds => run_kinds(flag, &env),
+        Command::New {
+            kind,
+            title,
+            summary,
+            origin,
+            fields,
+            name,
+        } => run_new(
+            flag,
+            &env,
+            &kind,
+            &title,
+            &summary,
+            &origin,
+            &fields,
+            name.as_deref(),
+        ),
+        Command::List { kind, status } => run_list(flag, &env, kind.as_deref(), status.as_deref()),
+    }
+}
+
+fn fail(command: &str, message: &str) -> ExitCode {
+    eprintln!("{command}: {message}");
+    ExitCode::from(2)
+}
+
+fn report(
+    command: &str,
+    env: &Env,
+    result: Result<Outcome, location::Error>,
+    done: &str,
+) -> ExitCode {
+    match result {
+        Ok(outcome) => {
+            println!("{done} {}", outcome.store.display());
+            if let Some(settings) = outcome.settings {
+                println!("The settings in {} name it.", settings.display());
+            }
+            // KUMA_STORE wins over the settings file, so a different value hides this store.
+            if let Some(variable) = &env.kuma_store
+                && env.absolute(variable) != outcome.store
+            {
+                eprintln!(
+                    "{command}: KUMA_STORE names {}, so kuma uses that store while it is set",
+                    variable.display()
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => fail(command, &error.to_string()),
+    }
+}
+
+fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
+    let store = match location::open(flag, env) {
+        Ok(store) => store,
+        Err(error) => return fail("kuma edit", &error.to_string()),
+    };
+    let Some(editor) = ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|value| !value.is_empty())
+    else {
+        return fail("kuma edit", "set VISUAL or EDITOR to the editor to open");
+    };
+    // The editor value may hold arguments, such as `code --wait`, so a shell splits it, as git does.
+    let mut script = editor;
+    script.push(r#" "$@""#);
+    match Process::new("sh")
+        .arg("-c")
+        .arg(script)
+        .arg("kuma")
+        .arg(".")
+        .current_dir(&store)
+        .status()
+    {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        // Exit 1 means a check found an error, so any failure of the editor is 2.
+        Ok(status) => fail("kuma edit", &format!("the editor failed: {status}")),
+        Err(error) => fail("kuma edit", &format!("cannot start the editor: {error}")),
+    }
+}
+
+fn run_check(flag: Option<&Path>, env: &Env, paths: &[PathBuf]) -> ExitCode {
+    let result = location::open(flag, env)
+        .map_err(|error| error.to_string())
+        .and_then(|store| {
+            let selected =
+                check::resolve(&store, paths, &env.cwd).map_err(|error| error.to_string())?;
+            check::run(&store, selected.as_deref()).map_err(|error| error.to_string())
+        });
+    match result {
+        Ok(report) => {
+            for finding in &report.findings {
+                println!("{finding}");
+            }
+            let warnings = report
+                .findings
+                .iter()
+                .filter(|finding| finding.severity == Severity::Warning)
+                .count();
+            eprintln!(
+                "kuma check: {} files, {} errors, {warnings} warnings",
+                report.files_checked,
+                report.findings.len() - warnings
+            );
+            if report.has_errors() {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(message) => fail("kuma check", &message),
+    }
+}
+
+fn run_kinds(flag: Option<&Path>, env: &Env) -> ExitCode {
+    let kinds = match location::open(flag, env)
+        .map_err(|error| error.to_string())
+        .and_then(|store| check::load_kinds(&store).map_err(|error| error.to_string()))
+    {
+        Ok(kinds) => kinds,
+        Err(message) => return fail("kuma kinds", &message),
+    };
+    for kind in &kinds.kinds {
+        println!("{}", items::describe(kind));
+    }
+    for finding in &kinds.findings {
+        eprintln!("{finding}");
+    }
+    if kinds.findings.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// Today's date: `KUMA_TODAY` when set, so that tests can fix it, else the local date.
+fn today() -> Result<String, String> {
+    match std::env::var("KUMA_TODAY") {
+        Ok(value) if is_date(&value) => Ok(value),
+        Ok(value) => Err(format!("KUMA_TODAY is {value:?}, not a date as YYYY-MM-DD")),
+        Err(_) => Ok(jiff::ZonedDateTime::now().date().to_string()),
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one option of the command"
+)]
+fn run_new(
+    flag: Option<&Path>,
+    env: &Env,
+    kind: &str,
+    title: &str,
+    summary: &str,
+    origin: &str,
+    fields: &[String],
+    name: Option<&str>,
+) -> ExitCode {
+    let mut pairs = Vec::new();
+    for field in fields {
+        let Some((key, value)) = field.split_once('=') else {
+            return fail(
+                "kuma new",
+                &format!("give a field as key=value, not {field:?}"),
+            );
+        };
+        pairs.push((key.to_owned(), value.to_owned()));
+    }
+    let today = match today() {
+        Ok(today) => today,
+        Err(message) => return fail("kuma new", &message),
+    };
+    let store = match location::open(flag, env) {
+        Ok(store) => store,
+        Err(error) => return fail("kuma new", &error.to_string()),
+    };
+    let request = NewItem {
+        kind,
+        title,
+        summary,
+        origin,
+        fields: &pairs,
+        name,
+        today: &today,
+    };
+    match items::new_item(&store, &request) {
+        Ok(path) => {
+            println!("{}", path.display());
+            if let Ok(kinds) = check::load_kinds(&store)
+                && let Some(found) = kinds.by_name(kind)
+            {
+                println!();
+                print!("{}", items::describe(found));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(NewError::Refused(findings)) => {
+            for finding in &findings {
+                println!("{finding}");
+            }
+            eprintln!(
+                "kuma new: the new item breaks {} rules, so it was not kept",
+                findings.len()
+            );
+            ExitCode::from(1)
+        }
+        Err(error) => fail("kuma new", &error.to_string()),
+    }
+}
+
+fn run_list(flag: Option<&Path>, env: &Env, kind: Option<&str>, status: Option<&str>) -> ExitCode {
+    let listed = location::open(flag, env)
+        .map_err(|error| error.to_string())
+        .and_then(|store| items::list(&store, kind, status).map_err(|error| error.to_string()));
+    match listed {
+        Ok(listed) => {
+            for item in listed {
+                println!("{item}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(message) => fail("kuma list", &message),
+    }
+}

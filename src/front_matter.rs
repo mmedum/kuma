@@ -1,0 +1,675 @@
+//! The field block at the top of a file: a strict subset of YAML.
+//!
+//! A field is `key: value` on one line. A value is empty, a plain scalar, a double-quoted
+//! scalar, or a flow list such as `[a, b]`. Anything else is rejected, because a YAML reader
+//! may read it differently: `title: Rust: a note` is not valid YAML.
+
+use std::fmt;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::kind::is_date;
+
+/// The value of one field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    /// Nothing after the colon.
+    Empty,
+    /// One scalar, plain or in double quotes, without the quotes.
+    Text(String),
+    /// A flow list, such as `[]` or `[people/a.md, facts/b.md]`.
+    List(Vec<String>),
+}
+
+/// One field and the line that it is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    /// The name before the colon.
+    pub key: String,
+    /// The value after the colon.
+    pub value: Value,
+    /// The line, counted from 1.
+    pub line: usize,
+}
+
+/// The fields of a file, and where its body starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontMatter {
+    /// The fields in file order.
+    pub fields: Vec<Field>,
+    /// The first line after the closing `---`, counted from 1.
+    pub body_line: usize,
+}
+
+impl FrontMatter {
+    /// The field with this name.
+    pub fn get(&self, key: &str) -> Option<&Field> {
+        self.fields.iter().find(|field| field.key == key)
+    }
+
+    /// The text of this field, when it holds a scalar. A quoted empty value reads as [`Value::Empty`].
+    pub fn text(&self, key: &str) -> Option<&str> {
+        match self.get(key).map(|field| &field.value) {
+            Some(Value::Text(text)) => Some(text),
+            _ => None,
+        }
+    }
+}
+
+/// Why a field block cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    /// The line, counted from 1.
+    pub line: usize,
+    /// What is wrong, and what to do.
+    pub message: String,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// Reads the field block at the start of `text`.
+///
+/// A message never repeats the text of a line, because a rejected line may hold a secret.
+pub fn parse(text: &str) -> Result<FrontMatter, ParseError> {
+    if text.starts_with('\u{feff}') {
+        return Err(ParseError {
+            line: 1,
+            message: "remove the byte order mark at the start of the file".to_owned(),
+        });
+    }
+    // A last line without a line feed keeps a carriage return that `lines` does not remove.
+    let mut lines = text
+        .lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .enumerate();
+    if !matches!(lines.next(), Some((_, "---"))) {
+        return Err(ParseError {
+            line: 1,
+            message: "the file does not start with a field block; its first line must be `---`"
+                .to_owned(),
+        });
+    }
+    let mut fields: Vec<Field> = Vec::new();
+    for (index, line) in lines {
+        let number = index + 1;
+        if line == "---" {
+            return Ok(FrontMatter {
+                fields,
+                body_line: number + 1,
+            });
+        }
+        let field = parse_line(line, number)?;
+        if fields.iter().any(|known| known.key == field.key) {
+            return Err(ParseError {
+                line: number,
+                message: format!("the field `{}` appears twice", field.key),
+            });
+        }
+        fields.push(field);
+    }
+    Err(ParseError {
+        line: 1,
+        message: "the field block has no closing `---`".to_owned(),
+    })
+}
+
+fn parse_line(line: &str, number: usize) -> Result<Field, ParseError> {
+    let error = |message: String| ParseError {
+        line: number,
+        message,
+    };
+    if line.chars().any(is_forbidden) {
+        return Err(error(
+            "the line holds a tab or a control character, which a YAML reader rejects or changes"
+                .to_owned(),
+        ));
+    }
+    let Some((key, rest)) = line.split_once(':') else {
+        return Err(error("the line is not a `key: value` line".to_owned()));
+    };
+    if !is_key(key) {
+        return Err(error(
+            "a field name is lowercase letters and `_`, followed by `: `".to_owned(),
+        ));
+    }
+    let value = if rest.is_empty() {
+        Value::Empty
+    } else if let Some(raw) = rest.strip_prefix(' ') {
+        // YAML trims spaces only; Rust's trim would also remove a non-breaking space.
+        parse_value(key, raw.trim_end_matches(' ')).map_err(error)?
+    } else {
+        return Err(error(format!("put a space after `{key}:`")));
+    };
+    Ok(Field {
+        key: key.to_owned(),
+        value,
+        line: number,
+    })
+}
+
+/// Characters that a YAML reader rejects, reads as a line break, or that hide in a value:
+/// everything outside YAML's printable set, tabs, U+0085, U+2028, U+2029 and U+FEFF.
+fn is_forbidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+        )
+}
+
+/// Whether `key` is a field name that every YAML reader reads as this same text.
+pub(crate) fn is_key(key: &str) -> bool {
+    // YAML 1.1 reads these keys as true, false or no value.
+    const SPECIAL: [&str; 9] = ["y", "n", "yes", "no", "on", "off", "true", "false", "null"];
+    let mut chars = key.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && !SPECIAL.contains(&key)
+}
+
+fn parse_value(key: &str, raw: &str) -> Result<Value, String> {
+    if raw.is_empty() {
+        return Ok(Value::Empty);
+    }
+    if let Some(rest) = raw.strip_prefix('[') {
+        let Some(inner) = rest.strip_suffix(']') else {
+            return Err(format!("the list in `{key}` has no closing `]`"));
+        };
+        let inner = inner.trim_matches(' ');
+        if inner.is_empty() {
+            return Ok(Value::List(Vec::new()));
+        }
+        return list_items(inner)
+            .into_iter()
+            .map(|item| item.trim_matches(' '))
+            .map(|item| list_item(key, item))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::List);
+    }
+    if raw.starts_with('"') {
+        let inner = quoted(key, raw)?;
+        // The README counts a field with no value as missing, and quotes add no value.
+        return Ok(if inner.trim().is_empty() {
+            Value::Empty
+        } else {
+            Value::Text(inner.to_owned())
+        });
+    }
+    if is_bad_date(raw) {
+        return Err(bad_date_message(key));
+    }
+    match plain_problem(raw) {
+        // A value of only white space, such as a non-breaking space, counts as missing.
+        None if raw.trim().is_empty() => Ok(Value::Empty),
+        None => Ok(Value::Text(raw.to_owned())),
+        Some(reason) => Err(format!(
+            "put the value of `{key}` in double quotes, because a YAML reader {reason}"
+        )),
+    }
+}
+
+/// The items of a flow list, split at each comma outside double quotes, so `["Doe, Jane", Jane]`
+/// holds two items. A quote opens only at the start of an item, as in YAML.
+fn list_items(inner: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut in_quote = false;
+    for (index, c) in inner.char_indices() {
+        match c {
+            '"' if in_quote || inner[start..index].trim_matches(' ').is_empty() => {
+                in_quote = !in_quote;
+            }
+            ',' if !in_quote => {
+                items.push(&inner[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&inner[start..]);
+    items
+}
+
+fn list_item(key: &str, item: &str) -> Result<String, String> {
+    if item.starts_with('"') {
+        let inner = quoted(key, item)?;
+        if inner.trim().is_empty() {
+            return Err(format!("the list in `{key}` has an empty item"));
+        }
+        return Ok(inner.to_owned());
+    }
+    if item.is_empty() {
+        return Err(format!("the list in `{key}` has an empty item"));
+    }
+    if item.contains(['[', ']', '{', '}', '?']) || item.trim().is_empty() {
+        return Err(format!(
+            "a list item in `{key}` may not hold `[`, `]`, `{{`, `}}` or `?`, or only white space"
+        ));
+    }
+    if is_bad_date(item) {
+        return Err(bad_date_message(key));
+    }
+    match plain_problem(item) {
+        None => Ok(item.to_owned()),
+        Some(reason) => Err(format!(
+            "put the list item in `{key}` in double quotes, because a YAML reader {reason}"
+        )),
+    }
+}
+
+fn quoted<'a>(key: &str, raw: &'a str) -> Result<&'a str, String> {
+    let Some(inner) = raw
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        return Err(format!("a quoted value in `{key}` has no closing `\"`"));
+    };
+    if inner.contains(['"', '\\']) {
+        return Err(format!(
+            "a quoted value in `{key}` may not hold `\"` or `\\`"
+        ));
+    }
+    Ok(inner)
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a literal, and the tests run it"
+)]
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    // YAML 1.2 core numbers, plus the YAML 1.1 forms that older readers still apply:
+    // underscores, binary, and base 60 such as `12:30`.
+    Regex::new(concat!(
+        r"^(?:[-+]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+)(?:[eE][-+]?[0-9]+)?",
+        r"|[-+]?0x[0-9a-fA-F_]+|[-+]?0o[0-7_]+|[-+]?0b[01_]+",
+        r"|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?",
+        r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$",
+    ))
+    .expect("a valid pattern")
+});
+
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a literal, and the tests run it"
+)]
+static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
+    // The YAML 1.1 timestamp form, which older readers turn into a date or a date and time.
+    Regex::new(concat!(
+        r"^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}",
+        r"(?:(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?",
+        r"(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?)?$",
+    ))
+    .expect("a valid pattern")
+});
+
+/// Whether `value` has the form of a date, which a YAML reader turns into one, without being a
+/// date that exists in the form `YYYY-MM-DD`. A YAML reader rejects `2026-02-30`.
+fn is_bad_date(value: &str) -> bool {
+    TIMESTAMP.is_match(value) && !value.contains([':', ' ', 't', 'T']) && !is_date(value)
+}
+
+fn bad_date_message(key: &str) -> String {
+    format!(
+        "`{key}` holds a date that does not exist or is not written YYYY-MM-DD, which a YAML reader rejects"
+    )
+}
+
+/// Why a YAML reader does not read `value` unquoted as this same text, if it does not.
+///
+/// A date such as `2026-12-20` stays allowed: YAML 1.1 reads it as a date, which prints the same.
+fn plain_problem(value: &str) -> Option<&'static str> {
+    const BAD_START: [char; 20] = [
+        '#', '&', '*', '!', '|', '>', '\'', '%', '@', '`', '{', '}', '[', ']', '"', ',', '?', ':',
+        '-', ' ',
+    ];
+    const NULLS: [&str; 4] = ["~", "null", "Null", "NULL"];
+    const BOOLS: [&str; 22] = [
+        "true", "True", "TRUE", "false", "False", "FALSE", "yes", "Yes", "YES", "no", "No", "NO",
+        "on", "On", "ON", "off", "Off", "OFF", "y", "Y", "n", "N",
+    ];
+    if value.is_empty()
+        || value == "="
+        || value == "<<"
+        || value.starts_with(BAD_START)
+        || value.ends_with([':', ' '])
+        || value.contains(": ")
+        || value.contains(" #")
+    {
+        Some("reads it as something else, or rejects it")
+    } else if NULLS.contains(&value) {
+        Some("reads it as no value")
+    } else if BOOLS.contains(&value) {
+        Some("reads it as true or false")
+    } else if NUMBER.is_match(value) {
+        Some("reads it as a number")
+    } else if TIMESTAMP.is_match(value) && !is_date(value) {
+        Some("reads it as a date and time")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+
+    use super::{Field, FrontMatter, Value, parse};
+
+    fn field(key: &str, value: Value, line: usize) -> Field {
+        Field {
+            key: key.to_owned(),
+            value,
+            line,
+        }
+    }
+
+    #[test]
+    fn reads_each_value_form() {
+        let text = "---\ntitle: Jane Doe\nsummary: \"Rust: a note\"\naliases: []\nnames: [\"Doe, Jane\", Jane]\nrests_on: [people/a.md, facts/b.md]\nverified:\nupdated: \n---\nBody\n";
+        assert_eq!(
+            parse(text),
+            Ok(FrontMatter {
+                fields: vec![
+                    field("title", Value::Text("Jane Doe".to_owned()), 2),
+                    field("summary", Value::Text("Rust: a note".to_owned()), 3),
+                    field("aliases", Value::List(vec![]), 4),
+                    field(
+                        "names",
+                        Value::List(vec!["Doe, Jane".to_owned(), "Jane".to_owned()]),
+                        5
+                    ),
+                    field(
+                        "rests_on",
+                        Value::List(vec!["people/a.md".to_owned(), "facts/b.md".to_owned()]),
+                        6
+                    ),
+                    field("verified", Value::Empty, 7),
+                    field("updated", Value::Empty, 8),
+                ],
+                body_line: 10,
+            })
+        );
+    }
+
+    #[test]
+    fn a_quoted_item_after_a_comma_keeps_its_comma() {
+        let text = "---\naliases: [a, \"b, c\"]\n---\n";
+        assert_eq!(
+            parse(text).map(|fm| fm.fields[0].value.clone()),
+            Ok(Value::List(vec!["a".to_owned(), "b, c".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn a_quote_inside_a_plain_list_item_is_text() {
+        let text = "---\naliases: [Doe\"x, y\"]\n---\n";
+        assert_eq!(
+            parse(text).map(|fm| fm.fields[0].value.clone()),
+            Ok(Value::List(vec!["Doe\"x".to_owned(), "y\"".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn rejects_lines_that_yaml_reads_differently() {
+        let cases = [
+            ("title: Rust: a note", 2),
+            ("title: note # aside", 2),
+            ("title: - item", 2),
+            ("title: 'single'", 2),
+            ("title: \"open", 2),
+            ("title: \"has \\ backslash\"", 2),
+            ("rests_on: [a.md", 2),
+            ("rests_on: [a.md, ]", 2),
+            ("aliases: [\"Doe, Jane]", 2),
+            ("Title: Upper", 2),
+            ("title:no space", 2),
+            ("no colon here", 2),
+            ("", 2),
+        ];
+        for (line, expected) in cases {
+            let text = format!("---\n{line}\n---\n");
+            let result = parse(&text);
+            assert_eq!(
+                result.as_ref().map_err(|e| e.line),
+                Err(expected),
+                "input {line:?} gave {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_values_that_yaml_reads_as_another_type_or_rejects() {
+        let lines = [
+            "title: null",
+            "title: ~",
+            "title: NULL",
+            "summary: true",
+            "summary: False",
+            "summary: yes",
+            "summary: off",
+            "title: 2026",
+            "title: -5",
+            "title: 1e3",
+            "title: 1.5",
+            "title: .5",
+            "title: 0x1F",
+            "title: 0o17",
+            "title: 0b101",
+            "title: 1_000",
+            "title: 12:30",
+            "title: .inf",
+            "title: .NaN",
+            "aliases: [null]",
+            "aliases: [a, 2026]",
+            "aliases: [a{b}]",
+            "aliases: [a}b]",
+            "aliases: [a]b]",
+            "aliases: [x:]",
+            "aliases: [a, \"\"]",
+            "title: x:",
+            "title: a\tb",
+            "title: a\u{1}b",
+            "title: a\u{7f}b",
+            "title: a\rtype",
+            "title: a\u{85}b",
+            "title: a\u{2028}b",
+            "title: a\u{2029}b",
+            "title: a\u{feff}b",
+            "title: a\u{fffe}",
+            "title: a\u{ffff}",
+            "title: Null",
+            "title: 1:30.5",
+            "title: +0x1F",
+            "title: +0b1",
+            "title: +0o17",
+            "title: ._5",
+            "title: +._5",
+            "title: ._",
+            "title: +0x_",
+            "title: =",
+            "title: <<",
+            "aliases: [=]",
+            "aliases: [<<]",
+            "title: 2026-13-45",
+            "title: 2026-02-30",
+            "aliases: [2026-13-45]",
+            "title: 2026-12-20T10:00:00Z",
+            "title: 2026-12-20 10:00:00",
+            "title: 2026-12-20t10:00:00",
+            "title: 2026-12-20  10:00:00",
+            "title: 2026-12-20T10:00:00 +01:00",
+            "title: 2026-1-5",
+            "title: \"a\"\u{a0}",
+            "title: [a]\u{a0}",
+            "aliases: [a?b]",
+            "aliases: [a, \u{a0}]",
+            "on: x",
+            "yes: x",
+            "null: x",
+            "1title: x",
+        ];
+        for line in lines {
+            let text = format!("---\n{line}\n---\n");
+            let result = parse(&text);
+            assert_eq!(
+                result.as_ref().map_err(|e| e.line),
+                Err(2),
+                "input {line:?} gave {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_values_that_look_like_other_types_but_are_text() {
+        let cases = [
+            ("title: 2026-12-20", Value::Text("2026-12-20".to_owned())),
+            ("title: v1.2.3", Value::Text("v1.2.3".to_owned())),
+            ("title: \"2026\"", Value::Text("2026".to_owned())),
+            ("title: \"null\"", Value::Text("null".to_owned())),
+            ("title: nullable", Value::Text("nullable".to_owned())),
+            ("title: \"\"", Value::Empty),
+            ("title: \"  \"", Value::Empty),
+            (
+                "aliases: [\"2026\", a:b]",
+                Value::List(vec!["2026".to_owned(), "a:b".to_owned()]),
+            ),
+            ("sha256: abc", Value::Text("abc".to_owned())),
+            ("title: Jane\u{a0}", Value::Text("Jane\u{a0}".to_owned())),
+            ("title: \u{a0}", Value::Empty),
+            (
+                "aliases: [\u{a0}a]",
+                Value::List(vec!["\u{a0}a".to_owned()]),
+            ),
+            (
+                "title: 2026-12-20 notes",
+                Value::Text("2026-12-20 notes".to_owned()),
+            ),
+            ("title: nan", Value::Text("nan".to_owned())),
+            ("title: \u{fdd0}", Value::Text("\u{fdd0}".to_owned())),
+        ];
+        for (line, expected) in cases {
+            let key = line.split_once(':').map(|(key, _)| key).unwrap();
+            let text = format!("---\n{line}\n---\n");
+            assert_eq!(
+                parse(&text).map(|fm| fm.fields),
+                Ok(vec![field(key, expected.clone(), 2)]),
+                "input {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn never_repeats_the_text_of_a_rejected_line() {
+        for line in [
+            "secret-token-text",
+            "Secret: token-text",
+            "title: token-text: more",
+            "aliases: [token-text, {x}]",
+            "title: \"token-text",
+        ] {
+            let text = format!("---\n{line}\n---\n");
+            let error = parse(&text).unwrap_err();
+            assert!(
+                !error.message.contains("token-text"),
+                "input {line:?} gave {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_crlf_and_rejects_a_byte_order_mark() {
+        assert_eq!(
+            parse("---\r\ntitle: x\r\n---\r\n").map(|fm| fm.body_line),
+            Ok(4)
+        );
+        assert_eq!(
+            parse("---\r\ntitle: x\r\n---\r").map(|fm| fm.body_line),
+            Ok(4)
+        );
+        let error = parse("\u{feff}---\ntitle: x\n---\n").unwrap_err();
+        assert!(error.message.contains("byte order mark"), "{error:?}");
+    }
+
+    #[test]
+    fn rejects_a_missing_or_unclosed_block() {
+        assert_eq!(parse("title: x\n").map_err(|e| e.line), Err(1));
+        assert_eq!(parse("").map_err(|e| e.line), Err(1));
+        assert_eq!(parse("---\ntitle: x\n").map_err(|e| e.line), Err(1));
+    }
+
+    #[test]
+    fn rejects_a_field_that_appears_twice() {
+        assert_eq!(
+            parse("---\ntitle: a\ntitle: b\n---\n").map_err(|e| e.line),
+            Err(3)
+        );
+    }
+
+    /// A small generator with a fixed seed, so that a failure repeats.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self, bound: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(self.0 >> 33).unwrap() % bound
+        }
+    }
+
+    #[test]
+    fn written_fields_read_back_unchanged() {
+        const WORDS: [&str; 8] = [
+            "Jane",
+            "Doe",
+            "people/jane-doe.md",
+            "2026-12-20",
+            "æble",
+            "a:b",
+            "x#y",
+            "Rust",
+        ];
+        let mut rng = Lcg(0x5EED);
+        for round in 0..500 {
+            let mut fields = Vec::new();
+            let mut text = String::from("---\n");
+            for index in 0..=rng.next(6) {
+                let key = format!("field_{}", char::from(b'a' + u8::try_from(index).unwrap()));
+                let words: Vec<&str> = (0..=rng.next(3)).map(|_| WORDS[rng.next(8)]).collect();
+                let (written, value) = match rng.next(4) {
+                    0 => (String::new(), Value::Empty),
+                    1 => (words.join(" "), Value::Text(words.join(" "))),
+                    2 => (
+                        format!("\"{}: {}\"", words[0], words.join(" ")),
+                        Value::Text(format!("{}: {}", words[0], words.join(" "))),
+                    ),
+                    _ => (
+                        format!("[{}]", words.join(", ")),
+                        Value::List(words.iter().map(|w| (*w).to_owned()).collect()),
+                    ),
+                };
+                if written.is_empty() {
+                    writeln!(text, "{key}:").unwrap();
+                } else {
+                    writeln!(text, "{key}: {written}").unwrap();
+                }
+                fields.push(field(&key, value, index + 2));
+            }
+            text.push_str("---\n");
+            let body_line = fields.len() + 3;
+            assert_eq!(
+                parse(&text),
+                Ok(FrontMatter { fields, body_line }),
+                "round {round}, input:\n{text}"
+            );
+        }
+    }
+}

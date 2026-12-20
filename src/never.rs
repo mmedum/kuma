@@ -1,0 +1,183 @@
+//! The never rules: K010 for secrets and K011 for personal numbers, at the levels and with the
+//! allowance list that `.kuma.toml` sets (D-18, D-20).
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::betterleaks;
+use crate::check::hex;
+use crate::finding::{Finding, Rule, Severity};
+use crate::location::STORE_FILE;
+use crate::secrets;
+
+/// What a finding of one category does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// The finding refuses the save.
+    Block,
+    /// The finding shows, and the save goes ahead.
+    Warn,
+    /// The category is not checked.
+    Off,
+}
+
+/// The `[never]` table of `.kuma.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// The level of the keys, tokens and passwords.
+    pub secrets: Level,
+    /// The level of card, IBAN and CPR numbers.
+    pub personal_numbers: Level,
+    /// The SHA-256 of each matched text that the owner allowed as a false alarm.
+    pub allowed: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct StoreFile {
+    never: Option<Table>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Table {
+    secrets: Level,
+    personal_numbers: Level,
+    #[serde(default)]
+    allowed: Vec<Allowed>,
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct Allowed(String);
+
+impl TryFrom<String> for Allowed {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        if value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            Ok(Allowed(value))
+        } else {
+            Err(
+                "each value of `allowed` must be a SHA-256 as 64 lowercase hex characters"
+                    .to_owned(),
+            )
+        }
+    }
+}
+
+/// Reads the `[never]` table of the store's `.kuma.toml`.
+///
+/// A missing or broken table is an error, never the defaults (D-31). The message names the line.
+pub fn read(store_dir: &Path) -> Result<Settings, String> {
+    let file = store_dir.join(STORE_FILE);
+    let text = fs::read_to_string(&file).map_err(|error| error.to_string())?;
+    let parsed: StoreFile = toml::from_str(&text).map_err(|error| error.to_string())?;
+    let table = parsed.never.ok_or_else(|| {
+        "the table `[never]` is missing; it sets `secrets` and `personal_numbers` to block, warn or off".to_owned()
+    })?;
+    Ok(Settings {
+        secrets: table.secrets,
+        personal_numbers: table.personal_numbers,
+        allowed: table
+            .allowed
+            .into_iter()
+            .map(|Allowed(hash)| hash)
+            .collect(),
+    })
+}
+
+struct Candidate {
+    text: usize,
+    line: usize,
+    rule: Rule,
+    what: String,
+    value: String,
+}
+
+/// K010 and K011 in each text, as paths from the store root with their text.
+///
+/// Betterleaks runs only when `secrets` is not off, so a store with secrets off needs no
+/// betterleaks.
+pub fn findings(
+    texts: &[(&Path, &str)],
+    settings: &Settings,
+) -> Result<Vec<Finding>, betterleaks::Error> {
+    let mut candidates = Vec::new();
+    if settings.secrets != Level::Off {
+        let bodies: Vec<&str> = texts.iter().map(|(_, text)| *text).collect();
+        for hit in betterleaks::scan(&bodies)? {
+            candidates.push(Candidate {
+                text: hit.text,
+                line: hit.line,
+                rule: Rule::Secret,
+                what: format!("a secret that the Betterleaks rule `{}` matches", hit.rule),
+                value: hit.value,
+            });
+        }
+    }
+    for (index, (_, text)) in texts.iter().enumerate() {
+        for (number, line) in text.lines().enumerate() {
+            if settings.secrets != Level::Off {
+                for value in secrets::passwords(line) {
+                    candidates.push(Candidate {
+                        text: index,
+                        line: number + 1,
+                        rule: Rule::Secret,
+                        what: "a password".to_owned(),
+                        value: value.to_owned(),
+                    });
+                }
+            }
+            if settings.personal_numbers != Level::Off {
+                for (name, value) in secrets::personal_numbers(line) {
+                    candidates.push(Candidate {
+                        text: index,
+                        line: number + 1,
+                        rule: Rule::PersonalNumber,
+                        what: name.to_owned(),
+                        value,
+                    });
+                }
+            }
+        }
+    }
+    Ok(candidates
+        .into_iter()
+        .filter_map(|candidate| {
+            let hash = hex(&Sha256::digest(candidate.value.as_bytes()));
+            if settings.allowed.contains(&hash) {
+                return None;
+            }
+            let (level, advice) = match candidate.rule {
+                Rule::Secret => (
+                    settings.secrets,
+                    "keep it in the password manager, and change it at its source",
+                ),
+                _ => (settings.personal_numbers, "keep it only if the owner stated it"),
+            };
+            Some(Finding {
+                path: texts[candidate.text].0.to_path_buf(),
+                line: candidate.line,
+                rule: candidate.rule,
+                severity: if level == Level::Block {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
+                message: format!(
+                    "the line seems to hold {}; {advice}; for a false alarm, add \"{hash}\" to `allowed` under [never] in {STORE_FILE}, with the owner's yes",
+                    candidate.what
+                ),
+            })
+        })
+        .collect())
+}

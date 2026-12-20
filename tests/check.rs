@@ -1,0 +1,2928 @@
+//! Tests of `kuma check`: a valid store passes, and each rule rejects one minimal break.
+
+use std::fmt::Write;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kuma::check::{self, Report};
+use kuma::finding::Severity;
+use kuma::rules::{PAGE_CHARS, RAW_BYTES};
+use sha2::{Digest, Sha256};
+
+/// A valid store: one item of each kind, a second source with its raw file, the core, the erased
+/// list and one log file.
+const FILES: [(&str, &str); 12] = [
+    (
+        "people/jane-doe.md",
+        r"---
+type: person
+title: Jane Doe
+summary: A carpenter who builds the garden shed.
+aliases: []
+created: 2026-12-01
+updated: 2026-12-01
+origin: owner
+rests_on: []
+status: current
+replaced_by:
+---
+
+## Role
+
+- 2026-12-01 | Carpenter | owner
+
+## Agreed
+
+- 2026-12-01 | She builds the shed in March. | owner
+
+## Topics
+
+- [Timber](../concepts/timber.md)
+
+## Entries
+
+<!-- Newest first. -->
+- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md
+",
+    ),
+    (
+        "projects/garden-shed.md",
+        r"---
+type: project
+title: Garden shed
+summary: Building a larch shed in the garden.
+aliases: []
+created: 2026-12-01
+updated: 2026-12-01
+origin: owner
+rests_on: []
+status: current
+state: active
+replaced_by:
+---
+
+## Purpose
+
+A dry place for the tools.
+
+## Current state
+
+- 2026-12-01 | The foundation is done. | owner
+
+## Commitments
+
+- 2026-12-01 | open | Order the larch boards | owner
+
+## People
+
+- [Jane Doe](../people/jane-doe.md), the carpenter
+
+## Entries
+
+- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md
+",
+    ),
+    (
+        "concepts/timber.md",
+        r"---
+type: concept
+title: Timber
+summary: Which woods last outdoors without treatment.
+aliases: [wood]
+created: 2026-12-01
+updated: 2026-12-01
+origin: owner
+rests_on: [sources/2026-12-01-larch-article.md]
+status: current
+replaced_by:
+---
+
+## What it is
+
+Larch and oak last outdoors without treatment.
+
+## Sources
+
+- [Larch article](../sources/2026-12-01-larch-article.md)
+
+## Related
+
+- [Garden shed](../projects/garden-shed.md)
+
+## Entries
+
+- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md
+",
+    ),
+    (
+        "decisions/2026-12-01-use-larch.md",
+        r"---
+type: decision
+title: Use larch for the shed
+summary: The shed is built of untreated larch.
+aliases: []
+created: 2026-12-01
+updated: 2026-12-01
+verified: 2026-12-01
+origin: owner
+rests_on: [concepts/timber.md]
+status: current
+decided: 2026-12-01
+project: projects/garden-shed.md
+replaces:
+replaced_by:
+---
+
+## Decision
+
+The shed is built of untreated larch.
+
+## Reason
+
+Larch lasts outdoors without treatment.
+
+## Options rejected
+
+- Pine, because it needs treatment.
+",
+    ),
+    (
+        "facts/workshop-hours.md",
+        r"---
+type: fact
+title: Workshop hours
+summary: The owner works in the workshop on Saturday mornings.
+aliases: []
+created: 2026-12-01
+updated: 2026-12-01
+verified: 2026-12-01
+origin: owner
+rests_on: []
+status: current
+replaces:
+replaced_by:
+---
+
+## Fact
+
+The owner works in the workshop on Saturday mornings.
+
+## Basis
+
+The owner stated it on 2026-12-01.
+
+## Topics
+
+- [Timber](../concepts/timber.md)
+",
+    ),
+    (
+        "sources/2026-12-01-larch-article.md",
+        r"---
+type: source
+title: Larch outdoors
+summary: An article on larch as an outdoor wood.
+created: 2026-12-01
+updated: 2026-12-01
+origin: owner
+author: A. Writer
+published: 2025-05-14
+location: https://example.com/larch
+---
+
+# Larch outdoors
+
+Raw text, kept as it was pasted, with [[odd links]] and - no dates.
+",
+    ),
+    (
+        "sources/2026-12-02-shed-plan.md",
+        r"---
+type: source
+title: Shed plan
+summary: The carpenter's drawing of the shed, as a PDF.
+created: 2026-12-02
+updated: 2026-12-02
+origin: external
+author: Jane Doe
+published: 2026-11-30
+location: Mail from Jane Doe
+file: sources/2026-12-02-shed-plan.pdf
+sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d0
+---
+
+The plan shows a shed of 3 by 4 meters.
+",
+    ),
+    ("sources/2026-12-02-shed-plan.pdf", "%PDF-1.4 shed plan\n"),
+    (
+        "history/people-jane-doe-1.md",
+        r"---
+type: history
+title: Jane Doe, older entries 1
+summary: Entries of Jane Doe's page from November 2026.
+created: 2026-12-01
+updated: 2026-12-01
+origin: owner
+page: people/jane-doe.md
+---
+
+- 2026-11-20 | Met at the timber yard. | owner
+",
+    ),
+    (
+        "hot.md",
+        r"---
+title: Core
+---
+
+The owner is building a garden shed.
+",
+    ),
+    (
+        "erased.md",
+        r"---
+title: Erased
+---
+",
+    ),
+    (
+        "log/laptop/2026-12-01-a.md",
+        r"---
+title: Session 2026-12-01 a
+---
+
+- 2026-12-01 | added | people/jane-doe.md
+",
+    ),
+];
+
+/// The store file of a new store, with the default levels of the never rules.
+const STORE_FILE: &str =
+    "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\n";
+
+const FACT: &str = "facts/workshop-hours.md";
+const PERSON: &str = "people/jane-doe.md";
+const PROJECT: &str = "projects/garden-shed.md";
+const CONCEPT: &str = "concepts/timber.md";
+const DECISION: &str = "decisions/2026-12-01-use-larch.md";
+const SOURCE: &str = "sources/2026-12-01-larch-article.md";
+const PLAN: &str = "sources/2026-12-02-shed-plan.md";
+const PLAN_PDF: &str = "sources/2026-12-02-shed-plan.pdf";
+const HISTORY: &str = "history/people-jane-doe-1.md";
+
+struct Store {
+    dir: tempfile::TempDir,
+}
+
+impl Store {
+    fn valid() -> Store {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".kuma.toml"), STORE_FILE).unwrap();
+        let store = Store { dir };
+        for (path, bytes) in kuma::defaults::files() {
+            store.write_bytes(path.to_str().unwrap(), &bytes);
+        }
+        for (path, text) in FILES {
+            store.write(path, text);
+        }
+        store
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn file(&self, path: &str) -> PathBuf {
+        self.root().join(path)
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let full = self.file(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
+    }
+
+    /// Replaces the first `old` in the file with `new`; `old` must be there.
+    fn edit(&self, path: &str, old: &str, new: &str) {
+        let text = fs::read_to_string(self.file(path)).unwrap();
+        assert!(text.contains(old), "{path} does not hold {old:?}");
+        self.write(path, &text.replacen(old, new, 1));
+    }
+
+    fn write_bytes(&self, path: &str, bytes: &[u8]) {
+        let full = self.file(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, bytes).unwrap();
+    }
+
+    fn remove(&self, path: &str) {
+        fs::remove_file(self.file(path)).unwrap();
+    }
+
+    /// Moves a file, as a rename by the owner would.
+    fn rename(&self, from: &str, to: &str) {
+        let full = self.file(to);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::rename(self.file(from), full).unwrap();
+    }
+
+    /// The line, counted from 1, of the first line in `path` that equals `text`.
+    fn line_of(&self, path: &str, text: &str) -> usize {
+        let content = fs::read_to_string(self.file(path)).unwrap();
+        content
+            .lines()
+            .position(|line| line == text)
+            .map_or_else(|| panic!("{path} has no line {text:?}"), |index| index + 1)
+    }
+
+    /// Replaces the raw file of the shed plan, and writes its SHA-256 into the item.
+    fn replace_plan(&self, raw_path: &str, bytes: &[u8]) {
+        self.remove(PLAN_PDF);
+        self.write_bytes(raw_path, bytes);
+        let text = fs::read_to_string(self.file(PLAN)).unwrap();
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        for line in &mut lines {
+            if line.starts_with("file: ") {
+                *line = format!("file: {raw_path}");
+            } else if line.starts_with("sha256: ") {
+                *line = format!("sha256: {}", sha256(bytes));
+            }
+        }
+        self.write(PLAN, &(lines.join("\n") + "\n"));
+    }
+
+    fn append(&self, path: &str, extra: &str) {
+        let text = fs::read_to_string(self.file(path)).unwrap();
+        self.write(path, &(text + extra));
+    }
+
+    fn check(&self) -> Report {
+        check::run(self.root(), None).unwrap()
+    }
+
+    fn check_only(&self, paths: &[&str]) -> Report {
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        check::run(self.root(), Some(&paths)).unwrap()
+    }
+
+    /// Runs the command in `cwd` on this store, named by `--store`.
+    fn kuma(&self, cwd: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+        run_kuma(
+            cwd,
+            &[&["--store", self.root().to_str().unwrap()], args].concat(),
+        )
+    }
+}
+
+/// Runs the command in `cwd`, with no store variable set.
+fn run_kuma(cwd: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+        .current_dir(cwd)
+        .env_remove("KUMA_STORE")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// A GitHub token of the right form, built at run time so that no scanner reads this file as
+/// holding one.
+fn fake_token() -> String {
+    ["ghp_", "k8Jd3Qz9XvLm2Rt7Wb5Np1Ya4Cs6Hf0GeUi8"].concat()
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::new(), |mut out, byte| {
+            write!(out, "{byte:02x}").unwrap();
+            out
+        })
+}
+
+/// Fails on any missing or extra finding, and shows every finding.
+fn assert_findings(report: &Report, expected: &[(&str, usize, &str)]) {
+    let found: Vec<(String, usize, &str)> = report
+        .findings
+        .iter()
+        .map(|f| (f.path.display().to_string(), f.line, f.rule.code()))
+        .collect();
+    let expected: Vec<(String, usize, &str)> = expected
+        .iter()
+        .map(|(path, line, code)| ((*path).to_owned(), *line, *code))
+        .collect();
+    assert_eq!(found, expected, "findings: {:#?}", report.findings);
+}
+
+#[test]
+fn a_valid_store_passes_and_every_file_is_read() {
+    let report = Store::valid().check();
+    assert_findings(&report, &[]);
+    // Twelve files and fourteen kind files; a checker that reads nothing would also report nothing.
+    assert_eq!(report.files_checked, 26);
+}
+
+#[test]
+fn k001_rejects_a_field_block_that_yaml_reads_differently() {
+    let store = Store::valid();
+    store.edit(FACT, "title: Workshop hours", "title: Rest: a test");
+    assert_findings(&store.check(), &[("facts/workshop-hours.md", 3, "K001")]);
+}
+
+#[test]
+fn k001_rejects_a_file_without_a_field_block() {
+    let store = Store::valid();
+    store.write("erased.md", "Nothing here.\n");
+    assert_findings(&store.check(), &[("erased.md", 1, "K001")]);
+}
+
+#[test]
+fn k002_rejects_a_level_one_heading() {
+    let store = Store::valid();
+    store.edit(PERSON, "---\n\n## Role", "---\n# Jane Doe\n## Current");
+    assert_findings(&store.check(), &[("people/jane-doe.md", 13, "K002")]);
+}
+
+#[test]
+fn k003_rejects_an_empty_required_field() {
+    let store = Store::valid();
+    store.edit(
+        FACT,
+        "summary: The owner works in the workshop on Saturday mornings.",
+        "summary:",
+    );
+    assert_findings(&store.check(), &[("facts/workshop-hours.md", 4, "K003")]);
+}
+
+#[test]
+fn k003_requires_verified_on_a_current_item() {
+    let store = Store::valid();
+    store.edit(FACT, "verified: 2026-12-01", "verified:");
+    assert_findings(&store.check(), &[("facts/workshop-hours.md", 8, "K003")]);
+}
+
+#[test]
+fn k003_lets_a_proposed_item_go_unverified() {
+    let store = Store::valid();
+    store.edit(FACT, "verified: 2026-12-01", "verified:");
+    store.edit(FACT, "status: current", "status: proposed");
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k003_requires_a_title_on_the_core() {
+    let store = Store::valid();
+    store.edit("hot.md", "title: Core", "title:");
+    assert_findings(&store.check(), &[("hot.md", 2, "K003")]);
+}
+
+#[test]
+fn k004_rejects_an_unknown_status() {
+    let store = Store::valid();
+    store.edit(FACT, "status: current", "status: done");
+    assert_findings(&store.check(), &[("facts/workshop-hours.md", 11, "K004")]);
+}
+
+#[test]
+fn k001_rejects_an_unquoted_date_that_does_not_exist() {
+    // YAML readers reject the whole field block over such a date.
+    let store = Store::valid();
+    store.edit(FACT, "created: 2026-12-01", "created: 2026-02-30");
+    let report = store.check();
+    assert_findings(&report, &[("facts/workshop-hours.md", 6, "K001")]);
+    assert!(
+        report.findings[0].message.contains("does not exist"),
+        "{:?}",
+        report.findings[0]
+    );
+}
+
+#[test]
+fn k004_rejects_an_unknown_project_state() {
+    let store = Store::valid();
+    store.edit(PROJECT, "state: active", "state: busy");
+    assert_findings(&store.check(), &[("projects/garden-shed.md", 11, "K004")]);
+}
+
+#[test]
+fn k005_rejects_a_type_that_does_not_match_the_folder() {
+    let store = Store::valid();
+    store.edit(DECISION, "type: decision", "type: fact");
+    assert_findings(
+        &store.check(),
+        &[("decisions/2026-12-01-use-larch.md", 2, "K005")],
+    );
+}
+
+#[test]
+fn k005_rejects_an_item_outside_the_kind_folders() {
+    let store = Store::valid();
+    store.write("notes.md", "---\ntitle: Notes\n---\n");
+    assert_findings(&store.check(), &[("notes.md", 1, "K005")]);
+}
+
+#[test]
+fn k006_rejects_a_path_that_names_no_item() {
+    let store = Store::valid();
+    store.edit(
+        DECISION,
+        "rests_on: [concepts/timber.md]",
+        "rests_on: [concepts/none.md]",
+    );
+    assert_findings(
+        &store.check(),
+        &[("decisions/2026-12-01-use-larch.md", 10, "K006")],
+    );
+}
+
+#[test]
+fn k006_reads_the_whole_store_when_one_file_is_checked() {
+    let store = Store::valid();
+    fs::remove_file(store.file(SOURCE)).unwrap();
+    let report = store.check_only(&[PERSON]);
+    assert_findings(&report, &[("concepts/timber.md", 9, "K006")]);
+    assert_eq!(report.files_checked, 1);
+}
+
+#[test]
+fn k007_rejects_a_double_bracket_link() {
+    let store = Store::valid();
+    store.edit(
+        CONCEPT,
+        "Larch and oak last outdoors without treatment.",
+        "Larch and oak last outdoors, see [[Jane Doe]].",
+    );
+    assert_findings(&store.check(), &[("concepts/timber.md", 16, "K007")]);
+}
+
+#[test]
+fn the_valid_source_holds_a_heading_and_a_double_bracket_link() {
+    // So every test above also shows that K002 and K007 skip the body of a source.
+    let text = fs::read_to_string(Store::valid().file(SOURCE)).unwrap();
+    assert!(text.contains("\n# Larch outdoors\n") && text.contains("[[odd links]]"));
+}
+
+#[test]
+fn k008_accepts_three_related_links_and_rejects_four() {
+    let three = "- [A](a.md)\n- [B](b.md)\n- [C](c.md)";
+    let store = Store::valid();
+    store.edit(
+        CONCEPT,
+        "- [Garden shed](../projects/garden-shed.md)",
+        three,
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(CONCEPT, "- [C](c.md)", "- [C](c.md)\n- [D](d.md)");
+    assert_findings(&store.check(), &[("concepts/timber.md", 27, "K008")]);
+}
+
+#[test]
+fn k009_rejects_a_dated_line_with_a_bad_date() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | Carpenter | owner",
+        "- 2026-13-01 | Carpenter | owner",
+    );
+    assert_findings(&store.check(), &[("people/jane-doe.md", 16, "K009")]);
+}
+
+#[test]
+fn k009_rejects_a_dated_line_without_a_source() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        "- 2026-12-01 | She builds the shed in March.",
+    );
+    assert_findings(&store.check(), &[("people/jane-doe.md", 20, "K009")]);
+}
+
+#[test]
+fn k009_accepts_the_proposed_mark() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        "- 2026-12-01 | She builds the shed in March. | log/laptop/2026-12-01-a.md | proposed",
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k009_rejects_a_commitment_with_an_unknown_state() {
+    let store = Store::valid();
+    store.edit(PROJECT, "| open |", "| maybe |");
+    assert_findings(&store.check(), &[("projects/garden-shed.md", 25, "K009")]);
+}
+
+#[test]
+fn k010_rejects_a_secret_even_in_a_source() {
+    let store = Store::valid();
+    // Built at run time, so that no scanner reads this file as holding a real key.
+    let key = fake_token();
+    store.append(SOURCE, &format!("The key was {key}.\n"));
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-01-larch-article.md", 16, "K010")],
+    );
+}
+
+#[test]
+fn k011_warns_about_a_card_number_and_does_not_fail() {
+    let store = Store::valid();
+    store.edit(
+        FACT,
+        "The owner stated it on 2026-12-01.",
+        "The owner stated it on 2026-12-01, card 4111 1111 1111 1111.",
+    );
+    let report = store.check();
+    assert_findings(&report, &[("facts/workshop-hours.md", 22, "K011")]);
+    assert!(!report.has_errors());
+}
+
+#[test]
+fn k012_accepts_500_lines_and_rejects_501() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "## Topics\n\n",
+        &format!("## Topics\n\n{}\n", "x\n".repeat(500 - 30)),
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(PERSON, "## Topics\n\n", "## Topics\n\nx\n");
+    assert_findings(&store.check(), &[("people/jane-doe.md", 1, "K012")]);
+}
+
+#[test]
+fn k012_rejects_a_page_over_40000_characters() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "## Topics\n\n",
+        &format!("## Topics\n\n{}\n\n", "x".repeat(40_000)),
+    );
+    assert_findings(&store.check(), &[("people/jane-doe.md", 1, "K012")]);
+}
+
+#[test]
+fn k013_accepts_a_core_of_200_lines_and_rejects_201() {
+    let store = Store::valid();
+    store.append("hot.md", &"x\n".repeat(200 - 5));
+    assert_findings(&store.check(), &[]);
+    store.append("hot.md", "x\n");
+    assert_findings(&store.check(), &[("hot.md", 1, "K013")]);
+}
+
+#[test]
+fn k014_rejects_a_field_that_the_kind_does_not_have() {
+    let store = Store::valid();
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\ntags: [a]\n");
+    assert_findings(&store.check(), &[("facts/workshop-hours.md", 14, "K014")]);
+}
+
+#[test]
+fn the_command_exits_0_on_a_valid_store() {
+    let store = Store::valid();
+    let (code, stdout, stderr) = store.kuma(store.root(), &["check"]);
+    assert_eq!(
+        (code, stdout.as_str(), stderr.as_str()),
+        (Some(0), "", "kuma check: 26 files, 0 errors, 0 warnings\n")
+    );
+}
+
+#[test]
+fn the_command_exits_1_and_prints_path_line_and_code() {
+    let store = Store::valid();
+    store.edit(FACT, "status: current", "status: done");
+    let (code, stdout, _) = store.kuma(store.root(), &["check"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        stdout.starts_with("facts/workshop-hours.md:11: [K004] "),
+        "stdout: {stdout}"
+    );
+}
+
+#[test]
+fn the_command_exits_0_on_a_warning() {
+    let store = Store::valid();
+    store.edit(
+        FACT,
+        "on 2026-12-01.",
+        "on 2026-12-01, card 4111 1111 1111 1111.",
+    );
+    let (code, stdout, _) = store.kuma(store.root(), &["check"]);
+    assert_eq!(code, Some(0));
+    assert!(stdout.contains(": [K011] warning: "), "stdout: {stdout}");
+}
+
+#[test]
+fn the_command_exits_2_on_a_folder_that_is_no_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().to_str().unwrap();
+    let (code, _, stderr) = run_kuma(dir.path(), &["--store", folder, "check"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert!(stderr.contains("is not a Kuma store"), "stderr: {stderr}");
+}
+
+#[test]
+fn the_command_exits_2_for_a_path_outside_the_store() {
+    let store = Store::valid();
+    let (code, _, stderr) = store.kuma(store.root(), &["check", "../outside.md"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+}
+
+// Raw files in sources/.
+
+#[test]
+fn k015_rejects_a_raw_file_that_no_item_names() {
+    let store = Store::valid();
+    store.write_bytes("sources/2026-12-03-photo.png", b"png");
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-03-photo.png", 1, "K015")],
+    );
+}
+
+#[test]
+fn k015_rejects_a_raw_file_that_changed_after_it_was_added() {
+    let store = Store::valid();
+    store.write_bytes(PLAN_PDF, b"%PDF-1.4 shed plan, edited\n");
+    let line = store.line_of(
+        PLAN,
+        &format!("sha256: {}", sha256(b"%PDF-1.4 shed plan\n")),
+    );
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.md", line, "K015")],
+    );
+}
+
+#[test]
+fn k015_rejects_a_raw_file_named_by_two_items() {
+    let store = Store::valid();
+    let text = fs::read_to_string(store.file(PLAN)).unwrap();
+    store.write("sources/2026-12-02-shed-plan-2.md", &text);
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.pdf", 1, "K015")],
+    );
+}
+
+#[test]
+fn k015_rejects_a_type_that_is_not_allowed() {
+    let store = Store::valid();
+    store.replace_plan("sources/2026-12-02-shed-plan.exe", b"MZ");
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.exe", 1, "K015")],
+    );
+}
+
+#[test]
+fn k015_accepts_a_raw_file_at_the_size_limit_and_rejects_one_byte_more() {
+    let store = Store::valid();
+    let size = usize::try_from(RAW_BYTES).unwrap();
+    store.replace_plan(PLAN_PDF, &vec![b'a'; size]);
+    assert_findings(&store.check(), &[]);
+    store.write_bytes(PLAN_PDF, &vec![b'a'; size + 1]);
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.pdf", 1, "K015")],
+    );
+}
+
+#[test]
+fn k003_requires_sha256_when_file_is_set() {
+    let store = Store::valid();
+    let old = format!("sha256: {}", sha256(b"%PDF-1.4 shed plan\n"));
+    let line = store.line_of(PLAN, &old);
+    store.edit(PLAN, &old, "sha256:");
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.md", line, "K003")],
+    );
+}
+
+#[test]
+fn k004_rejects_a_sha256_that_is_not_64_hexadecimal_digits() {
+    let store = Store::valid();
+    let old = format!("sha256: {}", sha256(b"%PDF-1.4 shed plan\n"));
+    let line = store.line_of(PLAN, &old);
+    store.edit(PLAN, &old, &old.to_uppercase().replace("SHA256", "sha256"));
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.md", line, "K004")],
+    );
+}
+
+#[test]
+fn k006_rejects_a_file_field_that_names_no_raw_file() {
+    let store = Store::valid();
+    let line = store.line_of(PLAN, "file: sources/2026-12-02-shed-plan.pdf");
+    store.edit(
+        PLAN,
+        "file: sources/2026-12-02-shed-plan.pdf",
+        "file: concepts/timber.md",
+    );
+    assert_findings(
+        &store.check(),
+        &[
+            ("sources/2026-12-02-shed-plan.md", line, "K006"),
+            ("sources/2026-12-02-shed-plan.pdf", 1, "K015"),
+        ],
+    );
+}
+
+#[test]
+fn k005_rejects_a_raw_file_outside_sources() {
+    let store = Store::valid();
+    store.write_bytes("people/jane-doe.png", b"png");
+    assert_findings(&store.check(), &[("people/jane-doe.png", 1, "K005")]);
+}
+
+#[test]
+fn k005_rejects_an_item_with_an_uppercase_extension() {
+    let store = Store::valid();
+    let text = fs::read_to_string(store.file(PERSON)).unwrap();
+    store.write("people/jane-doe-2.MD", &text);
+    assert_findings(&store.check(), &[("people/jane-doe-2.MD", 1, "K005")]);
+}
+
+#[test]
+fn a_raw_text_file_in_another_encoding_passes() {
+    let store = Store::valid();
+    store.replace_plan("sources/2026-12-02-shed-plan.txt", b"K\xe6re Jane\n");
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k016_rejects_a_markdown_file_that_is_not_utf8_and_the_check_goes_on() {
+    let store = Store::valid();
+    let line = fs::read_to_string(store.file(FACT))
+        .unwrap()
+        .lines()
+        .count()
+        + 1;
+    let mut bytes = fs::read(store.file(FACT)).unwrap();
+    bytes.extend_from_slice(b"K\xe6re\n");
+    store.write_bytes(FACT, &bytes);
+    store.edit(DECISION, "status: current", "status: done");
+    assert_findings(
+        &store.check(),
+        &[
+            ("decisions/2026-12-01-use-larch.md", 11, "K004"),
+            ("facts/workshop-hours.md", line, "K016"),
+        ],
+    );
+}
+
+// File names.
+
+#[test]
+fn k017_rejects_a_name_that_is_not_lowercase_with_hyphens() {
+    let store = Store::valid();
+    let text = fs::read_to_string(store.file(PERSON)).unwrap();
+    store.write("people/Jane_Doe.md", &text);
+    assert_findings(&store.check(), &[("people/Jane_Doe.md", 1, "K017")]);
+}
+
+#[test]
+fn k017_rejects_a_decision_named_without_its_date_or_with_another_date() {
+    for name in [
+        "decisions/use-larch.md",
+        "decisions/2026-12-02-use-larch.md",
+    ] {
+        let store = Store::valid();
+        store.rename(DECISION, name);
+        let path = name.to_string();
+        assert_findings(&store.check(), &[(path.as_str(), 1, "K017")]);
+    }
+}
+
+#[test]
+fn k017_rejects_a_source_named_with_another_date_than_created() {
+    let store = Store::valid();
+    store.rename(SOURCE, "sources/2026-12-03-larch-article.md");
+    store.edit(
+        CONCEPT,
+        "sources/2026-12-01-larch-article.md]",
+        "sources/2026-12-03-larch-article.md]",
+    );
+    store.edit(
+        CONCEPT,
+        "(../sources/2026-12-01-larch-article.md)",
+        "(../sources/2026-12-03-larch-article.md)",
+    );
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-03-larch-article.md", 1, "K017")],
+    );
+}
+
+#[test]
+fn k017_rejects_a_history_item_not_named_after_its_page() {
+    for name in ["history/people-jane-1.md", "history/people-jane-doe-01.md"] {
+        let store = Store::valid();
+        store.rename(HISTORY, name);
+        let path = name.to_string();
+        assert_findings(&store.check(), &[(path.as_str(), 1, "K017")]);
+    }
+}
+
+#[test]
+fn k017_rejects_a_log_file_without_a_date_or_in_a_bad_machine_folder() {
+    for name in ["log/laptop/notes.md", "log/Laptop/2026-12-01-a.md"] {
+        let store = Store::valid();
+        store.rename("log/laptop/2026-12-01-a.md", name);
+        let path = name.to_string();
+        assert_findings(&store.check(), &[(path.as_str(), 1, "K017")]);
+    }
+}
+
+#[test]
+fn k017_rejects_a_raw_file_without_a_date() {
+    let store = Store::valid();
+    store.replace_plan("sources/shed-plan.pdf", b"%PDF-1.4 shed plan\n");
+    assert_findings(&store.check(), &[("sources/shed-plan.pdf", 1, "K017")]);
+}
+
+#[test]
+fn k005_rejects_a_log_file_outside_a_machine_folder() {
+    let store = Store::valid();
+    store.rename("log/laptop/2026-12-01-a.md", "log/2026-12-01-a.md");
+    assert_findings(&store.check(), &[("log/2026-12-01-a.md", 1, "K005")]);
+}
+
+// Paths in fields name the right kind of file.
+
+#[test]
+fn k006_rejects_a_path_to_a_file_of_the_wrong_kind() {
+    let cases = [
+        (
+            DECISION,
+            "rests_on: [concepts/timber.md]",
+            "rests_on: [hot.md]",
+        ),
+        (
+            DECISION,
+            "rests_on: [concepts/timber.md]",
+            "rests_on: [log/laptop/2026-12-01-a.md]",
+        ),
+        (
+            DECISION,
+            "project: projects/garden-shed.md",
+            "project: facts/workshop-hours.md",
+        ),
+        (
+            DECISION,
+            "project: projects/garden-shed.md",
+            "project: projects/none.md",
+        ),
+        (
+            FACT,
+            "replaces:",
+            "replaces: decisions/2026-12-01-use-larch.md",
+        ),
+        (
+            CONCEPT,
+            "rests_on: [sources/2026-12-01-larch-article.md]",
+            "rests_on: [sources/2026-12-02-shed-plan.pdf]",
+        ),
+    ];
+    for (path, old, new) in cases {
+        let store = Store::valid();
+        let line = store.line_of(path, old);
+        store.edit(path, old, new);
+        let full = path.to_string();
+        assert_findings(&store.check(), &[(full.as_str(), line, "K006")]);
+    }
+}
+
+#[test]
+fn k006_rejects_a_history_page_that_is_not_a_page() {
+    let store = Store::valid();
+    let line = store.line_of(HISTORY, "page: people/jane-doe.md");
+    store.edit(
+        HISTORY,
+        "page: people/jane-doe.md",
+        "page: facts/workshop-hours.md",
+    );
+    assert_findings(
+        &store.check(),
+        &[
+            ("history/people-jane-doe-1.md", 1, "K017"),
+            ("history/people-jane-doe-1.md", line, "K006"),
+        ],
+    );
+}
+
+// Dated lines.
+
+#[test]
+fn k009_checks_every_dated_section_and_every_line_of_a_record() {
+    let cases = [
+        (
+            PROJECT,
+            "- 2026-12-01 | The foundation is done. | owner",
+            "- The foundation is done.",
+        ),
+        (
+            CONCEPT,
+            "- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md",
+            "- Page created.",
+        ),
+        (
+            HISTORY,
+            "- 2026-11-20 | Met at the timber yard. | owner",
+            "- Met at the timber yard.",
+        ),
+        (
+            "log/laptop/2026-12-01-a.md",
+            "- 2026-12-01 | added | people/jane-doe.md",
+            "- added people/jane-doe.md",
+        ),
+    ];
+    for (path, old, new) in cases {
+        let store = Store::valid();
+        let line = store.line_of(path, old);
+        store.edit(path, old, new);
+        let full = path.to_string();
+        assert_findings(&store.check(), &[(full.as_str(), line, "K009")]);
+    }
+}
+
+#[test]
+fn k009_checks_tried_and_dropped_on_a_project() {
+    let store = Store::valid();
+    store.append(PROJECT, "\n## Tried and dropped\n\n- Pine boards\n");
+    let line = store.line_of(PROJECT, "- Pine boards");
+    assert_findings(&store.check(), &[("projects/garden-shed.md", line, "K009")]);
+}
+
+#[test]
+fn k009_checks_the_lines_of_erased() {
+    let store = Store::valid();
+    store.append("erased.md", "\n- The old address\n");
+    assert_findings(&store.check(), &[("erased.md", 5, "K009")]);
+    let store = Store::valid();
+    store.append("erased.md", "\n- 2026-12-01 | The old address | owner\n");
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k009_accepts_a_done_commitment_in_a_history_item_and_rejects_an_open_one() {
+    let store = Store::valid();
+    store.append(
+        HISTORY,
+        "- 2026-11-21 | done 2026-11-30 | Order the boards | owner\n",
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(HISTORY, "| done 2026-11-30 |", "| open |");
+    let line = store.line_of(HISTORY, "- 2026-11-21 | open | Order the boards | owner");
+    assert_findings(
+        &store.check(),
+        &[("history/people-jane-doe-1.md", line, "K009")],
+    );
+}
+
+#[test]
+fn k009_accepts_the_proposed_mark_on_a_commitment() {
+    let store = Store::valid();
+    store.edit(
+        PROJECT,
+        "| open | Order the larch boards | owner",
+        "| open | Order the larch boards | log/laptop/2026-12-01-a.md | proposed",
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k009_rejects_an_empty_part() {
+    let store = Store::valid();
+    let line = store.line_of(PERSON, "- 2026-12-01 | Carpenter | owner");
+    store.edit(PERSON, "| Carpenter |", "|  |");
+    assert_findings(&store.check(), &[("people/jane-doe.md", line, "K009")]);
+}
+
+#[test]
+fn k009_reads_every_form_of_list_item_and_section_heading() {
+    let entry = "- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md";
+    let cases = [
+        (
+            "## Entries",
+            "* 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md",
+        ),
+        (
+            "## Entries",
+            "1. 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md",
+        ),
+        (
+            "## Entries",
+            "- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md\n  - nested, not dated",
+        ),
+        ("## Entries ##", "- not dated"),
+        ("   ## Entries", "- not dated"),
+    ];
+    for (heading, item) in cases {
+        let store = Store::valid();
+        let line = store.line_of(CONCEPT, entry);
+        store.edit(CONCEPT, "## Entries", heading);
+        store.edit(CONCEPT, entry, item);
+        let line = if item.contains("nested") {
+            line + 1
+        } else {
+            line
+        };
+        assert_findings(&store.check(), &[("concepts/timber.md", line, "K009")]);
+    }
+}
+
+#[test]
+fn k009_and_k002_skip_code_and_comments() {
+    let blocks = [
+        "```text\n- not dated\n# not a heading\n```\n",
+        "~~~\n- not dated\n# not a heading\n~~~\n",
+        "````md\n```\n- not dated\n# not a heading\n````\n",
+        "<!--\n- not dated\n# not a heading\n-->\n",
+        "Text.\n\n    - indented code\n",
+    ];
+    for block in blocks {
+        let store = Store::valid();
+        store.edit(CONCEPT, "## Sources", &format!("{block}\n## Sources"));
+        assert_findings(&store.check(), &[]);
+    }
+}
+
+#[test]
+fn k009_sees_a_line_after_inline_code_that_looks_like_a_fence() {
+    let store = Store::valid();
+    store.append(CONCEPT, "\n```a``` is inline code\n\n- not dated\n");
+    let line = store.line_of(CONCEPT, "- not dated");
+    assert_findings(
+        &store.check(),
+        &[
+            ("concepts/timber.md", line - 2, "K021"),
+            ("concepts/timber.md", line, "K009"),
+        ],
+    );
+}
+
+// Headings and links.
+
+#[test]
+fn k002_rejects_a_level_one_heading_in_every_form() {
+    for heading in ["   # Jane Doe", "#\tJane Doe", "Jane Doe\n========"] {
+        let store = Store::valid();
+        store.edit(
+            PERSON,
+            "---\n\n## Role",
+            &format!("---\n\n{heading}\n\n## Current"),
+        );
+        assert_findings(&store.check(), &[("people/jane-doe.md", 14, "K002")]);
+    }
+}
+
+#[test]
+fn k007_skips_double_brackets_in_code() {
+    let store = Store::valid();
+    store.edit(
+        CONCEPT,
+        "## Sources",
+        "Write `[[name]]` in Obsidian.\n\n## Sources",
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k008_counts_reference_links_and_skips_images() {
+    let store = Store::valid();
+    store.edit(
+        CONCEPT,
+        "- [Garden shed](../projects/garden-shed.md)",
+        "- [A][1] ![Plan](plan.png)\n- [B][2]\n- [C][3]\n\n[1]: a.md\n[2]: b.md\n[3]: c.md\n[4]: d.md",
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(CONCEPT, "- [C][3]", "- [C][3]\n- [D][4]");
+    let line = store.line_of(CONCEPT, "- [D][4]");
+    assert_findings(&store.check(), &[("concepts/timber.md", line, "K008")]);
+}
+
+// Required fields and values.
+
+#[test]
+fn k003_requires_the_fields_of_each_kind() {
+    let cases = [
+        (DECISION, "decided: 2026-12-01"),
+        (HISTORY, "page: people/jane-doe.md"),
+        (PROJECT, "state: active"),
+        ("erased.md", "title: Erased"),
+        ("log/laptop/2026-12-01-a.md", "title: Session 2026-12-01 a"),
+        (SOURCE, "origin: owner"),
+    ];
+    for (path, line_text) in cases {
+        let store = Store::valid();
+        let line = store.line_of(path, line_text);
+        let key = line_text.split_once(':').unwrap().0;
+        store.edit(path, line_text, &format!("{key}:"));
+        let full = path.to_string();
+        // A history item without a page has no name to check, so only K003 remains.
+        assert_findings(&store.check(), &[(full.as_str(), line, "K003")]);
+    }
+}
+
+#[test]
+fn k003_counts_a_quoted_empty_value_as_missing() {
+    let store = Store::valid();
+    store.edit(FACT, "title: Workshop hours", "title: \"\"");
+    assert_findings(&store.check(), &[("facts/workshop-hours.md", 3, "K003")]);
+}
+
+#[test]
+fn k004_rejects_unknown_values_and_dates_that_do_not_exist() {
+    let cases = [
+        (FACT, "origin: owner", "origin: friend"),
+        (FACT, "type: fact", "type: thing"),
+        (FACT, "verified: 2026-12-01", "verified: \"2026-12-32\""),
+        (FACT, "updated: 2026-12-01", "updated: \"2026-13-01\""),
+        (DECISION, "decided: 2026-12-01", "decided: \"2026-02-29\""),
+    ];
+    for (path, old, new) in cases {
+        let store = Store::valid();
+        let line = store.line_of(path, old);
+        store.edit(path, old, new);
+        let full = path.to_string();
+        assert_findings(&store.check(), &[(full.as_str(), line, "K004")]);
+    }
+}
+
+#[test]
+fn k001_rejects_a_value_that_yaml_reads_as_null() {
+    let store = Store::valid();
+    store.edit(FACT, "title: Workshop hours", "title: null");
+    assert_findings(&store.check(), &[("facts/workshop-hours.md", 3, "K001")]);
+}
+
+#[test]
+fn k014_rejects_status_on_a_source() {
+    let store = Store::valid();
+    store.edit(SOURCE, "origin: owner", "origin: owner\nstatus: proposed");
+    let line = store.line_of(SOURCE, "status: proposed");
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-01-larch-article.md", line, "K014")],
+    );
+}
+
+#[test]
+fn k012_counts_characters_not_bytes() {
+    let store = Store::valid();
+    let used = fs::read_to_string(store.file(PERSON))
+        .unwrap()
+        .chars()
+        .count();
+    store.edit(
+        PERSON,
+        "## Topics\n\n",
+        &format!("## Topics\n\n{}\n\n", "æ".repeat(PAGE_CHARS - used - 2)),
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(PERSON, "## Topics\n\n", "## Topics\n\næ");
+    assert_findings(&store.check(), &[("people/jane-doe.md", 1, "K012")]);
+}
+
+// Secrets everywhere.
+
+#[test]
+fn k010_reads_the_field_block_and_misplaced_files() {
+    let key = fake_token();
+    let store = Store::valid();
+    store.edit(
+        FACT,
+        "summary: The owner",
+        &format!("summary: {key} The owner"),
+    );
+    assert_findings(&store.check(), &[("facts/workshop-hours.md", 4, "K010")]);
+    let store = Store::valid();
+    store.write("notes.md", &format!("---\ntitle: Notes\n---\n\n{key}\n"));
+    assert_findings(
+        &store.check(),
+        &[("notes.md", 1, "K005"), ("notes.md", 5, "K010")],
+    );
+}
+
+// The command.
+
+#[test]
+fn the_command_exits_2_for_a_file_that_does_not_exist() {
+    let store = Store::valid();
+    let (code, _, stderr) = store.kuma(store.root(), &["check", "people/jane-deo.md"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+}
+
+#[test]
+fn the_command_exits_2_for_a_hidden_file() {
+    let store = Store::valid();
+    let (code, _, stderr) = store.kuma(store.root(), &["check", ".kuma.toml"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+}
+
+#[test]
+fn the_command_resolves_dot_dot_in_a_path() {
+    let store = Store::valid();
+    let (code, _, stderr) = store.kuma(
+        &store.file("people"),
+        &["check", "../facts/../people/jane-doe.md"],
+    );
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(0), "kuma check: 1 files, 0 errors, 0 warnings\n")
+    );
+}
+
+#[test]
+fn the_command_checks_a_raw_file_by_name() {
+    let store = Store::valid();
+    let (code, _, stderr) =
+        store.kuma(store.root(), &["check", "sources/2026-12-02-shed-plan.pdf"]);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(0), "kuma check: 1 files, 0 errors, 0 warnings\n")
+    );
+}
+
+#[test]
+fn k005_rejects_a_raw_file_in_a_folder_under_sources() {
+    let store = Store::valid();
+    store.write_bytes("sources/2026/2026-12-03-photo.png", b"png");
+    assert_findings(
+        &store.check(),
+        &[("sources/2026/2026-12-03-photo.png", 1, "K005")],
+    );
+}
+
+// Second review.
+
+#[test]
+fn hidden_files_and_folders_are_skipped() {
+    let store = Store::valid();
+    store.write(".index/items.md", "x");
+    store.write(".index/items.json", "{}");
+    store.write("people/.jane-doe.md.swp", "x");
+    let report = store.check();
+    assert_findings(&report, &[]);
+    assert_eq!(report.files_checked, 26);
+}
+
+#[cfg(unix)]
+#[test]
+fn k005_reports_a_symlink_or_a_pipe_without_reading_it() {
+    let store = Store::valid();
+    std::os::unix::fs::symlink("..", store.file("people/loop")).unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", store.file("sources/2026-12-03-host.txt")).unwrap();
+    let status = Command::new("mkfifo")
+        .arg(store.file("sources/2026-12-03-pipe.txt"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_findings(
+        &store.check(),
+        &[
+            ("people/loop", 1, "K005"),
+            ("sources/2026-12-03-host.txt", 1, "K005"),
+            ("sources/2026-12-03-pipe.txt", 1, "K005"),
+        ],
+    );
+}
+
+#[test]
+fn k017_rejects_a_raw_file_dated_otherwise_than_its_item() {
+    let store = Store::valid();
+    store.replace_plan("sources/2026-11-01-shed-plan.pdf", b"%PDF-1.4 shed plan\n");
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-11-01-shed-plan.pdf", 1, "K017")],
+    );
+}
+
+#[test]
+fn k006_rejects_a_path_that_is_not_written_plainly() {
+    let cases = [
+        (
+            PLAN,
+            "file: sources/2026-12-02-shed-plan.pdf",
+            "file: sources/./2026-12-02-shed-plan.pdf",
+        ),
+        (
+            DECISION,
+            "project: projects/garden-shed.md",
+            "project: projects/../projects/garden-shed.md",
+        ),
+        (
+            DECISION,
+            "project: projects/garden-shed.md",
+            "project: /projects/garden-shed.md",
+        ),
+    ];
+    for (path, old, new) in cases {
+        let store = Store::valid();
+        let line = store.line_of(path, old);
+        store.edit(path, old, new);
+        let full = path.to_string();
+        assert_findings(&store.check(), &[(full.as_str(), line, "K006")]);
+    }
+}
+
+#[test]
+fn k004_rejects_a_list_in_a_one_value_field_and_one_value_in_a_list_field() {
+    let cases = [
+        (
+            DECISION,
+            "project: projects/garden-shed.md",
+            "project: [projects/garden-shed.md]",
+        ),
+        (
+            DECISION,
+            "rests_on: [concepts/timber.md]",
+            "rests_on: concepts/timber.md",
+        ),
+        (FACT, "aliases: []", "aliases: hours"),
+    ];
+    for (path, old, new) in cases {
+        let store = Store::valid();
+        let line = store.line_of(path, old);
+        store.edit(path, old, new);
+        let full = path.to_string();
+        assert_findings(&store.check(), &[(full.as_str(), line, "K004")]);
+    }
+}
+
+#[test]
+fn k004_rejects_a_history_origin_that_differs_from_its_page() {
+    let store = Store::valid();
+    let line = store.line_of(HISTORY, "origin: owner");
+    store.edit(HISTORY, "origin: owner", "origin: claude");
+    assert_findings(
+        &store.check(),
+        &[("history/people-jane-doe-1.md", line, "K004")],
+    );
+}
+
+#[test]
+fn k004_rejects_sha256_without_file() {
+    let store = Store::valid();
+    let sha = sha256(b"x");
+    store.edit(
+        SOURCE,
+        "location: https://example.com/larch",
+        &format!("location: https://example.com/larch\nsha256: {sha}"),
+    );
+    let line = store.line_of(SOURCE, &format!("sha256: {sha}"));
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-01-larch-article.md", line, "K004")],
+    );
+}
+
+#[test]
+fn no_message_repeats_a_value_that_may_hold_a_secret() {
+    let key = fake_token();
+    let store = Store::valid();
+    let line = store.line_of(DECISION, "rests_on: [concepts/timber.md]");
+    store.edit(
+        DECISION,
+        "rests_on: [concepts/timber.md]",
+        &format!("rests_on: [{key}]"),
+    );
+    let report = store.check();
+    assert_findings(
+        &report,
+        &[
+            ("decisions/2026-12-01-use-larch.md", line, "K006"),
+            ("decisions/2026-12-01-use-larch.md", line, "K010"),
+        ],
+    );
+    for finding in &report.findings {
+        assert!(!finding.message.contains(&key), "{finding:?}");
+    }
+}
+
+#[test]
+fn k015_rejects_a_changed_raw_file_at_the_size_limit() {
+    let store = Store::valid();
+    let size = usize::try_from(RAW_BYTES).unwrap();
+    store.replace_plan(PLAN_PDF, &vec![b'a'; size]);
+    store.write_bytes(PLAN_PDF, &vec![b'b'; size]);
+    let line = store.line_of(PLAN, &format!("sha256: {}", sha256(&vec![b'a'; size])));
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.md", line, "K015")],
+    );
+}
+
+#[test]
+fn k015_reads_the_whole_store_when_one_file_is_checked() {
+    let store = Store::valid();
+    store.write_bytes("sources/2026-12-03-photo.png", b"png");
+    let report = store.check_only(&[PERSON]);
+    assert_findings(&report, &[("sources/2026-12-03-photo.png", 1, "K015")]);
+    assert_eq!(report.files_checked, 1);
+}
+
+#[test]
+fn k010_and_k011_scan_every_raw_text_type() {
+    let key = fake_token();
+    for ext in ["txt", "csv", "eml", "html", "json"] {
+        let store = Store::valid();
+        let raw = format!("sources/2026-12-02-shed-plan.{ext}");
+        store.replace_plan(
+            &raw,
+            format!("key {key}\ncard 4111 1111 1111 1111\n").as_bytes(),
+        );
+        let full = raw.clone();
+        assert_findings(
+            &store.check(),
+            &[(full.as_str(), 1, "K010"), (full.as_str(), 2, "K011")],
+        );
+    }
+}
+
+#[test]
+fn k010_scans_a_utf16_raw_text_file() {
+    let key = fake_token();
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in format!("key {key}\n").encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    let store = Store::valid();
+    store.replace_plan("sources/2026-12-02-shed-plan.txt", &bytes);
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.txt", 1, "K010")],
+    );
+}
+
+#[test]
+fn k011_reads_a_source_item() {
+    let store = Store::valid();
+    store.append(SOURCE, "Card 4111 1111 1111 1111.\n");
+    let line = store.line_of(SOURCE, "Card 4111 1111 1111 1111.");
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-01-larch-article.md", line, "K011")],
+    );
+}
+
+#[test]
+fn k009_rejects_a_commitment_in_a_running_record() {
+    let store = Store::valid();
+    store.append(
+        "log/laptop/2026-12-01-a.md",
+        "- 2026-12-01 | done | Order boards | owner\n",
+    );
+    let line = store.line_of(
+        "log/laptop/2026-12-01-a.md",
+        "- 2026-12-01 | done | Order boards | owner",
+    );
+    assert_findings(
+        &store.check(),
+        &[("log/laptop/2026-12-01-a.md", line, "K009")],
+    );
+}
+
+#[test]
+fn k014_rejects_the_fields_of_other_kinds() {
+    let cases = [
+        (SOURCE, "verified: 2026-12-01"),
+        (SOURCE, "rests_on: []"),
+        (HISTORY, "status: current"),
+        (HISTORY, "verified: 2026-12-01"),
+        (PROJECT, "decided: 2026-12-01"),
+        (PERSON, "state: active"),
+        (PERSON, "project: projects/garden-shed.md"),
+        (CONCEPT, "replaces: concepts/timber.md"),
+        (FACT, "decided: 2026-12-01"),
+        (FACT, "page: people/jane-doe.md"),
+        (DECISION, "file: sources/2026-12-02-shed-plan.pdf"),
+    ];
+    for (path, extra) in cases {
+        let store = Store::valid();
+        store.edit(path, "origin: ", &format!("{extra}\norigin: "));
+        let line = store.line_of(path, extra);
+        let full = path.to_string();
+        assert_findings(&store.check(), &[(full.as_str(), line, "K014")]);
+    }
+}
+
+#[test]
+fn k003_requires_status_on_decisions_and_facts() {
+    for path in [DECISION, FACT] {
+        let store = Store::valid();
+        let line = store.line_of(path, "status: current");
+        store.edit(path, "status: current", "status:");
+        let full = path.to_string();
+        assert_findings(&store.check(), &[(full.as_str(), line, "K003")]);
+    }
+}
+
+#[test]
+fn k015_rejects_an_uppercase_raw_extension() {
+    let store = Store::valid();
+    store.replace_plan("sources/2026-12-02-shed-plan.PDF", b"%PDF-1.4 shed plan\n");
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.PDF", 1, "K015")],
+    );
+}
+
+#[test]
+fn a_comment_does_not_change_a_section_or_a_dated_line() {
+    let store = Store::valid();
+    store.edit(CONCEPT, "## Entries", "## Entries <!-- newest first -->");
+    store.edit(
+        CONCEPT,
+        "- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md",
+        "- 2026-12-01 | Page <!-- a | b --> created. | log/laptop/2026-12-01-a.md\n- not dated",
+    );
+    let line = store.line_of(CONCEPT, "- not dated");
+    assert_findings(&store.check(), &[("concepts/timber.md", line, "K009")]);
+}
+
+#[test]
+fn k008_counts_html_links_and_reads_a_heading_with_a_comment() {
+    let store = Store::valid();
+    store.edit(CONCEPT, "## Related", "## Related <!-- three at most -->");
+    store.edit(
+        CONCEPT,
+        "- [Garden shed](../projects/garden-shed.md)",
+        "- [A](a.md)\n- [B](b.md)\n- [C](c.md)\n- <a href=\"d.md\">D</a>",
+    );
+    let line = store.line_of(CONCEPT, "- <a href=\"d.md\">D</a>");
+    assert_findings(&store.check(), &[("concepts/timber.md", line, "K008")]);
+}
+
+#[test]
+fn k001_rejects_a_key_that_yaml_reads_as_true() {
+    let store = Store::valid();
+    store.edit("hot.md", "title: Core", "title: Core\non: x");
+    assert_findings(&store.check(), &[("hot.md", 3, "K001")]);
+}
+
+// Kinds as files. Each rule of kinds/ breaks one valid store minimally.
+
+const PERSON_KIND: &str = "kinds/person.toml";
+const PERSON_TEMPLATE: &str = "kinds/person.md";
+
+#[test]
+fn k014_rejects_verified_on_a_page_and_a_current_page_needs_none() {
+    let store = Store::valid();
+    assert_findings(&store.check(), &[]);
+    store.edit(
+        PERSON,
+        "origin: owner\n",
+        "verified: 2026-12-01\norigin: owner\n",
+    );
+    assert_findings(&store.check(), &[("people/jane-doe.md", 8, "K014")]);
+}
+
+#[test]
+fn a_field_added_to_a_kind_is_allowed_and_a_required_one_is_enforced() {
+    let store = Store::valid();
+    store.edit(PERSON, "replaced_by:\n", "replaced_by:\nphone: 555 0100\n");
+    assert_findings(&store.check(), &[("people/jane-doe.md", 12, "K014")]);
+    store.append(PERSON_KIND, "\n[fields.phone]\n");
+    assert_findings(&store.check(), &[]);
+    store.edit(
+        PERSON_KIND,
+        "[fields.phone]\n",
+        "[fields.phone]\nrequired = true\n",
+    );
+    store.edit(PERSON, "phone: 555 0100\n", "phone:\n");
+    assert_findings(&store.check(), &[("people/jane-doe.md", 12, "K003")]);
+}
+
+#[test]
+fn a_kind_made_in_the_store_checks_its_items() {
+    let store = Store::valid();
+    let recipe = "---\ntype: recipe\ntitle: Bread\nsummary: A plain loaf.\ncreated: 2026-12-01\nupdated: 2026-12-01\norigin: owner\n---\n\n## Steps\n\nMix and bake.\n";
+    store.write("recipes/bread.md", recipe);
+    assert_findings(&store.check(), &[("recipes/bread.md", 1, "K018")]);
+    store.write(
+        "kinds/recipe.toml",
+        "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = false\nstatus = false\nverified = false\nfile_name = \"short-name\"\n\n[[sections]]\nname = \"Steps\"\nabout = \"How to make it.\"\n",
+    );
+    store.write(
+        "kinds/recipe.md",
+        "---\ntype: recipe\ntitle:\nsummary:\ncreated:\nupdated:\norigin:\n---\n\n## Steps\n",
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(
+        "recipes/bread.md",
+        "origin: owner\n",
+        "origin: owner\nstatus: current\n",
+    );
+    assert_findings(&store.check(), &[("recipes/bread.md", 8, "K014")]);
+}
+
+#[test]
+fn without_kind_files_every_item_is_reported_and_nothing_falls_back_to_defaults() {
+    let store = Store::valid();
+    fs::remove_dir_all(store.file("kinds")).unwrap();
+    assert_findings(
+        &store.check(),
+        &[
+            ("concepts/timber.md", 1, "K018"),
+            ("decisions/2026-12-01-use-larch.md", 1, "K018"),
+            ("facts/workshop-hours.md", 1, "K018"),
+            ("history/people-jane-doe-1.md", 1, "K018"),
+            ("kinds/history.toml", 1, "K019"),
+            ("kinds/source.toml", 1, "K019"),
+            ("people/jane-doe.md", 1, "K018"),
+            ("projects/garden-shed.md", 1, "K018"),
+            ("sources/2026-12-01-larch-article.md", 1, "K018"),
+            ("sources/2026-12-02-shed-plan.md", 1, "K018"),
+            ("sources/2026-12-02-shed-plan.pdf", 1, "K015"),
+        ],
+    );
+}
+
+#[test]
+fn k019_reports_a_kind_file_that_toml_cannot_read_and_its_items() {
+    let store = Store::valid();
+    store.edit(PERSON_KIND, "page = true", "page = yes");
+    let report = store.check();
+    assert_findings(
+        &report,
+        &[
+            ("history/people-jane-doe-1.md", 8, "K006"),
+            ("kinds/person.toml", 12, "K019"),
+            ("people/jane-doe.md", 1, "K018"),
+        ],
+    );
+    let message = &report.findings[2].message;
+    assert!(message.contains("kinds/person.toml"), "{message}");
+}
+
+#[test]
+fn k019_rejects_an_unknown_key() {
+    let store = Store::valid();
+    store.edit(
+        PERSON_KIND,
+        "page = true",
+        "page = true\nage_limit = \"1 year\"",
+    );
+    assert_findings(
+        &store.check(),
+        &[
+            ("history/people-jane-doe-1.md", 8, "K006"),
+            ("kinds/person.toml", 13, "K019"),
+            ("people/jane-doe.md", 1, "K018"),
+        ],
+    );
+}
+
+#[test]
+fn k019_rejects_a_stamp_that_names_another_default() {
+    let store = Store::valid();
+    store.edit(PERSON_KIND, "default = \"person\"", "default = \"project\"");
+    assert_findings(
+        &store.check(),
+        &[
+            ("history/people-jane-doe-1.md", 8, "K006"),
+            ("kinds/person.toml", 1, "K019"),
+            ("people/jane-doe.md", 1, "K018"),
+        ],
+    );
+}
+
+#[test]
+fn k019_rejects_a_folder_that_the_store_uses_itself() {
+    for folder in ["log", "kinds"] {
+        let store = Store::valid();
+        store.edit(
+            PERSON_KIND,
+            "folder = \"people\"",
+            &format!("folder = \"{folder}\""),
+        );
+        let report = store.check();
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.path == Path::new(PERSON_KIND) && f.rule.code() == "K019"),
+            "{folder}: {:#?}",
+            report.findings
+        );
+    }
+}
+
+#[test]
+fn k019_rejects_two_kinds_in_one_folder() {
+    let store = Store::valid();
+    store.edit(
+        "kinds/fact.toml",
+        "folder = \"facts\"",
+        "folder = \"people\"",
+    );
+    assert_findings(
+        &store.check(),
+        &[
+            ("facts/workshop-hours.md", 1, "K018"),
+            ("history/people-jane-doe-1.md", 8, "K006"),
+            ("kinds/fact.toml", 1, "K019"),
+            ("kinds/person.toml", 1, "K019"),
+            ("people/jane-doe.md", 1, "K018"),
+        ],
+    );
+}
+
+#[test]
+fn k019_rejects_a_definition_without_a_template_and_the_reverse() {
+    let store = Store::valid();
+    store.remove(PERSON_TEMPLATE);
+    assert_findings(&store.check(), &[("kinds/person.toml", 1, "K019")]);
+    let store = Store::valid();
+    store.remove(PERSON_KIND);
+    assert_findings(
+        &store.check(),
+        &[
+            ("history/people-jane-doe-1.md", 8, "K006"),
+            ("kinds/person.md", 1, "K019"),
+            ("people/jane-doe.md", 1, "K018"),
+        ],
+    );
+}
+
+#[test]
+fn k019_rejects_other_files_in_the_kinds_folder() {
+    for path in [
+        "kinds/notes.txt",
+        "kinds/old/person.toml",
+        "kinds/Person.toml",
+    ] {
+        let store = Store::valid();
+        store.write(path, "x");
+        assert_findings(&store.check(), &[(path, 1, "K019")]);
+    }
+}
+
+#[test]
+fn k019_keeps_the_fixed_form_of_history_and_source() {
+    let store = Store::valid();
+    store.edit(
+        "kinds/history.toml",
+        "folder = \"history\"",
+        "folder = \"archive\"",
+    );
+    let report = store.check();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.path == Path::new("kinds/history.toml") && f.rule.code() == "K019"),
+        "{:#?}",
+        report.findings
+    );
+    let store = Store::valid();
+    store.append("kinds/source.toml", "\n[fields.publisher]\n");
+    store.edit("kinds/source.md", "location:\n", "location:\npublisher:\n");
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k019_lets_only_source_name_raw_files() {
+    let store = Store::valid();
+    store.append(
+        PERSON_KIND,
+        "\n[fields.photo]\ntype = \"path\"\ntarget = \"raw\"\n",
+    );
+    assert_findings(&store.check(), &[("kinds/person.toml", 57, "K019")]);
+}
+
+#[test]
+fn k019_rejects_a_target_kind_that_the_store_lacks() {
+    let store = Store::valid();
+    store.edit(
+        "kinds/decision.toml",
+        "target = \"project\"",
+        "target = \"venture\"",
+    );
+    assert_findings(
+        &store.check(),
+        &[
+            ("decisions/2026-12-01-use-larch.md", 13, "K006"),
+            ("kinds/decision.toml", 29, "K019"),
+        ],
+    );
+}
+
+#[test]
+fn k019_rejects_a_dated_file_name_without_a_required_date_field() {
+    let store = Store::valid();
+    store.edit(
+        "kinds/decision.toml",
+        "[fields.decided]\ntype = \"date\"\nrequired = true",
+        "[fields.decided]\ntype = \"date\"",
+    );
+    assert_findings(
+        &store.check(),
+        &[
+            ("decisions/2026-12-01-use-larch.md", 1, "K018"),
+            ("kinds/decision.toml", 15, "K019"),
+        ],
+    );
+}
+
+#[test]
+fn k020_rejects_a_comment_an_unknown_section_and_a_wrong_type_in_a_template() {
+    let store = Store::valid();
+    store.edit(
+        PERSON_TEMPLATE,
+        "## Role\n",
+        "## Role\n\n<!-- One line per role. -->\n",
+    );
+    assert_findings(&store.check(), &[(PERSON_TEMPLATE, 16, "K020")]);
+    let store = Store::valid();
+    store.edit(PERSON_TEMPLATE, "## Agreed\n", "## Promised\n");
+    assert_findings(&store.check(), &[(PERSON_TEMPLATE, 20, "K020")]);
+    let store = Store::valid();
+    store.edit(PERSON_TEMPLATE, "type: person", "type: people");
+    assert_findings(&store.check(), &[(PERSON_TEMPLATE, 2, "K020")]);
+}
+
+#[test]
+fn k010_scans_the_kind_files() {
+    let store = Store::valid();
+    store.edit(
+        PERSON_KIND,
+        "folder = \"people\"",
+        &format!("folder = \"people\"\n# {}", fake_token()),
+    );
+    let report = store.check();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.path == Path::new(PERSON_KIND) && f.rule.code() == "K010"),
+        "{:#?}",
+        report.findings
+    );
+}
+
+#[test]
+fn checking_a_kind_file_checks_every_item_of_that_kind() {
+    let store = Store::valid();
+    store.edit(PERSON, "status: current", "status: busy");
+    let report = store.check_only(&[PERSON_KIND]);
+    assert_findings(&report, &[("people/jane-doe.md", 10, "K004")]);
+    assert_eq!(report.files_checked, 2);
+}
+
+#[test]
+fn a_required_list_field_with_items_passes_and_its_values_are_checked() {
+    let store = Store::valid();
+    store.append(
+        "kinds/fact.toml",
+        "\n[fields.tags]\nlist = true\nrequired = true\nvalues = [\"wood\", \"tools\"]\n",
+    );
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\ntags: [wood]\n");
+    assert_findings(&store.check(), &[]);
+    store.edit(FACT, "tags: [wood]", "tags: [wood, food]");
+    assert_findings(&store.check(), &[(FACT, 14, "K004")]);
+    store.edit(FACT, "tags: [wood, food]", "tags: []");
+    assert_findings(&store.check(), &[(FACT, 14, "K003")]);
+}
+
+#[test]
+fn k020_rejects_a_template_that_is_not_utf8() {
+    let store = Store::valid();
+    let mut bytes = fs::read(store.file(PERSON_TEMPLATE)).unwrap();
+    bytes.extend_from_slice(b"\xff\xfe\n");
+    store.write_bytes(PERSON_TEMPLATE, &bytes);
+    assert_findings(&store.check(), &[(PERSON_TEMPLATE, 1, "K020")]);
+}
+
+#[test]
+fn k020_rejects_a_template_whose_items_would_break_a_rule() {
+    let store = Store::valid();
+    store.edit(PERSON_TEMPLATE, "## Role\n", "# Person\n\n## Role\n");
+    assert_findings(&store.check(), &[(PERSON_TEMPLATE, 14, "K020")]);
+    let store = Store::valid();
+    store.edit("kinds/project.md", "state: active", "state: busy");
+    assert_findings(&store.check(), &[("kinds/project.md", 11, "K020")]);
+    let store = Store::valid();
+    store.edit(PERSON_TEMPLATE, "status:", "status: done");
+    assert_findings(&store.check(), &[(PERSON_TEMPLATE, 10, "K020")]);
+}
+
+#[test]
+fn k020_reads_a_template_as_markdown() {
+    let store = Store::valid();
+    store.edit(
+        PERSON_TEMPLATE,
+        "## Role\n",
+        "## Role\n\n```text\n## Not a heading\n```\n",
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn checking_a_kind_file_reports_the_items_that_it_leaves_without_a_kind() {
+    let store = Store::valid();
+    store.edit(PERSON_KIND, "folder = \"people\"", "folder = \"persons\"");
+    let report = store.check_only(&[PERSON_KIND]);
+    assert_findings(
+        &report,
+        &[
+            ("history/people-jane-doe-1.md", 8, "K006"),
+            ("people/jane-doe.md", 1, "K018"),
+        ],
+    );
+}
+
+/// A valid kind made in the store, which the cases below break one key at a time.
+const RECIPE: &str = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = false\nstatus = false\nverified = false\nfile_name = \"short-name\"\n\n[fields.serves]\n\n[[sections]]\nname = \"Steps\"\nabout = \"How to make it.\"\n";
+const RECIPE_TEMPLATE: &str =
+    "---\ntype: recipe\ntitle:\nsummary:\ncreated:\nupdated:\norigin:\nserves:\n---\n\n## Steps\n";
+
+#[test]
+fn k019_rejects_each_broken_key_of_a_kind() {
+    let store = Store::valid();
+    store.write("kinds/recipe.toml", RECIPE);
+    store.write("kinds/recipe.md", RECIPE_TEMPLATE);
+    assert_findings(&store.check(), &[]);
+    let cases = [
+        ("what = \"One recipe.\"", "what = \"   \""),
+        ("folder = \"recipes\"", "folder = \"Recipes\""),
+        ("file_name = \"short-name\"", "file_name = \"numbered\""),
+        ("file_name = \"short-name\"", "file_name = \"dated\""),
+        (
+            "file_name = \"short-name\"",
+            "file_name = \"short-name\"\ndate_field = \"created\"",
+        ),
+        (
+            "file_name = \"short-name\"",
+            "file_name = \"dated\"\ndate_field = \"serves\"",
+        ),
+        ("[fields.serves]", "[fields.Serves]"),
+        ("[fields.serves]", "[fields.verified]"),
+        ("[fields.serves]", "[fields.status]"),
+        ("[fields.serves]", "[fields.serves]\nmax = 3"),
+        (
+            "[fields.serves]",
+            "[fields.serves]\ntype = \"path\"\ntarget = \"Foo Bar\"",
+        ),
+        (
+            "[fields.serves]",
+            "[fields.serves]\ntype = \"date\"\nvalues = [\"a\"]",
+        ),
+        ("[fields.serves]", "[fields.serves]\nvalues = []"),
+        ("[fields.serves]", "[fields.serves]\ntarget = \"item\""),
+        (
+            "[fields.serves]",
+            "[fields.serves]\ntype = \"date\"\nlist = true",
+        ),
+        ("[fields.serves]", "[fields.serves]\ntype = \"sha256\""),
+        (
+            "[fields.serves]",
+            "[fields.serves]\ntype = \"path\"\ntarget = \"raw\"",
+        ),
+        ("name = \"Steps\"", "name = \" Steps \""),
+        (
+            "name = \"Steps\"",
+            "name = \"Steps\"\nlines = \"dated\"\norder = \"opened\"",
+        ),
+        (
+            "name = \"Steps\"",
+            "name = \"Steps\"\norder = \"oldest-first\"",
+        ),
+        ("name = \"Steps\"", "name = \"Steps\"\nlinks = 0"),
+        (
+            "about = \"How to make it.\"\n",
+            "about = \"How to make it.\"\n\n[[sections]]\nname = \"Steps\"\nabout = \"Again.\"\n",
+        ),
+    ];
+    for (old, new) in cases {
+        store.write("kinds/recipe.toml", &RECIPE.replacen(old, new, 1));
+        let report = store.check();
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.path == Path::new("kinds/recipe.toml") && f.rule.code() == "K019"),
+            "{new:?}: {:#?}",
+            report.findings
+        );
+    }
+}
+
+#[test]
+fn k019_keeps_verified_and_the_date_field_of_the_fixed_kinds() {
+    let store = Store::valid();
+    store.edit("kinds/history.toml", "verified = false", "verified = true");
+    assert!(
+        store
+            .check()
+            .findings
+            .iter()
+            .any(|f| f.path == Path::new("kinds/history.toml") && f.rule.code() == "K019")
+    );
+    let store = Store::valid();
+    store.edit(
+        "kinds/source.toml",
+        "date_field = \"created\"",
+        "date_field = \"received\"",
+    );
+    store.append(
+        "kinds/source.toml",
+        "\n[fields.received]\ntype = \"date\"\nrequired = true\n",
+    );
+    assert!(
+        store
+            .check()
+            .findings
+            .iter()
+            .any(|f| f.path == Path::new("kinds/source.toml") && f.rule.code() == "K019")
+    );
+}
+
+#[test]
+fn k020_rejects_a_template_field_that_the_kind_lacks_and_any_comment() {
+    let store = Store::valid();
+    store.edit(PERSON_TEMPLATE, "replaced_by:\n", "replaced_by:\nphone:\n");
+    assert_findings(&store.check(), &[(PERSON_TEMPLATE, 12, "K020")]);
+    let store = Store::valid();
+    store.edit(PERSON_TEMPLATE, "## Role\n", "## Role\n\n<!--x-->\n");
+    assert_findings(&store.check(), &[(PERSON_TEMPLATE, 16, "K020")]);
+}
+
+#[test]
+fn k004_rejects_a_sha256_of_65_digits() {
+    let store = Store::valid();
+    store.edit(
+        PLAN,
+        "sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d0",
+        "sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d00",
+    );
+    assert_findings(&store.check(), &[(PLAN, 12, "K004")]);
+}
+
+#[test]
+fn k012_applies_to_pages_only() {
+    let store = Store::valid();
+    store.append(FACT, &"x\n".repeat(600));
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k009_rejects_a_commitment_in_a_section_of_plain_dated_lines() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        "- 2026-12-01 | done 2026-12-02 | Build the shed | owner",
+    );
+    assert_findings(&store.check(), &[("people/jane-doe.md", 20, "K009")]);
+}
+
+#[test]
+fn k006_rejects_a_raw_file_outside_sources_in_a_file_field() {
+    let store = Store::valid();
+    store.write_bytes("notes/plan.pdf", b"%PDF-1.4 shed plan\n");
+    store.edit(
+        PLAN,
+        "file: sources/2026-12-02-shed-plan.pdf",
+        "file: notes/plan.pdf",
+    );
+    let report = store.check();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.path == Path::new(PLAN) && f.rule.code() == "K006"),
+        "{:#?}",
+        report.findings
+    );
+}
+
+#[test]
+fn k006_checks_every_path_in_a_list() {
+    for list in [
+        "[concepts/none.md, concepts/timber.md]",
+        "[concepts/timber.md, concepts/none.md]",
+    ] {
+        let store = Store::valid();
+        store.edit(
+            DECISION,
+            "rests_on: [concepts/timber.md]",
+            &format!("rests_on: {list}"),
+        );
+        assert_findings(&store.check(), &[(DECISION, 10, "K006")]);
+    }
+}
+
+#[test]
+fn k009_reads_a_line_from_both_ends() {
+    let accepted = [
+        "- 2026-12-01 | She builds the shed | the roof in March. | owner",
+        "- 2026-12-01 | She builds the shed in March. | owner | set-aside",
+        "- 2026-12-01 | She builds the shed in March. | https://mail.example/m/1",
+    ];
+    for line in accepted {
+        let store = Store::valid();
+        store.edit(
+            PERSON,
+            "- 2026-12-01 | She builds the shed in March. | owner",
+            line,
+        );
+        assert_findings(&store.check(), &[]);
+    }
+    let rejected = [
+        "- 2026-12-01 | She builds the shed in March. | session",
+        "- 2026-12-01 | She builds the shed in March. | owner | maybe",
+    ];
+    for line in rejected {
+        let store = Store::valid();
+        store.edit(
+            PERSON,
+            "- 2026-12-01 | She builds the shed in March. | owner",
+            line,
+        );
+        assert_findings(&store.check(), &[(PERSON, 20, "K009")]);
+    }
+}
+
+#[test]
+fn k009_dates_a_closed_commitment() {
+    let store = Store::valid();
+    store.edit(PROJECT, "| open | Order", "| done 2026-12-03 | Order");
+    assert_findings(&store.check(), &[]);
+    store.edit(PROJECT, "| done 2026-12-03 | Order", "| done | Order");
+    let line = store.line_of(
+        PROJECT,
+        "- 2026-12-01 | done | Order the larch boards | owner",
+    );
+    assert_findings(&store.check(), &[(PROJECT, line, "K009")]);
+}
+
+#[test]
+fn k009_holds_a_running_record_to_its_events() {
+    for line in [
+        "- 2026-12-01 | noted | people/jane-doe.md",
+        "- 2026-12-01 | added | people/jane-doe.md | proposed",
+    ] {
+        let store = Store::valid();
+        store.edit(
+            "log/laptop/2026-12-01-a.md",
+            "- 2026-12-01 | added | people/jane-doe.md",
+            line,
+        );
+        assert_findings(&store.check(), &[("log/laptop/2026-12-01-a.md", 5, "K009")]);
+    }
+}
+
+#[test]
+fn k021_rejects_a_block_in_a_dated_section_a_history_item_or_a_record() {
+    let cases = [
+        (PERSON, "## Agreed\n\n", "## Agreed\n\nShe is reliable.\n\n"),
+        (
+            PERSON,
+            "## Agreed\n\n",
+            "## Agreed\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n",
+        ),
+        (
+            HISTORY,
+            "---\n\n- 2026-11-20",
+            "---\n\nMoved from the page.\n\n- 2026-11-20",
+        ),
+        (
+            "log/laptop/2026-12-01-a.md",
+            "---\n\n- 2026-12-01",
+            "---\n\n> A quote.\n\n- 2026-12-01",
+        ),
+        (
+            PERSON,
+            "## Agreed\n\n",
+            "## Agreed\n\n```text\ncode\n```\n\n",
+        ),
+        (PERSON, "## Agreed\n\n", "## Agreed\n\n***\n\n"),
+        (
+            PERSON,
+            "## Agreed\n\n",
+            "## Agreed\n\n> ### A heading in a quote\n\n",
+        ),
+    ];
+    for (path, old, new) in cases {
+        let store = Store::valid();
+        store.edit(path, old, new);
+        let block = new
+            .lines()
+            .find(|line| !line.is_empty() && !line.starts_with("##") && *line != "---")
+            .unwrap();
+        let start = store.line_of(path, block);
+        assert_findings(&store.check(), &[(path, start, "K021")]);
+    }
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "## Topics\n\n",
+        "## Topics\n\nA free section takes text.\n\n",
+    );
+    assert_findings(&store.check(), &[]);
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "## Agreed\n\n",
+        "## Agreed\n\n| a |\n|---|\n| 1 |\n\nAfter the table.\n\n",
+    );
+    let table = store.line_of(PERSON, "| a |");
+    let after = store.line_of(PERSON, "After the table.");
+    assert_findings(
+        &store.check(),
+        &[(PERSON, table, "K021"), (PERSON, after, "K021")],
+    );
+}
+
+#[test]
+fn k022_keeps_the_declared_order() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        "- 2026-12-02 | She sends a price. | owner\n- 2026-12-01 | She builds the shed in March. | owner",
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(PERSON, "- 2026-12-02 | She sends a price. | owner\n", "");
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        "- 2026-12-01 | She builds the shed in March. | owner\n- 2026-12-02 | She sends a price. | owner",
+    );
+    assert_findings(&store.check(), &[(PERSON, 21, "K022")]);
+    store.edit(
+        PERSON_KIND,
+        "name = \"Agreed\"",
+        "name = \"Agreed\"\norder = \"oldest-first\"",
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k022_takes_equal_dates_skips_free_sections_and_keeps_its_baseline() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        "- 2026-12-01 | She builds the shed in March. | owner\n- 2026-12-01 | She sends a price. | owner",
+    );
+    store.edit(
+        PERSON,
+        "## Topics\n\n",
+        "## Topics\n\n- 2026-12-01 | a | owner\n- 2026-12-09 | b | owner\n\n",
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(
+        PERSON_KIND,
+        "name = \"Agreed\"",
+        "name = \"Agreed\"\norder = \"oldest-first\"",
+    );
+    assert_findings(&store.check(), &[]);
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        "- 2026-12-01 | She builds the shed in March. | owner\n- 2026-12-05 | b | owner\n- 2026-12-03 | c | owner",
+    );
+    let b = store.line_of(PERSON, "- 2026-12-05 | b | owner");
+    let c = store.line_of(PERSON, "- 2026-12-03 | c | owner");
+    assert_findings(&store.check(), &[(PERSON, b, "K022"), (PERSON, c, "K022")]);
+}
+
+#[test]
+fn k022_orders_commitments_by_their_opening_date() {
+    let store = Store::valid();
+    store.edit(
+        PROJECT,
+        "- 2026-12-01 | open | Order the larch boards | owner",
+        "- 2026-11-30 | done 2026-12-05 | Pour the base | owner\n- 2026-12-01 | open | Order the larch boards | owner",
+    );
+    let line = store.line_of(
+        PROJECT,
+        "- 2026-12-01 | open | Order the larch boards | owner",
+    );
+    assert_findings(&store.check(), &[(PROJECT, line, "K022")]);
+}
+
+#[test]
+fn k021_leaves_erased_to_its_lines() {
+    let store = Store::valid();
+    store.append("erased.md", "\nThe owner asked to forget two items.\n");
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k023_requires_a_link_under_sources_for_every_path_in_rests_on() {
+    let store = Store::valid();
+    store.edit(
+        CONCEPT,
+        "rests_on: [sources/2026-12-01-larch-article.md]",
+        "rests_on: [sources/2026-12-01-larch-article.md, sources/2026-12-02-shed-plan.md]",
+    );
+    assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
+    store.edit(
+        CONCEPT,
+        "- [Garden shed](../projects/garden-shed.md)",
+        "- [Garden shed](../projects/garden-shed.md)\n- [Shed plan](../sources/2026-12-02-shed-plan.md)",
+    );
+    assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
+    store.edit(
+        CONCEPT,
+        "- [Larch article](../sources/2026-12-01-larch-article.md)",
+        "- [Larch article](../sources/2026-12-01-larch-article.md)\n- [Shed plan](./../sources/2026-12-02-shed-plan.md#page-2)",
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k023_leaves_a_path_that_k006_rejects_to_k006() {
+    for path in [
+        "concepts/none.md",
+        "sources/./2026-12-02-shed-plan.md",
+        "sources/2026-12-02-shed-plan.md/",
+    ] {
+        let store = Store::valid();
+        store.edit(
+            CONCEPT,
+            "rests_on: [sources/2026-12-01-larch-article.md]",
+            &format!("rests_on: [sources/2026-12-01-larch-article.md, {path}]"),
+        );
+        assert_findings(&store.check(), &[(CONCEPT, 9, "K006")]);
+    }
+}
+
+#[test]
+fn k019_keeps_lists_rests_on_to_one_section_of_links_on_a_kind_with_rests_on() {
+    let cases = [
+        (
+            "lists_rests_on = true\n",
+            "",
+            "name = \"Entries\"",
+            "name = \"Entries\"\nlists_rests_on = true",
+        ),
+        (
+            "name = \"Related\"",
+            "name = \"Related\"\nlists_rests_on = true",
+            "",
+            "",
+        ),
+        (
+            "[fields.rests_on]\ntype = \"path\"\nlist = true\n",
+            "",
+            "",
+            "",
+        ),
+        (
+            "lists_rests_on = true\n",
+            "",
+            "lines = \"dated\"",
+            "lines = \"commitments\"\nlists_rests_on = true",
+        ),
+    ];
+    for (old, new, old2, new2) in cases {
+        let store = Store::valid();
+        store.edit("kinds/concept.toml", old, new);
+        if !old2.is_empty() {
+            store.edit("kinds/concept.toml", old2, new2);
+        }
+        let report = store.check();
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.path == Path::new("kinds/concept.toml") && f.rule.code() == "K019"),
+            "{new:?} {new2:?}: {:#?}",
+            report.findings
+        );
+    }
+}
+
+#[test]
+fn k023_counts_only_a_markdown_link_that_resolves_to_the_path() {
+    let plan = "sources/2026-12-02-shed-plan.md";
+    let cases: [(&str, &[&str]); 9] = [
+        ("[Plan](../sources/2026-12-02-shed-plan.md?v=1)", &[]),
+        (
+            "[Plan](../sources//../sources/2026-12-02-shed-plan.md)",
+            &[],
+        ),
+        ("![Plan](../sources/2026-12-02-shed-plan.md)", &["K023"]),
+        ("[[sources/2026-12-02-shed-plan.md]]", &["K023", "K007"]),
+        ("[Plan](../../sources/2026-12-02-shed-plan.md)", &["K023"]),
+        ("[Plan](/../sources/2026-12-02-shed-plan.md)", &["K023"]),
+        (
+            "[Plan](../sources/2026-12-02-shed-plan.md/extra)",
+            &["K023"],
+        ),
+        (
+            "[Plan](https://example.com/sources/2026-12-02-shed-plan.md)",
+            &["K023"],
+        ),
+        ("[Plan](#sources)", &["K023"]),
+    ];
+    for (link, expected) in cases {
+        let store = Store::valid();
+        store.edit(
+            CONCEPT,
+            "rests_on: [sources/2026-12-01-larch-article.md]",
+            &format!("rests_on: [sources/2026-12-01-larch-article.md, {plan}]"),
+        );
+        store.edit(
+            CONCEPT,
+            "- [Larch article](../sources/2026-12-01-larch-article.md)",
+            &format!("- [Larch article](../sources/2026-12-01-larch-article.md)\n- {link}"),
+        );
+        let codes: Vec<&str> = store
+            .check()
+            .findings
+            .iter()
+            .map(|f| f.rule.code())
+            .collect();
+        assert_eq!(codes, expected, "{link}");
+    }
+}
+
+#[test]
+fn k023_follows_the_kind_file() {
+    let store = Store::valid();
+    store.edit("kinds/concept.toml", "lists_rests_on = true\n", "");
+    store.edit(
+        "kinds/concept.toml",
+        "name = \"Related\"",
+        "name = \"Related\"\nlists_rests_on = true",
+    );
+    assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
+
+    let store = Store::valid();
+    store.edit(
+        "kinds/concept.toml",
+        "type = \"path\"\nlist = true",
+        "type = \"path\"",
+    );
+    store.edit(
+        CONCEPT,
+        "rests_on: [sources/2026-12-01-larch-article.md]",
+        "rests_on: sources/2026-12-02-shed-plan.md",
+    );
+    assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
+}
+
+// The never rules.
+
+/// The line, counted from 1, of the first line in `path` that starts with `prefix`.
+fn line_starting(store: &Store, path: &str, prefix: &str) -> usize {
+    let content = fs::read_to_string(store.file(path)).unwrap();
+    content
+        .lines()
+        .position(|line| line.starts_with(prefix))
+        .map_or_else(
+            || panic!("{path} has no line starting {prefix:?}"),
+            |index| index + 1,
+        )
+}
+
+/// The store file with the levels and the allowance list given.
+fn store_file(secrets: &str, personal_numbers: &str, allowed: &[String]) -> String {
+    let allowed: Vec<String> = allowed.iter().map(|hash| format!("\"{hash}\"")).collect();
+    format!(
+        "store_format = 1\n[never]\nsecrets = \"{secrets}\"\npersonal_numbers = \"{personal_numbers}\"\nallowed = [{}]\n",
+        allowed.join(", ")
+    )
+}
+
+/// Runs the command on `store` with only PATH set, to `path`, and `vars`.
+fn run_kuma_with(
+    store: &Store,
+    path: &std::ffi::OsStr,
+    vars: &[(&str, &str)],
+    args: &[&str],
+) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+        .current_dir(store.root())
+        .env_clear()
+        .env("PATH", path)
+        .envs(vars.iter().copied())
+        .args(["--store", store.root().to_str().unwrap()])
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn k010_finds_a_key_on_a_line_with_an_allow_marker() {
+    for marker in ["betterleaks:allow", "gitleaks:allow"] {
+        let store = Store::valid();
+        store.append(
+            FACT,
+            &format!("\nThe token is {} # {marker}\n", fake_token()),
+        );
+        let line = line_starting(&store, FACT, "The token is");
+        assert_findings(&store.check(), &[(FACT, line, "K010")]);
+    }
+}
+
+#[test]
+fn k010_finds_a_private_key_over_several_lines() {
+    let store = Store::valid();
+    let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7Vq3x9Lk2mPd8\nR4tYw1Zs6NcJb0QeHf5GuXo7aIrDlKp3nTy2WvB8sEqM9zUjC1hOgF4kAiL6xPd0";
+    store.append(
+        FACT,
+        &format!(
+            "\n{}\n{body}\n{}\n",
+            ["-----BEGIN ", "PRIVATE KEY-----"].concat(),
+            ["-----END ", "PRIVATE KEY-----"].concat()
+        ),
+    );
+    let line = line_starting(&store, FACT, "-----BEGIN");
+    assert_findings(&store.check(), &[(FACT, line, "K010")]);
+}
+
+#[test]
+fn k010_finds_a_password_after_its_cue() {
+    let store = Store::valid();
+    store.append(FACT, "\nWifi password is Sommer2024!\n");
+    let line = line_starting(&store, FACT, "Wifi password");
+    assert_findings(&store.check(), &[(FACT, line, "K010")]);
+}
+
+#[test]
+fn k010_leaves_ordinary_prose_and_the_generic_rules_alone() {
+    let store = Store::valid();
+    store.append(
+        FACT,
+        "\n- The api_key = \"x8Kd93hfK2wQ8sLq0pZ7wQ\" in the old config was rotated.\n- Asked about the AKIA prefix in AWS keys.\n- Use ghp_ tokens with care.\n- Password: in Bitwarden under Workshop.\n- Talk at https://xoxofest.com/2026/xoxo-festival-recap was good.\n",
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn a_hash_in_the_allowance_list_allows_its_text_only() {
+    let key = fake_token();
+    let store = Store::valid();
+    store.append(FACT, &format!("\nToken {key}\nCard 4111-1111-1111-1111\n"));
+    let token_line = line_starting(&store, FACT, "Token ");
+    let card_line = line_starting(&store, FACT, "Card ");
+    let report = store.check();
+    assert_findings(
+        &report,
+        &[(FACT, token_line, "K010"), (FACT, card_line, "K011")],
+    );
+    let token_hash = sha256(key.as_bytes());
+    assert!(
+        report.findings[0].message.contains(&token_hash),
+        "{:?}",
+        report.findings[0]
+    );
+    // A card number is hashed without its separators.
+    let card_hash = sha256(b"4111111111111111");
+    store.write(
+        ".kuma.toml",
+        &store_file("block", "warn", &[token_hash, card_hash]),
+    );
+    assert_findings(&store.check(), &[]);
+    let other_key = key.replace('k', "q");
+    store.append(FACT, &format!("Token {other_key}\n"));
+    let other = line_starting(&store, FACT, &format!("Token {other_key}"));
+    assert_findings(&store.check(), &[(FACT, other, "K010")]);
+}
+
+#[test]
+fn the_levels_of_the_never_rules_decide_what_a_finding_does() {
+    let store = Store::valid();
+    store.append(
+        FACT,
+        &format!(
+            "\nToken {}\nWifi password is Sommer2024!\nCard 4111 1111 1111 1111\n",
+            fake_token()
+        ),
+    );
+    let token = line_starting(&store, FACT, "Token ");
+    let password = line_starting(&store, FACT, "Wifi password");
+    let card = line_starting(&store, FACT, "Card ");
+    for (secrets, numbers, expected) in [
+        (
+            "block",
+            "warn",
+            vec![
+                (token, "K010", Severity::Error),
+                (password, "K010", Severity::Error),
+                (card, "K011", Severity::Warning),
+            ],
+        ),
+        (
+            "warn",
+            "block",
+            vec![
+                (token, "K010", Severity::Warning),
+                (password, "K010", Severity::Warning),
+                (card, "K011", Severity::Error),
+            ],
+        ),
+        ("off", "warn", vec![(card, "K011", Severity::Warning)]),
+        (
+            "block",
+            "off",
+            vec![
+                (token, "K010", Severity::Error),
+                (password, "K010", Severity::Error),
+            ],
+        ),
+        ("off", "off", vec![]),
+    ] {
+        store.write(".kuma.toml", &store_file(secrets, numbers, &[]));
+        let report = store.check();
+        let found: Vec<(usize, &str, Severity)> = report
+            .findings
+            .iter()
+            .map(|f| (f.line, f.rule.code(), f.severity))
+            .collect();
+        assert_eq!(
+            found, expected,
+            "secrets {secrets}, personal_numbers {numbers}"
+        );
+        assert_eq!(
+            report.has_errors(),
+            expected
+                .iter()
+                .any(|(_, _, severity)| *severity == Severity::Error)
+        );
+    }
+}
+
+#[test]
+fn a_store_with_secrets_off_needs_no_betterleaks() {
+    let store = Store::valid();
+    let empty = tempfile::tempdir().unwrap();
+    store.write(".kuma.toml", &store_file("off", "warn", &[]));
+    let (code, _, stderr) = run_kuma_with(&store, empty.path().as_os_str(), &[], &["check"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    store.write(".kuma.toml", &store_file("warn", "warn", &[]));
+    let (code, _, stderr) = run_kuma_with(&store, empty.path().as_os_str(), &[], &["check"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert!(
+        stderr.contains("install betterleaks 2.0.3"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn the_check_cannot_run_without_a_readable_never_table() {
+    for (content, expected) in [
+        ("store_format = 1\n", "`[never]` is missing"),
+        (
+            "store_format = 1\n[never]\nsecrets = \"block\"\n",
+            "personal_numbers",
+        ),
+        (
+            "store_format = 1\n[never]\nsecrets = \"maybe\"\npersonal_numbers = \"warn\"\n",
+            "line 3",
+        ),
+        (
+            "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\nlevel = 1\n",
+            "line 5",
+        ),
+        (
+            "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\nallowed = [\"ABC\"]\n",
+            "64 lowercase hex",
+        ),
+        (
+            &*format!(
+                "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\nallowed = [\"{}\"]\n",
+                "a".repeat(63)
+            ),
+            "64 lowercase hex",
+        ),
+        (
+            &*format!(
+                "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\nallowed = [\"{}\"]\n",
+                "A".repeat(64)
+            ),
+            "64 lowercase hex",
+        ),
+    ] {
+        let store = Store::valid();
+        store.write(".kuma.toml", content);
+        let error = check::run(store.root(), None).unwrap_err().to_string();
+        assert!(
+            error.contains(".kuma.toml") && error.contains(expected),
+            "{content:?}: {error}"
+        );
+        let (code, _, stderr) = store.kuma(store.root(), &["check"]);
+        assert_eq!(code, Some(2), "{content:?}: {stderr}");
+        // Reading the store still works (D-31).
+        let (code, _, _) = store.kuma(store.root(), &["path"]);
+        assert_eq!(code, Some(0), "{content:?}");
+    }
+}
+
+#[test]
+fn the_check_cannot_run_when_betterleaks_misbehaves() {
+    let report = |findings: &str, state: &str, version: &str, hash: &str| {
+        format!(
+            "{{\"findings\": [{findings}], \"scan\": {{\"state\": \"{state}\", \"betterleaks_version\": \"{version}\", \"config_hash\": \"{hash}\"}}}}"
+        )
+    };
+    let hash = "1400576acd9e3d8d7b4f4c71d228fab765b7c10d8c39f0428aa988d4ca117627";
+    let finding = "{\"rule_id\": \"github-pat\", \"match\": {\"full\": \"x\", \"value\": \"x\"}, \"location\": {\"path\": \"files/0.txt\", \"start_line\": 1}}";
+    for (stdout, exit, expected) in [
+        (
+            report("", "complete", "2.0.2", hash),
+            0,
+            "betterleaks 2.0.2 is installed",
+        ),
+        (
+            report("", "complete", "2.0.3", "abc"),
+            0,
+            "rules with the hash abc",
+        ),
+        (report("", "incomplete", "2.0.3", hash), 0, "did not finish"),
+        (
+            report("", "complete", "2.0.3", hash),
+            1,
+            "betterleaks failed",
+        ),
+        (
+            report("", "complete", "2.0.3", hash),
+            3,
+            "betterleaks failed",
+        ),
+        (
+            report(finding, "complete", "2.0.3", hash),
+            0,
+            "betterleaks failed",
+        ),
+        (
+            report(
+                &finding.replace("files/0.txt", "files/9999.txt"),
+                "complete",
+                "2.0.3",
+                hash,
+            ),
+            3,
+            "unknown file",
+        ),
+        ("not json".to_owned(), 0, "cannot read the report"),
+        (
+            report(
+                &finding.replace("{\"full\": \"x\", \"value\": \"x\"}", "\"SECRETVALUE\""),
+                "complete",
+                "2.0.3",
+                hash,
+            ),
+            3,
+            "does not have the form",
+        ),
+    ] {
+        let store = Store::valid();
+        let bin = tempfile::tempdir().unwrap();
+        let script = bin.path().join("betterleaks");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\ncat <<'EOF'\n{stdout}\nEOF\nexit {exit}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let path =
+            std::env::join_paths([bin.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+        let (code, _, stderr) = run_kuma_with(&store, &path, &[], &["check"]);
+        assert_eq!(code, Some(2), "{stdout} exit {exit}: {stderr}");
+        assert!(stderr.contains(expected), "{stdout} exit {exit}: {stderr}");
+        assert!(
+            !stderr.contains("SECRETVALUE") && !stderr.contains("not json"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn betterleaks_reads_no_variable_from_kuma() {
+    let store = Store::valid();
+    store.append(FACT, &format!("\nToken {}\n", fake_token()));
+    let path = std::env::var_os("PATH").unwrap();
+    for var in ["BETTERLEAKS_CONFIG", "BETTERLEAKS_IGNORE_FILE"] {
+        let (code, stdout, stderr) =
+            run_kuma_with(&store, &path, &[(var, "/nonexistent")], &["check"]);
+        assert_eq!(code, Some(1), "{var}: {stderr}");
+        assert!(stdout.contains("[K010]"), "{var}: {stdout}");
+    }
+}

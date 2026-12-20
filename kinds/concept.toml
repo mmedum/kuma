@@ -1,0 +1,49 @@
+[stamp]
+default = "concept"
+revision = 1
+
+[texts]
+what = "One page per concept or topic: what it is, what follows from it, and the sources behind it. Not a decision; use `decision`. Not one fact about the owner; use `fact`."
+when = "A topic comes up that several items belong to, or an idea that the owner wants to build on."
+name = "short-name, such as `sourdough`"
+
+[kind]
+folder = "concepts"
+page = true
+status = true
+verified = false
+file_name = "short-name"
+
+[fields.aliases]
+list = true
+
+[fields.rests_on]
+type = "path"
+list = true
+
+[fields.replaced_by]
+type = "path"
+target = "same"
+
+[[sections]]
+name = "What it is"
+about = "The concept in a few lines."
+
+[[sections]]
+name = "What follows from it"
+about = "What the owner does or believes because of it."
+
+[[sections]]
+name = "Sources"
+lists_rests_on = true
+about = "One link per source item, with the passage that it supports. Every path in `rests_on` appears here."
+
+[[sections]]
+name = "Related"
+links = 3
+about = "At most three links to other concept pages, each with the reason."
+
+[[sections]]
+name = "Entries"
+lines = "dated"
+about = "Newest first. One line per change: - YYYY-MM-DD | what changed | source"

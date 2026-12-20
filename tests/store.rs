@@ -1,0 +1,611 @@
+//! Tests of finding, creating and opening a store: `kuma init`, `use`, `path` and `edit`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use kuma::location::{self, Env, Error, Source};
+
+/// A home folder with no settings, and the commands run against it with a clean environment.
+struct Home {
+    dir: tempfile::TempDir,
+}
+
+impl Home {
+    fn new() -> Home {
+        Home {
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn default_store(&self) -> PathBuf {
+        self.path().join(".local/share/kuma")
+    }
+
+    fn settings(&self) -> PathBuf {
+        self.path().join(".config/kuma/config.toml")
+    }
+
+    /// Runs kuma in `cwd` with only PATH, HOME and `vars` set.
+    fn kuma_with(
+        &self,
+        cwd: &Path,
+        vars: &[(&str, &str)],
+        args: &[&str],
+    ) -> (Option<i32>, String, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.path())
+            .envs(vars.iter().copied())
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
+    fn kuma(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        self.kuma_with(self.path(), &[], args)
+    }
+
+    fn env(&self) -> Env {
+        Env {
+            cwd: self.path().to_path_buf(),
+            home: Some(self.path().to_path_buf()),
+            ..Env::default()
+        }
+    }
+}
+
+fn text(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[test]
+fn init_creates_a_checked_git_store_at_the_default_place() {
+    let home = Home::new();
+    let store = home.default_store();
+    let (code, stdout, stderr) = home.kuma(&["init"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(
+        stdout,
+        format!("Created the Kuma store at {}\n", store.display())
+    );
+    assert_eq!(
+        text(&store.join(".kuma.toml")),
+        "store_format = 1\n\n# The never rules: each category is \"block\", \"warn\" or \"off\".\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\n# The SHA-256 of each matched text that the owner allowed as a false alarm.\nallowed = []\n"
+    );
+    assert!(store.join(".git").is_dir());
+    assert!(store.join(".rumdl.toml").is_file());
+    assert_eq!(text(&store.join("hot.md")), "---\ntitle: Core\n---\n");
+    assert_eq!(text(&store.join("erased.md")), "---\ntitle: Erased\n---\n");
+    // The default needs no settings file.
+    assert!(!home.settings().exists());
+    let (code, _, stderr) = home.kuma(&["check"]);
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(0), "kuma check: 16 files, 0 errors, 0 warnings\n")
+    );
+    let (code, stdout, _) = home.kuma(&["path"]);
+    assert_eq!((code, stdout), (Some(0), format!("{}\n", store.display())));
+}
+
+#[test]
+fn init_elsewhere_writes_the_absolute_path_into_the_settings() {
+    let home = Home::new();
+    let store = home.path().join("notes/brain");
+    // A relative path is read from the current folder and stored as an absolute one.
+    let (code, stdout, stderr) = home.kuma(&["init", "notes/./brain"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert!(stdout.contains(&format!(
+        "The settings in {} name it.",
+        home.settings().display()
+    )));
+    assert_eq!(
+        text(&home.settings()),
+        format!("store = \"{}\"\n", store.display())
+    );
+    let (code, stdout, _) = home.kuma(&["path"]);
+    assert_eq!((code, stdout), (Some(0), format!("{}\n", store.display())));
+}
+
+#[test]
+fn init_refuses_a_folder_that_is_already_a_store_every_time() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    let before = text(&home.default_store().join(".kuma.toml"));
+    for _ in 0..2 {
+        let (code, stdout, stderr) = home.kuma(&["init"]);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "stderr: {stderr}");
+        assert!(
+            stderr.contains("is already a Kuma store; run `kuma use"),
+            "stderr: {stderr}"
+        );
+    }
+    assert_eq!(text(&home.default_store().join(".kuma.toml")), before);
+}
+
+#[test]
+fn init_refuses_a_folder_that_holds_files_and_leaves_it_alone() {
+    let home = Home::new();
+    let folder = home.path().join("full");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("notes.txt"), "mine").unwrap();
+    let (code, _, stderr) = home.kuma(&["init", "full"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert!(stderr.contains("is not empty"), "stderr: {stderr}");
+    let names: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["notes.txt"]);
+    assert!(!home.settings().exists());
+}
+
+#[test]
+fn init_accepts_an_empty_folder() {
+    let home = Home::new();
+    fs::create_dir_all(home.path().join("empty")).unwrap();
+    let (code, _, stderr) = home.kuma(&["init", "empty"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert!(home.path().join("empty/.kuma.toml").is_file());
+}
+
+#[test]
+fn use_points_the_settings_at_an_existing_store() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init", "first"]).0, Some(0));
+    assert_eq!(home.kuma(&["init", "second"]).0, Some(0));
+    let (code, stdout, stderr) = home.kuma(&["use", "first"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    let first = home.path().join("first");
+    assert!(stdout.starts_with(&format!("Kuma now uses the store at {}\n", first.display())));
+    assert_eq!(home.kuma(&["path"]).1, format!("{}\n", first.display()));
+}
+
+#[test]
+fn use_refuses_a_folder_that_is_no_store_and_a_missing_one() {
+    let home = Home::new();
+    fs::create_dir_all(home.path().join("plain")).unwrap();
+    let (code, _, stderr) = home.kuma(&["use", "plain"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("is not a Kuma store"), "stderr: {stderr}");
+    let (code, _, stderr) = home.kuma(&["use", "missing"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("no store at"), "stderr: {stderr}");
+    assert!(!home.settings().exists());
+}
+
+#[test]
+fn the_store_comes_from_the_flag_then_the_variable_then_the_settings_then_the_default() {
+    let home = Home::new();
+    let mut env = home.env();
+    let default = home.default_store();
+    assert_eq!(
+        location::locate(None, &env).unwrap(),
+        location::Located {
+            path: default,
+            source: Source::Default
+        }
+    );
+    location::write_store_setting(&home.settings(), Path::new("/stores/settings")).unwrap();
+    assert_eq!(
+        location::locate(None, &env).unwrap(),
+        location::Located {
+            path: PathBuf::from("/stores/settings"),
+            source: Source::Settings(home.settings())
+        }
+    );
+    env.kuma_store = Some(PathBuf::from("/stores/variable"));
+    assert_eq!(
+        location::locate(None, &env).unwrap().path,
+        Path::new("/stores/variable")
+    );
+    assert_eq!(
+        location::locate(Some(Path::new("flag")), &env).unwrap(),
+        location::Located {
+            path: home.path().join("flag"),
+            source: Source::Flag
+        }
+    );
+}
+
+#[test]
+fn xdg_variables_move_the_defaults_and_a_relative_one_is_ignored() {
+    let home = Home::new();
+    let mut env = home.env();
+    env.xdg_data_home = Some(PathBuf::from("/data"));
+    env.xdg_config_home = Some(PathBuf::from("/config"));
+    assert_eq!(env.default_store().unwrap(), Path::new("/data/kuma"));
+    assert_eq!(
+        env.settings_file().unwrap(),
+        Path::new("/config/kuma/config.toml")
+    );
+    env.xdg_data_home = Some(PathBuf::from("data"));
+    env.xdg_config_home = Some(PathBuf::from("config"));
+    assert_eq!(env.default_store().unwrap(), home.default_store());
+    assert_eq!(env.settings_file().unwrap(), home.settings());
+    env.home = None;
+    assert!(matches!(env.default_store(), Err(Error::NoHome)));
+}
+
+#[test]
+fn a_missing_variable_store_is_an_error_that_names_the_variable() {
+    let home = Home::new();
+    let missing = home.path().join("gone");
+    let (code, _, stderr) = home.kuma_with(
+        home.path(),
+        &[("KUMA_STORE", missing.to_str().unwrap())],
+        &["path"],
+    );
+    assert_eq!(code, Some(2));
+    assert!(
+        stderr.contains(&format!(
+            "no store at {} (from KUMA_STORE)",
+            missing.display()
+        )),
+        "stderr: {stderr}"
+    );
+    assert!(!missing.exists());
+}
+
+#[test]
+fn settings_with_a_relative_path_or_an_unknown_key_are_refused() {
+    let home = Home::new();
+    fs::create_dir_all(home.settings().parent().unwrap()).unwrap();
+    for (settings, expected) in [
+        ("store = \"brain\"\n", "must be an absolute path"),
+        ("store = 1\n", "must be a string"),
+        ("machine = \"laptop\"\n", "unknown key `machine`"),
+        ("store = \n", "line 1"),
+    ] {
+        fs::write(home.settings(), settings).unwrap();
+        let (code, _, stderr) = home.kuma(&["path"]);
+        assert_eq!(code, Some(2), "{settings}");
+        assert!(stderr.contains(expected), "{settings}: {stderr}");
+    }
+}
+
+#[test]
+fn a_store_file_of_another_format_or_a_broken_one_is_refused() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    let file = home.default_store().join(".kuma.toml");
+    for (content, expected) in [
+        (
+            "store_format = 2\n",
+            "has format 2, and this kuma reads format 1; install a newer kuma",
+        ),
+        (
+            "store_format = 0\n",
+            "has format 0, which is older than format 1",
+        ),
+        ("\n", "`store_format` is missing"),
+        ("store_format = \"1\"\n", "must be a whole number"),
+        ("store_format = 1\nextra = true\n", "unknown key `extra`"),
+        ("store_format = 1\n[never\n", "line 2"),
+    ] {
+        fs::write(&file, content).unwrap();
+        for command in ["check", "path"] {
+            let (code, stdout, stderr) = home.kuma(&[command]);
+            assert_eq!((code, stdout.as_str()), (Some(2), ""), "{content:?}");
+            assert!(stderr.contains(expected), "{content:?}: {stderr}");
+        }
+    }
+}
+
+#[test]
+fn edit_opens_the_editor_in_the_store() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    let record = home.path().join("record");
+    let editor = format!("echo \"$PWD\" >{}; echo", record.display());
+    // VISUAL wins over EDITOR, as in git.
+    let (code, stdout, stderr) = home.kuma_with(
+        home.path(),
+        &[("VISUAL", &editor), ("EDITOR", "false")],
+        &["edit"],
+    );
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, ".\n");
+    assert_eq!(
+        text(&record),
+        format!("{}\n", home.default_store().display())
+    );
+}
+
+#[test]
+fn a_failing_or_missing_editor_exits_2() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    // Exit 1 would mean that a check found an error, so every editor failure is 2.
+    for editor in ["false", "exit 3;", "no-such-editor-xyz"] {
+        let (code, _, stderr) = home.kuma_with(home.path(), &[("EDITOR", editor)], &["edit"]);
+        assert_eq!(code, Some(2), "{editor}: {stderr}");
+        assert!(
+            stderr.contains("kuma edit: the editor failed"),
+            "{editor}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn edit_without_an_editor_is_refused() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    let (code, _, stderr) = home.kuma(&["edit"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("set VISUAL or EDITOR"), "stderr: {stderr}");
+}
+
+#[test]
+fn check_reads_a_relative_path_in_a_store_reached_through_a_symlink() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init", "real"]).0, Some(0));
+    let link = home.path().join("link");
+    std::os::unix::fs::symlink(home.path().join("real"), &link).unwrap();
+    let (code, _, stderr) = home.kuma_with(
+        &link,
+        &[],
+        &["--store", link.to_str().unwrap(), "check", "hot.md"],
+    );
+    assert_eq!(
+        (code, stderr.as_str()),
+        (Some(0), "kuma check: 1 files, 0 errors, 0 warnings\n")
+    );
+}
+
+#[test]
+fn init_checks_the_settings_and_git_before_it_creates_anything() {
+    let home = Home::new();
+    fs::create_dir_all(home.settings().parent().unwrap()).unwrap();
+    fs::write(home.settings(), "store = 5\n").unwrap();
+    let (code, _, stderr) = home.kuma(&["init", "brain"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert!(!home.path().join("brain").exists());
+    fs::remove_file(home.settings()).unwrap();
+    // A PATH without git.
+    let (code, _, stderr) = home.kuma_with(
+        home.path(),
+        &[("PATH", "/nonexistent")],
+        &["init", "deep/a/b"],
+    );
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert!(stderr.contains("git"), "stderr: {stderr}");
+    assert!(!home.path().join("deep").exists());
+}
+
+#[test]
+fn init_removes_what_it_created_when_a_late_step_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let config = home.path().join("locked");
+    fs::create_dir_all(&config).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o555)).unwrap();
+    let (code, _, stderr) = home.kuma_with(
+        home.path(),
+        &[("XDG_CONFIG_HOME", config.to_str().unwrap())],
+        &["init", "new/brain"],
+    );
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert!(
+        !home.path().join("new").exists(),
+        "the created folders stay"
+    );
+    // An empty folder that existed before stays, empty.
+    fs::create_dir_all(home.path().join("empty")).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o555)).unwrap();
+    let (code, _, _) = home.kuma_with(
+        home.path(),
+        &[("XDG_CONFIG_HOME", config.to_str().unwrap())],
+        &["init", "empty"],
+    );
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(code, Some(2));
+    assert_eq!(fs::read_dir(home.path().join("empty")).unwrap().count(), 0);
+}
+
+#[test]
+fn init_with_the_variable_or_the_flag_writes_no_settings() {
+    let home = Home::new();
+    let store = home.path().join("for-now");
+    let (code, _, stderr) = home.kuma_with(
+        home.path(),
+        &[("KUMA_STORE", store.to_str().unwrap())],
+        &["init"],
+    );
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert!(store.join(".kuma.toml").is_file());
+    assert!(!home.settings().exists());
+    let (code, _, stderr) = home.kuma(&["--store", "a", "init", "b"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("not to both"), "stderr: {stderr}");
+}
+
+#[test]
+fn use_names_its_argument_and_refuses_a_file() {
+    let home = Home::new();
+    let (code, _, stderr) = home.kuma(&["use", "nope"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("(from the argument)"), "stderr: {stderr}");
+    fs::write(home.path().join("plain.txt"), "x").unwrap();
+    let (code, _, stderr) = home.kuma(&["use", "plain.txt"]);
+    assert_eq!(code, Some(2));
+    assert!(
+        stderr.contains("is a file, not a folder"),
+        "stderr: {stderr}"
+    );
+    let (code, _, stderr) = home.kuma(&["--store", "plain.txt", "path"]);
+    assert_eq!(code, Some(2));
+    assert!(
+        stderr.contains("is a file, not a folder"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn use_keeps_the_comments_in_the_settings() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init", "brain"]).0, Some(0));
+    fs::write(home.settings(), "# my laptop\nstore = \"/old\"\n").unwrap();
+    assert_eq!(home.kuma(&["use", "brain"]).0, Some(0));
+    assert_eq!(
+        text(&home.settings()),
+        format!(
+            "# my laptop\nstore = \"{}\"\n",
+            home.path().join("brain").display()
+        )
+    );
+}
+
+#[test]
+fn init_at_the_default_place_repoints_settings_that_name_another_store() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init", "other"]).0, Some(0));
+    let default = home.default_store();
+    let (code, _, stderr) = home.kuma(&["init", default.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(home.kuma(&["path"]).1, format!("{}\n", default.display()));
+}
+
+#[test]
+fn init_without_a_path_uses_the_store_named_in_the_settings_or_the_flag() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init", "named"]).0, Some(0));
+    // The settings name an existing store, so a plain init refuses it rather than create another.
+    let (code, _, stderr) = home.kuma(&["init"]);
+    assert_eq!(code, Some(2));
+    assert!(
+        stderr.contains("is already a Kuma store"),
+        "stderr: {stderr}"
+    );
+    let (code, _, stderr) = home.kuma(&["--store", "flagged", "init"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert!(home.path().join("flagged/.kuma.toml").is_file());
+    assert_eq!(
+        home.kuma(&["path"]).1,
+        format!("{}\n", home.path().join("named").display())
+    );
+}
+
+#[test]
+fn a_relative_variable_is_read_from_the_current_folder_and_an_empty_one_is_unset() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init", "brain"]).0, Some(0));
+    assert_eq!(home.kuma(&["init", "second"]).0, Some(0));
+    let (code, stdout, _) = home.kuma_with(home.path(), &[("KUMA_STORE", "brain")], &["path"]);
+    assert_eq!(
+        (code, stdout),
+        (
+            Some(0),
+            format!("{}\n", home.path().join("brain").display())
+        )
+    );
+    let (code, stdout, _) = home.kuma_with(home.path(), &[("KUMA_STORE", "")], &["path"]);
+    assert_eq!(
+        (code, stdout),
+        (
+            Some(0),
+            format!("{}\n", home.path().join("second").display())
+        )
+    );
+}
+
+#[test]
+fn a_relative_home_or_none_is_an_error() {
+    let home = Home::new();
+    for value in ["relative/home", ""] {
+        let (code, _, stderr) = home.kuma_with(home.path(), &[("HOME", value)], &["path"]);
+        assert_eq!(code, Some(2), "{value:?}");
+        assert!(
+            stderr.contains("HOME is not set to an absolute folder"),
+            "{value:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn check_refuses_a_nested_hidden_path_and_an_existing_file_outside_the_store() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    let store = home.default_store();
+    fs::create_dir_all(store.join("people")).unwrap();
+    fs::write(store.join("people/.gitkeep"), "").unwrap();
+    fs::write(home.path().join("outside.md"), "---\ntitle: x\n---\n").unwrap();
+    for path in ["people/.gitkeep", ".git/config", "../../../outside.md"] {
+        let (code, _, stderr) = home.kuma_with(&store, &[], &["check", path]);
+        assert_eq!(code, Some(2), "{path}: {stderr}");
+        assert!(
+            stderr.contains("is not a file in the store"),
+            "{path}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_store_format_of_another_type_is_refused() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    for content in ["store_format = 1.0\n", "store_format = true\n"] {
+        fs::write(home.default_store().join(".kuma.toml"), content).unwrap();
+        let (code, _, stderr) = home.kuma(&["path"]);
+        assert_eq!(code, Some(2), "{content}");
+        assert!(
+            stderr.contains("must be a whole number"),
+            "{content}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn use_warns_when_the_variable_names_another_store() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init", "brain"]).0, Some(0));
+    let (code, _, stderr) = home.kuma_with(
+        home.path(),
+        &[("KUMA_STORE", "/elsewhere")],
+        &["use", "brain"],
+    );
+    assert_eq!(code, Some(0));
+    assert!(
+        stderr.contains("KUMA_STORE names /elsewhere"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn init_refuses_a_path_that_is_not_utf8_before_creating_it() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = Home::new();
+    let name = std::ffi::OsStr::from_bytes(b"brain-\xff");
+    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+        .current_dir(home.path())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", home.path())
+        .arg("init")
+        .arg(name)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!home.path().join(name).exists());
+}
+
+#[test]
+fn init_refuses_a_folder_that_holds_only_a_hidden_entry() {
+    let home = Home::new();
+    fs::create_dir_all(home.path().join("brain/.git")).unwrap();
+    let (code, _, stderr) = home.kuma(&["init", "brain"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("is not empty"), "stderr: {stderr}");
+}

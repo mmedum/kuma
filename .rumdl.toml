@@ -1,0 +1,19 @@
+[global]
+# A dated line in a template or an example holds a date, a text and a source on one line.
+disable = ["MD013"]
+# Only spacing rules may rewrite a file. Every other finding is reported and fixed by hand,
+# because some fixes change meaning: a line that starts with "#52" becomes a heading.
+fixable = ["MD009", "MD012", "MD022", "MD031", "MD032", "MD047", "MD058"]
+
+# One form for each construct, so that every file reads the same way.
+[MD003]
+style = "atx"
+
+[MD004]
+style = "dash"
+
+[MD046]
+style = "fenced"
+
+[MD048]
+style = "backtick"

@@ -1,0 +1,754 @@
+//! Tests of the kinds of a store through the command: `kuma init` writes them, `kuma kinds`
+//! describes them, `kuma new` creates items from them, and `kuma list` lists the items.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// A store made by `kuma init` in an empty home, and kuma run against it with a clean
+/// environment and a fixed date.
+struct Store {
+    home: tempfile::TempDir,
+}
+
+impl Store {
+    fn new() -> Store {
+        let store = Store {
+            home: tempfile::tempdir().unwrap(),
+        };
+        let (code, _, stderr) = store.kuma(&["init"]);
+        assert_eq!(code, Some(0), "stderr: {stderr}");
+        store
+    }
+
+    fn root(&self) -> PathBuf {
+        self.home.path().join(".local/share/kuma")
+    }
+
+    fn kuma(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+            .current_dir(self.home.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.home.path())
+            .env("KUMA_TODAY", "2026-12-20")
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
+    fn kuma_with_today(&self, today: &str, args: &[&str]) -> (Option<i32>, String, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+            .current_dir(self.home.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.home.path())
+            .env("KUMA_TODAY", today)
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.root().join(path)).unwrap()
+    }
+
+    fn edit(&self, path: &str, old: &str, new: &str) {
+        let text = self.read(path);
+        assert!(text.contains(old), "{path} does not hold {old:?}");
+        fs::write(self.root().join(path), text.replacen(old, new, 1)).unwrap();
+    }
+
+    /// The first line of stdout of a successful `kuma new`.
+    fn new_item(&self, args: &[&str]) -> String {
+        let (code, stdout, stderr) = self.kuma(&[&["new"], args].concat());
+        assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+        stdout.lines().next().unwrap().to_owned()
+    }
+}
+
+#[test]
+fn init_writes_the_default_kinds_and_the_store_passes_both_checks() {
+    let store = Store::new();
+    let mut names: Vec<String> = fs::read_dir(store.root().join("kinds"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "concept.md",
+            "concept.toml",
+            "decision.md",
+            "decision.toml",
+            "fact.md",
+            "fact.toml",
+            "history.md",
+            "history.toml",
+            "person.md",
+            "person.toml",
+            "project.md",
+            "project.toml",
+            "source.md",
+            "source.toml",
+        ]
+    );
+    let (code, stdout, stderr) = store.kuma(&["check"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "stderr: {stderr}");
+    assert_eq!(stderr, "kuma check: 16 files, 0 errors, 0 warnings\n");
+    let rumdl = Command::new("rumdl")
+        .args(["check", "--no-cache", "--deny-config-warnings", "."])
+        .current_dir(store.root())
+        .output()
+        .unwrap();
+    assert!(
+        rumdl.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rumdl.stdout)
+    );
+}
+
+#[test]
+fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
+    let store = Store::new();
+    let (code, stdout, stderr) = store.kuma(&["kinds"]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    for name in [
+        "concept", "decision", "fact", "history", "person", "project", "source",
+    ] {
+        assert!(stdout.contains(&format!("## {name}\n")), "{name}: {stdout}");
+    }
+    assert_eq!(
+        stdout
+            .matches("- Default: the latest default, unedited")
+            .count(),
+        7
+    );
+    assert!(
+        stdout.contains("- Section \"Role\" (dated lines): "),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("`state` (text; required; one of active, paused, ended)"),
+        "{stdout}"
+    );
+
+    store.edit("kinds/person.md", "## Agreed\n", "## Agreed\n\n## Gifts\n");
+    store.edit(
+        "kinds/person.toml",
+        "[[sections]]\nname = \"Agreed\"",
+        "[[sections]]\nname = \"Gifts\"\nabout = \"Gift ideas.\"\n\n[[sections]]\nname = \"Agreed\"",
+    );
+    store.edit("kinds/fact.toml", "revision = 1", "revision = 7");
+    store.edit(
+        "kinds/concept.toml",
+        "[stamp]\ndefault = \"concept\"\nrevision = 1\n",
+        "",
+    );
+    let (code, stdout, _) = store.kuma(&["kinds"]);
+    assert_eq!(code, Some(0));
+    assert!(
+        stdout.contains("- Default: edited from default revision 1\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("- Default: made in this store\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("- Default: the stamp names a default that this kuma does not know"),
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout
+            .matches("- Default: the latest default, unedited")
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn kinds_reports_an_edit_of_the_template_alone() {
+    let store = Store::new();
+    store.edit("kinds/fact.md", "aliases: []\n", "");
+    let (code, stdout, _) = store.kuma(&["kinds"]);
+    assert_eq!(code, Some(0));
+    assert!(
+        stdout.contains("- Default: edited from default revision 1\n"),
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout
+            .matches("- Default: the latest default, unedited")
+            .count(),
+        6
+    );
+}
+
+#[test]
+fn kinds_reformatting_a_definition_is_no_edit() {
+    let store = Store::new();
+    store.edit(
+        "kinds/fact.toml",
+        "page = false\n",
+        "page   =   false # a single item\n",
+    );
+    let (_, stdout, _) = store.kuma(&["kinds"]);
+    assert_eq!(
+        stdout
+            .matches("- Default: the latest default, unedited")
+            .count(),
+        7
+    );
+}
+
+#[test]
+fn kinds_exits_1_and_names_a_broken_kind_file() {
+    let store = Store::new();
+    store.edit("kinds/fact.toml", "page = false", "page = maybe");
+    let (code, stdout, stderr) = store.kuma(&["kinds"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.starts_with("kinds/fact.toml:12: [K019] "),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("## fact\n"));
+    assert!(stdout.contains("## person\n"));
+}
+
+#[test]
+fn new_creates_an_item_that_passes_the_check_and_prints_its_kind() {
+    let store = Store::new();
+    let (code, stdout, stderr) = store.kuma(&[
+        "new",
+        "person",
+        "--title",
+        "Jane Doe",
+        "--summary",
+        "A carpenter.",
+        "--origin",
+        "owner",
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stdout.starts_with("people/jane-doe.md\n\n## person\n"),
+        "{stdout}"
+    );
+    assert_eq!(
+        store.read("people/jane-doe.md"),
+        "---\ntype: person\ntitle: Jane Doe\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n\n## Topics\n\n## Entries\n"
+    );
+    assert_eq!(store.kuma(&["check"]).0, Some(0));
+}
+
+#[test]
+fn new_proposes_what_claude_inferred_and_verifies_what_the_owner_stated() {
+    let store = Store::new();
+    let fact = store.new_item(&[
+        "fact",
+        "--title",
+        "Shoe size",
+        "--summary",
+        "Size 44.",
+        "--origin",
+        "claude",
+    ]);
+    let text = store.read(&fact);
+    assert!(
+        text.contains("status: proposed\n") && !text.contains("verified: 2026"),
+        "{text}"
+    );
+    let fact = store.new_item(&[
+        "fact",
+        "--title",
+        "Hat size",
+        "--summary",
+        "Size 58.",
+        "--origin",
+        "owner",
+    ]);
+    let text = store.read(&fact);
+    assert!(
+        text.contains("status: current\n") && text.contains("verified: 2026-12-20\n"),
+        "{text}"
+    );
+    assert_eq!(store.kuma(&["check"]).0, Some(0));
+}
+
+#[test]
+fn new_never_replaces_a_file_and_numbers_a_taken_name() {
+    let store = Store::new();
+    let args = [
+        "concept",
+        "--title",
+        "Timber",
+        "--summary",
+        "Wood.",
+        "--origin",
+        "owner",
+    ];
+    assert_eq!(store.new_item(&args), "concepts/timber.md");
+    assert_eq!(store.new_item(&args), "concepts/timber-2.md");
+    assert_eq!(store.new_item(&args), "concepts/timber-3.md");
+}
+
+#[test]
+fn new_names_a_dated_kind_after_its_date_field() {
+    let store = Store::new();
+    let (code, _, stderr) = store.kuma(&[
+        "new",
+        "decision",
+        "--title",
+        "Use larch",
+        "--summary",
+        "Larch.",
+        "--origin",
+        "owner",
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("--field decided=YYYY-MM-DD"), "{stderr}");
+    let path = store.new_item(&[
+        "decision",
+        "--title",
+        "Use larch",
+        "--summary",
+        "Larch.",
+        "--origin",
+        "owner",
+        "--field",
+        "decided=2026-11-30",
+    ]);
+    assert_eq!(path, "decisions/2026-11-30-use-larch.md");
+    assert!(store.read(&path).contains("decided: 2026-11-30\n"));
+    let path = store.new_item(&[
+        "source",
+        "--title",
+        "A letter",
+        "--summary",
+        "On paper.",
+        "--origin",
+        "external",
+    ]);
+    assert_eq!(path, "sources/2026-12-20-a-letter.md");
+}
+
+#[test]
+fn new_makes_a_plain_file_name_and_quotes_what_yaml_would_misread() {
+    let store = Store::new();
+    let path = store.new_item(&[
+        "person",
+        "--title",
+        "Søren Ærø-Ålund",
+        "--summary",
+        "Rust: a note",
+        "--origin",
+        "owner",
+    ]);
+    assert_eq!(path, "people/soeren-aeroe-aalund.md");
+    assert!(store.read(&path).contains("summary: \"Rust: a note\"\n"));
+    assert_eq!(store.kuma(&["check"]).0, Some(0));
+    let (code, _, stderr) = store.kuma(&[
+        "new",
+        "person",
+        "--title",
+        "!!!",
+        "--summary",
+        "x",
+        "--origin",
+        "owner",
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("--name"), "{stderr}");
+    let path = store.new_item(&[
+        "person",
+        "--title",
+        "!!!",
+        "--summary",
+        "x",
+        "--origin",
+        "owner",
+        "--name",
+        "bang",
+    ]);
+    assert_eq!(path, "people/bang.md");
+}
+
+#[test]
+fn new_refuses_an_item_that_breaks_a_rule_and_keeps_no_file() {
+    let store = Store::new();
+    let (code, stdout, stderr) = store.kuma(&[
+        "new",
+        "project",
+        "--title",
+        "Shed",
+        "--summary",
+        "A shed.",
+        "--origin",
+        "owner",
+        "--field",
+        "state=busy",
+    ]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stdout.starts_with("projects/shed.md:"), "{stdout}");
+    assert!(stdout.contains("[K004]"), "{stdout}");
+    assert!(!store.root().join("projects/shed.md").exists());
+}
+
+#[test]
+fn new_refuses_a_kind_or_a_field_that_it_cannot_use() {
+    let store = Store::new();
+    let cases: [(&str, &[&str], &str); 4] = [
+        ("recipe", &[], "the store has no kind `recipe`"),
+        ("history", &[], "a history item is made when a page grows"),
+        (
+            "person",
+            &["--field", "status=current"],
+            "sets `status` itself",
+        ),
+        (
+            "person",
+            &["--field", "phone=1"],
+            "a person has no field `phone`",
+        ),
+    ];
+    for (kind, extra, expected) in cases {
+        let mut args = vec![
+            "new",
+            kind,
+            "--title",
+            "X",
+            "--summary",
+            "Y",
+            "--origin",
+            "owner",
+        ];
+        args.extend_from_slice(extra);
+        let (code, _, stderr) = store.kuma(&args);
+        assert_eq!(code, Some(2), "{kind} {extra:?}: {stderr}");
+        assert!(stderr.contains(expected), "{kind} {extra:?}: {stderr}");
+    }
+    let (code, _, stderr) = store.kuma(&[
+        "new",
+        "person",
+        "--title",
+        "X",
+        "--summary",
+        "Y",
+        "--origin",
+        "friend",
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("use owner, claude or external"), "{stderr}");
+    for folder in ["people", "history"] {
+        assert!(!store.root().join(folder).exists(), "{folder}");
+    }
+}
+
+#[test]
+fn list_prints_each_item_with_its_kind_status_and_title() {
+    let store = Store::new();
+    let (code, stdout, _) = store.kuma(&["list"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""));
+    store.new_item(&[
+        "person",
+        "--title",
+        "Jane Doe",
+        "--summary",
+        "x",
+        "--origin",
+        "owner",
+    ]);
+    store.new_item(&[
+        "fact",
+        "--title",
+        "Shoe size",
+        "--summary",
+        "x",
+        "--origin",
+        "claude",
+    ]);
+    store.new_item(&[
+        "source",
+        "--title",
+        "A letter",
+        "--summary",
+        "x",
+        "--origin",
+        "external",
+    ]);
+    fs::write(store.root().join("facts/broken.md"), "no field block\n").unwrap();
+    let (code, stdout, _) = store.kuma(&["list"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        stdout,
+        "facts/broken.md\tfact\tunreadable\t\nfacts/shoe-size.md\tfact\tproposed\tShoe size\npeople/jane-doe.md\tperson\tcurrent\tJane Doe\nsources/2026-12-20-a-letter.md\tsource\t-\tA letter\n"
+    );
+    let (_, stdout, _) = store.kuma(&["list", "--kind", "fact", "--status", "proposed"]);
+    assert_eq!(stdout, "facts/shoe-size.md\tfact\tproposed\tShoe size\n");
+}
+
+#[test]
+fn a_settings_file_that_is_a_symlink_stays_one() {
+    let home = tempfile::tempdir().unwrap();
+    let dotfiles = home.path().join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    fs::write(dotfiles.join("config.toml"), "# mine\n").unwrap();
+    fs::create_dir_all(home.path().join(".config/kuma")).unwrap();
+    let link = home.path().join(".config/kuma/config.toml");
+    std::os::unix::fs::symlink(dotfiles.join("config.toml"), &link).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+        .current_dir(home.path())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", home.path())
+        .args(["init", "brain"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    let text = fs::read_to_string(dotfiles.join("config.toml")).unwrap();
+    assert!(text.contains("# mine\n"), "{text}");
+    let expected = format!(
+        "store = \"{}\"",
+        Path::new(home.path()).join("brain").display()
+    );
+    assert!(text.contains(&expected), "{text}");
+}
+
+#[test]
+fn new_refuses_a_kind_folder_that_is_a_symlink() {
+    let store = Store::new();
+    let outside = store.home.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, store.root().join("facts")).unwrap();
+    let (code, _, stderr) = store.kuma(&[
+        "new",
+        "fact",
+        "--title",
+        "Leak",
+        "--summary",
+        "x",
+        "--origin",
+        "owner",
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("is not a folder of the store"), "{stderr}");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
+fn list_keeps_the_items_of_a_kind_that_cannot_be_read() {
+    let store = Store::new();
+    store.new_item(&[
+        "fact",
+        "--title",
+        "Shoe size",
+        "--summary",
+        "x",
+        "--origin",
+        "owner",
+    ]);
+    store.edit("kinds/fact.toml", "page = false", "page = maybe");
+    let (code, stdout, _) = store.kuma(&["list"]);
+    assert_eq!(
+        (code, stdout.as_str()),
+        (Some(0), "facts/shoe-size.md\t-\tno kind\tShoe size\n")
+    );
+}
+
+#[test]
+fn kinds_ignores_layout_in_a_template_and_reads_a_missing_one_as_an_edit() {
+    let store = Store::new();
+    store.edit("kinds/fact.md", "## Fact\n", "## Fact   \n");
+    let text = store.read("kinds/fact.md");
+    fs::write(store.root().join("kinds/fact.md"), text + "\n\n").unwrap();
+    let (_, stdout, _) = store.kuma(&["kinds"]);
+    assert_eq!(
+        stdout
+            .matches("- Default: the latest default, unedited")
+            .count(),
+        7,
+        "{stdout}"
+    );
+    fs::remove_file(store.root().join("kinds/fact.md")).unwrap();
+    let (code, stdout, _) = store.kuma(&["kinds"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        stdout.contains("- Default: edited from default revision 1\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn kinds_does_not_follow_a_symlinked_kind_file() {
+    let store = Store::new();
+    let elsewhere = store.home.path().join("fact.toml");
+    fs::rename(store.root().join("kinds/fact.toml"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, store.root().join("kinds/fact.toml")).unwrap();
+    let (_, stdout, _) = store.kuma(&["kinds"]);
+    assert!(!stdout.contains("## fact\n"), "{stdout}");
+}
+
+#[test]
+fn new_refuses_values_that_it_cannot_use() {
+    let store = Store::new();
+    let cases: [(&[&str], &str); 5] = [
+        (
+            &["fact", "--field", "verified=2026-12-20"],
+            "sets `verified` itself",
+        ),
+        (
+            &["decision", "--field", "dec=2026-12-20"],
+            "a decision has no field `dec`",
+        ),
+        (
+            &["decision", "--field", "decided=soon"],
+            "--field decided=YYYY-MM-DD",
+        ),
+        (&["fact", "--name", "Foo Bar"], "use `foo-bar`"),
+        (
+            &["fact", "--field", "rests_on=[a]", "--summary", "a\rb"],
+            "is one line",
+        ),
+    ];
+    for (args, expected) in cases {
+        let mut full = vec!["new"];
+        full.extend_from_slice(args);
+        full.extend_from_slice(&["--title", "X", "--origin", "owner"]);
+        if !args.contains(&"--summary") {
+            full.extend_from_slice(&["--summary", "Y"]);
+        }
+        let (code, _, stderr) = store.kuma(&full);
+        assert_eq!(code, Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+    let (code, _, stderr) = store.kuma_with_today(
+        "soon",
+        &[
+            "new",
+            "fact",
+            "--title",
+            "X",
+            "--summary",
+            "Y",
+            "--origin",
+            "owner",
+        ],
+    );
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("KUMA_TODAY"), "{stderr}");
+}
+
+#[test]
+fn new_keeps_an_item_with_a_warning_and_splits_a_field_at_the_first_equals_sign() {
+    let store = Store::new();
+    let path = store.new_item(&[
+        "source",
+        "--title",
+        "Bank letter",
+        "--summary",
+        "Account DK5000400440116243",
+        "--origin",
+        "external",
+        "--field",
+        "author=a=b",
+    ]);
+    let text = store.read(&path);
+    assert!(text.contains("author: a=b\n"), "{text}");
+}
+
+#[test]
+fn new_cuts_a_long_name_at_a_word_and_spells_out_letters() {
+    let store = Store::new();
+    let title = "Straße ".to_owned() + &"word ".repeat(20);
+    let path = store.new_item(&[
+        "fact",
+        "--title",
+        &title,
+        "--summary",
+        "x",
+        "--origin",
+        "owner",
+    ]);
+    let stem = path.trim_start_matches("facts/").trim_end_matches(".md");
+    assert!(stem.starts_with("strasse-word-"), "{stem}");
+    assert_eq!(stem.len(), 57, "{stem}");
+}
+
+#[test]
+fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
+    let store = Store::new();
+    store.new_item(&[
+        "fact",
+        "--title",
+        "Shoe size",
+        "--summary",
+        "x",
+        "--origin",
+        "owner",
+    ]);
+    for args in [["list", "--kind", "fac"], ["list", "--status", "cur"]] {
+        let (_, stdout, _) = store.kuma(&args);
+        assert_eq!(stdout, "", "{args:?}");
+    }
+    std::os::unix::fs::symlink(
+        store.root().join("facts/shoe-size.md"),
+        store.root().join("facts/link.md"),
+    )
+    .unwrap();
+    let (_, stdout, _) = store.kuma(&["list"]);
+    assert_eq!(stdout, "facts/shoe-size.md\tfact\tcurrent\tShoe size\n");
+}
+
+#[test]
+fn kinds_names_itself_when_it_cannot_run() {
+    let home = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", home.path())
+        .arg("kinds")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("kuma kinds: "));
+}
+
+#[test]
+fn writing_the_settings_keeps_their_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let settings = home.path().join(".config/kuma/config.toml");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, "").unwrap();
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+        .current_dir(home.path())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", home.path())
+        .args(["init", "brain"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        fs::metadata(&settings).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

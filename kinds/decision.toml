@@ -1,0 +1,63 @@
+[stamp]
+default = "decision"
+revision = 1
+
+[texts]
+what = "One item per decision: the decision, the reason, the options rejected, and the evidence. Not a lasting fact; use `fact`. Not the project that it belongs to; use `project`."
+when = "The owner decides something that later work depends on."
+name = "YYYY-MM-DD-short-name, with the `decided` date"
+
+[kind]
+folder = "decisions"
+page = false
+status = true
+verified = true
+file_name = "dated"
+date_field = "decided"
+
+[fields.aliases]
+list = true
+
+[fields.rests_on]
+type = "path"
+list = true
+
+[fields.decided]
+type = "date"
+required = true
+
+[fields.project]
+type = "path"
+target = "project"
+
+[fields.replaces]
+type = "path"
+target = "same"
+
+[fields.replaced_by]
+type = "path"
+target = "same"
+
+[[sections]]
+name = "Decision"
+about = "The decision in one or two sentences."
+
+[[sections]]
+name = "Reason"
+about = "Why the owner chose it."
+
+[[sections]]
+name = "Options rejected"
+about = "One line per option, with the reason."
+
+[[sections]]
+name = "Evidence"
+about = "The sentence from the session or the quote from the source."
+
+[[sections]]
+name = "People"
+about = "One link per person involved."
+
+[[sections]]
+name = "Topics"
+about = "One link per concept page that this item belongs to."

@@ -1,0 +1,80 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repository is
+
+Kuma is a persistent memory that Claude keeps for one person.
+This repository holds only the `kuma` Rust program and its gates.
+The memory itself is a store: a separate private git repository that `kuma init` creates, found as the README describes.
+This repository holds nothing about any user: no names, paths, emails or items.
+
+`docs/design.md` is the design. Where the code and the design differ, ask the owner which one is right.
+
+## Commands
+
+```sh
+just setup             # Turn on the pre-commit hook; once per clone.
+just check             # fmt, clippy, test, doc, rumdl and tombi; needs the Rust toolchain, rumdl, tombi and betterleaks.
+just ci                # Adds typos, actionlint and cargo-deny; these run in CI, not locally.
+just markdown          # rumdl check of the whole repository.
+cargo test <name>      # Run the tests whose name contains <name>.
+cargo run -- --store <folder> check   # Kuma's own check of a store: exit 0 when clean, 1 on an error, 2 when it cannot run.
+```
+
+Every gate fails on a warning: the `justfile` sets `CARGO_BUILD_WARNINGS=deny`.
+Run a cargo command outside `just` with that variable too, or a warning that CI rejects passes locally.
+
+## Git
+
+- Every change goes through a branch and a pull request, and is merged only after the owner approves that pull request in the conversation.
+
+- Keep the main checkout on `main`, and do code work in a temporary worktree outside it:
+
+  ```sh
+  git worktree add ~/.worktrees/kuma-<branch> -b <branch> main
+  git worktree remove ~/.worktrees/kuma-<branch> && git branch -d <branch>
+  ```
+
+- The repository has no branch protection, so the pull request rule is a convention that only Claude keeps.
+
+- The pre-commit hook checks a copy of the index, not the working tree.
+  Do not use `--no-verify` to get past a failing check; fix the file.
+
+## The Rust program
+
+- One package at the root: `src/lib.rs` holds the logic and `src/main.rs` stays a thin entry point, so tests call the library directly.
+- `src/location.rs` finds, opens and creates a store; `src/check.rs` and `src/rules.rs` hold `kuma check`.
+- Lints live in `Cargo.toml`: `unsafe` is forbidden, `clippy::pedantic` warns, and `unwrap`, `expect`, `dbg!` and `todo!` are denied.
+  `clippy.toml` allows `unwrap` and `expect` in test code: `#[test]` functions, `#[cfg(test)]` modules and the files in `tests/`.
+- The toolchain is pinned in `rust-toolchain.toml`. Raise it together with `rust-version` in `Cargo.toml`.
+- `kuma` calls the `rumdl` command, not the `rumdl_lib` crate: rumdl's stability policy covers the command and excludes the Rust API.
+  Run it with `--no-cache` and `--deny-config-warnings`, and gate on `rumdl check`, because `rumdl fmt` exits 0 with findings left.
+- `kuma` drives git through the `git` command, not a git crate.
+- `kuma check` calls the `betterleaks` command at the version that `src/betterleaks.rs` pins (D-19).
+  Raise `VERSION` and `RULES_HASH` there together with the install step in `.github/workflows/code.yml`.
+- Each rule of `kuma check` has a code from K001 in `src/finding.rs`. A code never changes meaning, so a new rule gets the next free code.
+- Each rule has a test in `tests/check.rs` that breaks one valid store minimally and expects exactly one finding.
+  The valid store itself must pass with no finding, so every rule has an accepted input and a rejected one.
+- Watch each new test fail once, on the unfixed code or on a scratch copy with one planted fault.
+- In each pull request's review, one reviewer plants about one fault per behavior that the change claims, at its guard or boundary, in the changed lines or the code they call.
+  For a deleted check, the fault puts the check back. A review of fixes plants no faults.
+- A surviving fault that a caller could observe gets a test, or a case in an existing test.
+  It gets none only when it behaves the same (say why), is unreachable, or changes wording outside the contract, log text or speed.
+- The reviewer tags each surviving fault; the builder follows the tag and brings a disagreement to the owner.
+  The review report lists every surviving fault left without a test.
+- Set no coverage or mutation-score target.
+- Tests that run the `kuma` binary clear the environment or pass `--store`, so that a developer's own store and settings never take part.
+- A workflow installs each tool at a pinned version; `.github/scripts/install-pinned.sh` also verifies a SHA-256 checksum.
+  Actions are pinned by commit hash, so a version bump changes the hash and the comment beside it.
+
+## Items
+
+- `kinds/` holds the default kinds that `kuma init` copies into a store, and `kinds/README.md` defines the keys of a kind.
+  A default never changes once a store holds it: a change adds the next revision in `src/defaults.rs`.
+- A path in a field is written from the store root, such as `people/jane-doe.md`.
+  A link in a body is a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`.
+- The path of an item is its identity: never rename or move an item.
+- `sources/` in a store holds raw material byte for byte; never edit it.
+- `rumdl fmt` may rewrite only the spacing rules listed in `.rumdl.toml`.
+  Fix any other finding by hand, because some of rumdl's fixes change meaning: a line that starts with `#52` becomes a heading.

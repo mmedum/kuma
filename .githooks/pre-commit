@@ -1,0 +1,46 @@
+#!/bin/sh
+# Checks the staged state of the repository before git records a commit. `just setup` turns it on.
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+if ! command -v just >/dev/null 2>&1; then
+    echo "pre-commit: just is not installed, so the checks cannot run" >&2
+    exit 1
+fi
+
+# --no-renames lists the old path of a rename, and quotePath=false keeps names such as æble.rs unquoted.
+staged=$(git -c core.quotePath=false diff --cached --name-only --no-renames)
+rust=no
+toml=no
+if printf '%s\n' "$staged" | grep -Eq '(\.rs|^Cargo\.toml|^Cargo\.lock|^clippy\.toml|^rust-toolchain\.toml|^justfile|^\.cargo/.*)$'; then
+    rust=yes
+fi
+
+if printf '%s\n' "$staged" | grep -q '\.toml$'; then
+    toml=yes
+fi
+
+# Other sessions may hold unfinished files in the working tree, so the checks run on a copy of the index.
+# Cargo reuses the build cache of the working tree, so a commit does not rebuild every dependency.
+target="$(pwd)/target"
+copy=$(mktemp -d)
+trap 'rm -rf "$copy"' EXIT
+git checkout-index --all --prefix="$copy/"
+cd "$copy"
+
+# Any change can break a link, including a rename or the deletion of a file that is not markdown,
+# so the markdown check runs on every commit. It takes milliseconds.
+just markdown
+
+if [ "$toml" = yes ]; then
+    just toml
+else
+    echo "pre-commit: no TOML file is staged, so the TOML check was skipped"
+fi
+
+if [ "$rust" = yes ]; then
+    CARGO_TARGET_DIR="$target" just fmt lint
+else
+    echo "pre-commit: no Rust file is staged, so the Rust checks were skipped"
+fi
