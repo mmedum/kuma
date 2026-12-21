@@ -1,13 +1,14 @@
-# Kuma: design
+# Kuma: architecture
 
 Kuma is a persistent memory that Claude keeps for one person, the owner.
 The memory is a set of markdown files in a git repository, called the store.
 The `kuma` program creates, checks and saves the items in the store.
 
 This document states what Kuma is and why it is built this way.
-Each decision has an entry `D-NN` under [Decisions](#decisions), and each undecided point has an entry `O-NN` under [Open questions](#open-questions).
+Each decision has an entry `D-NN` under [Decisions](#decisions).
 The decisions live in this document and in no second file.
-Version 0.1.0 of the program has one command, `kuma check`; every other command in this document is planned.
+Open questions are GitHub issues of this repository.
+The [first-build plan](plans/2026-12-21-first-build.md) holds the parts of the design that the code does not have.
 
 ## Goal
 
@@ -16,13 +17,18 @@ Claude reads it, writes to it and navigates it.
 The owner works through the conversation and does not need to open the files.
 Claude runs `kuma`. The owner talks, answers yes or no, and types no `kuma` command in daily use (D-21).
 
+### Non-goals
+
+- Kuma does not look something up on every message, because that spends context on turns that need no memory (D-12).
+- Kuma runs nothing in the background, because background sync fails without anyone seeing it (D-15).
+- Kuma does not erase text from the git history, because a rewrite needs a forced push and breaks every other clone (D-14).
+
 ## Parts
 
 | Part | What it is |
 |---|---|
 | The program | The `kuma` command, written in Rust, in a public repository under Apache-2.0. It holds no one's memory. |
 | The store | One private git repository per owner, made by `kuma init`. It holds the items and the kinds, and its git history holds the running record. |
-| The Claude Code setup | A skill, a hook at the start of a session, access to the store from any folder, and a wrap-up at the end of a session. Planned. |
 
 The program and the store are separate repositories, so that the program can be shared and a store never is (D-01).
 
@@ -41,19 +47,16 @@ A folder without `.kuma.toml` is not a store.
 
 | Command | What it does |
 |---|---|
-| `kuma init [path]` | Creates a store with the default kinds, and installs the merge driver and the pre-commit hook. It writes a path other than the default into the settings file. It refuses an existing store and points to `kuma use`, and it refuses a folder that is not empty. |
-| `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the merge driver and the pre-commit hook. It refuses a folder that is not a store, and a shallow clone. |
+| `kuma init [path]` | Creates a store with the default kinds, and installs the pre-commit hook. It writes a path given as `[path]` into the settings file when `kuma` would not find that store otherwise. A store chosen by `--store` or `KUMA_STORE` is not written. It refuses an existing store and points to `kuma use`, and it refuses a folder that is not empty. |
+| `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the pre-commit hook. It refuses a folder that is not a store, and a shallow clone. |
 | `kuma path` | Prints the path of the store. |
-| `kuma edit` | Pulls, then opens `$EDITOR` in the store. When the pull fails, it says so and opens the store anyway. |
+| `kuma edit` | Pulls, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull fails, it says so and opens the store anyway. |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items. |
 | `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. |
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
-| `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
-| `kuma review` | Prints the facts for the weekly review. |
-| `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
 
 The first four commands are for the owner: two for setup and two for optional browsing.
 Claude runs the others (D-21).
@@ -63,15 +66,15 @@ Claude runs the others (D-21).
 | Path in the store | Content |
 |---|---|
 | `.kuma.toml` | The format of the store and the levels of the never rules. See [The store file](#the-store-file). |
-| `.gitattributes` | Names the merge driver for the items. See [Storage and git](#storage-and-git). |
+| `.rumdl.toml` | The markdown rules of the items. Which other tool files a store gets is open ([#8](https://github.com/mmedum/kuma/issues/8)). |
 | `kinds/` | Two files per kind: `<kind>.toml`, the definition, and `<kind>.md`, the template. |
 | One folder per kind, such as `people/` | The items. One item is one file, directly in the folder of its kind. |
 | `sources/` | Source items, and the raw files beside them. |
 | `hot.md` | The core that every session reads first. |
 | `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
 
-The store holds no generated file: `kuma` computes the list of items and the links between them on request (D-26).
-`kuma` reads `.kuma.toml`. Every other hidden file or folder holds no item, and the check skips it (O-09).
+The store holds no generated file: `kuma` computes the list of items on request (D-26).
+`kuma` reads `.kuma.toml`. Every other hidden file or folder holds no item, and the check skips it ([#13](https://github.com/mmedum/kuma/issues/13)).
 
 ### The store file
 
@@ -84,43 +87,20 @@ personal_numbers = "warn"
 allowed = []
 ```
 
-- `store_format` is a whole number. A `kuma` that is older than the format refuses to write, and names the version that the store needs. A `kuma` that is newer than the format refuses too, and names the upgrade step.
+- `store_format` is a whole number. `kuma` refuses every command on a store of another format. For a newer format it asks for a newer `kuma`; for an older one it names both formats.
 - `[never]` sets a level for each category of the never rules, and `allowed` lists the false alarms that the owner allowed. See [What is too sensitive](#what-is-too-sensitive).
-- When `kuma` cannot read `.kuma.toml` or its `[never]` table, it refuses every save and names the file and the line. It does not fall back to the defaults, and reading the store still works (D-31).
-- `kuma` publishes a JSON Schema for `.kuma.toml` and for a kind file. The first line of each file names its schema, so that an editor and a TOML checker can validate the file (O-26).
+- When `kuma` cannot parse `.kuma.toml`, every command stops with exit 2 and names the file.
+- When the commit would hold a `[never]` table that `kuma` cannot read, `kuma` refuses the save and names the file and the line. It does not fall back to the defaults, and reading the store still works (D-31).
 
 ## What the store holds
 
 People, projects, decisions with their reasons, facts about the owner, concepts that the owner has learned, and the raw material behind those concepts.
-
-An item enters only when all three answers are yes (D-02):
-
-1. Would a later session do something differently because of it?
-2. Would a later session fail to find it by itself in a live source, such as the code, the mail or the calendar?
-3. Will it still be true in a few weeks? An open commitment passes this question until it is done.
-
-Raw material that the owner adds on purpose is exempt from question 2.
-It stays as it is, because concepts derived from it lose detail.
-
-A live source wins over the store: the code, the mail, the calendar.
-
-| Knowledge | Place |
-|---|---|
-| How the owner wants Claude to work | The owner's standing instructions for Claude, outside the store (D-03) |
-| Facts about one codebase | That codebase and its documents |
-| Goals, state, what was tried and dropped, commitments | The project page |
-| A choice and its reason | A decision item |
-| Reports, papers and articles that the owner adds | A source item, unchanged |
-| Findings and concepts | Concept pages that link to source items |
-| Lessons across projects | Concept pages or fact items |
-| The plan of one task | The session, or the codebase |
-| Mail, contracts, statements, documents | They stay where they are. The page that they belong to gets a dated line with the URL of the original as its source. |
-| An agreement with a person | A dated line on that person's page. It becomes a decision item only when it changes how a project proceeds. |
+The rules that decide what enters are planned; see [What the store holds](plans/2026-12-21-first-build.md#what-the-store-holds) in the plan.
 
 ## Kinds
 
 Every item has a kind.
-The kind decides the folder, the fields, the sections and how the item ages.
+The kind decides the folder, the fields and the sections.
 A store defines its own kinds: the owner can create, edit and delete them (D-04).
 
 ### The default kinds
@@ -131,8 +111,6 @@ After that they are ordinary files of the store.
 It reports when a kind file differs from the default that its stamp names, and it never overwrites a kind file that the owner edited (D-05).
 `kuma` never updates a kind by itself.
 `kuma kinds` reports a default that has a newer revision.
-Claude then tells the owner what changes and which items it affects, and on the owner's yes it updates the kind and edits those items in one commit.
-For a kind that the owner edited, Claude shows both versions and proposes a merge.
 
 | Kind | Folder | What it is |
 |---|---|---|
@@ -149,14 +127,12 @@ The other kinds are single items.
 A page carries `status` and no `verified`, because each of its dated lines carries its own confirmation (D-27).
 A single item keeps `verified`.
 
-A new kind is worth its own folder when it differs from every other kind in its fields, its aging limit, its confirmation level, or the cue by which Claude looks for it.
-A topic or a project never creates a folder.
 Two kinds cannot share a folder, and a kind cannot take a folder that the store uses itself: `kinds`.
 
 ### What a kind declares
 
 A kind is a TOML definition plus a markdown template (D-06).
-The published JSON Schema is the home of the exact keys; this section names what they express.
+`kinds/README.md` in the program's repository defines the exact keys.
 
 | A kind declares | Detail |
 |---|---|
@@ -164,22 +140,19 @@ The published JSON Schema is the home of the exact keys; this section names what
 | Three texts | What it is, when Claude creates one, and the file name rule. |
 | Fields | For each: its type, one value or a list, required or not, and the allowed values. |
 | Reference fields | A field that holds the path of another item names the kind that it may point to. |
-| Sections | The sections of the body, which of them hold dated lines, and the order of those lines where it is not newest first. |
+| Sections | The sections of the body, which of them hold dated lines, and the order of those lines where it is not newest first. Whether an undeclared section is an error is open ([#11](https://github.com/mmedum/kuma/issues/11)). |
 | Status | Whether its items carry `status`. |
 | Verified | Whether its items carry `verified`. |
-| Page or single item | Whether old dated lines move to a history item when the size limit is reached. |
-| Aging limits | The limit, the unit that ages (the item, or a dated line in a named section), and the date that it counts from. |
-| Confirmation level | How an item that Claude inferred gets confirmed. See [How information enters](#how-information-enters). |
+| Page or single item | Whether its items are pages, which have the size limits of a page. |
 
 A kind chooses among behaviors that the program defines.
 It cannot add a behavior, and kinds do not inherit from each other (D-07).
 A kind file is checked as strictly as an item, with rule codes of its own.
-When `kuma` cannot read a kind file, it refuses every save and names the file and the line; reading the store still works (D-31).
+When the commit would hold a kind file that `kuma` cannot read, `kuma` refuses the save and names the file and the line; reading the store still works (D-31).
 The check reports an item whose kind file is missing, and `kuma` refuses a save that touches that item.
 
 The text "what it is" names the neighboring kind to use instead, such as "not a decision; use `fact`".
 Claude chooses a kind from these texts, and a wrong choice still produces a valid item that no check can catch.
-So the texts are tested with a set of example cases whenever they change.
 
 A template holds no comments.
 Each rule about a kind lives once, in the texts of the kind, and an item holds data only (D-06).
@@ -191,11 +164,10 @@ Each rule about a kind lives once, in the texts of the kind, and an item holds d
 | Common fields | `type`, `title`, `summary`, `created`, `updated` and `origin` on every item. |
 | Status values | `proposed`, `current`, `replaced`, `rejected` and `set-aside`. |
 | The dated line | One form everywhere. See [Dated lines](#dated-lines). |
-| Identity | The path of an item is its identity. An item is never renamed or moved. |
+| Identity | The path of an item is its identity. |
 | Links | See [Links](#links). |
 | Never rules | The rules are the same in every store. A store sets only their levels. See [What is too sensitive](#what-is-too-sensitive). |
-| Size limits | See [Checks](#checks). |
-| Writes | Every write goes through `kuma save`. |
+| Size limits | See [Checks](#checks). Whether a single item gets a limit is open ([#10](https://github.com/mmedum/kuma/issues/10)). |
 | `history` and `source` | They may gain fields. They cannot be deleted or have their behavior changed, because the size limit and the raw files depend on them. |
 
 These rules are fixed because Claude and the owner rely on them to trust and to audit the memory (D-07).
@@ -204,7 +176,7 @@ These rules are fixed because Claude and the owner rely on them to trust and to 
 
 | Change | What `kuma` does |
 |---|---|
-| Delete a kind that has items | Refuses, and prints the number of items. |
+| Delete a kind that has items | `kuma check` reports K018 for each item of the kind, because no kind declares its folder. `kuma save` does not refuse the deletion. |
 | Rename a kind or its folder | Refuses, because the path of every item would change. |
 | Any other change to a kind file | `kuma save` checks every item of that kind and refuses until all of them fit. |
 
@@ -212,20 +184,17 @@ Claude edits the items that no longer fit, as ordinary edits.
 The change to the kind and the edits to its items land in one commit.
 `kuma` never rewrites items by itself (D-08).
 
-These changes need the owner's yes in the conversation before they are saved: creating a kind, changing a kind, deleting a kind without items, changing a level in `[never]`, and changing the allowance list.
-Each of them changes a rule for many items at once; a change to one item goes in directly.
-For a kind, Claude asks in the conversation and the running record shows the change.
-For the never rules, a hook enforces the yes; see [The never rules](#the-never-rules).
+A change that lowers a level in `[never]` or adds to the allowance list needs `kuma save --confirm`; see [The never rules](#the-never-rules).
+The owner's yes for the other changes to the rules is planned; see [Changing a kind](plans/2026-12-21-first-build.md#changing-a-kind) in the plan.
 
-`kuma check` reads the kind files as git has them committed, not as they are on disk.
+`kuma save` and the store's pre-commit hook read the kind files as the commit holds them, not as they are on disk; the `kuma check` command reads the disk.
 So a change to a kind that waits for the owner's yes affects no other session.
 A save that changes a kind is checked against the state that it saves, which includes its own kind file.
 
 ### How Claude learns the kinds
 
-`kuma kinds` prints the three texts of every kind, and a session runs it at its start.
+`kuma kinds` prints the three texts of every kind.
 `kuma new <kind>` prints the texts of that kind again.
-Past about 30 kinds, the start of a session loads only the names and the cues, and Claude reads the full texts when it needs them (D-09).
 
 ## Items
 
@@ -237,12 +206,12 @@ It rejects anything that two YAML readers could read differently, such as `title
 
 | Field | Meaning |
 |---|---|
-| `type` | The kind. It matches the folder and never changes. |
-| `title` | The only place for the title. The body has no level-1 heading. |
+| `type` | The kind. It matches the folder. |
+| `title` | The only place for the title. The body has no level-1 heading. How other markdown programs show such an item is not checked ([#15](https://github.com/mmedum/kuma/issues/15)). |
 | `summary` | One line that names what is inside. |
-| `created` | The date of creation. It never changes. |
-| `updated` | The date of the last change to the body or to a field other than `verified`. `kuma save` sets it. |
-| `origin` | Who first supplied it: `owner`, `claude` or `external`. It never changes. |
+| `created` | The date of creation. |
+| `updated` | A date. `kuma new` sets it to the day of creation. Nothing compares the dates of an item with each other ([#12](https://github.com/mmedum/kuma/issues/12)). |
+| `origin` | Who first supplied it: `owner`, `claude` or `external`. |
 | `status` | On kinds that carry it. See [Status and replacement](#status-and-replacement). |
 | `verified` | On kinds that carry it. The date on which the owner confirmed the item or Claude checked it against a live source. Required when `status` is `current`. |
 | `rests_on` | The paths of the items that this one depends on. |
@@ -264,10 +233,8 @@ A dated line has one form everywhere, with the date first:
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
 - The source is one of four things: `owner`, `claude`, the path of a file in the store, or a URL. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without a URL, such as a letter on paper, becomes a source item, and the line names the path of that item.
-- The mark is `proposed` or `set-aside`. A line that Claude inferred, or that came from outside, ends with `| proposed` until the owner answers. Claude does not use such a line as a fact.
-- The owner's yes removes the mark; the source stays, because the commit records the yes. In a section whose lines age, the yes also renews the date. In a section without an aging limit, such as "Entries", the date is the day of the event and stays. On a commitment the yes removes only the mark, because the opening date never changes (D-23).
-- After the owner's no, Claude deletes the line. On a commitment whose new state Claude inferred, the no puts back the earlier state and its source instead, so the commitment stays. A line that gets no answer within a month gets the mark `set-aside`; time never deletes it (D-29).
-- To renew a date, Claude rewrites the date on the line. Git keeps the old one.
+- The mark is `proposed` or `set-aside`. A save that removes a mark needs the owner's answer, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
+- On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23).
 
 A dated section holds only dated lines, and the check rejects a paragraph there.
 A section may be empty.
@@ -285,8 +252,7 @@ A commitment is a dated line with a state after the date:
 ```
 
 - The first date is the day on which the commitment was opened, and it never changes (D-23).
-- The state is `open`, or `done` or `dropped` with the date of that state. Aging counts from the date of the state, which for an open commitment is the opening date.
-- The source names who stated the latest state. A state that Claude inferred gets the source `claude` and the mark `proposed`.
+- The state is `open`, or `done` or `dropped` with the date of that state.
 - Commitments are ordered by their opening date, so a line keeps its place when its state changes.
 
 ### The running record
@@ -315,11 +281,11 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`. `--no` and `--withdraw` need removed lines with a mark that have no such added line, or for `--no`, `status` going to `rejected`.
 - On a commitment, `--yes` keeps the state and `--no` puts back the earlier state, so `kuma save` tells them apart by the state of the added line with the same opening date and text.
 - A save that removes a line with a mark from an item, or moves `status` from `proposed` or `set-aside` to `current` or `rejected`, is refused unless `--yes`, `--no` or `--withdraw` names the item, because only the owner answers a proposal. These cases need no option: the same commit adds the line, mark included, to another file, as a move to a history item or a merge does; the line stays with its mark, as in a fix to fit a kind; the item is deleted, which is a `removed` event; and the commit adds a line to `erased.md`, because "forget this" is the owner's own decision.
-- `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves only for a proposal that repeats another in other words, or with another date or source. A withdrawal counts as neither a yes nor a no. Claude tells the owner, who can say "undo that", and the weekly review shows the count of withdrawals.
+- `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves only for a proposal that repeats another in other words, or with another date or source. A withdrawal counts as neither a yes nor a no.
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
-- Claude passes `--used` and `--missed` with the next save of the session, at the latest at the wrap-up. A save with only these options makes a commit without a change to a file.
+- A save with only `--used` and `--missed` makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask-list entry for `kuma save --confirm` matches nothing else.
-- The commit message is `Save <path>`, or `Save N files` with the list of paths, followed by the trailers.
+- The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file changed, followed by the trailers.
 - `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. The rebase of the pull keeps a commit that it empties (`git rebase --empty=keep`), so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
 - `kuma save` checks the answers, and the pre-commit hook does not. A plain `git commit` by the owner is the owner's own answer and carries no trailer.
 - `kuma use` refuses a shallow clone, because the record needs the whole history.
@@ -348,7 +314,7 @@ The items form one graph: an item is a node, a reference field is an edge with a
 
 - A link in the body is a standard relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. The double-bracket form is not used, because no check can verify it (D-10).
 - A path in a field is written from the root of the store, such as `people/jane-doe.md`.
-- Each relation is stored once, in the reference field of one item. The item that it points to holds no list in return: a project page has no list of its decisions. `kuma links <item>` computes the relations in both directions.
+- Each relation is stored once, in the reference field of one item. The item that it points to holds no list in return: a project page has no list of its decisions.
 - One relation is stored twice. A concept keeps `rests_on` and also links to the same items under "Sources", and the check requires that every path in `rests_on` appears as a link there.
 - The store has no free tags. A topic is a concept page, and an item that belongs to a topic links to that page under "Topics" (D-11).
 - A concept page links to its sources and to at most three related concepts.
@@ -356,131 +322,28 @@ The items form one graph: an item is a node, a reference field is an edge with a
 ## Status and replacement
 
 - A new item starts as `proposed`, unless the owner stated it. Then it starts as `current`.
-- Claude uses only `current` items as facts. It may mention a `proposed` item as unconfirmed.
 - The review queue is the set of `proposed` items.
-- A decision or a fact that changes gets a new item. The new item names the old one in `replaces`, and the old one gets `status: replaced` and `replaced_by`. Links to the old item stay.
-- When an item is replaced, Claude lists the items that name it in `rests_on` and proposes for each: keep or replace.
-- `rejected` means that the owner said no to a proposed item. `set-aside` means that nobody answered within a month of `created`.
-- A page is not replaced because its content changed. A change is a new dated line, and the current part is updated.
-- A merge is the one case in which a page gets `status: replaced`. The item with the earlier `created` date survives, gains the title of the other as an alias, and takes over its lines. The other file stays, emptied of its lines, with `replaced_by`.
+- `rejected` means that the owner said no to a proposed item.
 
-The check does not yet verify that `replaces`, `replaced_by` and `status` agree (O-05).
-
-## How information enters
-
-| Path | Confirmation |
-|---|---|
-| The owner states it, including a correction, a decision or a deletion | None. The statement is the confirmation. |
-| A renewed `verified` date after Claude checked a live source | None |
-| A merge of two duplicates that Claude finds | None. Claude tells the owner in the conversation, and the owner can say "undo that". |
-| Items and dated lines that Claude inferred from a session | In a batch at the wrap-up, at most 7 per wrap-up |
-| A change to the core; a replacement of a decision; anything from mail, documents or the web; a deletion that Claude proposes; a fact about money that the owner did not state | One by one, when it arises |
-
-- Claude shows the evidence with each item: the sentence from the session or the quote from the source.
-- Proposals beyond the cap stay `proposed` for the next wrap-up.
-- An item or a line that stays `proposed` for a month becomes `set-aside`. Claude can still find it, and mentions it now and then. The owner's yes confirms it, and the owner's no lets Claude remove it (D-29).
-- When the owner rejects the same narrow pattern twice, Claude proposes a rule not to propose it. The owner can lift the rule.
-
-## How Claude uses the store
-
-At the start of a session, Claude gets:
-
-1. The core, `hot.md`: who the owner is, the facts that every session needs, and the routing rules.
-2. The texts of the kinds.
-3. The latest entries of the running record, from `kuma log`.
-4. The number of `proposed` items.
-5. Once a week, the facts for [the weekly review](#the-weekly-review).
-
-Routing rules cover work with no starting place, such as "before replying to a person, read that person's page".
-When no rule covers a task, Claude reads the list of all items from `kuma list` and searches the text.
-Nothing is added on every message (D-12).
-
-When an answer uses the store, Claude names the item.
-When the store has no answer, Claude says so.
-
-Loading the page of the project that matches the session's folder is a trial (O-11).
-
-## How the owner stays in control
-
-- Claude names what it used.
-- Claude presents the review queue and the weekly review in the conversation.
-- The owner corrects by saying so.
-- `kuma view` shows the whole store in the browser. See [The browser view](#the-browser-view).
-
-Two signals show whether the three questions are right.
-A miss: the owner repeats something that Claude should have known.
-An unused item: nothing has read it for months.
-The running record notes both, as `missed` and `used`.
-
-### The weekly review
-
-Once a week, at the start of a session, Claude gives one short review (D-34).
-`kuma review` supplies its facts:
-
-- the lines and items that are `set-aside`;
-- what is past its aging limit;
-- the items that no link or field points to and that point to nothing;
-- the counts of the week from the running record, which count items and not lines.
-
-The review reports and never blocks.
-A save gives no warning about an item without links.
-
-### The browser view
-
-`kuma view` writes a static HTML copy of the store into a temporary folder and opens it in the browser (D-33).
-Every item is a page with its links in both directions.
-One graph shows all items and relations, colored by kind.
-Lines that are `proposed`, `set-aside` or past their aging limit are marked.
-The copy stays on the machine.
-
-## Aging
-
-A kind sets its own limits.
-The default kinds have these:
-
-| What ages | Limit |
-|---|---|
-| An open commitment | 2 weeks from its opening date |
-| A line under "Current state" of a project | 1 month from its date |
-| A `proposed` item or line | 1 month, then `set-aside` |
-| A line under "Role", "Context" or "How to work with them" of a person | 1 year from its date |
-| A fact item | 2 years from `verified` |
-| A decision, a concept, a source, a history item, the core | No limit |
-
-- The unit that ages is the dated line or the single item, never a whole page.
-- Aging is computed, and no field stores it. The one stored effect of time is `set-aside`.
-- Passing a limit never deletes anything and never blocks a save. The weekly review reports it.
-- When Claude uses something past its limit, it states the age and checks a live source first where one exists.
-- Only two things renew a date: the owner confirms, or Claude verifies against a live source. Use does not renew it (D-13).
-- An ended project stops aging, and its open commitments are closed with it.
+The check does not verify that `replaces`, `replaced_by` and `status` agree ([#9](https://github.com/mmedum/kuma/issues/9)).
+The rest of replacement is planned; see [Status and replacement](plans/2026-12-21-first-build.md#status-and-replacement) in the plan.
 
 ## Forgetting and removing
 
-- "That is wrong" or "that changed" replaces. The old version stays as an item.
-- "Forget this" deletes. Claude names exactly what goes, and the owner confirms. One ordinary commit deletes the item, its history items, every dated line that links to it, and every path to it in a field. The commit adds a line to `erased.md`, so the running record shows one `erased` event, which names `erased.md` and not what was forgotten.
+- A "forget this" commit adds a line to `erased.md`, so the running record shows one `erased` event, which names `erased.md` and not what was forgotten.
 - `kuma log` hides every path that a commit with an `erased` event deleted, in every event and trailer that names it, up to and including that commit. A file created later at the same path shows again. The record keeps those paths in the history, as it keeps the deleted text (D-14).
-- A dated line in `erased.md` names the topic, not the content, so that Claude does not propose it again.
 - The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner.
 - Deleting does not reach what a session already sent to the model's provider.
 
-Any other removal follows from its reason (D-30):
-
-| Reason | What happens |
-|---|---|
-| The item is a duplicate | Claude merges it into the other item, and it stays with `replaced_by`. See [Status and replacement](#status-and-replacement). |
-| The owner refuses a proposal | A proposed item gets `status: rejected`. A proposed line is deleted. |
-| The item was made by mistake | Claude deletes it, and git is the record. |
-
-After a removal, the check reports every field and every link that still points at the removed path, and the same commit fixes them.
-Claude merges the duplicates that it finds without asking first.
-It tells the owner in the conversation, the running record shows the merge, and the owner can say "undo that".
+After a removal, `kuma check` reports every path in a field that still points at the removed path, in the whole store.
+rumdl reports a link in a body that points at it only in the files that the save or the commit changes.
+The same commit fixes them.
 
 ## What is too sensitive
 
 | Group | Content | Rule |
 |---|---|---|
-| Never | Passwords, keys and tokens; account, card and identity numbers; full bodies of mail or documents that Claude read from the owner's services | The never rules of `kuma check`, at the levels that the store sets. A credential that reached a commit is changed at its source. |
-| Only when the owner states it | Health; amounts and balances; family and relationship matters; sensitive facts about other people | Claude never infers these and never takes them from mail or documents. |
+| Never | Passwords, keys and tokens; account, card and identity numbers | The never rules of `kuma check`, at the levels that the store sets: keys and tokens, a password after its cue word, card numbers, IBANs and national identity numbers. |
 | Normal | Everything else | The other sections apply. |
 
 The store holds no secret, only a reference to where it is kept, such as "in the password manager under X".
@@ -503,8 +366,6 @@ The store holds no secret, only a reference to where it is kept, such as "in the
 
 Claude changes neither a level nor the allowance list without the owner's yes, and a hook in the store enforces part of that (D-32).
 The hook refuses a commit that lowers a level in `[never]` or adds to the allowance list, unless the commit runs through `kuma save --confirm`.
-The owner adds `kuma save --confirm` to Claude Code's ask list, so that a dialog shows the exact change.
-The owner puts that command on the list of commands for which Claude Code asks, so a dialog asks the owner.
 A change that makes a rule stricter needs no guard.
 It checks the whole store again, and the same commit fixes the old findings.
 The hook guards against a mistake, not against an agent that sets out to get around it.
@@ -517,32 +378,20 @@ Claude commits and pushes in the store by itself.
 
 | Moment | What happens |
 |---|---|
-| A session starts | Pull, with a rebase. When the rebase fails, Claude aborts it and tells the owner. |
 | A change | `kuma save`: format, check, commit, pull with a rebase, push |
-| `kuma view` or `kuma edit` | Pull before opening |
+| `kuma edit` | Pull before opening |
 
-- When the pull or the push of a save fails, such as without a network or on a conflict, the commit stays local and `kuma` tells Claude. The next save or the next start of a session tries again (D-15).
-- Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs. A scheduled run that pulls, pushes and reports its failures may follow.
+- When the pull or the push of a save fails, such as without a network or on a conflict, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
+- Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs.
 - A session saves only the files that it changed itself, and a lock lets one save run at a time.
   The pull stashes the edits that no save took and puts them back, so another session's unsaved work survives it.
 - When the remote changed a file that holds edits that no save took, the save does not pull: the commit stays local, and kuma names the file to save first.
 - A failed rebase is aborted, so the store stays as it was before the pull.
 - A store on no branch is refused, and a branch with a remote but no upstream counts as a failed push.
 - The checks read a copy of what the commit stores, so edits that the commit leaves out change no result.
-- A save takes whole files. When two sessions edit the same item, the first save carries both edits (O-10).
+- A save takes whole files. When two sessions edit the same item, the first save carries both edits; see [Known weak points](#known-weak-points).
 
-When two machines changed the same item, a merge driver of `kuma` joins the two versions (D-25).
-`kuma init` and `kuma use` install it, and `.gitattributes` in the store names it for the items.
-
-| Part of the item | What the driver does |
-|---|---|
-| `updated` | Takes the later date. |
-| Other fields | Merges them key by key. |
-| A dated section | Merges the lines as a set against the common ancestor, so a line that one side deleted stays deleted. It then sorts the lines in the declared order. |
-| Anything else | Leaves conflict markers, and Claude shows the owner both versions. |
-
-The driver knows a commitment by its opening date plus its text.
-When two machines gave one commitment two different states, the driver gives up on that line and leaves it to the owner.
+The merge driver for two machines is planned; see [Storage and git](plans/2026-12-21-first-build.md#storage-and-git) in the plan.
 
 ## Checks
 
@@ -552,32 +401,73 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 
 | Check | Covers |
 |---|---|
-| rumdl | The form of the markdown, and that every link in a body points to an existing file. It skips `sources/`, because raw material stays byte for byte. |
+| rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
 | `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, raw files, and the size limits. |
 
 - `rumdl fmt` may rewrite spacing only. Some of its other fixes change meaning: a paragraph that starts with `#52` becomes a heading. Every other finding is fixed by hand.
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
-- Paths in fields and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that makes a never rule stricter checks the whole store.
+- Paths in fields and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
-- A page past the limit moves the oldest lines of its dated sections to a history item, closed commitments included. The history item repeats the `##` headings of the page, and each moved line goes under the heading that it left (D-28).
-
-A separate pass by Claude looks for contradictions and only proposes.
+- A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. The move itself is planned; see [Checks](plans/2026-12-21-first-build.md#checks) in the plan.
 
 ## Decisions
 
+| ID | Decision | Status |
+|---|---|---|
+| D-01 | [The program and the store are separate repositories](#d-01-the-program-and-the-store-are-separate-repositories) | accepted |
+| D-02 | [Three questions decide what is remembered](#d-02-three-questions-decide-what-is-remembered) | accepted |
+| D-03 | [Rules for Claude's behavior stay outside the store](#d-03-rules-for-claudes-behavior-stay-outside-the-store) | accepted |
+| D-04 | [Kinds are configurable](#d-04-kinds-are-configurable) | accepted |
+| D-05 | [Default kinds are copied into the store, with no hidden layer](#d-05-default-kinds-are-copied-into-the-store-with-no-hidden-layer) | accepted |
+| D-06 | [A kind is a TOML definition plus a markdown template](#d-06-a-kind-is-a-toml-definition-plus-a-markdown-template) | accepted |
+| D-07 | [The lifecycle is fixed, and a kind only chooses among behaviors](#d-07-the-lifecycle-is-fixed-and-a-kind-only-chooses-among-behaviors) | accepted |
+| D-08 | [A change to a kind never rewrites items silently](#d-08-a-change-to-a-kind-never-rewrites-items-silently) | accepted |
+| D-09 | [Every kind loads at the start of a session](#d-09-every-kind-loads-at-the-start-of-a-session) | accepted |
+| D-10 | [Standard markdown links, not double brackets](#d-10-standard-markdown-links-not-double-brackets) | accepted |
+| D-11 | [Folders for the kind, fields for fixed values, links for topics, no free tags](#d-11-folders-for-the-kind-fields-for-fixed-values-links-for-topics-no-free-tags) | accepted |
+| D-12 | [No recall on every message](#d-12-no-recall-on-every-message) | accepted |
+| D-13 | [Use does not renew a date](#d-13-use-does-not-renew-a-date) | accepted |
+| D-14 | ["Forget this" is an ordinary commit](#d-14-forget-this-is-an-ordinary-commit) | accepted |
+| D-15 | [Each save commits, pulls and pushes, and nothing runs in the background](#d-15-each-save-commits-pulls-and-pushes-and-nothing-runs-in-the-background) | accepted |
+| D-16 | [rumdl for the markdown, `kuma check` for Kuma's own rules](#d-16-rumdl-for-the-markdown-kuma-check-for-kumas-own-rules) | accepted |
+| D-17 | [200 lines for the core, 500 lines and 40,000 characters per page](#d-17-200-lines-for-the-core-500-lines-and-40000-characters-per-page) | accepted |
+| D-18 | [The owner sets the level of each never category](#d-18-the-owner-sets-the-level-of-each-never-category) | accepted |
+| D-19 | [The rules for secrets come from the betterleaks command](#d-19-the-rules-for-secrets-come-from-the-betterleaks-command) | accepted |
+| D-20 | [A false alarm is allowed by a hash in one list](#d-20-a-false-alarm-is-allowed-by-a-hash-in-one-list) | accepted |
+| D-21 | [The owner types no `kuma` command in daily use](#d-21-the-owner-types-no-kuma-command-in-daily-use) | accepted |
+| D-22 | [A dated line is read from both ends](#d-22-a-dated-line-is-read-from-both-ends) | accepted |
+| D-23 | [A commitment keeps its opening date](#d-23-a-commitment-keeps-its-opening-date) | accepted |
+| D-24 | [The running record is derived from git and has a closed list of events](#d-24-the-running-record-is-derived-from-git-and-has-a-closed-list-of-events) | accepted |
+| D-25 | [A merge driver joins two versions of an item](#d-25-a-merge-driver-joins-two-versions-of-an-item) | accepted |
+| D-26 | [Each relation is stored once](#d-26-each-relation-is-stored-once) | accepted |
+| D-27 | [On a page, trust lives in each dated line](#d-27-on-a-page-trust-lives-in-each-dated-line) | accepted |
+| D-28 | [A history item repeats the headings of its page](#d-28-a-history-item-repeats-the-headings-of-its-page) | accepted |
+| D-29 | [Time sets a proposal aside and never deletes it](#d-29-time-sets-a-proposal-aside-and-never-deletes-it) | accepted |
+| D-30 | [A removal follows from its reason](#d-30-a-removal-follows-from-its-reason) | accepted |
+| D-31 | [A file that `kuma` cannot read stops every save](#d-31-a-file-that-kuma-cannot-read-stops-every-save) | accepted |
+| D-32 | [A hook guards the changes that loosen the never rules](#d-32-a-hook-guards-the-changes-that-loosen-the-never-rules) | accepted |
+| D-33 | [The browser view is a static copy](#d-33-the-browser-view-is-a-static-copy) | accepted |
+| D-34 | [One review a week, and no warnings at a save](#d-34-one-review-a-week-and-no-warnings-at-a-save) | accepted |
+
 ### D-01: The program and the store are separate repositories
+
+Status: accepted
 
 The program is public and the store is private.
 One repository for both would publish the memory or keep the program closed.
 
 ### D-02: Three questions decide what is remembered
 
+Status: accepted
+
 A memory that keeps everything costs a search on every use and hides what matters.
 The questions keep out what a session can find by itself and what goes stale within weeks.
 
 ### D-03: Rules for Claude's behavior stay outside the store
+
+Status: accepted
 
 Claude Code already loads the owner's standing instructions in every session.
 A second home for the same rules would let the two drift apart.
@@ -585,10 +475,14 @@ The routing rules in the core are not such rules: they say which item to read fo
 
 ### D-04: Kinds are configurable
 
+Status: accepted
+
 Owners remember different things.
 A fixed set of kinds would force a person's own categories into the nearest default one.
 
 ### D-05: Default kinds are copied into the store, with no hidden layer
+
+Status: accepted
 
 With built-in kinds, an upgrade of the program would change what a store means without a commit in that store.
 With a layered lookup, the definition in force is not visible in any one file.
@@ -598,6 +492,8 @@ An update of a copy is a change to a kind, so it happens only on the owner's yes
 Rejected: built-in kinds that a store file overrides.
 
 ### D-06: A kind is a TOML definition plus a markdown template
+
+Status: accepted
 
 One pair of files per kind keeps edits to two kinds from conflicting and gives each kind its own history.
 TOML requires quotes around every string, so a value such as `no` stays text.
@@ -609,11 +505,15 @@ Rejected: one file for all kinds; YAML for the definition.
 
 ### D-07: The lifecycle is fixed, and a kind only chooses among behaviors
 
+Status: accepted
+
 The status values, the dated line, the path as identity and the commit path are what the checks and Claude's instructions depend on.
 If a store could redefine them, no check and no instruction would hold for every store.
 Kinds do not inherit, so no rule is needed for a conflict between a kind and its parent.
 
 ### D-08: A change to a kind never rewrites items silently
+
+Status: accepted
 
 Refusing the commit until every item fits keeps the change and its consequences in one commit that can be reviewed and reverted.
 Tools that migrate content automatically have user reports of lost data.
@@ -622,6 +522,8 @@ Rejected: an automatic migration; reporting the items that no longer fit without
 
 ### D-09: Every kind loads at the start of a session
 
+Status: accepted
+
 Claude cannot choose a kind that it has not seen, and the texts of a personal store are short.
 The limit of about 30 follows guidance for the number of tools that a model chooses among: accuracy "degrades once you exceed 30–50 available tools" ([Anthropic, tool search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)).
 Loading names first follows the listing of skills in Claude Code, which keeps every name and drops descriptions past a budget ([Claude Code, skills](https://code.claude.com/docs/en/skills)).
@@ -629,10 +531,14 @@ Both are inferences: no study measures the choice among kinds of notes, or wheth
 
 ### D-10: Standard markdown links, not double brackets
 
+Status: accepted
+
 rumdl reports a standard link to a missing file.
 It does not report a double-bracket link to a missing item.
 
 ### D-11: Folders for the kind, fields for fixed values, links for topics, no free tags
+
+Status: accepted
 
 A folder and a field can be checked, and a free tag cannot.
 This layout is chosen for what can be checked and for the cost of a search, not for better answers.
@@ -643,20 +549,28 @@ The preprint does not study tags.
 
 ### D-12: No recall on every message
 
+Status: accepted
+
 The core and the routing rules load once.
 A lookup per message would spend context on every turn, whether or not the turn needs the memory.
 
 ### D-13: Use does not renew a date
+
+Status: accepted
 
 Reading an item does not make it true.
 Only a confirmation by the owner or a check against a live source does.
 
 ### D-14: "Forget this" is an ordinary commit
 
+Status: accepted
+
 A rewrite of the history needs a forced push, breaks every other clone, and still leaves copies on the host for a time.
 An ordinary deletion removes the text from what Claude reads, which is what the command is for.
 
 ### D-15: Each save commits, pulls and pushes, and nothing runs in the background
+
+Status: accepted
 
 A commit per change gives each change its own check and its own entry in the history.
 A push with each save keeps every machine current without a step that someone must remember.
@@ -671,10 +585,14 @@ Rejected: one push per session; a background process.
 
 ### D-16: rumdl for the markdown, `kuma check` for Kuma's own rules
 
+Status: accepted
+
 rumdl knows markdown and the links between files.
 It does not know fields, kinds or dated lines, so those rules live in `kuma`.
 
 ### D-17: 200 lines for the core, 500 lines and 40,000 characters per page
+
+Status: accepted
 
 The core is loaded in every session.
 Claude Code's guidance for an instruction file that loads in every session is to "target under 200 lines" ([Claude Code, memory](https://code.claude.com/docs/en/memory)).
@@ -687,6 +605,8 @@ The limit of 40,000 characters is not a point at which Claude Code cuts a file.
 
 ### D-18: The owner sets the level of each never category
 
+Status: accepted
+
 The store belongs to the owner, who decides what it may hold.
 A key or a token is almost never wanted in a memory, so `secrets` blocks by default.
 A card or identity number looks like an ordinary number far more often than a token does, and the owner may want to keep one, so `personal_numbers` warns by default.
@@ -694,6 +614,8 @@ A card or identity number looks like an ordinary number far more often than a to
 Rejected: a check that no setting can turn off; blocking personal numbers in every store.
 
 ### D-19: The rules for secrets come from the betterleaks command
+
+Status: accepted
 
 A maintained rule set covers far more services than a list written for Kuma would.
 The gitleaks project takes security patches only, and its README points to Betterleaks as its author's current project.
@@ -706,6 +628,8 @@ Rejected: a list of patterns written for Kuma only; the generic rules; the rules
 
 ### D-20: A false alarm is allowed by a hash in one list
 
+Status: accepted
+
 One list in the store shows every exception in one place, and a change to it needs the owner's yes.
 A marker on the line would let the same edit add a secret and switch off the rule that finds it.
 The list holds a hash, so it never repeats the text that it allows.
@@ -714,12 +638,16 @@ Rejected: a marker on the line.
 
 ### D-21: The owner types no `kuma` command in daily use
 
+Status: accepted
+
 The point of the memory is that the owner talks and Claude does the work.
 So Claude runs `kuma`, and the owner answers yes or no in the conversation.
 Only setup and optional browsing are commands for the owner.
 The command that writes is named `kuma save`, for what it does for the owner, and each save is one git commit.
 
 ### D-22: A dated line is read from both ends
+
+Status: accepted
 
 The date on the left and the source on the right have closed forms, so everything between them can be the text.
 The text then needs no escape for a `|`.
@@ -731,11 +659,15 @@ Rejected: an escape for `|`; `session` as a source, because it names nothing tha
 
 ### D-23: A commitment keeps its opening date
 
+Status: accepted
+
 With one date that moves at each change of state, the day on which a commitment was made is lost, and the line changes its place in the list.
 The opening date is fixed, and the state carries its own date.
 In a test of 9 runs across three Claude models, all 63 lines that the models wrote in this form were valid. All 18 lines with a `|` in the text kept it unescaped, and all 36 changes of a state and its date were correct.
 
 ### D-24: The running record is derived from git and has a closed list of events
+
+Status: accepted
 
 The git history already holds every change, so the record is derived from it and not stored: a stored file is a second copy that can disagree with the history, and a plain `git commit` would be missing from it.
 Every event that a diff shows comes from the diff, so Claude cannot forget it.
@@ -755,12 +687,16 @@ Rejected: one file per session under `log/`; one file per machine and day; answe
 
 ### D-25: A merge driver joins two versions of an item
 
+Status: accepted
+
 Every save rewrites `updated`, and every new line of a dated section is inserted at the same place.
 Without a driver, two machines that edit one item on different days get a conflict on both.
 The driver settles what has one right answer and leaves the rest to the owner.
 It merges a dated section against the common ancestor, so that a line that one machine deleted does not come back.
 
 ### D-26: Each relation is stored once
+
+Status: accepted
 
 A relation that is written on both items needs a check that the two agree, and every edit has to change two files.
 The reference field is the one home, and `kuma` computes the reverse direction on request.
@@ -772,10 +708,14 @@ Rejected: reverse lists on pages; a stored index.
 
 ### D-27: On a page, trust lives in each dated line
 
+Status: accepted
+
 A page changes line by line, and each line is confirmed by itself.
 One `verified` date for the whole page would claim more than anyone checked.
 
 ### D-28: A history item repeats the headings of its page
+
+Status: accepted
 
 A moved line keeps the section that it left, so a closed commitment stays apart from a plain line.
 Every dated section can then move its oldest lines, not only "Entries".
@@ -784,11 +724,15 @@ A dated section holds only dated lines, so that the check sees every line in it.
 
 ### D-29: Time sets a proposal aside and never deletes it
 
+Status: accepted
+
 Deleting an unanswered line would remove something that nobody rejected.
 A line that is set aside stays findable, and the owner can still confirm or refuse it.
 No AI memory product that the research for Kuma found has a waiting state, so `proposed` is Kuma's own, and this rule is revisited if proposals pile up.
 
 ### D-30: A removal follows from its reason
+
+Status: accepted
 
 A duplicate and a refused proposal carry information, so they stay as `replaced` and `rejected` items.
 Only an item made by mistake carries none, and git keeps the record of it.
@@ -796,10 +740,14 @@ Claude merges duplicates without asking, because a merge loses nothing and the o
 
 ### D-31: A file that `kuma` cannot read stops every save
 
+Status: accepted
+
 Falling back to the defaults would check items against rules that the owner did not set, and could let a secret pass.
 Reading still works, so that Claude can show the owner what is wrong.
 
 ### D-32: A hook guards the changes that loosen the never rules
+
+Status: accepted
 
 A yes in the conversation is not visible to `kuma`.
 A command on Claude Code's ask list is: the dialog shows the owner the exact change.
@@ -808,85 +756,25 @@ A change to a kind has no such guard; it is visible in the running record and ca
 
 ### D-33: The browser view is a static copy
 
+Status: accepted
+
 The owner sees the store as pages and as one graph without a server and without a second program that writes.
 The copy is made on request in a temporary folder, so it is never stale and never committed.
 A live server may follow.
 
 ### D-34: One review a week, and no warnings at a save
 
+Status: accepted
+
 An item without links is not an error, so a warning at each save would be noise.
 One short review gathers what needs the owner's attention: what was set aside, what is past its limit, what nothing links to, and the counts of the week.
-
-## Open questions
-
-The number of a settled question is not used again.
-A settled question is a decision under [Decisions](#decisions) or a rule in the text.
-
-### O-04: The tool files of a store
-
-Not decided: which tool files `kuma init` writes into a store, such as the rumdl configuration.
-A file that an editor saves after `kuma edit` is checked only when it is committed.
-
-### O-05: Checking that a replacement is consistent
-
-An item with `status: replaced` and no `replaced_by` passes.
-So does an item that names a `current` item in `replaces`, and an item that names itself.
-
-### O-06: A size limit for kinds that are not pages
-
-The limits apply to pages and to the core.
-A single item has none.
-
-### O-07: Unknown sections
-
-A kind declares its sections.
-Whether a section that the kind does not declare is an error is not decided; a misspelled name of a dated section otherwise turns off the rule for its lines.
-
-### O-08: The order of dates
-
-Nothing compares the dates of an item, so `updated` may lie before `created` and `verified` may lie in the future.
-Aging is computed from these dates.
-
-### O-09: Hidden files
-
-The check skips hidden files and folders, but git commits them.
-A secret in a hidden file passes.
-
-### O-10: Two sessions that edit the same item
-
-The lock orders the saves but cannot separate two sessions' edits to one file.
-The merge driver joins the versions of two machines, not two edits in one working folder.
-This is accepted for the first version.
-
-### O-11: The Claude Code setup
-
-Not built and not tested: how a session in any folder gets the core and access to the store; whether the pull finishes before the core loads; whether the push of a save reaches the remote without a prompt; whether Claude Code's own memory feature stays on beside Kuma; and how the setup is installed on each machine.
-The page of the project that matches the session's folder, loaded at the start, is a trial with no usage report behind it.
-
-### O-12: Rules that name a default kind
-
-The start of a session, the aging limits and the weekly review name `project`, `person`, `decision` and `concept` directly.
-With configurable kinds, these rules need to become behaviors that a kind can choose, or to apply only when those kinds exist.
-
-### O-13: Commands that are planned
-
-Built: `kuma init`, `kuma use`, `kuma path`, `kuma edit`, `kuma kinds`, `kuma list`, `kuma new`, `kuma check`, `kuma save` and `kuma log`.
-
-### O-26: The schema line
-
-Not verified: that the TOML checker in use reads a schema named on the first line of a file.
-A test at build time settles it; the fallback is to name the schemas in the checker's own configuration.
-
-### O-36: Other markdown programs
-
-The store is also read with other markdown programs and with an editor; these only read, and every write goes through `kuma save`.
-Not checked: how such programs show an item whose title lives in a field, and whether they keep a list in the `[a, b]` form when they edit one.
 
 ## Known weak points
 
 - Nothing proves that a "remember this" came from the owner and not from outside content that the session read.
-- Only part of the "never" group has patterns. The second group of sensitive content rests on Claude's judgment.
-- Nothing but the rule keeps Claude from acting on a `proposed` item.
+- Only part of the "never" group has patterns.
+- Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
 - The miss signal depends on the owner or Claude noticing a repeat.
-- The aging limits, the cap of 7 per wrap-up and the size limits have no measured values behind them.
+- The size limits have no measured values behind them.
 - No study compares these choices for a store that an agent maintains for one person.
+- The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. The [merge driver](plans/2026-12-21-first-build.md#storage-and-git) joins the versions of two machines, not two edits in one working folder. This is accepted for the first version.

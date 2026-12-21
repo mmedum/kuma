@@ -298,7 +298,7 @@ fn check_tree(
     let new_never = fs::read_to_string(&store_file).ok();
     let old = git(store, ["show", "HEAD:.kuma.toml"])?;
     let old_never = old.status.success().then(|| text(&old.stdout));
-    // A change to the never rules can make them stricter, so the whole store is checked (O-24).
+    // A change to the never rules can make them stricter, so the whole store is checked.
     let whole = new_never != old_never;
     let items: Vec<PathBuf> = changed
         .iter()

@@ -9,7 +9,8 @@ This repository holds only the `kuma` Rust program and its gates.
 The memory itself is a store: a separate private git repository that `kuma init` creates, found as the README describes.
 This repository holds nothing about any user: no names, paths, emails or items.
 
-`docs/design.md` is the design. Where the code and the design differ, ask the owner which one is right.
+`docs/architecture.md` is the design. Where the code and the design differ, ask the owner which one is right.
+`docs/plans/` holds the plans for work that the code does not have, each named with its start date.
 
 ## Commands
 
