@@ -239,7 +239,7 @@ pub fn save(
 fn check_notes(tree: &Path, notes: &Notes) -> Result<(), Error> {
     let kinds = check::load_kinds(tree).map_err(|error| Error::Check(error.to_string()))?;
     for path in notes.used.iter().chain(&notes.missed) {
-        let item = matches!(store::place(path, &kinds), Place::Item(_));
+        let item = matches!(store::place(path, &kinds), Place::Item(_)) && !hidden(path);
         if !(item && tree.join(path).is_file()) {
             return Err(Error::BadPath(
                 path.clone(),

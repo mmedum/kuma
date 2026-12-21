@@ -225,7 +225,9 @@ impl Change {
 pub fn change(old: &Version, new: &Version, moved: &BTreeSet<Vec<String>>) -> Change {
     let mut added = minus(&new.lines, &old.lines);
     let mut result = Change::default();
-    for line in minus(&old.lines, &new.lines)
+    let mut plain = Vec::new();
+    let removed = minus(&old.lines, &new.lines);
+    for line in removed
         .iter()
         .filter(|line| line.mark && !moved.contains(&line.parts))
     {
@@ -263,23 +265,37 @@ pub fn change(old: &Version, new: &Version, moved: &BTreeSet<Vec<String>>) -> Ch
             }
             continue;
         }
-        // A confirmed line keeps its source and may be edited, or keeps its date and text when
-        // the owner restated it.
-        let unmarked_parts = line.unmarked();
-        let restated = &unmarked_parts[..unmarked_parts.len() - 1];
-        match added.iter().position(|other| {
-            unmarked(&other)
-                && other.commitment().is_none()
-                && (other.source() == line.source()
-                    || &other.unmarked()[..other.unmarked().len() - 1] == restated)
-        }) {
-            Some(index) => {
+        plain.push(line);
+    }
+    // A confirmed line keeps its date and text when the owner restated it, or keeps its source
+    // when it was edited. All restated lines pair first, so an edit cannot take a restated line.
+    let without_source = |line: &Line| {
+        let parts = line.unmarked();
+        parts[..parts.len() - 1].to_vec()
+    };
+    let mut unpaired = Vec::new();
+    for restated in [true, false] {
+        for line in plain {
+            let found = added.iter().position(|other| {
+                !other.mark
+                    && other.section == line.section
+                    && other.commitment().is_none()
+                    && if restated {
+                        without_source(other) == without_source(line)
+                    } else {
+                        other.source() == line.source()
+                    }
+            });
+            if let Some(index) = found {
                 added.remove(index);
                 result.confirmed += 1;
+            } else {
+                unpaired.push(line);
             }
-            None => result.dropped += 1,
         }
+        plain = std::mem::take(&mut unpaired);
     }
+    result.dropped += plain.len();
     // Only `current` and `rejected` answer; `replaced` is a merge of duplicates (D-30).
     if let (Some(before), Some(after)) = (&old.status, &new.status)
         && WAITING.contains(&before.as_str())
@@ -381,6 +397,7 @@ mod tests {
     use super::{Answer, Change, Notes, Version, change, disagreements};
 
     const P: &str = "- 2026-12-20 | Builds the shed. | claude | proposed";
+    const T: &str = "- 2026-12-01 | Tea. | claude | proposed";
     const C: &str = "- 2026-12-01 | done 2026-12-20 | Order boards | claude | proposed";
 
     fn version(body: &str, status: &str) -> Version {
@@ -390,7 +407,7 @@ mod tests {
     #[test]
     fn a_change_counts_the_answers_to_its_proposals() {
         let in_a = |line: &str| format!("## A\n\n{line}\n");
-        let cases: [(String, String, (usize, usize)); 19] = [
+        let cases: [(String, String, (usize, usize)); 20] = [
             (
                 in_a(P),
                 in_a("- 2026-12-20 | Builds the shed. | claude"),
@@ -440,6 +457,11 @@ mod tests {
                 (0, 0),
             ),
             (in_a(P), in_a("- 2026-12-20 | claude"), (0, 1)),
+            (
+                in_a(&format!("{T}\n{P}")),
+                in_a("- 2026-12-20 | Builds the barn. | claude\n- 2026-12-01 | Tea. | owner"),
+                (2, 0),
+            ),
             (
                 in_a(P),
                 in_a("- 2026-12-20 | open | Builds the shed. | claude"),

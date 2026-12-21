@@ -1243,12 +1243,14 @@ fn a_save_of_use_alone_commits_the_record() {
 fn notes_on_a_path_that_is_no_item_or_a_save_of_nothing_cannot_run() {
     let fixture = with_jane(&[]);
     fixture.write(".draft.md", "A draft.\n");
+    fixture.write("people/.draft.md", &jane(&[], "current"));
     let head = fixture.head();
     for (option, path) in [
         ("--used", "people/none.md"),
         ("--missed", "people/none.md"),
         ("--used", "hot.md"),
         ("--used", ".draft.md"),
+        ("--used", "people/.draft.md"),
         ("--used", "people"),
     ] {
         let (code, _, stderr) = fixture.kuma(&["save", option, path]);
@@ -1329,7 +1331,7 @@ fn a_rebase_keeps_a_save_that_another_machine_already_made() {
 
 /// Runs kuma with its commits dated `date` and today set to 2030-01-10.
 fn kuma_on(fixture: &Fixture, date: &str, args: &[&str]) -> (Option<i32>, String, String) {
-    let stamp = format!("{date}T12:00:00");
+    let stamp = format!("{date}T12:00:00+00:00");
     fixture.kuma_with(
         &[("GIT_AUTHOR_DATE", &stamp), ("KUMA_TODAY", "2030-01-10")],
         args,
@@ -1503,22 +1505,52 @@ fn the_log_names_each_kind_of_event() {
 
 #[test]
 fn the_log_ignores_the_owners_git_settings() {
-    let fixture = Fixture::new();
-    fs::write(
-        fixture.home.path().join(".gitconfig"),
+    let configs = [
         "[color]\n\tui = always\n[diff]\n\tnoprefix = true\n[log]\n\tshowRoot = false\n",
-    )
-    .unwrap();
-    fixture.write(JANE, &jane(&[SHED], "current"));
-    assert_eq!(kuma_on(&fixture, "2030-01-10", &["save", JANE]).0, Some(0));
-    let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+        "[diff \"up\"]\n\ttextconv = tr a-z A-Z <\n",
+        "",
+    ];
+    let attributes = ["", "*.md diff=up\n", "*.md -diff\n"];
+    for (config, attributes) in configs.into_iter().zip(attributes) {
+        let fixture = Fixture::new();
+        fs::write(fixture.home.path().join(".gitconfig"), config).unwrap();
+        let git_config = fixture.home.path().join(".config/git");
+        fs::create_dir_all(&git_config).unwrap();
+        fs::write(git_config.join("attributes"), attributes).unwrap();
+        // A mark with no space after the bar is still a mark.
+        fixture.write(
+            JANE,
+            &jane(&[&SHED.replace("| proposed", "|proposed")], "current"),
+        );
+        assert_eq!(kuma_on(&fixture, "2030-01-10", &["save", JANE]).0, Some(0));
+        let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(
+            stdout,
+            "- 2030-01-10 | added | people/jane-doe.md\n\
+             - 2030-01-10 | proposed | people/jane-doe.md\n",
+            "{config:?} {attributes:?}"
+        );
+        // The first commit of the store shows its files even when log.showRoot is off.
+        let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log"]);
+        assert!(stdout.contains(" | added | .kuma.toml\n"), "{stdout}");
+    }
+}
+
+#[test]
+fn the_log_dates_a_commit_in_the_local_time_zone() {
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[], "current"));
+    let late = [
+        ("GIT_AUTHOR_DATE", "2030-01-10T01:00:00+14:00"),
+        ("KUMA_TODAY", "2030-01-10"),
+        ("TZ", "UTC"),
+    ];
+    assert_eq!(fixture.kuma_with(&late, &["save", JANE]).0, Some(0));
+    let (code, stdout, stderr) = fixture.kuma_with(&late, &["log", "--days", "2"]);
     assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(
-        stdout,
-        "- 2030-01-10 | added | people/jane-doe.md\n\
-         - 2030-01-10 | proposed | people/jane-doe.md\n"
+    assert!(
+        stdout.starts_with("- 2030-01-09 | added | people/jane-doe.md\n"),
+        "{stdout}"
     );
-    // The first commit of the store shows its files even when log.showRoot is off.
-    let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log"]);
-    assert!(stdout.contains(" | added | .kuma.toml\n"), "{stdout}");
 }

@@ -42,7 +42,7 @@ pub fn events(store: &Path, since: Option<&str>) -> Result<Vec<Event>, Error> {
     let log = save::git_ok(
         store,
         // The options fix what the owner's git settings could change: color, prefixes, the
-        // diff of the first commit, external diff programs and the time zone of the dates.
+        // diff of the first commit, diff attributes and the time zone of the dates.
         [
             "-c",
             "core.quotePath=false",
@@ -52,8 +52,8 @@ pub fn events(store: &Path, since: Option<&str>) -> Result<Vec<Event>, Error> {
             "--no-merges",
             "--no-renames",
             "--no-color",
-            "--no-ext-diff",
             "--no-textconv",
+            "--text",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             "--date=short-local",
@@ -152,13 +152,9 @@ fn read_commit(chunk: &str) -> Option<Commit> {
             erased.push(path.clone());
         }
         // A proposed line that the commit removes elsewhere moved, as to a history item.
-        let proposes = added.get(path).is_some_and(|lines| {
-            lines.iter().any(|line| {
-                line.strip_prefix("status:")
-                    .is_some_and(|value| value.trim().trim_matches(['"', '\'']) == "proposed")
-                    || (line.ends_with("| proposed") && !removed.contains(line))
-            })
-        });
+        let proposes = added
+            .get(path)
+            .is_some_and(|lines| lines.iter().any(|line| proposes(line, &removed)));
         if proposes {
             push("proposed", path);
         }
@@ -190,6 +186,20 @@ fn read_commit(chunk: &str) -> Option<Commit> {
 )]
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<!--.*?-->").expect("a valid pattern"));
+
+/// Whether an added line proposes: a `status: proposed` field, or a dated line marked
+/// `proposed` that the commit does not remove elsewhere.
+fn proposes(line: &str, removed: &BTreeSet<String>) -> bool {
+    let value = line.strip_prefix("status:").map(|value| {
+        let value = value.split(" #").next().unwrap_or(value);
+        value.trim().trim_matches(['"', '\''])
+    });
+    let marked = line.starts_with("- ")
+        && normal(line)
+            .rsplit_once('|')
+            .is_some_and(|(_, mark)| mark.trim() == "proposed");
+    value == Some("proposed") || (marked && !removed.contains(line))
+}
 
 /// A line without comments, with runs of whitespace read as one.
 fn normal(text: &str) -> String {
