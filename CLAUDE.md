@@ -29,11 +29,11 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 
 - Every change goes through a branch and a pull request, and is merged only after the owner approves that pull request in the conversation.
 
-- Keep the main checkout on `main`, and do code work in a temporary worktree outside it:
+- Do code work on a branch in this checkout, and return to `main` after the merge:
 
   ```sh
-  git worktree add ~/.worktrees/kuma-<branch> -b <branch> main
-  git worktree remove ~/.worktrees/kuma-<branch> && git branch -d <branch>
+  git switch -c <branch> main
+  git switch main && git pull --ff-only && git branch -d <branch>
   ```
 
 - The repository has no branch protection, so the pull request rule is a convention that only Claude keeps.
