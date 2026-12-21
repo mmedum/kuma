@@ -187,13 +187,24 @@ pub fn save(
         }
     }
     let snapshot = Snapshot::of_save(store, &files)?;
+    // The formatting can undo the only change, and git refuses a commit that changes nothing.
+    let changed = !status.is_empty() && snapshot.differs_from_head(store)?;
+    // Another staged version would stop the pull, or go into a later commit.
+    let restage = !status.is_empty() && !changed;
+    if !changed && notes.is_empty() {
+        stage(store, &files)?;
+        return Ok(Outcome::Nothing(push_waiting(store, &git_dir)?));
+    }
     let mut checked = check_tree(store, snapshot.tree(), &files, confirm)?;
     check_notes(snapshot.tree(), notes)?;
     checked.answers = answer_disagreements(store, snapshot.tree(), &files, notes)?;
     if checked.refuses() {
         return Ok(Outcome::Refused(checked));
     }
-    let files = if status.is_empty() { Vec::new() } else { files };
+    if restage {
+        stage(store, &files)?;
+    }
+    let files = if changed { files } else { Vec::new() };
     let message = message(&files, notes);
     let mut commit = git_command(store);
     if files.is_empty() {
@@ -302,7 +313,8 @@ fn check_tree(
     let whole = new_never != old_never;
     let items: Vec<PathBuf> = changed
         .iter()
-        .filter(|file| !hidden(file) && fs::symlink_metadata(tree.join(file)).is_ok())
+        // A deleted file stays in the list, because the items of a deleted kind need a check.
+        .filter(|file| !hidden(file))
         .cloned()
         .collect();
     let report = check::run(tree, (!whole).then_some(items.as_slice())).map_err(|error| {
@@ -390,7 +402,7 @@ fn answer_disagreements(
 /// leaves out, such as another session's unsaved work, change no result.
 struct Snapshot {
     // Held so that the folder lives as long as the snapshot.
-    _dir: TempDir,
+    dir: TempDir,
     tree: PathBuf,
 }
 
@@ -400,7 +412,10 @@ impl Snapshot {
         let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
         let index = dir.path().join("index");
         git_ok_with_index(store, &index, args(&["read-tree", "HEAD"], &[]))?;
-        git_ok_with_index(store, &index, args(&["add", "--all", "--"], files))?;
+        // Without a path, git add would take every unsaved edit in the store.
+        if !files.is_empty() {
+            git_ok_with_index(store, &index, args(&["add", "--all", "--"], files))?;
+        }
         Snapshot::fill(store, dir, Some(&index))
     }
 
@@ -428,7 +443,14 @@ impl Snapshot {
         let tree = dir.path().join("tree");
         // An index with no files writes no folder, and the checks need one.
         fs::create_dir_all(&tree).map_err(|error| Error::Io(tree.clone(), error))?;
-        Ok(Snapshot { _dir: dir, tree })
+        Ok(Snapshot { dir, tree })
+    }
+
+    /// Whether a snapshot of a save holds other content than HEAD.
+    fn differs_from_head(&self, store: &Path) -> Result<bool, Error> {
+        let index = self.dir.path().join("index");
+        let tree = git_ok_with_index(store, &index, ["write-tree"])?;
+        Ok(tree != git_ok(store, ["rev-parse", "HEAD^{tree}"])?)
     }
 
     fn tree(&self) -> &Path {
