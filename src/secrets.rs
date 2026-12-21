@@ -71,7 +71,11 @@ static NATIONAL_IDS: LazyLock<Vec<(&'static str, Regex, IdCheck)>> = LazyLock::n
             r"\b([A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]) ?[0-9]{2} ?[0-9]{2} ?[0-9]{2} ?[A-D]\b",
             |c| !["BG", "GB", "NK", "KN", "TN", "NT", "ZZ"].contains(&&c[1]),
         ),
-        ("a German tax ID", r"\b[1-9][0-9]{10}\b", |c| german(&c[0])),
+        (
+            "a German tax ID",
+            r"\b[1-9][0-9] ?[0-9]{3} ?[0-9]{3} ?[0-9]{3}\b",
+            |c| german(&c[0]),
+        ),
     ];
     ids.into_iter()
         .map(|(name, pattern, check)| {
@@ -195,8 +199,14 @@ fn digits(text: &str) -> Vec<u32> {
     text.chars().filter_map(|c| c.to_digit(10)).collect()
 }
 
+/// Whether the day exists in the month; February has 29 days, because the year is not known
+/// for every number.
 fn date(day: u32, month: u32) -> bool {
-    (1..=31).contains(&day) && (1..=12).contains(&month)
+    const DAYS: [u32; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    month
+        .checked_sub(1)
+        .and_then(|index| DAYS.get(index as usize))
+        .is_some_and(|&last| (1..=last).contains(&day))
 }
 
 /// YYMMDD and four digits with a Luhn check digit; a coordination number adds 60 to the day.
@@ -210,7 +220,7 @@ fn swedish(c: &Captures) -> bool {
 }
 
 /// DDMMYY and five digits, the last two of which are mod-11 check digits; a D number adds 40 to
-/// the day.
+/// the day. Numbers issued from 2032 follow a changed check-digit rule (skatteetaten.no).
 fn norwegian(c: &Captures) -> bool {
     let d = digits(&format!("{}{}", &c[1], &c[2]));
     let day = d[0] * 10 + d[1];
@@ -238,8 +248,8 @@ fn finnish(c: &Captures) -> bool {
     date(number(&c[1]), number(&c[2])) && c[5].as_bytes() == [CHECK[index]]
 }
 
-/// Eleven digits: in the first ten, one digit appears two or three times and no other repeats,
-/// and the last is an ISO 7064 MOD 11,10 check digit.
+/// Eleven digits: in the first ten, one digit appears two or three times, never three in a row,
+/// and no other repeats; the last is an ISO 7064 MOD 11,10 check digit.
 fn german(text: &str) -> bool {
     let d = digits(text);
     let mut counts = [0u32; 10];
@@ -259,7 +269,9 @@ fn german(text: &str) -> bool {
         10 => 0,
         k => k,
     };
-    matches!(repeated.as_slice(), [2 | 3]) && check == d[10]
+    matches!(repeated.as_slice(), [2 | 3])
+        && !d[..10].windows(3).any(|w| w[0] == w[1] && w[1] == w[2])
+        && check == d[10]
 }
 
 #[cfg(test)]
@@ -356,6 +368,40 @@ mod tests {
                 vec!["a UK National Insurance number"],
             ),
             ("Steuer-ID 86095742719", vec!["a German tax ID"]),
+            ("Steuer-ID 86 095 742 719", vec!["a German tax ID"]),
+            // A tripled digit apart, and IDs whose check digit needs the special cases of ISO 7064.
+            ("Steuer-ID 12131456787", vec!["a German tax ID"]),
+            ("Steuer-ID 10028904356", vec!["a German tax ID"]),
+            ("Steuer-ID 10029854630", vec!["a German tax ID"]),
+            (
+                "Personnummer 811228+9874",
+                vec!["a Swedish personal identity number"],
+            ),
+            (
+                "Samordningsnummer 811261-9872",
+                vec!["a Swedish personal identity number"],
+            ),
+            (
+                "D-nummer 64128800083",
+                vec!["a Norwegian national identity number"],
+            ),
+            (
+                "D-nummer 41128800024",
+                vec!["a Norwegian national identity number"],
+            ),
+            (
+                "Henkilötunnus 131052+308T",
+                vec!["a Finnish personal identity code"],
+            ),
+            (
+                "Henkilötunnus 131052A308T",
+                vec!["a Finnish personal identity code"],
+            ),
+            ("SSN 899-12-3456", vec!["a US Social Security number"]),
+            (
+                "CPR 010190-1234 and again 010190-1234",
+                vec!["a Danish CPR number"],
+            ),
             (
                 "Samordningsnummer 811288-9871",
                 vec!["a Swedish personal identity number"],
@@ -381,6 +427,24 @@ mod tests {
                 ("an IBAN", "DK5000400440116243".to_owned()),
                 ("a Danish CPR number", "0101901234".to_owned()),
             ]
+        );
+        assert_eq!(
+            personal_numbers("Fødselsnummer 241288 45603, NI number AB 12 34 56 C"),
+            vec![
+                (
+                    "a Norwegian national identity number",
+                    "24128845603".to_owned()
+                ),
+                ("a UK National Insurance number", "AB123456C".to_owned()),
+            ]
+        );
+        assert_eq!(
+            personal_numbers("Cards 4222222222222 and 4111111111111111110"),
+            vec![("a card number", "4222222222222".to_owned())]
+        );
+        assert_eq!(
+            personal_numbers("Card 4111111111111111110"),
+            vec![("a card number", "4111111111111111110".to_owned())]
         );
     }
 
@@ -424,6 +488,20 @@ mod tests {
             "Fødselsnummer 24128800006",
             "Henkilötunnus 131352-3087",
             "Steuer-ID 11112345678",
+            "Steuer-ID 11123456786",
+            "Steuer-ID 01234567804",
+            "Steuer-ID 15223456781",
+            "Personnummer 188112289874",
+            "Fødselsnummer 24128800502",
+            "SSN 900-12-3456",
+            "NI number BG 12 34 56 A",
+            "NI number NK 12 34 56 A",
+            "NI number KN 12 34 56 A",
+            "NI number TN 12 34 56 A",
+            "NI number NT 12 34 56 A",
+            "NI number ZZ 12 34 56 A",
+            "CPR 310290-1234",
+            "CPR 310490-1234",
         ] {
             assert_eq!(personal_numbers(line), Vec::new(), "line {line:?}");
         }
