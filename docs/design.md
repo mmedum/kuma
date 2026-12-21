@@ -51,7 +51,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
-| `kuma resolve <file>` | Pulls again and puts the settled version of a file in place where the conflict stopped the pull, then checks and pushes (D-35). |
+| `kuma resolve <file>…` | Merges the settled versions of the conflicting files into one merge commit with the other machines' last commit, checks it and pushes it (D-35). |
 | `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
 | `kuma review` | Prints the facts for the weekly review. |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
@@ -518,16 +518,15 @@ Claude commits and pushes in the store by itself.
 
 | Moment | What happens |
 |---|---|
-| A session starts | Pull, with a rebase. When the rebase fails, Claude aborts it and tells the owner. |
-| A change | `kuma save`: format, check, commit, pull with a rebase, push |
+| A session starts | Pull, as described below, and report a conflict that waits. |
+| A change | `kuma save`: format, check, commit, pull, push |
 | `kuma view` or `kuma edit` | Pull before opening |
 
-- When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save or the next start of a session tries again (D-15). A conflict waits for `kuma resolve`, as described below.
+- When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save or the next start of a session tries again (D-15). A conflict waits for `kuma resolve` (D-35).
 - Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs. A scheduled run that pulls, pushes and reports its failures may follow.
 - A session saves only the files that it changed itself, and a lock lets one save run at a time.
   The pull stashes the edits that no save took and puts them back, so another session's unsaved work survives it.
 - When the remote changed a file that holds edits that no save took, the save does not pull: the commit stays local, and kuma names the file to save first.
-- A failed rebase is aborted, so the store stays as it was before the pull.
 - A store on no branch is refused, and a branch with a remote but no upstream counts as a failed push.
 - The checks read a copy of what the commit stores, so edits that the commit leaves out change no result.
 - A save takes whole files. When two sessions edit the same item, the first save carries both edits (O-10).
@@ -552,22 +551,30 @@ When two machines changed the same file, a merge driver of `kuma` joins the two 
 | A dated section | Merges the lines against the common ancestor, then sorts them in the declared order. |
 | Other body text | Merges it line by line, and leaves conflict markers on the lines that differ. |
 
-The driver knows a dated line by its date and text, and a commitment by its opening date and text.
-A line with the same identity that the two sides changed differently is a conflict, and so is a line that one side deleted and the other changed: otherwise a set merge turns a confirmation against a rejection into a fact, and a renewal against "forget this" brings the line back.
-The driver gives the same result whichever side git calls its own, because git swaps the sides between a rebase and a merge, and its markers say "this machine" and "other machine".
-Git settles two cases before the driver runs: a file that one side deleted and the other changed is a conflict, unless the deletion is part of "forget this" (D-14), which wins; and two machines that create the same path give a conflict.
-The pre-commit hook does not run on the commits that a rebase replays, so `kuma` runs both checks on every file that the pull merged before it pushes, and a failure counts as a conflict.
+- The driver knows a dated line by its section and its text, not its date, because a yes or a renewal changes the date; it knows a commitment by its opening date and text.
+- A line that the two sides changed differently is a conflict, and so is a line that one side deleted and the other changed: otherwise a confirmation against a rejection becomes a fact, and a renewal against "forget this" brings the line back. Two lines with the same text in one section are a conflict too.
+- The driver gives the same result whichever side git calls its own, because git swaps the sides between a rebase and a merge. Its markers say "this machine" and "other machine".
+- Two machines that create the same item reach the driver with an empty common ancestor, so a field that differs is a conflict.
+- Git reports a file that one side deleted and the other changed as a conflict. When the deletion is part of "forget this" (D-14), Claude settles it as deleted without asking.
 
-A conflict that the driver leaves waits on the machine until `kuma resolve` settles it (D-35):
+Every pull merges in memory first, so that a conflict never leaves the store in the middle of a rebase or a merge (D-35):
 
-1. The pull of a save stops on the conflict. `kuma` aborts the rebase, so the store stays as it was, and the commits stay local.
-2. `kuma` prints each part that it could not join three times: as the common ancestor, this machine and the other machine had it. It notes the conflict in the store's git folder.
-3. Claude settles each part, and asks the owner when a part is an answer, a fact or a removal.
-4. `kuma resolve <file>` reads the settled file, takes the lock, runs the pull again, puts the settled file in place where the rebase stops on it, runs both checks and the check of the answers against the trailers of that commit, continues and pushes.
+1. `kuma` fetches, and merges the last commit of this machine with the last commit of the other machines in memory (`git merge-tree --write-tree`), without touching the working folder. Rename detection is off, because it can move an edit into another file and bring back a forgotten one.
+2. `kuma` runs both checks on the merged files, because the pre-commit hook does not run on the commits that a rebase replays.
+3. When the merge is clean and the checks pass, `kuma` rebases as before. When the rebase still stops, because one commit replayed alone can conflict where the whole merge does not, `kuma` aborts it and commits the clean merge instead.
+4. Otherwise `kuma` pulls nothing, and the commits stay local. It notes the other machine's commit in the store's git folder, and prints each part that it could not join three times: as the common ancestor, this machine and the other machine had it. A failed check prints its findings.
 
-- `kuma resolve` aborts and changes nothing when another file conflicts, when the settled file fails a check, or when the commit would end empty, because an empty commit drops its trailers.
-- Until the conflict is settled, each save still commits locally and reports the conflict; a save that names the conflicting file is refused and points to `kuma resolve`.
-- The start of a session reports a conflict that waits.
+A conflict waits on this machine until `kuma resolve` settles it:
+
+1. Claude edits each conflicting file in the working folder into its settled version, and asks the owner when a part is an answer, a fact or a removal.
+2. `kuma resolve <file>…` names every conflicting file, and takes `--yes`, `--no`, `--withdraw` and `--confirm` as a save does.
+3. It takes the lock, merges again against the noted commit, puts the settled files in place, runs both checks, and checks the answers against the change from the other machine's version to the settled one. An answer that a commit of this machine already carries for the item needs no repeat.
+4. It builds one merge commit with the trailers of the result, and pushes it before it changes anything on this machine. Then it moves the branch to that commit, and keeps the edits that no save took.
+
+- `kuma resolve` changes nothing when a conflicting file is not named, a settled file still holds markers or fails a check, an answer disagrees with the change, or the push fails. When the other machines moved on since the noted commit, it prints the conflict against their new commit.
+- The commits of this machine keep their dates and trailers. `kuma log` reads the trailers of a merge commit and not its diff.
+- Until the conflict is settled, each save still commits locally and prints the conflict again. A save that names a conflicting file is refused and points to `kuma resolve`.
+- The start of a session prints a conflict that waits, the number of saves that wait unpushed, and the date of the oldest. When one of them is "forget this", it says so, because the other machines still hold what the owner asked to forget.
 
 ## Checks
 
@@ -842,18 +849,18 @@ A live server may follow.
 An item without links is not an error, so a warning at each save would be noise.
 One short review gathers what needs the owner's attention: what was set aside, what is past its limit, what nothing links to, and the counts of the week.
 
-### D-35: A conflict waits on its machine until `kuma resolve` settles it
+### D-35: A conflict waits on its machine until `kuma resolve` merges it in one commit
 
 The owner types no git command, so a conflict must not leave the store in the middle of a rebase or a merge between two commands.
 In a stopped rebase, git leaves no branch checked out and holds unsaved edits in a hidden stash; another session's staged file joins the wrong commit, and a missing driver can drop a local commit.
-A merge commit is flattened away by the next pull's rebase, and `kuma log` does not read it.
-So `kuma` aborts the pull, and `kuma resolve` replays it in one command with the settled file.
+A replay of the rebase with a settled file cannot finish when two files conflict, when one file stops the rebase at two commits, or when the settled file equals the other machine's version, which empties the commit and drops its trailers.
+So `kuma` merges in memory before it pulls, and `kuma resolve` turns the settled files into one merge commit that it pushes before the branch moves; the next pull then has nothing to flatten.
 The cost: while a conflict waits, this machine pushes nothing, so other machines do not see its saves.
 
 Note tools for people who do not use git keep syncing and set one version aside, as Joplin's "Conflicts" notebook, Syncthing's `.sync-conflict` files, Obsidian Sync's conflict file and git-annex's `.variant` files do ([Joplin](https://joplinapp.org/help/apps/conflict), [Syncthing](https://docs.syncthing.net/users/syncing), [Obsidian](https://obsidian.md/help/sync/troubleshoot), [git-annex](https://git-annex.branchable.com/automatic_conflict_resolution/)).
 Kuma does not, because set-aside copies pile up unseen, and a commit whose answer the merge set aside would leave a trailer in the record that the file does not show.
 
-Rejected: a rebase or merge left stopped for Claude to finish; a merge commit as the fallback; taking the other machine's version and keeping this machine's under a separate ref.
+Rejected: a rebase or merge left stopped for Claude to finish; replaying the rebase with the settled file; taking the other machine's version and keeping this machine's under a separate ref.
 
 ## Open questions
 
@@ -928,3 +935,4 @@ Not checked: how such programs show an item whose title lives in a field, and wh
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The aging limits, the cap of 7 per wrap-up and the size limits have no measured values behind them.
 - No study compares these choices for a store that an agent maintains for one person.
+- While a conflict waits, its machine pushes nothing (D-35). Another machine sees none of the waiting saves and gives no sign of them, so its sessions can contradict an answer that waits; only a session on the waiting machine reports it.
