@@ -357,8 +357,15 @@ fn pull(store: &Path, git_dir: &Path) -> Result<(), String> {
     run(&["fetch", "--quiet"]).map_err(|error| format!("the pull failed: {error}"))?;
     // A rebase that touches a file with unsaved edits would stash them and could leave them in
     // conflict, so such a pull waits until a save takes the file.
-    let incoming = run(&["diff", "--name-only", "-z", "HEAD...@{upstream}"])?;
-    let edited = run(&["diff", "--name-only", "-z", "HEAD"])?
+    // Without rename detection a renamed file lists its old name too, so an edit of it clashes.
+    let incoming = run(&[
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        "HEAD...@{upstream}",
+    ])?;
+    let edited = run(&["diff", "--name-only", "--no-renames", "-z", "HEAD"])?
         + &run(&["ls-files", "--others", "--exclude-standard", "-z"])?;
     let edited: Vec<&str> = edited.split('\0').filter(|name| !name.is_empty()).collect();
     let clashes: Vec<&str> = incoming
@@ -504,14 +511,18 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
                 }
             }
             Err(_) => {
+                // A deletion is saved only for a file of the last commit, which the snapshot starts from.
                 let known = git_ok(
                     store,
-                    args(&["ls-files", "-z", "--"], &[relative.to_path_buf()]),
+                    args(
+                        &["ls-tree", "-z", "--name-only", "HEAD", "--"],
+                        &[relative.to_path_buf()],
+                    ),
                 )?;
                 if known.is_empty() {
                     return Err(Error::BadPath(
                         path.clone(),
-                        "names no file, and git has none",
+                        "names no file, and the last commit has none",
                     ));
                 }
             }

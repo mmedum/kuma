@@ -368,7 +368,10 @@ fn save_refuses_a_path_that_is_no_file_of_the_store() {
         (outside.to_str().unwrap(), "is outside the store"),
         (".git/config", "is not a file of the store"),
         ("kinds", "is a folder; name its files"),
-        ("people/nobody.md", "names no file, and git has none"),
+        (
+            "people/nobody.md",
+            "names no file, and the last commit has none",
+        ),
     ] {
         let (code, _, stderr) = fixture.save(&[path]);
         assert_eq!(code, Some(2), "{path}: {stderr}");
@@ -963,4 +966,39 @@ fn save_leaves_a_hidden_markdown_file_unformatted() {
     let (code, stdout, stderr) = fixture.save(&[".draft.md"]);
     assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
     assert_eq!(fixture.read(".draft.md"), "A draft line.   \n");
+}
+
+#[test]
+fn a_remote_rename_of_a_file_with_unsaved_edits_stops_the_pull() {
+    let fixture = Fixture::new();
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    assert_eq!(fixture.save(&[&item]).0, Some(0));
+    let clone = fixture.clone("laptop");
+    git(&clone, &["mv", &item, "people/jane-d.md"]);
+    git(&clone, &["commit", "--quiet", "-m", "Rename"]);
+    git(&clone, &["push", "--quiet"]);
+    let edited = format!("{}\nNot saved yet.\n", fixture.read(&item));
+    fixture.write(&item, &edited);
+    let other = fixture.new_item("person", "Ann Bee", &[]);
+    let (code, _, stderr) = fixture.save(&[&other]);
+    assert_eq!(code, Some(3), "stderr: {stderr}");
+    assert!(
+        stderr.contains(&format!("because the remote changed {item},")),
+        "{stderr}"
+    );
+    assert_eq!(fixture.read(&item), edited);
+}
+
+#[test]
+fn a_new_file_that_is_staged_and_then_deleted_is_refused_plainly() {
+    let fixture = Fixture::new();
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    git(&fixture.store(), &["add", &item]);
+    fs::remove_file(fixture.store().join(&item)).unwrap();
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert_eq!(
+        stderr,
+        format!("kuma save: {item} names no file, and the last commit has none\n")
+    );
 }
