@@ -63,8 +63,6 @@ pub enum Place {
     Core,
     /// `erased.md`, the topics that the owner asked Claude to forget.
     Erased,
-    /// A file of the running record under `log/`.
-    Log,
     /// An item directly in the folder of a kind: the index of the kind in [`Kinds::kinds`].
     Item(usize),
     /// A file in `kinds/`.
@@ -91,8 +89,6 @@ pub fn place(relative: &Path, kinds: &Kinds) -> Place {
     match names(relative).as_slice() {
         ["hot.md"] => Place::Core,
         ["erased.md"] => Place::Erased,
-        ["log", _, _] => Place::Log,
-        ["log", _] => Place::Misplaced,
         [folder, _] => kinds
             .kinds
             .iter()
@@ -124,17 +120,17 @@ mod tests {
         let cases = [
             ("hot.md", Place::Core),
             ("erased.md", Place::Erased),
-            ("log/laptop/2026-12-20-a.md", Place::Log),
+            ("log/laptop/2026-12-20-a.md", Place::Misplaced),
             ("people/jane-doe.md", index("person")),
             ("history/people-jane-doe-1.md", index("history")),
             ("people/jane/doe.md", Place::Misplaced),
-            ("log/2026-12-20-a.md", Place::Misplaced),
+            ("log/2026-12-20-a.md", Place::NoKind),
             ("log/laptop/old/2026-12-20-a.md", Place::Misplaced),
             ("people/jane-doe.MD", Place::Misplaced),
             ("notes/x.md", Place::NoKind),
             ("kinds/person.toml", Place::KindFile),
             ("kinds/person.md", Place::KindFile),
-            ("log/x.md", Place::Misplaced),
+            ("log/x.md", Place::NoKind),
             ("x.md", Place::Misplaced),
         ];
         for (path, expected) in cases {

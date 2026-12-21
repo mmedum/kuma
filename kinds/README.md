@@ -22,7 +22,7 @@ kuma rejects a key that this table does not list.
 | `[texts] what` | What the kind is, naming the neighboring kind to use instead. |
 | `[texts] when` | When Claude creates one. |
 | `[texts] name` | The file name rule, in words. |
-| `[kind] folder` | The folder of its items: lowercase letters, digits and hyphens. Not `log` or `kinds`, and not the folder of another kind. |
+| `[kind] folder` | The folder of its items: lowercase letters, digits and hyphens. Not `kinds`, and not the folder of another kind. |
 | `[kind] page` | `true` for a page: a short current part on top and dated lines below, with the size limits of a page. |
 | `[kind] status`, `verified` | Whether its items carry `status` and `verified`. `verified` is required when `status` is `current`. |
 | `[kind] file_name` | `short-name`, `dated` or `numbered`. `numbered` is for `history` only. |

@@ -22,7 +22,7 @@ pub const FOLDER: &str = "kinds";
 /// The fields of every item, which no kind declares.
 pub const COMMON_FIELDS: [&str; 6] = ["type", "title", "summary", "created", "updated", "origin"];
 /// The folders that the store uses itself, which no kind may take.
-const RESERVED_FOLDERS: [&str; 2] = ["log", FOLDER];
+const RESERVED_FOLDERS: [&str; 1] = [FOLDER];
 /// The kinds that every store needs.
 pub const REQUIRED: [&str; 2] = ["history", "source"];
 
