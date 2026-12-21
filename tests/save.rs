@@ -483,7 +483,7 @@ fn a_save_waits_for_no_other_save_and_names_the_lock() {
     assert_eq!(
         stderr,
         format!(
-            "kuma save: another save is running; when none is, delete {}\n",
+            "kuma save: another save is running (a process that left no number); when none is, delete {}\n",
             lock.display()
         )
     );
@@ -667,4 +667,300 @@ fn edit_opens_the_store_when_the_pull_fails() {
         "{stderr}"
     );
     assert!(marker.exists());
+}
+
+/// A token in the form of a GitHub token, made at run time so that no secret sits in the source.
+fn fake_token() -> String {
+    format!("ghp_{}", "k8Jd3Qz9XvLm2Rt7Wb5Np1Ya4Cs6Hf0GeUi8")
+}
+
+#[test]
+fn an_unsaved_never_change_does_not_switch_off_the_check() {
+    let fixture = Fixture::new();
+    store_file_with(&fixture, "secrets = \"block\"", "secrets = \"off\"");
+    fixture.write("hot.md", &format!("{CORE}\nToken {}\n", fake_token()));
+    let head = fixture.head();
+    let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.starts_with("hot.md:5: [K010]"), "{stdout}");
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
+fn the_hook_checks_what_the_commit_stores() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    fixture.write("hot.md", &format!("{CORE}\nToken {}\n", fake_token()));
+    git(&store, &["add", "hot.md"]);
+    fixture.write("hot.md", &format!("{CORE}\nNo token.\n"));
+    let head = fixture.head();
+    let output = git_output(&store, &["commit", "--quiet", "-m", "By hand"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("hot.md:5: [K010]"), "{stderr}");
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
+fn the_save_checks_the_named_files_against_the_last_commit() {
+    let fixture = Fixture::new();
+    let project = fixture.new_item("project", "Garden", &[]);
+    let decision = fixture.new_item(
+        "decision",
+        "Plant roses",
+        &[&format!("project={project}"), "decided=2026-12-20"],
+    );
+    let (code, stdout, stderr) = fixture.save(&[&decision]);
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        stdout,
+        format!("{decision}:13: [K006] a path in `project` names no file in the store\n")
+    );
+    assert_eq!(fixture.save(&[&decision, &project]).0, Some(0));
+}
+
+#[test]
+fn an_unsaved_edit_to_a_file_that_the_remote_changed_stops_the_pull() {
+    let fixture = Fixture::new();
+    let clone = fixture.clone("laptop");
+    fs::write(clone.join("hot.md"), format!("{CORE}\nFrom the laptop.\n")).unwrap();
+    push_from(&clone, "Laptop");
+    fixture.write("hot.md", &format!("{CORE}\nNot saved yet.\n"));
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(3), "stderr: {stderr}");
+    assert!(
+        stderr.contains(
+            "because the remote changed hot.md, which holds edits that no save took; save it first;"
+        ),
+        "{stderr}"
+    );
+    assert_eq!(fixture.committed(), item);
+    assert_eq!(fixture.read("hot.md"), format!("{CORE}\nNot saved yet.\n"));
+    assert_eq!(fixture.status(), " M hot.md");
+    assert_eq!(git(&fixture.store(), &["stash", "list"]), "");
+}
+
+#[test]
+fn a_detached_head_is_refused() {
+    let fixture = Fixture::new();
+    git(&fixture.store(), &["checkout", "--quiet", "--detach"]);
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let head = fixture.head();
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert_eq!(
+        stderr,
+        "kuma save: the store is on no branch; switch to its branch, such as main, and save again\n"
+    );
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
+fn a_branch_without_an_upstream_is_not_pushed() {
+    let fixture = Fixture::new();
+    git(&fixture.store(), &["branch", "--quiet", "--unset-upstream"]);
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(3), "stderr: {stderr}");
+    assert!(
+        stderr.contains("not pushed, because the branch main has no upstream; run git push --set-upstream origin main once;"),
+        "{stderr}"
+    );
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(
+        code,
+        Some(3),
+        "a waiting commit keeps the save from reporting success: {stderr}"
+    );
+}
+
+#[test]
+fn a_file_that_git_ignores_is_refused() {
+    let fixture = Fixture::new();
+    fs::write(fixture.store().join(".git/info/exclude"), "ignored.md\n").unwrap();
+    fixture.write("ignored.md", CORE);
+    let (code, _, stderr) = fixture.save(&["ignored.md"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert_eq!(
+        stderr,
+        "kuma save: ignored.md is ignored by git, so no save can take it\n"
+    );
+}
+
+#[test]
+fn save_leaves_other_staged_files_out_of_the_commit() {
+    let fixture = Fixture::new();
+    fixture.write("erased.md", "---\ntitle: Erased\n---\n\nA topic.\n");
+    git(&fixture.store(), &["add", "erased.md"]);
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(fixture.committed(), item);
+    // The autostash of the pull puts the change back unstaged; its content stays.
+    assert_eq!(fixture.status(), " M erased.md");
+}
+
+#[test]
+fn a_path_named_twice_is_saved_once() {
+    let fixture = Fixture::new();
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let full = fixture.store().join(&item);
+    let (code, _, stderr) = fixture.save(&[&item, full.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert!(
+        stderr.starts_with("kuma save: saved 1 file in "),
+        "{stderr}"
+    );
+    assert_eq!(
+        git(&fixture.store(), &["log", "-1", "--format=%s"]),
+        format!("Save {item}")
+    );
+}
+
+#[test]
+fn the_hook_confirms_only_when_the_variable_is_1() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    store_file_with(&fixture, "secrets = \"block\"", "secrets = \"off\"");
+    git(&store, &["add", ".kuma.toml"]);
+    let refused = Command::new("git")
+        .current_dir(&store)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &store)
+        .envs(GIT_IDENTITY)
+        .env("KUMA_SAVE_CONFIRM", "0")
+        .args(["commit", "--quiet", "-m", "By hand"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+}
+
+#[test]
+fn a_failed_push_after_a_good_pull_keeps_the_commit() {
+    let fixture = Fixture::new();
+    let hook = fixture.remote().join("hooks/pre-receive");
+    fs::write(&hook, "#!/bin/sh\necho refused by the remote >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(3), "stderr: {stderr}");
+    assert!(
+        stderr.contains("; not pushed, because the push failed: "),
+        "{stderr}"
+    );
+    assert!(stderr.contains("refused by the remote"), "{stderr}");
+    assert_eq!(fixture.committed(), item);
+}
+
+#[test]
+fn an_error_in_a_file_that_the_save_leaves_out_does_not_stop_it() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let broken = fixture.new_item("person", "John Roe", &[]);
+    let text = fixture.read(&broken);
+    let mut without_summary = text
+        .lines()
+        .filter(|line| !line.starts_with("summary:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    without_summary.push('\n');
+    fixture.write(&broken, &without_summary);
+    git(&store, &["add", &broken]);
+    git(
+        &store,
+        &["commit", "--quiet", "--no-verify", "-m", "Broken by hand"],
+    );
+    let (code, _, _) = fixture.kuma(&["check"]);
+    assert_eq!(code, Some(1), "the store holds an error");
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, stdout, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+}
+
+#[test]
+fn an_unsaved_new_file_that_the_remote_also_adds_stops_the_pull() {
+    let fixture = Fixture::new();
+    let clone = fixture.clone("laptop");
+    fs::write(
+        clone.join("notes.md"),
+        format!("{CORE}\nFrom the laptop.\n"),
+    )
+    .unwrap();
+    push_from(&clone, "Laptop");
+    fixture.write("notes.md", &format!("{CORE}\nNot saved yet.\n"));
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(3), "stderr: {stderr}");
+    assert!(
+        stderr.contains("because the remote changed notes.md,"),
+        "{stderr}"
+    );
+    assert_eq!(
+        fixture.read("notes.md"),
+        format!("{CORE}\nNot saved yet.\n")
+    );
+}
+
+#[test]
+fn a_local_commit_is_no_clash_with_an_unsaved_edit_of_the_same_file() {
+    let fixture = Fixture::new();
+    let away = fixture.home.path().join("away.git");
+    fs::rename(fixture.remote(), &away).unwrap();
+    fixture.write("hot.md", &format!("{CORE}\nSaved offline.\n"));
+    assert_eq!(fixture.save(&["hot.md"]).0, Some(3));
+    fs::rename(&away, fixture.remote()).unwrap();
+    fixture.write(
+        "hot.md",
+        &format!("{CORE}\nSaved offline.\n\nNot saved yet.\n"),
+    );
+    let clone = fixture.clone("laptop");
+    fs::write(
+        clone.join("erased.md"),
+        "---\ntitle: Erased\n---\n\nA topic.\n",
+    )
+    .unwrap();
+    push_from(&clone, "Laptop");
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, _, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(fixture.remote_head(), fixture.head());
+    assert_eq!(fixture.status(), " M hot.md");
+}
+
+#[test]
+fn a_failing_rumdl_fmt_stops_the_save() {
+    let fixture = Fixture::new();
+    let config = fixture.read(".rumdl.toml");
+    fixture.write(
+        ".rumdl.toml",
+        &format!("{config}\n[global.nonsense]\nkey = 1\n"),
+    );
+    fixture.write("hot.md", &format!("{CORE}\nA line.\n"));
+    let head = fixture.head();
+    let (code, _, stderr) = fixture.save(&["hot.md"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
+    assert!(
+        stderr.starts_with("kuma save: rumdl fmt failed: "),
+        "{stderr}"
+    );
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
+fn edit_without_a_remote_pulls_nothing_and_says_nothing() {
+    let fixture = Fixture::without_remote();
+    let (code, _, stderr) = fixture.kuma_with(&[("EDITOR", "true")], &["edit"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stderr, "");
+}
+
+#[test]
+fn save_leaves_a_hidden_markdown_file_unformatted() {
+    let fixture = Fixture::new();
+    fixture.write(".draft.md", "A draft line.   \n");
+    let (code, stdout, stderr) = fixture.save(&[".draft.md"]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(fixture.read(".draft.md"), "A draft line.   \n");
 }

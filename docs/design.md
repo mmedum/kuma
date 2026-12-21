@@ -513,7 +513,10 @@ Claude commits and pushes in the store by itself.
 - The running record is one file per session, so two sessions never write the same file.
 - A session saves only the files that it changed itself, and a lock lets one save run at a time.
   The pull stashes the edits that no save took and puts them back, so another session's unsaved work survives it.
+- When the remote changed a file that holds edits that no save took, the save does not pull: the commit stays local, and kuma names the file to save first.
 - A failed rebase is aborted, so the store stays as it was before the pull.
+- A store on no branch is refused, and a branch with a remote but no upstream counts as a failed push.
+- The checks read a copy of what the commit stores, so edits that the commit leaves out change no result.
 - A save takes whole files. When two sessions edit the same item, the first save carries both edits (O-10).
 
 When two machines changed the same item, a merge driver of `kuma` joins the two versions (D-25).

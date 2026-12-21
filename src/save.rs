@@ -8,6 +8,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use tempfile::TempDir;
+
 use crate::check;
 use crate::finding::{Finding, Severity};
 use crate::location::{STORE_FILE, normalize};
@@ -32,10 +34,12 @@ pub enum Error {
     Io(PathBuf, io::Error),
     /// A path given to the save names no file of the store.
     BadPath(PathBuf, &'static str),
-    /// Another save holds the lock.
-    Locked(PathBuf),
+    /// Another save holds the lock; the text is what the lock file says.
+    Locked(PathBuf, String),
+    /// HEAD names no branch, so a commit would belong to none.
+    Detached,
     /// `kuma check` could not run.
-    Check(check::Error),
+    Check(String),
     /// The `[never]` table that the change would commit cannot be read.
     Never(String),
     /// rumdl could not run.
@@ -45,15 +49,20 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Git(message) | Error::Rumdl(message) => write!(f, "{message}"),
+            Error::Git(message) | Error::Rumdl(message) | Error::Check(message) => {
+                write!(f, "{message}")
+            }
             Error::Io(path, error) => write!(f, "{}: {error}", path.display()),
             Error::BadPath(path, why) => write!(f, "{} {why}", path.display()),
-            Error::Locked(path) => write!(
+            Error::Locked(path, holder) => write!(
                 f,
-                "another save is running; when none is, delete {}",
+                "another save is running ({holder}); when none is, delete {}",
                 path.display()
             ),
-            Error::Check(error) => write!(f, "{error}"),
+            Error::Detached => write!(
+                f,
+                "the store is on no branch; switch to its branch, such as main, and save again"
+            ),
             Error::Never(message) => write!(
                 f,
                 "cannot read the [never] table that the change would commit: {message}"
@@ -126,6 +135,12 @@ pub enum Outcome {
 /// session's unsaved edits stay out of it.
 pub fn save(store: &Path, paths: &[PathBuf], confirm: bool) -> Result<Outcome, Error> {
     let git_dir = git_dir(store)?;
+    if !git(store, ["symbolic-ref", "--quiet", "HEAD"])?
+        .status
+        .success()
+    {
+        return Err(Error::Detached);
+    }
     let _lock = Lock::take(&git_dir)?;
     let files = resolve(store, paths)?;
     let status = git_ok(
@@ -148,14 +163,8 @@ pub fn save(store: &Path, paths: &[PathBuf], confirm: bool) -> Result<Outcome, E
             )));
         }
     }
-    let store_file = store.join(STORE_FILE);
-    let new_never = if files.iter().any(|file| file == Path::new(STORE_FILE)) && store_file.exists()
-    {
-        Some(fs::read_to_string(&store_file).map_err(|error| Error::Io(store_file, error))?)
-    } else {
-        None
-    };
-    let checked = check_changes(store, &files, new_never.as_deref(), confirm)?;
+    let snapshot = Snapshot::of_save(store, &files)?;
+    let checked = check_tree(store, snapshot.tree(), &files, confirm)?;
     if checked.refuses() {
         return Ok(Outcome::Refused(checked));
     }
@@ -187,9 +196,8 @@ pub fn save(store: &Path, paths: &[PathBuf], confirm: bool) -> Result<Outcome, E
     })
 }
 
-/// The checks of the pre-commit hook: the staged files against Kuma's rules and rumdl, and the
-/// staged `.kuma.toml` against the guard. `kuma check` reads the files from disk, so a file
-/// staged in part is checked as it is on disk.
+/// The checks of the pre-commit hook: what the commit stores, as the index holds it, against
+/// Kuma's rules, rumdl and the guard on the never rules.
 pub fn pre_commit(store: &Path, confirm: bool) -> Result<Checked, Error> {
     let staged = git_ok(
         store,
@@ -200,49 +208,49 @@ pub fn pre_commit(store: &Path, confirm: bool) -> Result<Checked, Error> {
         .filter(|name| !name.is_empty())
         .map(PathBuf::from)
         .collect();
-    let new_never = if changed.iter().any(|file| file == Path::new(STORE_FILE)) {
-        let output = git(store, ["show", ":.kuma.toml"])?;
-        output.status.success().then(|| text(&output.stdout))
-    } else {
-        None
-    };
-    check_changes(store, &changed, new_never.as_deref(), confirm)
+    let snapshot = Snapshot::of_index(store, None)?;
+    check_tree(store, snapshot.tree(), &changed, confirm)
 }
 
-/// Runs `kuma check` and `rumdl check` on the changed files, and the guard on `new_never`, the
-/// text of `.kuma.toml` that the change would commit.
-fn check_changes(
+/// Runs `kuma check` and `rumdl check` on the changed files in `tree`, a copy of what the
+/// commit would store, and compares its never rules with those of HEAD.
+fn check_tree(
     store: &Path,
+    tree: &Path,
     changed: &[PathBuf],
-    new_never: Option<&str>,
     confirm: bool,
 ) -> Result<Checked, Error> {
+    let store_file = tree.join(STORE_FILE);
+    let new_never = fs::read_to_string(&store_file).ok();
+    let old = git(store, ["show", "HEAD:.kuma.toml"])?;
+    let old_never = old.status.success().then(|| text(&old.stdout));
     // A change to the never rules can make them stricter, so the whole store is checked (O-24).
-    let whole = changed.iter().any(|file| file == Path::new(STORE_FILE));
+    let whole = new_never != old_never;
     let items: Vec<PathBuf> = changed
         .iter()
-        .filter(|file| !hidden(file) && fs::symlink_metadata(store.join(file)).is_ok())
+        .filter(|file| !hidden(file) && fs::symlink_metadata(tree.join(file)).is_ok())
         .cloned()
         .collect();
-    let report = check::run(store, (!whole).then_some(items.as_slice())).map_err(Error::Check)?;
-    let markdown = linted(store, &items);
+    let report = check::run(tree, (!whole).then_some(items.as_slice())).map_err(|error| {
+        Error::Check(
+            error
+                .to_string()
+                .replace(&tree.display().to_string(), &store.display().to_string()),
+        )
+    })?;
+    let markdown = linted(tree, &items);
     let markdown = if markdown.is_empty() {
         Vec::new()
     } else {
-        rumdl_findings(store, &markdown)?
+        rumdl_findings(tree, &markdown)?
     };
-    let loosened = match new_never {
-        Some(new) if !confirm => {
+    let loosened = match (&new_never, &old_never) {
+        (Some(new), Some(old)) if !confirm && whole => {
             let new = never::parse(new).map_err(Error::Never)?;
-            let old = git(store, ["show", "HEAD:.kuma.toml"])?;
-            // A store file that HEAD lacks or cannot read guards nothing, so any change fixes it.
-            match old
-                .status
-                .success()
-                .then(|| never::parse(&text(&old.stdout)))
-            {
-                Some(Ok(old)) => never::loosened(&old, &new),
-                _ => Vec::new(),
+            // A store file that HEAD cannot read guards nothing, so any change fixes it.
+            match never::parse(old) {
+                Ok(old) => never::loosened(&old, &new),
+                Err(_) => Vec::new(),
             }
         }
         _ => Vec::new(),
@@ -254,11 +262,62 @@ fn check_changes(
     })
 }
 
+/// A copy of the files that a commit would store, in a temporary folder that is removed when
+/// the snapshot is dropped. Checks read it rather than the store, so that edits that the commit
+/// leaves out, such as another session's unsaved work, change no result.
+struct Snapshot {
+    // Held so that the folder lives as long as the snapshot.
+    _dir: TempDir,
+    tree: PathBuf,
+}
+
+impl Snapshot {
+    /// The files of HEAD with the named files as they are on disk.
+    fn of_save(store: &Path, files: &[PathBuf]) -> Result<Snapshot, Error> {
+        let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+        let index = dir.path().join("index");
+        git_ok_with_index(store, &index, args(&["read-tree", "HEAD"], &[]))?;
+        git_ok_with_index(store, &index, args(&["add", "--all", "--"], files))?;
+        Snapshot::fill(store, dir, Some(&index))
+    }
+
+    /// The files of the index that git uses, which in a hook is the index of the commit.
+    fn of_index(store: &Path, index: Option<&Path>) -> Result<Snapshot, Error> {
+        let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+        Snapshot::fill(store, dir, index)
+    }
+
+    fn fill(store: &Path, dir: TempDir, index: Option<&Path>) -> Result<Snapshot, Error> {
+        let tree = dir.path().join("tree");
+        let mut prefix = tree.into_os_string();
+        prefix.push("/");
+        let mut prefix_arg = std::ffi::OsString::from("--prefix=");
+        prefix_arg.push(&prefix);
+        let checkout = [
+            OsStr::new("checkout-index"),
+            OsStr::new("--all"),
+            prefix_arg.as_os_str(),
+        ];
+        match index {
+            Some(index) => git_ok_with_index(store, index, checkout)?,
+            None => git_ok(store, checkout)?,
+        };
+        let tree = dir.path().join("tree");
+        // An index with no files writes no folder, and the checks need one.
+        fs::create_dir_all(&tree).map_err(|error| Error::Io(tree.clone(), error))?;
+        Ok(Snapshot { _dir: dir, tree })
+    }
+
+    fn tree(&self) -> &Path {
+        &self.tree
+    }
+}
+
 /// Pulls with a rebase and pushes; a failure leaves the commits local, so the next save tries
 /// again (D-15).
 fn sync(store: &Path, git_dir: &Path) -> Sync {
     if !has_upstream(store) {
-        return Sync::NoRemote;
+        return no_upstream(store);
     }
     if let Err(message) = pull(store, git_dir) {
         return Sync::Failed(message);
@@ -273,7 +332,7 @@ fn sync(store: &Path, git_dir: &Path) -> Sync {
 /// Pushes the commits that an earlier save left local, if any.
 fn push_waiting(store: &Path, git_dir: &Path) -> Result<Sync, Error> {
     if !has_upstream(store) {
-        return Ok(Sync::NoRemote);
+        return Ok(no_upstream(store));
     }
     let waiting = git_ok(store, ["rev-list", "--count", "@{upstream}..HEAD"])?;
     if waiting.trim() == "0" {
@@ -294,7 +353,30 @@ pub fn pull_if_tracked(store: &Path) -> Result<(), String> {
 }
 
 fn pull(store: &Path, git_dir: &Path) -> Result<(), String> {
-    match git(store, ["pull", "--rebase", "--autostash", "--quiet"]) {
+    let run = |arguments: &[&str]| git_ok(store, arguments).map_err(|error| error.to_string());
+    run(&["fetch", "--quiet"]).map_err(|error| format!("the pull failed: {error}"))?;
+    // A rebase that touches a file with unsaved edits would stash them and could leave them in
+    // conflict, so such a pull waits until a save takes the file.
+    let incoming = run(&["diff", "--name-only", "-z", "HEAD...@{upstream}"])?;
+    let edited = run(&["diff", "--name-only", "-z", "HEAD"])?
+        + &run(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let edited: Vec<&str> = edited.split('\0').filter(|name| !name.is_empty()).collect();
+    let clashes: Vec<&str> = incoming
+        .split('\0')
+        .filter(|name| !name.is_empty() && edited.contains(name))
+        .collect();
+    if !clashes.is_empty() {
+        let (holds, them) = if clashes.len() == 1 {
+            ("holds", "it")
+        } else {
+            ("hold", "them")
+        };
+        return Err(format!(
+            "the remote changed {}, which {holds} edits that no save took; save {them} first",
+            clashes.join(", ")
+        ));
+    }
+    match git(store, ["rebase", "--autostash", "--quiet", "@{upstream}"]) {
         Ok(output) if output.status.success() => Ok(()),
         Ok(output) => {
             if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
@@ -304,6 +386,20 @@ fn pull(store: &Path, git_dir: &Path) -> Result<(), String> {
         }
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// What a save without an upstream reports: nothing to push when the store has no remote, else
+/// a failure, because the commits would never reach the remote.
+fn no_upstream(store: &Path) -> Sync {
+    let remotes = git_ok(store, ["remote"]).unwrap_or_default();
+    let Some(remote) = remotes.lines().next() else {
+        return Sync::NoRemote;
+    };
+    let branch = git_ok(store, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map_or_else(|_| String::new(), |name| name.trim().to_owned());
+    Sync::Failed(format!(
+        "the branch {branch} has no upstream; run git push --set-upstream {remote} {branch} once"
+    ))
 }
 
 fn has_upstream(store: &Path) -> bool {
@@ -392,7 +488,21 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
             Ok(meta) if meta.is_dir() => {
                 return Err(Error::BadPath(path.clone(), "is a folder; name its files"));
             }
-            Ok(_) => {}
+            Ok(_) => {
+                let ignored = git(
+                    store,
+                    args(
+                        &["check-ignore", "--quiet", "--"],
+                        &[relative.to_path_buf()],
+                    ),
+                )?;
+                if ignored.status.success() {
+                    return Err(Error::BadPath(
+                        path.clone(),
+                        "is ignored by git, so no save can take it",
+                    ));
+                }
+            }
             Err(_) => {
                 let known = git_ok(
                     store,
@@ -525,6 +635,27 @@ where
     }
 }
 
+/// Runs git with `GIT_INDEX_FILE` set, so that it reads and writes that index, not the store's.
+fn git_ok_with_index<I, S>(store: &Path, index: &Path, arguments: I) -> Result<String, Error>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let output = git_command(store)
+        .env("GIT_INDEX_FILE", index)
+        .args(arguments)
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    if output.status.success() {
+        Ok(text(&output.stdout))
+    } else {
+        Err(Error::Git(format!(
+            "git failed: {}",
+            one_line(&output.stderr)
+        )))
+    }
+}
+
 fn git_dir(store: &Path) -> Result<PathBuf, Error> {
     Ok(PathBuf::from(
         git_ok(store, ["rev-parse", "--absolute-git-dir"])?.trim(),
@@ -556,8 +687,22 @@ impl Lock {
             .create_new(true)
             .open(&path)
         {
-            Ok(_) => Ok(Lock(path)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(Error::Locked(path)),
+            Ok(mut file) => {
+                let lock = Lock(path);
+                io::Write::write_all(
+                    &mut file,
+                    format!("process {}", std::process::id()).as_bytes(),
+                )
+                .map_err(|error| Error::Io(lock.0.clone(), error))?;
+                Ok(lock)
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let holder = fs::read_to_string(&path)
+                    .ok()
+                    .filter(|holder| !holder.trim().is_empty())
+                    .unwrap_or_else(|| "a process that left no number".to_owned());
+                Err(Error::Locked(path, holder.trim().to_owned()))
+            }
             Err(error) => Err(Error::Io(path, error)),
         }
     }
