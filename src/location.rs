@@ -212,6 +212,8 @@ pub enum Error {
     NotEmpty(PathBuf),
     /// `git init` failed.
     Git(PathBuf, String),
+    /// `kuma use` was given a shallow clone, which lacks the history that the record reads.
+    Shallow(PathBuf),
 }
 
 impl fmt::Display for Error {
@@ -279,6 +281,12 @@ impl fmt::Display for Error {
             Error::Git(path, message) => {
                 write!(f, "git init failed in {}: {message}", path.display())
             }
+            Error::Shallow(path) => write!(
+                f,
+                "{} is a shallow clone, and the running record needs the whole history; run `git -C {} fetch --unshallow` first",
+                path.display(),
+                path.display()
+            ),
         }
     }
 }
@@ -629,6 +637,16 @@ pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
         }));
     }
     check_store(&store)?;
+    // The running record is derived from the history, so part of it would be missing (D-24).
+    let shallow = Command::new("git")
+        .arg("-C")
+        .arg(&store)
+        .args(["rev-parse", "--is-shallow-repository"])
+        .output()
+        .map_err(|error| Error::Git(store.clone(), error.to_string()))?;
+    if String::from_utf8_lossy(&shallow.stdout).trim() == "true" {
+        return Err(Error::Shallow(store));
+    }
     save::install_hook(&store).map_err(|error| Error::Git(store.clone(), error.to_string()))?;
     let settings_file = env.settings_file()?;
     write_store_setting(&settings_file, &store)?;

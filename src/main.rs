@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode};
 
 use clap::{Parser, Subcommand};
+use kuma::answers::{Answer, Notes};
 use kuma::check;
 use kuma::finding::Severity;
 use kuma::items::{self, NewError, NewItem};
 use kuma::kind::is_date;
-use kuma::location::{self, Env, STORE_FILE};
+use kuma::location::{self, Env, STORE_FILE, normalize};
+use kuma::record;
 use kuma::save::{self, Checked, Outcome, Sync};
 
 /// Creates, checks and saves the items of a Kuma store.
@@ -81,12 +83,33 @@ enum Command {
     /// the next save tries again.
     Save {
         /// The files to save, as paths from the store root, such as `people/jane-doe.md`. A
-        /// deleted file is named too. Only these files go into the commit.
-        #[arg(required = true)]
+        /// deleted file is named too. Only these files go into the commit. None are needed when
+        /// the save carries only --used or --missed.
         paths: Vec<PathBuf>,
         /// Let the change loosen the never rules in `.kuma.toml`; only with the owner's yes.
         #[arg(long)]
         confirm: bool,
+        /// An item in which the owner said yes to a proposal. May repeat.
+        #[arg(long = "yes", value_name = "ITEM")]
+        yes: Vec<PathBuf>,
+        /// An item in which the owner said no to a proposal. May repeat.
+        #[arg(long = "no", value_name = "ITEM")]
+        no: Vec<PathBuf>,
+        /// An item from which Claude takes back its own proposal that repeats another. May repeat.
+        #[arg(long = "withdraw", value_name = "ITEM")]
+        withdraw: Vec<PathBuf>,
+        /// An item that an answer relied on. May repeat.
+        #[arg(long = "used", value_name = "ITEM")]
+        used: Vec<PathBuf>,
+        /// An item that Claude created after the owner pointed out a miss. May repeat.
+        #[arg(long = "missed", value_name = "ITEM")]
+        missed: Vec<PathBuf>,
+    },
+    /// Print the running record, newest first, derived from the git history of the store.
+    Log {
+        /// Only the last N days, today included.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        days: Option<u32>,
     },
     /// Run the checks of a save on a plain `git commit`; the store's pre-commit hook calls it.
     #[command(hide = true)]
@@ -154,7 +177,31 @@ fn main() -> ExitCode {
             name.as_deref(),
         ),
         Command::List { kind, status } => run_list(flag, &env, kind.as_deref(), status.as_deref()),
-        Command::Save { paths, confirm } => run_save(flag, &env, &paths, confirm),
+        Command::Save {
+            paths,
+            confirm,
+            yes,
+            no,
+            withdraw,
+            used,
+            missed,
+        } => {
+            let answers = [
+                (Answer::Yes, yes),
+                (Answer::No, no),
+                (Answer::Withdraw, withdraw),
+            ]
+            .into_iter()
+            .flat_map(|(answer, paths)| paths.into_iter().map(move |path| (answer, path)))
+            .collect();
+            let notes = Notes {
+                answers,
+                used,
+                missed,
+            };
+            run_save(flag, &env, &paths, confirm, notes)
+        }
+        Command::Log { days } => run_log(flag, &env, days),
         Command::Hook { name: _ } => run_hook(&env),
     }
 }
@@ -353,12 +400,28 @@ fn run_new(
     }
 }
 
-fn run_save(flag: Option<&Path>, env: &Env, paths: &[PathBuf], confirm: bool) -> ExitCode {
+fn run_save(
+    flag: Option<&Path>,
+    env: &Env,
+    paths: &[PathBuf],
+    confirm: bool,
+    notes: Notes,
+) -> ExitCode {
+    if paths.is_empty() && notes.used.is_empty() && notes.missed.is_empty() {
+        return fail(
+            "kuma save",
+            "name the files to save; only a save with --used or --missed may name none",
+        );
+    }
     let store = match location::open(flag, env) {
         Ok(store) => store,
         Err(error) => return fail("kuma save", &error.to_string()),
     };
-    match save::save(&store, paths, confirm) {
+    let notes = match notes_from_store_root(&store, notes) {
+        Ok(notes) => notes,
+        Err(message) => return fail("kuma save", &message),
+    };
+    match save::save(&store, paths, confirm, &notes) {
         Ok(Outcome::Refused(checked)) => {
             print_checked(&checked);
             eprintln!("kuma save: refused, so nothing was committed");
@@ -375,16 +438,76 @@ fn run_save(flag: Option<&Path>, env: &Env, paths: &[PathBuf], confirm: bool) ->
             sync,
         }) => {
             print_checked(&checked);
-            let plural = if files.len() == 1 { "" } else { "s" };
-            eprintln!(
-                "kuma save: saved {} file{plural} in {commit}{}",
-                files.len(),
-                sync_note(&sync)
-            );
+            let what = match files.len() {
+                0 => "the record".to_owned(),
+                1 => "1 file".to_owned(),
+                count => format!("{count} files"),
+            };
+            eprintln!("kuma save: saved {what} in {commit}{}", sync_note(&sync));
             sync_code(&sync)
         }
         Err(error) => fail("kuma save", &error.to_string()),
     }
+}
+
+/// The items of the notes as paths from the store root, as the paths of a save are read.
+fn notes_from_store_root(store: &Path, notes: Notes) -> Result<Notes, String> {
+    let root = normalize(store);
+    let relative = |path: PathBuf| -> Result<PathBuf, String> {
+        let full = normalize(&root.join(&path));
+        match full.strip_prefix(&root) {
+            Ok(relative) if !relative.as_os_str().is_empty() => Ok(relative.to_path_buf()),
+            _ => Err(format!("{} names no item of the store", path.display())),
+        }
+    };
+    Ok(Notes {
+        answers: notes
+            .answers
+            .into_iter()
+            .map(|(answer, path)| relative(path).map(|path| (answer, path)))
+            .collect::<Result<_, _>>()?,
+        used: notes
+            .used
+            .into_iter()
+            .map(relative)
+            .collect::<Result<_, _>>()?,
+        missed: notes
+            .missed
+            .into_iter()
+            .map(relative)
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn run_log(flag: Option<&Path>, env: &Env, days: Option<u32>) -> ExitCode {
+    let since = match days.map(since).transpose() {
+        Ok(since) => since,
+        Err(message) => return fail("kuma log", &message),
+    };
+    let store = match location::open(flag, env) {
+        Ok(store) => store,
+        Err(error) => return fail("kuma log", &error.to_string()),
+    };
+    match record::events(&store, since.as_deref()) {
+        Ok(events) => {
+            for event in events {
+                println!("{event}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => fail("kuma log", &error.to_string()),
+    }
+}
+
+/// The first day of the last `days` days, today included.
+fn since(days: u32) -> Result<String, String> {
+    let today: jiff::civil::Date = today()?
+        .parse()
+        .map_err(|error| format!("cannot read today's date: {error}"))?;
+    today
+        .checked_sub(jiff::Span::new().days(i64::from(days) - 1))
+        .map(|date| date.to_string())
+        .map_err(|error| format!("cannot count back {days} days: {error}"))
 }
 
 fn run_hook(env: &Env) -> ExitCode {
@@ -408,6 +531,9 @@ fn print_checked(checked: &Checked) {
         println!("{finding}");
     }
     for line in &checked.markdown {
+        println!("{line}");
+    }
+    for line in &checked.answers {
         println!("{line}");
     }
     for change in &checked.loosened {

@@ -1,7 +1,8 @@
 //! `kuma save` and the pre-commit hook of a store: format, check, commit, pull with a rebase and
 //! push (D-15), with the guard on the never rules (D-32).
 
-use std::ffi::OsStr;
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -10,6 +11,7 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
+use crate::answers::{self, Notes, Version};
 use crate::check;
 use crate::finding::{Finding, Severity};
 use crate::location::{STORE_FILE, normalize};
@@ -82,6 +84,9 @@ pub struct Checked {
     pub markdown: Vec<String>,
     /// How the change loosens the never rules without `--confirm`.
     pub loosened: Vec<String>,
+    /// Where the answers that Claude named disagree with the change, or a change answers a
+    /// proposal that no answer names.
+    pub answers: Vec<String>,
 }
 
 impl Checked {
@@ -92,6 +97,7 @@ impl Checked {
             .any(|finding| finding.severity == Severity::Error)
             || !self.markdown.is_empty()
             || !self.loosened.is_empty()
+            || !self.answers.is_empty()
     }
 }
 
@@ -113,11 +119,12 @@ pub enum Sync {
 pub enum Outcome {
     /// None of the files changed.
     Nothing(Sync),
-    /// The files were committed.
+    /// The files and the notes were committed.
     Saved {
         /// The short hash of the commit.
         commit: String,
-        /// The files, as paths from the store root.
+        /// The files that changed, as paths from the store root; none when the commit holds
+        /// only notes.
         files: Vec<PathBuf>,
         /// The checks, with any warnings.
         checked: Checked,
@@ -128,12 +135,19 @@ pub enum Outcome {
     Refused(Checked),
 }
 
-/// Formats, checks and commits the named files, then pulls with a rebase and pushes.
+/// Formats, checks and commits the named files with the notes as trailers, then pulls with a
+/// rebase and pushes.
 ///
 /// `paths` are read from the store root, as in fields; an absolute path inside the store works
 /// too. A deleted file is named like any other. Only these files go into the commit, so another
-/// session's unsaved edits stay out of it.
-pub fn save(store: &Path, paths: &[PathBuf], confirm: bool) -> Result<Outcome, Error> {
+/// session's unsaved edits stay out of it. The answers in `notes` must agree with the change of
+/// their items, and a change that answers a proposal must be named (D-24).
+pub fn save(
+    store: &Path,
+    paths: &[PathBuf],
+    confirm: bool,
+    notes: &Notes,
+) -> Result<Outcome, Error> {
     let git_dir = git_dir(store)?;
     if !git(store, ["symbolic-ref", "--quiet", "HEAD"])?
         .status
@@ -143,17 +157,25 @@ pub fn save(store: &Path, paths: &[PathBuf], confirm: bool) -> Result<Outcome, E
     }
     let _lock = Lock::take(&git_dir)?;
     let files = resolve(store, paths)?;
-    let status = git_ok(
-        store,
-        args(
-            &["status", "--porcelain", "-z", "--untracked-files=all", "--"],
-            &files,
-        ),
-    )?;
-    if status.is_empty() {
+    let status = if files.is_empty() {
+        String::new()
+    } else {
+        git_ok(
+            store,
+            args(
+                &["status", "--porcelain", "-z", "--untracked-files=all", "--"],
+                &files,
+            ),
+        )?
+    };
+    if status.is_empty() && notes.is_empty() {
         return Ok(Outcome::Nothing(push_waiting(store, &git_dir)?));
     }
-    let markdown = linted(store, &files);
+    let markdown = if status.is_empty() {
+        Vec::new()
+    } else {
+        linted(store, &files)
+    };
     if !markdown.is_empty() {
         let output = rumdl(store, "fmt", &markdown)?;
         if !output.status.success() {
@@ -164,14 +186,37 @@ pub fn save(store: &Path, paths: &[PathBuf], confirm: bool) -> Result<Outcome, E
         }
     }
     let snapshot = Snapshot::of_save(store, &files)?;
-    let checked = check_tree(store, snapshot.tree(), &files, confirm)?;
+    let mut checked = check_tree(store, snapshot.tree(), &files, confirm)?;
+    for path in notes.used.iter().chain(&notes.missed) {
+        let full = snapshot.tree().join(path);
+        if !(full.is_file() && path.extension().is_some_and(|ext| ext == "md") && !hidden(path)) {
+            return Err(Error::BadPath(
+                path.clone(),
+                "names no item that the store holds after the save",
+            ));
+        }
+    }
+    checked.answers = answer_disagreements(store, snapshot.tree(), &files, notes)?;
     if checked.refuses() {
         return Ok(Outcome::Refused(checked));
     }
-    git_ok(store, args(&["add", "--all", "--"], &files))?;
-    let message = message(&files);
+    let files = if status.is_empty() { Vec::new() } else { files };
+    let message = message(&files, notes);
     let mut commit = git_command(store);
-    commit.args(args(&["commit", "--quiet", "-m", &message, "--"], &files));
+    if files.is_empty() {
+        // With --only and no paths, git commits nothing that is staged for other files.
+        commit.args([
+            "commit",
+            "--quiet",
+            "--only",
+            "--allow-empty",
+            "-m",
+            &message,
+        ]);
+    } else {
+        git_ok(store, args(&["add", "--all", "--"], &files))?;
+        commit.args(args(&["commit", "--quiet", "-m", &message, "--"], &files));
+    }
     if confirm {
         commit.env(CONFIRM, "1");
     }
@@ -259,7 +304,56 @@ fn check_tree(
         findings: report.findings,
         markdown,
         loosened,
+        answers: Vec::new(),
     })
+}
+
+/// Checks the answers in `notes` against the change of each markdown file in `tree`, the copy
+/// of what the commit stores. A deleted file is a removed item and answers nothing, and a commit
+/// that adds a line to `erased.md` is the owner's "forget this", which needs no answer.
+fn answer_disagreements(
+    store: &Path,
+    tree: &Path,
+    files: &[PathBuf],
+    notes: &Notes,
+) -> Result<Vec<String>, Error> {
+    let mut versions = Vec::new();
+    for file in files
+        .iter()
+        .filter(|file| file.extension().is_some_and(|ext| ext == "md"))
+    {
+        let Ok(new) = fs::read_to_string(tree.join(file)) else {
+            continue;
+        };
+        let mut spec = OsString::from("HEAD:");
+        spec.push(file);
+        let old = git(store, [OsStr::new("show"), spec.as_os_str()])?;
+        let old = if old.status.success() {
+            Version::read(&text(&old.stdout))
+        } else {
+            Version::default()
+        };
+        versions.push((file, old, Version::read(&new)));
+    }
+    let added: Vec<(&PathBuf, Vec<Vec<String>>)> = versions
+        .iter()
+        .map(|(file, old, new)| (*file, new.added_since(old)))
+        .collect();
+    let erase = added
+        .iter()
+        .any(|(file, lines)| file.as_path() == Path::new("erased.md") && !lines.is_empty());
+    let changes: Vec<(PathBuf, answers::Change)> = versions
+        .iter()
+        .map(|(file, old, new)| {
+            let moved: BTreeSet<Vec<String>> = added
+                .iter()
+                .filter(|(other, _)| other != file)
+                .flat_map(|(_, lines)| lines.iter().cloned())
+                .collect();
+            ((*file).clone(), answers::change(old, new, &moved))
+        })
+        .collect();
+    Ok(answers::disagreements(notes, &changes, erase))
 }
 
 /// A copy of the files that a commit would store, in a temporary folder that is removed when
@@ -291,7 +385,7 @@ impl Snapshot {
         let tree = dir.path().join("tree");
         let mut prefix = tree.into_os_string();
         prefix.push("/");
-        let mut prefix_arg = std::ffi::OsString::from("--prefix=");
+        let mut prefix_arg = OsString::from("--prefix=");
         prefix_arg.push(&prefix);
         let checkout = [
             OsStr::new("checkout-index"),
@@ -383,7 +477,19 @@ fn pull(store: &Path, git_dir: &Path) -> Result<(), String> {
             clashes.join(", ")
         ));
     }
-    match git(store, ["rebase", "--autostash", "--quiet", "@{upstream}"]) {
+    // A commit that another machine already made keeps its trailers, which the running record
+    // reads (D-24): git drops such a commit before the rebase, and an emptied one during it.
+    match git(
+        store,
+        [
+            "rebase",
+            "--autostash",
+            "--reapply-cherry-picks",
+            "--empty=keep",
+            "--quiet",
+            "@{upstream}",
+        ],
+    ) {
         Ok(output) if output.status.success() => Ok(()),
         Ok(output) => {
             if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
@@ -588,22 +694,33 @@ fn rumdl_findings(store: &Path, files: &[PathBuf]) -> Result<Vec<String>, Error>
     }
 }
 
-fn message(files: &[PathBuf]) -> String {
-    if let [file] = files {
-        return format!("Save {}", file.display());
-    }
-    let mut message = format!("Save {} files\n", files.len());
-    for file in files {
-        message.push_str("\n- ");
-        message.push_str(&file.to_string_lossy());
+/// `Save <path>`, or `Save N files` with the list, then the trailers of the notes; a commit of
+/// notes alone is `Save the record`.
+fn message(files: &[PathBuf], notes: &Notes) -> String {
+    let mut message = match files {
+        [] => "Save the record".to_owned(),
+        [file] => format!("Save {}", file.display()),
+        _ => {
+            let mut message = format!("Save {} files\n", files.len());
+            for file in files {
+                message.push_str("\n- ");
+                message.push_str(&file.to_string_lossy());
+            }
+            message
+        }
+    };
+    let trailers = notes.trailers();
+    if !trailers.is_empty() {
+        message.push_str("\n\n");
+        message.push_str(&trailers.join("\n"));
     }
     message
 }
 
-fn args(first: &[&str], files: &[PathBuf]) -> Vec<std::ffi::OsString> {
+fn args(first: &[&str], files: &[PathBuf]) -> Vec<OsString> {
     first
         .iter()
-        .map(std::ffi::OsString::from)
+        .map(OsString::from)
         .chain(files.iter().map(|file| file.as_os_str().to_owned()))
         .collect()
 }
@@ -626,7 +743,8 @@ where
         .map_err(|error| Error::Git(format!("cannot run git: {error}")))
 }
 
-fn git_ok<I, S>(store: &Path, arguments: I) -> Result<String, Error>
+/// Runs git in the store and returns its output; a failure is an error that names the command.
+pub(crate) fn git_ok<I, S>(store: &Path, arguments: I) -> Result<String, Error>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
