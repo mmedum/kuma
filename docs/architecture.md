@@ -17,6 +17,12 @@ Claude reads it, writes to it and navigates it.
 The owner works through the conversation and does not need to open the files.
 Claude runs `kuma`. The owner talks, answers yes or no, and types no `kuma` command in daily use (D-21).
 
+### Non-goals
+
+- Kuma does not look something up on every message, because that spends context on turns that need no memory (D-12).
+- Kuma runs nothing in the background, because each save already commits, pulls and pushes (D-15).
+- Kuma does not erase text from the git history, because a rewrite needs a forced push and breaks every other clone (D-14).
+
 ## Parts
 
 | Part | What it is |
