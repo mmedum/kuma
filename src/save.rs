@@ -16,6 +16,7 @@ use crate::check;
 use crate::finding::{Finding, Severity};
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
+use crate::store::{self, Place};
 
 /// The variable that `kuma save --confirm` sets for its commit, so that the hook lets the never
 /// rules loosen (D-32). Anyone can set it, so the guard stops mistakes, not a determined agent.
@@ -187,15 +188,7 @@ pub fn save(
     }
     let snapshot = Snapshot::of_save(store, &files)?;
     let mut checked = check_tree(store, snapshot.tree(), &files, confirm)?;
-    for path in notes.used.iter().chain(&notes.missed) {
-        let full = snapshot.tree().join(path);
-        if !(full.is_file() && path.extension().is_some_and(|ext| ext == "md") && !hidden(path)) {
-            return Err(Error::BadPath(
-                path.clone(),
-                "names no item that the store holds after the save",
-            ));
-        }
-    }
+    check_notes(snapshot.tree(), notes)?;
     checked.answers = answer_disagreements(store, snapshot.tree(), &files, notes)?;
     if checked.refuses() {
         return Ok(Outcome::Refused(checked));
@@ -214,7 +207,7 @@ pub fn save(
             &message,
         ]);
     } else {
-        git_ok(store, args(&["add", "--all", "--"], &files))?;
+        stage(store, &files)?;
         commit.args(args(&["commit", "--quiet", "-m", &message, "--"], &files));
     }
     if confirm {
@@ -239,6 +232,42 @@ pub fn save(
         checked,
         sync,
     })
+}
+
+/// Refuses `--used` and `--missed` for a path that is no item in `tree`, the copy of what the
+/// commit stores.
+fn check_notes(tree: &Path, notes: &Notes) -> Result<(), Error> {
+    let kinds = check::load_kinds(tree).map_err(|error| Error::Check(error.to_string()))?;
+    for path in notes.used.iter().chain(&notes.missed) {
+        let item = matches!(store::place(path, &kinds), Place::Item(_));
+        if !(item && tree.join(path).is_file()) {
+            return Err(Error::BadPath(
+                path.clone(),
+                "names no item that the store holds after the save",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Stages the files for the commit.
+fn stage(store: &Path, files: &[PathBuf]) -> Result<(), Error> {
+    // A deletion that is already staged is in neither the folder nor the index, and git add
+    // refuses a path that matches nothing.
+    let indexed = git_ok(store, args(&["ls-files", "-z", "--"], files))?;
+    let indexed: Vec<&str> = indexed.split('\0').collect();
+    let present: Vec<PathBuf> = files
+        .iter()
+        .filter(|file| {
+            fs::symlink_metadata(store.join(file)).is_ok()
+                || file.to_str().is_some_and(|name| indexed.contains(&name))
+        })
+        .cloned()
+        .collect();
+    if !present.is_empty() {
+        git_ok(store, args(&["add", "--all", "--"], &present))?;
+    }
+    Ok(())
 }
 
 /// The checks of the pre-commit hook: what the commit stores, as the index holds it, against

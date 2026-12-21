@@ -3,6 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::save::{self, Error};
 
@@ -38,13 +41,22 @@ struct Commit {
 pub fn events(store: &Path, since: Option<&str>) -> Result<Vec<Event>, Error> {
     let log = save::git_ok(
         store,
+        // The options fix what the owner's git settings could change: color, prefixes, the
+        // diff of the first commit, external diff programs and the time zone of the dates.
         [
             "-c",
             "core.quotePath=false",
+            "-c",
+            "log.showRoot=true",
             "log",
             "--no-merges",
             "--no-renames",
-            "--date=short",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--date=short-local",
             "--patch-with-raw",
             "--unified=0",
             "--format=%x01%ad%x00%(trailers:only,unfold)%x00",
@@ -84,8 +96,20 @@ fn read_commit(chunk: &str) -> Option<Commit> {
     let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut removed: BTreeSet<String> = BTreeSet::new();
     let mut current = String::new();
+    // Between `diff --git` and the first hunk, lines are headers and not added text.
+    let mut header = false;
     for line in rest.lines() {
-        if let Some(raw) = line.strip_prefix(':') {
+        if line.starts_with("diff --git ") {
+            header = true;
+        } else if line.starts_with("@@") {
+            header = false;
+        } else if header {
+            if let Some(path) = line.strip_prefix("+++ ") {
+                path.strip_prefix("b/")
+                    .unwrap_or(path)
+                    .clone_into(&mut current);
+            }
+        } else if let Some(raw) = line.strip_prefix(':') {
             if let Some((info, path)) = raw.split_once('\t') {
                 let status = info
                     .split_whitespace()
@@ -95,11 +119,6 @@ fn read_commit(chunk: &str) -> Option<Commit> {
                     raws.push((status, path.to_owned()));
                 }
             }
-        } else if let Some(path) = line.strip_prefix("+++ ") {
-            path.strip_prefix("b/")
-                .unwrap_or(path)
-                .clone_into(&mut current);
-        } else if line.starts_with("--- ") || line.starts_with("diff --git ") {
         } else if let Some(text) = line.strip_prefix('+') {
             added.entry(current.clone()).or_default().push(normal(text));
         } else if let Some(text) = line.strip_prefix('-') {
@@ -135,7 +154,8 @@ fn read_commit(chunk: &str) -> Option<Commit> {
         // A proposed line that the commit removes elsewhere moved, as to a history item.
         let proposes = added.get(path).is_some_and(|lines| {
             lines.iter().any(|line| {
-                line == "status: proposed"
+                line.strip_prefix("status:")
+                    .is_some_and(|value| value.trim().trim_matches(['"', '\'']) == "proposed")
                     || (line.ends_with("| proposed") && !removed.contains(line))
             })
         });
@@ -164,7 +184,18 @@ fn read_commit(chunk: &str) -> Option<Commit> {
     })
 }
 
-/// A line with runs of whitespace read as one and the comments of a dated line kept.
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a literal, and the tests run it"
+)]
+static COMMENTS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<!--.*?-->").expect("a valid pattern"));
+
+/// A line without comments, with runs of whitespace read as one.
 fn normal(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    COMMENTS
+        .replace_all(text, "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }

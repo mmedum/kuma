@@ -1129,6 +1129,7 @@ fn a_status_that_leaves_proposed_needs_an_answer() {
         ("rejected", &["--no", JANE][..], Some(0)),
         ("rejected", &["--yes", JANE][..], Some(1)),
         ("set-aside", &[][..], Some(0)),
+        ("replaced", &[][..], Some(0)),
     ];
     for (status, options, expected) in cases {
         let fixture = Fixture::new();
@@ -1239,15 +1240,24 @@ fn a_save_of_use_alone_commits_the_record() {
 }
 
 #[test]
-fn use_of_a_missing_item_or_a_save_of_nothing_cannot_run() {
+fn notes_on_a_path_that_is_no_item_or_a_save_of_nothing_cannot_run() {
     let fixture = with_jane(&[]);
+    fixture.write(".draft.md", "A draft.\n");
     let head = fixture.head();
-    let (code, _, stderr) = fixture.kuma(&["save", "--used", "people/none.md"]);
-    assert_eq!(code, Some(2), "{stderr}");
-    assert_eq!(
-        stderr,
-        "kuma save: people/none.md names no item that the store holds after the save\n"
-    );
+    for (option, path) in [
+        ("--used", "people/none.md"),
+        ("--missed", "people/none.md"),
+        ("--used", "hot.md"),
+        ("--used", ".draft.md"),
+        ("--used", "people"),
+    ] {
+        let (code, _, stderr) = fixture.kuma(&["save", option, path]);
+        assert_eq!(code, Some(2), "{option} {path}: {stderr}");
+        assert_eq!(
+            stderr,
+            format!("kuma save: {path} names no item that the store holds after the save\n")
+        );
+    }
     let (code, _, stderr) = fixture.kuma(&["save"]);
     assert_eq!(code, Some(2), "{stderr}");
     assert_eq!(
@@ -1255,6 +1265,50 @@ fn use_of_a_missing_item_or_a_save_of_nothing_cannot_run() {
         "kuma save: name the files to save; only a save with --used or --missed may name none\n"
     );
     assert_eq!(fixture.head(), head);
+}
+
+#[test]
+fn a_save_of_a_miss_alone_commits_the_record() {
+    let fixture = with_jane(&[]);
+    let (code, stdout, stderr) = fixture.kuma(&["save", "--missed", JANE]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        last_message(&fixture.store()),
+        "Save the record\n\nMissed: people/jane-doe.md"
+    );
+}
+
+#[test]
+fn an_edit_of_erased_md_without_a_new_line_is_no_forgetting() {
+    let fixture = with_jane(&[SHED]);
+    fixture.write(JANE, &jane(&[], "current"));
+    let erased = fixture
+        .read("erased.md")
+        .replace("title: Erased", "title: Erased topics");
+    fixture.write("erased.md", &erased);
+    let (code, stdout, _) = fixture.save(&[JANE, "erased.md"]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with("people/jane-doe.md: the change answers"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_deletion_that_git_already_staged_is_saved() {
+    let fixture = with_jane(&[]);
+    git(&fixture.store(), &["rm", "--quiet", JANE]);
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(fixture.committed(), JANE);
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn log_refuses_zero_days() {
+    let fixture = with_jane(&[]);
+    let (code, _, stderr) = fixture.kuma(&["log", "--days", "0"]);
+    assert_eq!(code, Some(2), "{stderr}");
 }
 
 #[test]
@@ -1383,4 +1437,88 @@ fn the_log_does_not_count_a_moved_proposal_as_proposed() {
         "- 2030-01-10 | added | history/people-jane-doe-1.md\n\
          - 2030-01-10 | changed | people/jane-doe.md\n"
     );
+}
+
+#[test]
+fn the_log_names_each_kind_of_event() {
+    let ann = "people/ann-bee.md";
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[], "proposed"));
+    assert_eq!(kuma_on(&fixture, "2030-01-04", &["save", JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[SHED, TEA], "proposed"));
+    let second = kuma_on(&fixture, "2030-01-05", &["save", JANE, "--used", JANE]);
+    assert_eq!(second.0, Some(0), "{second:?}");
+    fixture.write(JANE, &jane(&[SHED], "proposed"));
+    fixture.write(ann, &jane(&[], "current"));
+    let third = kuma_on(
+        &fixture,
+        "2030-01-06",
+        &[
+            "save",
+            JANE,
+            ann,
+            "--withdraw",
+            JANE,
+            "--used",
+            JANE,
+            "--used",
+            ann,
+        ],
+    );
+    assert_eq!(third.0, Some(0), "{third:?}");
+    let erased = fixture
+        .read("erased.md")
+        .replace("title: Erased", "title: Erased topics");
+    fixture.write("erased.md", &erased);
+    fs::rename(
+        fixture.store().join(ann),
+        fixture.store().join("people/ann-b.md"),
+    )
+    .unwrap();
+    let fourth = kuma_on(
+        &fixture,
+        "2030-01-07",
+        &["save", "erased.md", ann, "people/ann-b.md"],
+    );
+    assert_eq!(fourth.0, Some(0), "{fourth:?}");
+    let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "7"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "- 2030-01-07 | changed | erased.md\n\
+         - 2030-01-07 | added | people/ann-b.md\n\
+         - 2030-01-07 | removed | people/ann-bee.md\n\
+         - 2030-01-06 | added | people/ann-bee.md\n\
+         - 2030-01-06 | changed | people/jane-doe.md\n\
+         - 2030-01-06 | withdrawn | people/jane-doe.md\n\
+         - 2030-01-06 | used | people/jane-doe.md\n\
+         - 2030-01-06 | used | people/ann-bee.md\n\
+         - 2030-01-05 | changed | people/jane-doe.md\n\
+         - 2030-01-05 | proposed | people/jane-doe.md\n\
+         - 2030-01-05 | used | people/jane-doe.md\n\
+         - 2030-01-04 | added | people/jane-doe.md\n\
+         - 2030-01-04 | proposed | people/jane-doe.md\n"
+    );
+}
+
+#[test]
+fn the_log_ignores_the_owners_git_settings() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.home.path().join(".gitconfig"),
+        "[color]\n\tui = always\n[diff]\n\tnoprefix = true\n[log]\n\tshowRoot = false\n",
+    )
+    .unwrap();
+    fixture.write(JANE, &jane(&[SHED], "current"));
+    assert_eq!(kuma_on(&fixture, "2030-01-10", &["save", JANE]).0, Some(0));
+    let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "- 2030-01-10 | added | people/jane-doe.md\n\
+         - 2030-01-10 | proposed | people/jane-doe.md\n"
+    );
+    // The first commit of the store shows its files even when log.showRoot is off.
+    let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log"]);
+    assert!(stdout.contains(" | added | .kuma.toml\n"), "{stdout}");
 }

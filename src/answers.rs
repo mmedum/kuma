@@ -89,6 +89,9 @@ const MARKS: [&str; 2] = ["proposed", "set-aside"];
 /// The values of `status` that wait for an answer.
 const WAITING: [&str; 2] = ["proposed", "set-aside"];
 
+/// The values of `status` that the owner's answer gives.
+const ANSWERS: [&str; 2] = ["current", "rejected"];
+
 /// A list item that reads as a dated line, as the answers compare it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Line {
@@ -206,7 +209,7 @@ pub struct Change {
     /// Proposed or set-aside lines that went away, and commitments put back to their earlier
     /// state.
     pub dropped: usize,
-    /// The new `status` when it went from `proposed` or `set-aside` to another value.
+    /// The new `status` when it went from `proposed` or `set-aside` to `current` or `rejected`.
     pub status: Option<String>,
 }
 
@@ -226,13 +229,11 @@ pub fn change(old: &Version, new: &Version, moved: &BTreeSet<Vec<String>>) -> Ch
         .iter()
         .filter(|line| line.mark && !moved.contains(&line.parts))
     {
-        // A line that keeps a mark, as in a fix to fit a kind or when it is set aside, is no
-        // answer.
-        let kept = |other: &Line| other.mark && other.source() == line.source();
+        // The same line with a mark, in any section, is no answer: it was set aside, or a fix
+        // to fit a kind moved it.
         if let Some(index) = added
             .iter()
-            .position(|other| kept(other) && other.section == line.section)
-            .or_else(|| added.iter().position(kept))
+            .position(|other| other.mark && other.unmarked() == line.unmarked())
         {
             added.remove(index);
             continue;
@@ -262,8 +263,15 @@ pub fn change(old: &Version, new: &Version, moved: &BTreeSet<Vec<String>>) -> Ch
             }
             continue;
         }
+        // A confirmed line keeps its source and may be edited, or keeps its date and text when
+        // the owner restated it.
+        let unmarked_parts = line.unmarked();
+        let restated = &unmarked_parts[..unmarked_parts.len() - 1];
         match added.iter().position(|other| {
-            unmarked(&other) && other.commitment().is_none() && other.source() == line.source()
+            unmarked(&other)
+                && other.commitment().is_none()
+                && (other.source() == line.source()
+                    || &other.unmarked()[..other.unmarked().len() - 1] == restated)
         }) {
             Some(index) => {
                 added.remove(index);
@@ -272,9 +280,10 @@ pub fn change(old: &Version, new: &Version, moved: &BTreeSet<Vec<String>>) -> Ch
             None => result.dropped += 1,
         }
     }
+    // Only `current` and `rejected` answer; `replaced` is a merge of duplicates (D-30).
     if let (Some(before), Some(after)) = (&old.status, &new.status)
         && WAITING.contains(&before.as_str())
-        && !WAITING.contains(&after.as_str())
+        && ANSWERS.contains(&after.as_str())
     {
         result.status = Some(after.clone());
     }
@@ -362,4 +371,198 @@ pub fn disagreements(
         }
     }
     messages
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    use super::{Answer, Change, Notes, Version, change, disagreements};
+
+    const P: &str = "- 2026-12-20 | Builds the shed. | claude | proposed";
+    const C: &str = "- 2026-12-01 | done 2026-12-20 | Order boards | claude | proposed";
+
+    fn version(body: &str, status: &str) -> Version {
+        Version::read(&format!("---\nstatus: {status}\n---\n\n{body}"))
+    }
+
+    #[test]
+    fn a_change_counts_the_answers_to_its_proposals() {
+        let in_a = |line: &str| format!("## A\n\n{line}\n");
+        let cases: [(String, String, (usize, usize)); 19] = [
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | Builds the shed. | claude"),
+                (1, 0),
+            ),
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | Builds the barn. | claude"),
+                (1, 0),
+            ),
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | Builds the shed. | owner"),
+                (1, 0),
+            ),
+            (in_a(P), "## A\n".to_owned(), (0, 1)),
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | Builds the shed. | claude | set-aside"),
+                (0, 0),
+            ),
+            (in_a(P), format!("## A\n\n## B\n\n{P}\n"), (0, 0)),
+            (
+                in_a(P),
+                in_a("- 2026-12-21 | Pays in March. | claude | proposed"),
+                (0, 1),
+            ),
+            (
+                in_a("- 2026-12-20 | Builds the shed. | claude"),
+                "## A\n".to_owned(),
+                (0, 0),
+            ),
+            (
+                in_a(P),
+                "## A\n\n## B\n\n- 2026-12-20 | Builds the shed. | claude\n".to_owned(),
+                (0, 1),
+            ),
+            (
+                in_a("- 2026-12-20 | Builds <!-- c --> the shed. | claude | proposed"),
+                in_a(P),
+                (0, 0),
+            ),
+            (in_a("- 2026-12-20 | proposed"), "## A\n".to_owned(), (0, 0)),
+            (
+                in_a("- 2026-12-20 | x | proposed"),
+                "## A\n".to_owned(),
+                (0, 0),
+            ),
+            (in_a(P), in_a("- 2026-12-20 | claude"), (0, 1)),
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | open | Builds the shed. | claude"),
+                (0, 1),
+            ),
+            (
+                in_a(C),
+                in_a("- 2026-12-01 | done 2026-12-20 | Order boards | claude"),
+                (1, 0),
+            ),
+            (
+                in_a(C),
+                in_a("- 2026-12-01 | open | Order boards | owner"),
+                (0, 1),
+            ),
+            (in_a(C), "## A\n".to_owned(), (0, 1)),
+            (
+                in_a(C),
+                in_a("- 2026-12-02 | done 2026-12-20 | Order boards | claude"),
+                (0, 1),
+            ),
+            (
+                in_a(C),
+                in_a("- 2026-12-01 | done 2026-12-20 | Order planks | claude"),
+                (0, 1),
+            ),
+        ];
+        for (old, new, (confirmed, dropped)) in cases {
+            let result = change(
+                &version(&old, "current"),
+                &version(&new, "current"),
+                &BTreeSet::new(),
+            );
+            let expected = Change {
+                confirmed,
+                dropped,
+                status: None,
+            };
+            assert_eq!(result, expected, "{old:?} -> {new:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_another_file_adds_moved() {
+        let moved: BTreeSet<Vec<String>> = [P
+            .split('|')
+            .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()]
+        .into();
+        let result = change(
+            &version(&format!("## A\n\n{P}\n"), "current"),
+            &version("## A\n", "current"),
+            &moved,
+        );
+        assert_eq!(result, Change::default());
+    }
+
+    #[test]
+    fn only_current_and_rejected_answer_a_status() {
+        let cases = [
+            ("proposed", "current", Some("current")),
+            ("set-aside", "rejected", Some("rejected")),
+            ("proposed", "replaced", None),
+            ("proposed", "set-aside", None),
+            ("current", "rejected", None),
+        ];
+        for (before, after, expected) in cases {
+            let result = change(&version("", before), &version("", after), &BTreeSet::new());
+            assert_eq!(result.status.as_deref(), expected, "{before} -> {after}");
+        }
+    }
+
+    #[test]
+    fn an_answer_must_agree_with_the_change() {
+        let item = PathBuf::from("people/jane-doe.md");
+        let of = |confirmed: usize, dropped: usize, status: Option<&str>| Change {
+            confirmed,
+            dropped,
+            status: status.map(str::to_owned),
+        };
+        let cases = [
+            (Answer::Yes, of(1, 0, None), true),
+            (Answer::Yes, of(0, 0, Some("current")), true),
+            (Answer::Yes, of(1, 0, Some("rejected")), false),
+            (Answer::Yes, of(1, 1, None), false),
+            (Answer::Yes, of(0, 0, None), false),
+            (Answer::No, of(0, 1, None), true),
+            (Answer::No, of(0, 0, Some("rejected")), true),
+            (Answer::No, of(1, 1, None), false),
+            (Answer::No, of(0, 1, Some("current")), false),
+            (Answer::No, of(0, 0, None), false),
+            (Answer::Withdraw, of(0, 1, None), true),
+            (Answer::Withdraw, of(1, 1, None), false),
+            (Answer::Withdraw, of(0, 1, Some("rejected")), false),
+            (Answer::Withdraw, of(0, 0, None), false),
+        ];
+        for (answer, found, agrees) in cases {
+            let notes = Notes {
+                answers: vec![(answer, item.clone())],
+                ..Notes::default()
+            };
+            let messages = disagreements(&notes, &[(item.clone(), found)], false);
+            assert_eq!(messages.is_empty(), agrees, "{answer:?}: {messages:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_that_answers_needs_an_answer_unless_it_forgets() {
+        let item = PathBuf::from("people/jane-doe.md");
+        let answered = Change {
+            confirmed: 1,
+            ..Change::default()
+        };
+        let changes = [(item.clone(), answered)];
+        assert_eq!(disagreements(&Notes::default(), &changes, false).len(), 1);
+        assert_eq!(
+            disagreements(&Notes::default(), &changes, true),
+            Vec::<String>::new()
+        );
+        let quiet = [(item, Change::default())];
+        assert_eq!(
+            disagreements(&Notes::default(), &quiet, false),
+            Vec::<String>::new()
+        );
+    }
 }
