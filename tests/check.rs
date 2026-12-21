@@ -10,9 +10,9 @@ use kuma::finding::Severity;
 use kuma::rules::{PAGE_CHARS, RAW_BYTES};
 use sha2::{Digest, Sha256};
 
-/// A valid store: one item of each kind, a second source with its raw file, the core, the erased
-/// list and one log file.
-const FILES: [(&str, &str); 12] = [
+/// A valid store: one item of each kind, a second source with its raw file, the core and the
+/// erased list.
+const FILES: [(&str, &str); 11] = [
     (
         "people/jane-doe.md",
         r"---
@@ -43,7 +43,7 @@ replaced_by:
 ## Entries
 
 <!-- Newest first. -->
-- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md
+- 2026-12-01 | Page created. | claude
 ",
     ),
     (
@@ -80,7 +80,7 @@ A dry place for the tools.
 
 ## Entries
 
-- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md
+- 2026-12-01 | Page created. | claude
 ",
     ),
     (
@@ -112,7 +112,7 @@ Larch and oak last outdoors without treatment.
 
 ## Entries
 
-- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md
+- 2026-12-01 | Page created. | claude
 ",
     ),
     (
@@ -245,15 +245,6 @@ The owner is building a garden shed.
         r"---
 title: Erased
 ---
-",
-    ),
-    (
-        "log/laptop/2026-12-01-a.md",
-        r"---
-title: Session 2026-12-01 a
----
-
-- 2026-12-01 | added | people/jane-doe.md
 ",
     ),
 ];
@@ -425,7 +416,7 @@ fn a_valid_store_passes_and_every_file_is_read() {
     let report = Store::valid().check();
     assert_findings(&report, &[]);
     // Twelve files and fourteen kind files; a checker that reads nothing would also report nothing.
-    assert_eq!(report.files_checked, 26);
+    assert_eq!(report.files_checked, 25);
 }
 
 #[test]
@@ -610,7 +601,7 @@ fn k009_accepts_the_proposed_mark() {
     store.edit(
         PERSON,
         "- 2026-12-01 | She builds the shed in March. | owner",
-        "- 2026-12-01 | She builds the shed in March. | log/laptop/2026-12-01-a.md | proposed",
+        "- 2026-12-01 | She builds the shed in March. | claude | proposed",
     );
     assert_findings(&store.check(), &[]);
 }
@@ -693,7 +684,7 @@ fn the_command_exits_0_on_a_valid_store() {
     let (code, stdout, stderr) = store.kuma(store.root(), &["check"]);
     assert_eq!(
         (code, stdout.as_str(), stderr.as_str()),
-        (Some(0), "", "kuma check: 26 files, 0 errors, 0 warnings\n")
+        (Some(0), "", "kuma check: 25 files, 0 errors, 0 warnings\n")
     );
 }
 
@@ -937,16 +928,6 @@ fn k017_rejects_a_history_item_not_named_after_its_page() {
 }
 
 #[test]
-fn k017_rejects_a_log_file_without_a_date_or_in_a_bad_machine_folder() {
-    for name in ["log/laptop/notes.md", "log/Laptop/2026-12-01-a.md"] {
-        let store = Store::valid();
-        store.rename("log/laptop/2026-12-01-a.md", name);
-        let path = name.to_string();
-        assert_findings(&store.check(), &[(path.as_str(), 1, "K017")]);
-    }
-}
-
-#[test]
 fn k017_rejects_a_raw_file_without_a_date() {
     let store = Store::valid();
     store.replace_plan("sources/shed-plan.pdf", b"%PDF-1.4 shed plan\n");
@@ -954,10 +935,10 @@ fn k017_rejects_a_raw_file_without_a_date() {
 }
 
 #[test]
-fn k005_rejects_a_log_file_outside_a_machine_folder() {
+fn k018_treats_log_as_a_folder_that_no_kind_declares() {
     let store = Store::valid();
-    store.rename("log/laptop/2026-12-01-a.md", "log/2026-12-01-a.md");
-    assert_findings(&store.check(), &[("log/2026-12-01-a.md", 1, "K005")]);
+    store.write("log/2026-12-01-a.md", "---\ntitle: Session\n---\n");
+    assert_findings(&store.check(), &[("log/2026-12-01-a.md", 1, "K018")]);
 }
 
 // Paths in fields name the right kind of file.
@@ -969,11 +950,6 @@ fn k006_rejects_a_path_to_a_file_of_the_wrong_kind() {
             DECISION,
             "rests_on: [concepts/timber.md]",
             "rests_on: [hot.md]",
-        ),
-        (
-            DECISION,
-            "rests_on: [concepts/timber.md]",
-            "rests_on: [log/laptop/2026-12-01-a.md]",
         ),
         (
             DECISION,
@@ -1026,7 +1002,7 @@ fn k006_rejects_a_history_page_that_is_not_a_page() {
 // Dated lines.
 
 #[test]
-fn k009_checks_every_dated_section_and_every_line_of_a_record() {
+fn k009_checks_every_dated_section_and_a_history_item() {
     let cases = [
         (
             PROJECT,
@@ -1035,18 +1011,13 @@ fn k009_checks_every_dated_section_and_every_line_of_a_record() {
         ),
         (
             CONCEPT,
-            "- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md",
+            "- 2026-12-01 | Page created. | claude",
             "- Page created.",
         ),
         (
             HISTORY,
             "- 2026-11-20 | Met at the timber yard. | owner",
             "- Met at the timber yard.",
-        ),
-        (
-            "log/laptop/2026-12-01-a.md",
-            "- 2026-12-01 | added | people/jane-doe.md",
-            "- added people/jane-doe.md",
         ),
     ];
     for (path, old, new) in cases {
@@ -1098,7 +1069,7 @@ fn k009_accepts_the_proposed_mark_on_a_commitment() {
     store.edit(
         PROJECT,
         "| open | Order the larch boards | owner",
-        "| open | Order the larch boards | log/laptop/2026-12-01-a.md | proposed",
+        "| open | Order the larch boards | claude | proposed",
     );
     assert_findings(&store.check(), &[]);
 }
@@ -1113,19 +1084,13 @@ fn k009_rejects_an_empty_part() {
 
 #[test]
 fn k009_reads_every_form_of_list_item_and_section_heading() {
-    let entry = "- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md";
+    let entry = "- 2026-12-01 | Page created. | claude";
     let cases = [
+        ("## Entries", "* 2026-12-01 | Page created. | claude"),
+        ("## Entries", "1. 2026-12-01 | Page created. | claude"),
         (
             "## Entries",
-            "* 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md",
-        ),
-        (
-            "## Entries",
-            "1. 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md",
-        ),
-        (
-            "## Entries",
-            "- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md\n  - nested, not dated",
+            "- 2026-12-01 | Page created. | claude\n  - nested, not dated",
         ),
         ("## Entries ##", "- not dated"),
         ("   ## Entries", "- not dated"),
@@ -1223,7 +1188,6 @@ fn k003_requires_the_fields_of_each_kind() {
         (HISTORY, "page: people/jane-doe.md"),
         (PROJECT, "state: active"),
         ("erased.md", "title: Erased"),
-        ("log/laptop/2026-12-01-a.md", "title: Session 2026-12-01 a"),
         (SOURCE, "origin: owner"),
     ];
     for (path, line_text) in cases {
@@ -1377,7 +1341,7 @@ fn hidden_files_and_folders_are_skipped() {
     store.write("people/.jane-doe.md.swp", "x");
     let report = store.check();
     assert_findings(&report, &[]);
-    assert_eq!(report.files_checked, 26);
+    assert_eq!(report.files_checked, 25);
 }
 
 #[cfg(unix)]
@@ -1580,23 +1544,6 @@ fn k011_reads_a_source_item() {
 }
 
 #[test]
-fn k009_rejects_a_commitment_in_a_running_record() {
-    let store = Store::valid();
-    store.append(
-        "log/laptop/2026-12-01-a.md",
-        "- 2026-12-01 | done | Order boards | owner\n",
-    );
-    let line = store.line_of(
-        "log/laptop/2026-12-01-a.md",
-        "- 2026-12-01 | done | Order boards | owner",
-    );
-    assert_findings(
-        &store.check(),
-        &[("log/laptop/2026-12-01-a.md", line, "K009")],
-    );
-}
-
-#[test]
 fn k014_rejects_the_fields_of_other_kinds() {
     let cases = [
         (SOURCE, "verified: 2026-12-01"),
@@ -1647,8 +1594,8 @@ fn a_comment_does_not_change_a_section_or_a_dated_line() {
     store.edit(CONCEPT, "## Entries", "## Entries <!-- newest first -->");
     store.edit(
         CONCEPT,
-        "- 2026-12-01 | Page created. | log/laptop/2026-12-01-a.md",
-        "- 2026-12-01 | Page <!-- a | b --> created. | log/laptop/2026-12-01-a.md\n- not dated",
+        "- 2026-12-01 | Page created. | claude",
+        "- 2026-12-01 | Page <!-- a | b --> created. | claude\n- not dated",
     );
     let line = store.line_of(CONCEPT, "- not dated");
     assert_findings(&store.check(), &[("concepts/timber.md", line, "K009")]);
@@ -1803,23 +1750,29 @@ fn k019_rejects_a_stamp_that_names_another_default() {
 
 #[test]
 fn k019_rejects_a_folder_that_the_store_uses_itself() {
-    for folder in ["log", "kinds"] {
-        let store = Store::valid();
-        store.edit(
-            PERSON_KIND,
-            "folder = \"people\"",
-            &format!("folder = \"{folder}\""),
-        );
-        let report = store.check();
-        assert!(
-            report
-                .findings
-                .iter()
-                .any(|f| f.path == Path::new(PERSON_KIND) && f.rule.code() == "K019"),
-            "{folder}: {:#?}",
-            report.findings
-        );
-    }
+    let store = Store::valid();
+    store.edit(PERSON_KIND, "folder = \"people\"", "folder = \"kinds\"");
+    let report = store.check();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.path == Path::new(PERSON_KIND) && f.rule.code() == "K019"),
+        "{:#?}",
+        report.findings
+    );
+}
+
+#[test]
+fn k019_lets_a_kind_use_the_folder_log() {
+    let store = Store::valid();
+    store.edit(PERSON_KIND, "folder = \"people\"", "folder = \"log\"");
+    let report = store.check();
+    assert!(
+        !report.findings.iter().any(|f| f.rule.code() == "K019"),
+        "{:#?}",
+        report.findings
+    );
 }
 
 #[test]
@@ -2272,23 +2225,7 @@ fn k009_dates_a_closed_commitment() {
 }
 
 #[test]
-fn k009_holds_a_running_record_to_its_events() {
-    for line in [
-        "- 2026-12-01 | noted | people/jane-doe.md",
-        "- 2026-12-01 | added | people/jane-doe.md | proposed",
-    ] {
-        let store = Store::valid();
-        store.edit(
-            "log/laptop/2026-12-01-a.md",
-            "- 2026-12-01 | added | people/jane-doe.md",
-            line,
-        );
-        assert_findings(&store.check(), &[("log/laptop/2026-12-01-a.md", 5, "K009")]);
-    }
-}
-
-#[test]
-fn k021_rejects_a_block_in_a_dated_section_a_history_item_or_a_record() {
+fn k021_rejects_a_block_in_a_dated_section_or_a_history_item() {
     let cases = [
         (PERSON, "## Agreed\n\n", "## Agreed\n\nShe is reliable.\n\n"),
         (
@@ -2300,11 +2237,6 @@ fn k021_rejects_a_block_in_a_dated_section_a_history_item_or_a_record() {
             HISTORY,
             "---\n\n- 2026-11-20",
             "---\n\nMoved from the page.\n\n- 2026-11-20",
-        ),
-        (
-            "log/laptop/2026-12-01-a.md",
-            "---\n\n- 2026-12-01",
-            "---\n\n> A quote.\n\n- 2026-12-01",
         ),
         (
             PERSON,
@@ -2925,4 +2857,33 @@ fn betterleaks_reads_no_variable_from_kuma() {
         assert_eq!(code, Some(1), "{var}: {stderr}");
         assert!(stdout.contains("[K010]"), "{var}: {stdout}");
     }
+}
+
+#[test]
+fn k024_rejects_a_proposed_line_repeated_in_one_item() {
+    let store = Store::valid();
+    let line = "- 2026-12-01 | She builds the shed in March. | claude | proposed";
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        &format!("{line}\n{line}"),
+    );
+    assert_findings(&store.check(), &[(PERSON, 21, "K024")]);
+}
+
+#[test]
+fn k024_accepts_one_proposed_line_in_two_items() {
+    let store = Store::valid();
+    let line = "- 2026-12-01 | Larch lasts outdoors. | claude | proposed";
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        line,
+    );
+    store.edit(
+        PROJECT,
+        "- 2026-12-01 | The foundation is done. | owner",
+        line,
+    );
+    assert_findings(&store.check(), &[]);
 }

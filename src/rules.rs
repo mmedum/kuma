@@ -4,7 +4,7 @@
 //! the links between source items and raw files read the whole store, because a change to one
 //! file breaks rules in files that did not change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -99,11 +99,11 @@ impl Document {
         self.kind.as_deref()
     }
 
-    /// The body, for the rules that read the body: the core, the erased list, the running record
-    /// and every item except sources.
+    /// The body, for the rules that read the body: the core, the erased list and every item
+    /// except sources.
     fn readable_body(&self) -> Option<&Body> {
         match (self.place, self.kind()) {
-            (Place::Core | Place::Erased | Place::Log, _) => self.body.as_ref(),
+            (Place::Core | Place::Erased, _) => self.body.as_ref(),
             (Place::Item(_), Some(kind)) if !kind.is_source() => self.body.as_ref(),
             _ => None,
         }
@@ -182,7 +182,7 @@ pub fn missing_fields(doc: &Document) -> Vec<Finding> {
         return Vec::new();
     };
     let required: Vec<&str> = match (doc.place, doc.kind()) {
-        (Place::Core | Place::Erased | Place::Log, _) => vec!["title"],
+        (Place::Core | Place::Erased, _) => vec!["title"],
         (Place::Item(_), Some(kind)) => {
             let mut fields = vec!["type", "title", "summary", "created", "updated", "origin"];
             if kind.status {
@@ -315,7 +315,7 @@ pub fn wrong_folder(doc: &Document) -> Vec<Finding> {
         (Place::Misplaced, _) => vec![doc.finding(
             1,
             Rule::WrongFolder,
-            "an item belongs directly in the folder of its kind, such as `people/`, and a running-record file in `log/<machine>/`".to_owned(),
+            "an item belongs directly in the folder of its kind, such as `people/`".to_owned(),
         )],
         (Place::Item(_), Ok(fm)) => match (fm.get("type"), doc.kind()) {
             (Some(field), Some(kind)) => match &field.value {
@@ -388,7 +388,6 @@ fn name_problem(
         }
     };
     let rule = match (place, kind) {
-        (Place::Log, _) => FileName::Dated,
         (Place::Item(_), Some(kind)) => kind.file_name,
         _ => return None,
     };
@@ -414,7 +413,7 @@ fn name_problem(
 
 /// K017: a file name does not follow the naming rule of its folder.
 pub fn file_name(doc: &Document) -> Vec<Finding> {
-    if !matches!(doc.place, Place::Log | Place::Item(_)) {
+    if !matches!(doc.place, Place::Item(_)) {
         return Vec::new();
     }
     let stem = doc
@@ -422,20 +421,7 @@ pub fn file_name(doc: &Document) -> Vec<Finding> {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("");
-    let mut problem = name_problem(doc.place, doc.kind(), stem, doc.front_matter.as_ref().ok());
-    if doc.place == Place::Log && problem.is_none() {
-        let machine = doc
-            .path
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            .unwrap_or("");
-        if !NAME.is_match(machine) {
-            problem =
-                Some("a machine folder name is lowercase letters, digits and hyphens".to_owned());
-        }
-    }
-    problem
+    name_problem(doc.place, doc.kind(), stem, doc.front_matter.as_ref().ok())
         .map(|message| doc.finding(1, Rule::FileName, message))
         .into_iter()
         .collect()
@@ -544,22 +530,7 @@ enum LineForm {
     Commitment,
     /// Either form; a history item holds commitments that were done or dropped.
     Either,
-    /// `- YYYY-MM-DD | event | path`, a line of the running record.
-    Record,
 }
-
-/// The events of the running record (D-24).
-const EVENTS: [&str; 9] = [
-    "added",
-    "changed",
-    "removed",
-    "proposed",
-    "confirmed",
-    "rejected",
-    "erased",
-    "used",
-    "missed",
-];
 
 /// The marks that may end a dated line.
 const MARKS: [&str; 2] = ["proposed", "set-aside"];
@@ -582,7 +553,6 @@ static DATE_SHAPE: LazyLock<Regex> =
 /// The form that the lines of `doc` must have where `section` holds them, if they are dated.
 fn line_form(doc: &Document, section: &str) -> Option<LineForm> {
     match (doc.place, doc.kind()) {
-        (Place::Log, _) => Some(LineForm::Record),
         (Place::Erased, _) => Some(LineForm::Plain),
         (Place::Item(_), Some(kind)) if kind.is_history() => Some(LineForm::Either),
         (Place::Item(_), Some(kind)) => match kind.section(section).map(|section| section.lines) {
@@ -596,8 +566,8 @@ fn line_form(doc: &Document, section: &str) -> Option<LineForm> {
 
 /// K009: a list item that must be a dated line is not a valid one.
 ///
-/// Every item in a dated section of a page, every item of a history item, of a running-record
-/// file and of `erased.md` is a dated line, nested items included.
+/// Every item in a dated section of a page, every item of a history item and of `erased.md` is
+/// a dated line, nested items included.
 pub fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
@@ -612,13 +582,13 @@ pub fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
         .collect()
 }
 
-/// K021: a section of dated lines, a history item or a running-record file holds a block that
-/// is not a list, such as a paragraph or a table.
+/// K021: a section of dated lines or a history item holds a block that is not a list, such as
+/// a paragraph or a table.
 pub fn dated_section_content(doc: &Document) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
-    let whole_file = matches!(doc.place, Place::Log) || doc.kind().is_some_and(Kind::is_history);
+    let whole_file = doc.kind().is_some_and(Kind::is_history);
     body.blocks
         .iter()
         .filter_map(|block| {
@@ -688,6 +658,36 @@ pub fn line_order(doc: &Document) -> Vec<Finding> {
     findings
 }
 
+/// K024: a proposed line repeats another proposed line of the same item word for word.
+///
+/// Claude withdraws a proposal that repeats another in other words with `kuma save --withdraw`
+/// (D-24); an exact repeat has no place in the item at all.
+pub fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
+    let (Some(body), Place::Item(_)) = (doc.readable_body(), doc.place) else {
+        return Vec::new();
+    };
+    let mut seen = BTreeSet::new();
+    body.items
+        .iter()
+        .filter(|item| line_form(doc, &item.section).is_some())
+        .filter_map(|item| {
+            let line = COMMENT.replace_all(&item.text, "");
+            let line = line.trim().to_owned();
+            let proposed = line
+                .rsplit('|')
+                .next()
+                .is_some_and(|mark| mark.trim() == "proposed");
+            (proposed && !seen.insert(line)).then(|| {
+                doc.finding(
+                    item.line,
+                    Rule::DuplicateProposal,
+                    "this proposed line repeats one above word for word; delete it".to_owned(),
+                )
+            })
+        })
+        .collect()
+}
+
 /// Whether `value` is a plain path from the store root to a file, such as `people/jane-doe.md`.
 fn is_store_path(value: &str) -> bool {
     let parts: Vec<&str> = value.split('/').collect();
@@ -705,9 +705,10 @@ fn is_store_path(value: &str) -> bool {
         })
 }
 
-/// Whether `value` is a source of a dated line: `owner`, a path in the store, or a URL (D-22).
+/// Whether `value` is a source of a dated line: `owner`, `claude`, a path in the store, or a URL
+/// (D-22).
 fn is_source(value: &str) -> bool {
-    value == "owner" || URL.is_match(value) || is_store_path(value)
+    value == "owner" || value == "claude" || URL.is_match(value) || is_store_path(value)
 }
 
 /// The state of a commitment, or why the text is not a state; `None` for text that is not
@@ -742,7 +743,6 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
         LineForm::Either => {
             "`- YYYY-MM-DD | text | source` or `- YYYY-MM-DD | done YYYY-MM-DD | what | source`"
         }
-        LineForm::Record => "`- YYYY-MM-DD | event | path`",
     };
     let Some(rest) = line.strip_prefix("- ") else {
         return Some(format!("a dated line starts with `- `: {expected}"));
@@ -757,20 +757,6 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
     if parts.iter().any(|part| part.is_empty()) {
         return write;
     }
-    if form == LineForm::Record {
-        return match parts[..] {
-            // The line of a forgetting names erased.md, never what was forgotten (D-24).
-            [_, "erased", path] if path != "erased.md" => Some(format!(
-                "an `erased` line names `erased.md`, not what was forgotten: {expected}"
-            )),
-            [_, event, path] if EVENTS.contains(&event) && is_store_path(path) => None,
-            [_, event, _] if !EVENTS.contains(&event) => Some(format!(
-                "the event is one of {}: {expected}",
-                EVENTS.join(", ")
-            )),
-            _ => write,
-        };
-    }
     if parts.len() > 3 && parts.last().is_some_and(|last| MARKS.contains(last)) {
         parts.pop();
     }
@@ -779,7 +765,7 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
     }
     if !parts.last().is_some_and(|source| is_source(source)) {
         return Some(format!(
-            "the source is `owner`, the path of a file in the store, or a URL: {expected}"
+            "the source is `owner`, `claude`, the path of a file in the store, or a URL: {expected}"
         ));
     }
     let middle = &parts[1..parts.len() - 1];
@@ -831,7 +817,7 @@ pub fn core_too_long(doc: &Document) -> Vec<Finding> {
 }
 
 /// Every rule that reads one markdown file.
-pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 15] = [
+pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 16] = [
     field_block,
     not_utf8,
     missing_fields,
@@ -845,6 +831,7 @@ pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 15] = [
     invalid_dated_lines,
     dated_section_content,
     line_order,
+    duplicate_proposals,
     page_too_long,
     core_too_long,
 ];
@@ -990,7 +977,7 @@ pub struct Index {
     /// The `origin` of every item that has one.
     pub origins: BTreeMap<PathBuf, String>,
     /// Every raw file in `sources/`.
-    pub raws: std::collections::BTreeSet<PathBuf>,
+    pub raws: BTreeSet<PathBuf>,
     /// The kinds, which [`Place::Item`] indexes.
     pub kinds: Vec<Rc<Kind>>,
 }
@@ -1010,7 +997,7 @@ pub fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
         return Vec::new();
     };
     let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-    let linked: std::collections::BTreeSet<PathBuf> = body
+    let linked: BTreeSet<PathBuf> = body
         .links
         .iter()
         .filter(|link| link.section == section.name && link.form == LinkForm::Markdown)
@@ -1158,7 +1145,7 @@ mod tests {
     use super::{LineForm, dated_line_error};
 
     /// Lines with their form and whether they are valid, from the design's "Dated lines".
-    const DATED_LINES: [(&str, LineForm, bool); 49] = [
+    const DATED_LINES: [(&str, LineForm, bool); 44] = [
         ("- 2026-12-01 | text | owner", LineForm::Plain, true),
         (
             "- 2026-12-01 | text | owner | proposed",
@@ -1182,6 +1169,7 @@ mod tests {
             true,
         ),
         ("- 2026-12-01 | text | session", LineForm::Plain, false),
+        ("- 2026-12-01 | text | claude", LineForm::Plain, true),
         (
             "- 2026-12-01 | text | owner | maybe",
             LineForm::Plain,
@@ -1257,28 +1245,6 @@ mod tests {
         (
             "- 2026-12-01 | done | boards | owner",
             LineForm::Either,
-            false,
-        ),
-        (
-            "- 2026-12-01 | added | people/jane-doe.md",
-            LineForm::Record,
-            true,
-        ),
-        (
-            "- 2026-12-01 | noted | people/jane-doe.md",
-            LineForm::Record,
-            false,
-        ),
-        (
-            "- 2026-12-01 | added | people/jane-doe.md | proposed",
-            LineForm::Record,
-            false,
-        ),
-        ("- 2026-12-01 | added | owner", LineForm::Record, false),
-        ("- 2026-12-01 | erased | erased.md", LineForm::Record, true),
-        (
-            "- 2026-12-01 | erased | people/jane-doe.md",
-            LineForm::Record,
             false,
         ),
         (

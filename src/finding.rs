@@ -56,13 +56,15 @@ pub enum Rule {
     KindFile,
     /// K020: the template of a kind does not fit the kind.
     Template,
-    /// K021: a section of dated lines, a history item or a running-record file holds a block
-    /// that is not a list, such as a paragraph.
+    /// K021: a section of dated lines or a history item holds a block that is not a list, such as
+    /// a paragraph.
     DatedSectionContent,
     /// K022: the dated lines of a section are not in the order that its kind declares.
     LineOrder,
     /// K023: a path in `rests_on` has no link in the section that the kind declares for it.
     UnlistedRestsOn,
+    /// K024: a proposed line repeats another proposed line of the same item word for word.
+    DuplicateProposal,
 }
 
 impl Rule {
@@ -92,6 +94,7 @@ impl Rule {
             Rule::DatedSectionContent => "K021",
             Rule::LineOrder => "K022",
             Rule::UnlistedRestsOn => "K023",
+            Rule::DuplicateProposal => "K024",
         }
     }
 }
