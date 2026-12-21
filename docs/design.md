@@ -51,6 +51,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
+| `kuma resolve <file>` | Pulls again and puts the settled version of a file in place where the conflict stopped the pull, then checks and pushes (D-35). |
 | `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
 | `kuma review` | Prints the facts for the weekly review. |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
@@ -521,7 +522,7 @@ Claude commits and pushes in the store by itself.
 | A change | `kuma save`: format, check, commit, pull with a rebase, push |
 | `kuma view` or `kuma edit` | Pull before opening |
 
-- When the pull or the push of a save fails, such as without a network or on a conflict, the commit stays local and `kuma` tells Claude. The next save or the next start of a session tries again (D-15).
+- When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save or the next start of a session tries again (D-15). A conflict waits for `kuma resolve`, as described below.
 - Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs. A scheduled run that pulls, pushes and reports its failures may follow.
 - A session saves only the files that it changed itself, and a lock lets one save run at a time.
   The pull stashes the edits that no save took and puts them back, so another session's unsaved work survives it.
@@ -531,18 +532,42 @@ Claude commits and pushes in the store by itself.
 - The checks read a copy of what the commit stores, so edits that the commit leaves out change no result.
 - A save takes whole files. When two sessions edit the same item, the first save carries both edits (O-10).
 
-When two machines changed the same item, a merge driver of `kuma` joins the two versions (D-25).
-`kuma init` and `kuma use` install it, and `.gitattributes` in the store names it for the items.
+When two machines changed the same file, a merge driver of `kuma` joins the two versions (D-25).
+`kuma init` and `kuma use` write the driver into the store's own git settings, with the absolute path of the `kuma` that runs them, and `.gitattributes` in the store names it.
+`kuma` also passes that setting on every git command that it runs, because git merges a file as plain text without a word when a driver is not set, and leaves the other machine's version without markers when the driver command is missing.
 
-| Part of the item | What the driver does |
+| File | What the driver does |
+|---|---|
+| An item, history items included | Joins the two versions as the next table says. |
+| `erased.md` | Keeps every line of both versions, and never drops one. |
+| `hot.md`, kinds and `.kuma.toml` | Nothing: any conflict goes to the owner, because these hold the owner's rules. |
+| A raw file in `sources/` | Nothing: git treats it as binary, and a conflict goes to the owner. |
+
+| Part of an item | What the driver does |
 |---|---|
 | `updated` | Takes the later date. |
-| Other fields | Merges them key by key. |
-| A dated section | Merges the lines as a set against the common ancestor, so a line that one side deleted stays deleted. It then sorts the lines in the declared order. |
-| Anything else | Leaves conflict markers, and Claude shows the owner both versions. |
+| A list field, such as `rests_on` | Merges the values as a set against the common ancestor, so a value that one side removed stays removed. |
+| `status`, `verified` and `replaced_by` | Merges them as one group: it takes the side that changed the group, and leaves a conflict when both sides changed it differently. |
+| Another field | Takes the side that changed it, and leaves a conflict when both sides changed it differently or one side removed it and the other changed it. |
+| A dated section | Merges the lines against the common ancestor, then sorts them in the declared order. |
+| Other body text | Merges it line by line, and leaves conflict markers on the lines that differ. |
 
-The driver knows a commitment by its opening date plus its text.
-When two machines gave one commitment two different states, the driver gives up on that line and leaves it to the owner.
+The driver knows a dated line by its date and text, and a commitment by its opening date and text.
+A line with the same identity that the two sides changed differently is a conflict, and so is a line that one side deleted and the other changed: otherwise a set merge turns a confirmation against a rejection into a fact, and a renewal against "forget this" brings the line back.
+The driver gives the same result whichever side git calls its own, because git swaps the sides between a rebase and a merge, and its markers say "this machine" and "other machine".
+Git settles two cases before the driver runs: a file that one side deleted and the other changed is a conflict, unless the deletion is part of "forget this" (D-14), which wins; and two machines that create the same path give a conflict.
+The pre-commit hook does not run on the commits that a rebase replays, so `kuma` runs both checks on every file that the pull merged before it pushes, and a failure counts as a conflict.
+
+A conflict that the driver leaves waits on the machine until `kuma resolve` settles it (D-35):
+
+1. The pull of a save stops on the conflict. `kuma` aborts the rebase, so the store stays as it was, and the commits stay local.
+2. `kuma` prints each part that it could not join three times: as the common ancestor, this machine and the other machine had it. It notes the conflict in the store's git folder.
+3. Claude settles each part, and asks the owner when a part is an answer, a fact or a removal.
+4. `kuma resolve <file>` reads the settled file, takes the lock, runs the pull again, puts the settled file in place where the rebase stops on it, runs both checks and the check of the answers against the trailers of that commit, continues and pushes.
+
+- `kuma resolve` aborts and changes nothing when another file conflicts, when the settled file fails a check, or when the commit would end empty, because an empty commit drops its trailers.
+- Until the conflict is settled, each save still commits locally and reports the conflict; a save that names the conflicting file is refused and points to `kuma resolve`.
+- The start of a session reports a conflict that waits.
 
 ## Checks
 
@@ -553,7 +578,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | Check | Covers |
 |---|---|
 | rumdl | The form of the markdown, and that every link in a body points to an existing file. It skips `sources/`, because raw material stays byte for byte. |
-| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, raw files, and the size limits. |
+| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, raw files, conflict markers, and the size limits. |
 
 - `rumdl fmt` may rewrite spacing only. Some of its other fixes change meaning: a paragraph that starts with `#52` becomes a heading. Every other finding is fixed by hand.
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
@@ -758,7 +783,7 @@ Rejected: one file per session under `log/`; one file per machine and day; answe
 Every save rewrites `updated`, and every new line of a dated section is inserted at the same place.
 Without a driver, two machines that edit one item on different days get a conflict on both.
 The driver settles what has one right answer and leaves the rest to the owner.
-It merges a dated section against the common ancestor, so that a line that one machine deleted does not come back.
+It merges a dated section against the common ancestor, so that a line that one machine deleted does not come back, and it knows a line by its date and text, so that two different answers to one line become a conflict.
 
 ### D-26: Each relation is stored once
 
@@ -816,6 +841,19 @@ A live server may follow.
 
 An item without links is not an error, so a warning at each save would be noise.
 One short review gathers what needs the owner's attention: what was set aside, what is past its limit, what nothing links to, and the counts of the week.
+
+### D-35: A conflict waits on its machine until `kuma resolve` settles it
+
+The owner types no git command, so a conflict must not leave the store in the middle of a rebase or a merge between two commands.
+In a stopped rebase, git leaves no branch checked out and holds unsaved edits in a hidden stash; another session's staged file joins the wrong commit, and a missing driver can drop a local commit.
+A merge commit is flattened away by the next pull's rebase, and `kuma log` does not read it.
+So `kuma` aborts the pull, and `kuma resolve` replays it in one command with the settled file.
+The cost: while a conflict waits, this machine pushes nothing, so other machines do not see its saves.
+
+Note tools for people who do not use git keep syncing and set one version aside, as Joplin's "Conflicts" notebook, Syncthing's `.sync-conflict` files, Obsidian Sync's conflict file and git-annex's `.variant` files do ([Joplin](https://joplinapp.org/help/apps/conflict), [Syncthing](https://docs.syncthing.net/users/syncing), [Obsidian](https://obsidian.md/help/sync/troubleshoot), [git-annex](https://git-annex.branchable.com/automatic_conflict_resolution/)).
+Kuma does not, because set-aside copies pile up unseen, and a commit whose answer the merge set aside would leave a trailer in the record that the file does not show.
+
+Rejected: a rebase or merge left stopped for Claude to finish; a merge commit as the fallback; taking the other machine's version and keeping this machine's under a separate ref.
 
 ## Open questions
 
