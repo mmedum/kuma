@@ -94,7 +94,7 @@ The texts of the kinds are tested with a set of example cases whenever they chan
 These changes need the owner's yes in the conversation before they are saved: creating a kind, changing a kind, deleting a kind without items, changing a level in `[never]`, and changing the allowance list.
 Each of them changes a rule for many items at once; a change to one item goes in directly.
 For a kind, Claude asks in the conversation and the running record shows the change.
-For a change that loosens the never rules, a hook enforces the yes; see [The never rules](../architecture.md#the-never-rules).
+For a change that loosens the never rules, a hook enforces the yes; see [The never rules](../security.md#the-never-rules).
 
 ### How Claude learns the kinds
 
@@ -184,6 +184,11 @@ Loading the page of the project that matches the session's folder is a trial; se
 Not built and not tested: how a session in any folder gets the core and access to the store; whether the pull finishes before the core loads; whether the push of a save reaches the remote without a prompt; whether Claude Code's own memory feature stays on beside Kuma; and how the setup is installed on each machine.
 The page of the project that matches the session's folder, loaded at the start, is a trial with no usage report behind it.
 
+Claude Code caps each output of a hook at 10,000 characters.
+It saves a longer output to a file, and Claude gets only the path and a preview of up to 2,000 characters ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)).
+It measures each hook by itself, so the core and the texts of the kinds come from separate hooks.
+Each hook warns when its text is over the cap, because a core of 200 lines and a store with many kinds can both pass it.
+
 ## How the owner stays in control
 
 - Claude names what it used.
@@ -256,6 +261,8 @@ Claude merges the duplicates that it finds without asking first.
 It tells the owner in the conversation, the running record shows the merge, and the owner can say "undo that".
 
 ## What is too sensitive
+
+These rows and rules move into [Security](../security.md) in the change that builds them.
 
 | Group | Content | Rule |
 |---|---|---|

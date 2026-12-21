@@ -8,6 +8,7 @@ This document states what Kuma is and why it is built this way.
 Each decision has an entry `D-NN` under [Decisions](#decisions).
 The decisions live in this document and in no second file.
 Open questions are GitHub issues of this repository.
+[Security](security.md) states what the store must not hold, what Kuma trusts and what it does not protect.
 The [first-build plan](plans/2026-12-21-first-build.md) holds the parts of the design that the code does not have.
 
 ## Goal
@@ -74,7 +75,7 @@ Claude runs the others (D-21).
 | `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
 
 The store holds no generated file: `kuma` computes the list of items on request (D-26).
-`kuma` reads `.kuma.toml`. A hidden file or folder holds no item, so the check applies only [the never rules](#the-never-rules) to it, because git commits it like any other file. The check skips `.git`, a hidden file with a zero byte, which holds no text, and one that it may not read.
+`kuma` reads `.kuma.toml`. A hidden file or folder holds no item, so the check applies only [the never rules](security.md#the-never-rules) to it, because git commits it like any other file. The check skips `.git`, a hidden file that holds no text, and one that it may not read.
 
 ### The store file
 
@@ -88,7 +89,7 @@ allowed = []
 ```
 
 - `store_format` is a whole number. `kuma` refuses every command on a store of another format. For a newer format it asks for a newer `kuma`; for an older one it names both formats.
-- `[never]` sets a level for each category of the never rules, and `allowed` lists the false alarms that the owner allowed. See [What is too sensitive](#what-is-too-sensitive).
+- `[never]` sets a level for each category of the never rules, and `allowed` lists the false alarms that the owner allowed. See [What is too sensitive](security.md#what-is-too-sensitive).
 - When `kuma` cannot parse `.kuma.toml`, every command stops with exit 2 and names the file.
 - When the commit would hold a `[never]` table that `kuma` cannot read, `kuma` refuses the save and names the file and the line. It does not fall back to the defaults, and reading the store still works (D-31).
 
@@ -166,7 +167,7 @@ Each rule about a kind lives once, in the texts of the kind, and an item holds d
 | The dated line | One form everywhere. See [Dated lines](#dated-lines). |
 | Identity | The path of an item is its identity. |
 | Links | See [Links](#links). |
-| Never rules | The rules are the same in every store. A store sets only their levels. See [What is too sensitive](#what-is-too-sensitive). |
+| Never rules | The rules are the same in every store. A store sets only their levels. See [What is too sensitive](security.md#what-is-too-sensitive). |
 | Size limits | See [Checks](#checks). Whether a single item gets a limit is open ([#10](https://github.com/mmedum/kuma/issues/10)). |
 | `history` and `source` | They may gain fields. They cannot be deleted or have their behavior changed, because the size limit and the raw files depend on them. |
 
@@ -184,7 +185,7 @@ Claude edits the items that no longer fit, as ordinary edits.
 The change to the kind and the edits to its items land in one commit.
 `kuma` never rewrites items by itself (D-08).
 
-A change that lowers a level in `[never]` or adds to the allowance list needs `kuma save --confirm`; see [The never rules](#the-never-rules).
+A change that lowers a level in `[never]` or adds to the allowance list needs `kuma save --confirm`; see [The never rules](security.md#the-never-rules).
 The owner's yes for the other changes to the rules is planned; see [Changing a kind](plans/2026-12-21-first-build.md#changing-a-kind) in the plan.
 
 `kuma save` and the store's pre-commit hook read the kind files as the commit holds them, not as they are on disk; the `kuma check` command reads the disk.
@@ -338,37 +339,6 @@ The rest of replacement is planned; see [Status and replacement](plans/2026-12-2
 After a removal, `kuma check` reports every path in a field that still points at the removed path, in the whole store.
 rumdl reports a link in a body that points at it only in the files that the save or the commit changes.
 The same commit fixes them.
-
-## What is too sensitive
-
-| Group | Content | Rule |
-|---|---|---|
-| Never | Passwords, keys and tokens; account, card and identity numbers | The never rules of `kuma check`, at the levels that the store sets: keys and tokens, a password after its cue word, card numbers, IBANs and national identity numbers. |
-| Normal | Everything else | The other sections apply. |
-
-The store holds no secret, only a reference to where it is kept, such as "in the password manager under X".
-
-### The never rules
-
-| Category | Rules | Default level |
-|---|---|---|
-| `secrets` | The rules of Betterleaks for the keys and tokens of named services, and Kuma's own rule for a password | `block` |
-| `personal_numbers` | Kuma's own rules for card numbers, IBANs and national identity numbers | `warn` |
-
-- A level is `block`, `warn` or `off`. `block` refuses the save, `warn` shows the finding and lets the save go ahead, and `off` skips the category. The owner sets the levels in `.kuma.toml` (D-18).
-- `kuma` runs the `betterleaks` command at one pinned version, on copies of the files under neutral names, with no environment variable but `PATH` (D-19).
-- Three rules of Betterleaks are left out because they match ordinary prose: `generic-api-key`, `generic-username` and `generic-password`.
-- A missing `betterleaks`, another version, other rules than its built-in ones, an error or an unfinished scan stops the check, so nothing is saved. With `secrets = "off"`, `kuma` does not run `betterleaks`.
-- Kuma's password rule finds a cue word followed by `:`, `=`, `is` or `er` and one word of 4 or more characters with a digit or a symbol, such as "Wifi password is Sommer2024!". The cue words are password, passwd, pwd, pw, passphrase, adgangskode, kodeord, pin and pinkode; after pin or pinkode, the word is 4 to 8 digits. Other forms rest on Claude's judgment.
-- The national identity numbers are the Danish CPR number, the Swedish personnummer, the Norwegian fødselsnummer, the Finnish henkilötunnus, the US Social Security number, the UK National Insurance number and the German tax ID. Each must pass its date, its check digit or its letter rules, so that ordinary numbers rarely match.
-- A false alarm is allowed by adding the SHA-256 of the matched text to `allowed` under `[never]`. The hash allows that text in every file and under every rule. A card, IBAN or national identity number is hashed without its spaces and dashes. A line carries no marker that turns a rule off (D-20).
-- A finding names the rule and the line, and never repeats the matched text. Any other message that would repeat it leaves its text out. rumdl quotes the text of a file, so its findings in a file with a secret or a personal number always show only the place and the rule.
-
-Claude changes neither a level nor the allowance list without the owner's yes, and a hook in the store enforces part of that (D-32).
-The hook refuses a commit that lowers a level in `[never]` or adds to the allowance list, unless the commit runs through `kuma save --confirm`.
-A change that makes a rule stricter needs no guard.
-It checks the whole store again, and the same commit fixes the old findings.
-The hook guards against a mistake, not against an agent that sets out to get around it.
 
 ## Storage and git
 
@@ -772,8 +742,8 @@ One short review gathers what needs the owner's attention: what was set aside, w
 
 ## Known weak points
 
-- Nothing proves that a "remember this" came from the owner and not from outside content that the session read.
-- Only part of the "never" group has patterns.
+The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
+
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.

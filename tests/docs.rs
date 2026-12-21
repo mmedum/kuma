@@ -12,8 +12,11 @@ const ARCHITECTURE: &str = "docs/architecture.md";
 /// The files whose citations the gate reads, as paths from the repository root.
 fn sources(root: &Path) -> Vec<String> {
     let mut files = vec![
+        "CHANGELOG.md".to_string(),
         "CLAUDE.md".to_string(),
+        "CONTRIBUTING.md".to_string(),
         "README.md".to_string(),
+        "SECURITY.md".to_string(),
         "kinds/README.md".to_string(),
     ];
     for dir in ["docs", "docs/plans", "src", "tests"] {
@@ -259,8 +262,11 @@ fn the_docs_of_this_repository_keep_the_rules() {
 fn the_gate_reads_the_docs_and_the_code_and_skips_itself() {
     let root = tempfile::tempdir().unwrap();
     for f in [
+        "CHANGELOG.md",
         "CLAUDE.md",
+        "CONTRIBUTING.md",
         "README.md",
+        "SECURITY.md",
         "kinds/README.md",
         "kinds/person.md",
         "docs/a.md",
@@ -279,8 +285,11 @@ fn the_gate_reads_the_docs_and_the_code_and_skips_itself() {
     assert_eq!(
         sources(root.path()),
         [
+            "CHANGELOG.md",
             "CLAUDE.md",
+            "CONTRIBUTING.md",
             "README.md",
+            "SECURITY.md",
             "docs/a.md",
             "docs/plans/c.md",
             "kinds/README.md",
