@@ -6,6 +6,14 @@ use std::process::Command;
 
 use kuma::location::{self, Env, Error, Source};
 
+/// A git identity for the commits that kuma makes, because the cleared environment has none.
+const GIT_IDENTITY: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "Kuma Test"),
+    ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+    ("GIT_COMMITTER_NAME", "Kuma Test"),
+    ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+];
+
 /// A home folder with no settings, and the commands run against it with a clean environment.
 struct Home {
     dir: tempfile::TempDir,
@@ -41,6 +49,7 @@ impl Home {
             .current_dir(cwd)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
+            .envs(GIT_IDENTITY)
             .env("HOME", self.path())
             .envs(vars.iter().copied())
             .args(args)
@@ -592,6 +601,7 @@ fn init_refuses_a_path_that_is_not_utf8_before_creating_it() {
         .current_dir(home.path())
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
+        .envs(GIT_IDENTITY)
         .env("HOME", home.path())
         .arg("init")
         .arg(name)

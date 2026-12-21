@@ -44,12 +44,12 @@ A folder without `.kuma.toml` is not a store.
 | `kuma init [path]` | Creates a store with the default kinds, and installs the merge driver and the pre-commit hook. It writes a path other than the default into the settings file. It refuses an existing store and points to `kuma use`, and it refuses a folder that is not empty. |
 | `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the merge driver and the pre-commit hook. It refuses a folder that is not a store. |
 | `kuma path` | Prints the path of the store. |
-| `kuma edit` | Pulls, then opens `$EDITOR` in the store. |
+| `kuma edit` | Pulls, then opens `$EDITOR` in the store. When the pull fails, it says so and opens the store anyway. |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items. |
 | `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. |
 | `kuma check` | Checks the store against Kuma's own rules. |
-| `kuma save` | Formats, runs both checks, writes the events of the change to the running record, commits what the session changed, pulls and pushes. |
+| `kuma save <path>…` | Formats, runs both checks, writes the events of the change to the running record, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included. |
 | `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
 | `kuma review` | Prints the facts for the weekly review. |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
@@ -490,6 +490,7 @@ The store holds no secret, only a reference to where it is kept, such as "in the
 
 Claude changes neither a level nor the allowance list without the owner's yes, and a hook in the store enforces part of that (D-32).
 The hook refuses a commit that lowers a level in `[never]` or adds to the allowance list, unless the commit runs through `kuma save --confirm`.
+The owner adds `kuma save --confirm` to Claude Code's ask list, so that a dialog shows the exact change.
 The owner puts that command on the list of commands for which Claude Code asks, so a dialog asks the owner.
 A change that makes a rule stricter needs no guard.
 It checks the whole store again, and the same commit fixes the old findings.
@@ -511,6 +512,11 @@ Claude commits and pushes in the store by itself.
 - Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs. A scheduled run that pulls, pushes and reports its failures may follow.
 - The running record is one file per session, so two sessions never write the same file.
 - A session saves only the files that it changed itself, and a lock lets one save run at a time.
+  The pull stashes the edits that no save took and puts them back, so another session's unsaved work survives it.
+- When the remote changed a file that holds edits that no save took, the save does not pull: the commit stays local, and kuma names the file to save first.
+- A failed rebase is aborted, so the store stays as it was before the pull.
+- A store on no branch is refused, and a branch with a remote but no upstream counts as a failed push.
+- The checks read a copy of what the commit stores, so edits that the commit leaves out change no result.
 - A save takes whole files. When two sessions edit the same item, the first save carries both edits (O-10).
 
 When two machines changed the same item, a merge driver of `kuma` joins the two versions (D-25).
@@ -530,6 +536,7 @@ When two machines gave one commitment two different states, the driver gives up 
 
 Two checks guard a save (D-16).
 The pre-commit hook of the store runs the same checks on a plain `git commit`.
+`kuma init` and `kuma use` set `core.hooksPath` in the store's own git settings, so a global hooks folder does not hide the hook.
 
 | Check | Covers |
 |---|---|
@@ -843,8 +850,8 @@ With configurable kinds, these rules need to become behaviors that a kind can ch
 
 ### O-13: Commands that are planned
 
-Every command except `kuma check` is designed and not built.
-Not decided: the form of the commit message for an item; and how Claude tells `kuma save` which lines the owner confirmed or rejected.
+Built: `kuma init`, `kuma use`, `kuma path`, `kuma edit`, `kuma kinds`, `kuma list`, `kuma new`, `kuma check` and `kuma save` without the running record.
+Not decided: the form of the commit message for an item, which is `Save <path>` until the running record exists; and how Claude tells `kuma save` which lines the owner confirmed or rejected.
 
 ### O-26: The schema line
 

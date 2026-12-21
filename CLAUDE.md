@@ -44,7 +44,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 ## The Rust program
 
 - One package at the root: `src/lib.rs` holds the logic and `src/main.rs` stays a thin entry point, so tests call the library directly.
-- `src/location.rs` finds, opens and creates a store; `src/check.rs` and `src/rules.rs` hold `kuma check`.
+- `src/location.rs` finds, opens and creates a store; `src/check.rs` and `src/rules.rs` hold `kuma check`; `src/save.rs` holds `kuma save` and the store's pre-commit hook.
 - Lints live in `Cargo.toml`: `unsafe` is forbidden, `clippy::pedantic` warns, and `unwrap`, `expect`, `dbg!` and `todo!` are denied.
   `clippy.toml` allows `unwrap` and `expect` in test code: `#[test]` functions, `#[cfg(test)]` modules and the files in `tests/`.
 - The toolchain is pinned in `rust-toolchain.toml`. Raise it together with `rust-version` in `Cargo.toml`.
@@ -65,6 +65,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
   The review report lists every surviving fault left without a test.
 - Set no coverage or mutation-score target.
 - Tests that run the `kuma` binary clear the environment or pass `--store`, so that a developer's own store and settings never take part.
+  Tests that commit set a git identity in the environment, because the cleared environment has none; this also keeps a developer's commit signing out.
 - A workflow installs each tool at a pinned version; `.github/scripts/install-pinned.sh` also verifies a SHA-256 checksum.
   Actions are pinned by commit hash, so a version bump changes the hash and the comment beside it.
 

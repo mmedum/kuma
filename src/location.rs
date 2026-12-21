@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use crate::{defaults, kinds};
+use crate::{defaults, kinds, save};
 
 /// The file at the root of a store that marks the folder as a store.
 pub const STORE_FILE: &str = ".kuma.toml";
@@ -489,10 +489,14 @@ pub fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outco
     // Without git no store can exist, so its absence is found before anything is created.
     git(&store, &["--version".as_ref()])?;
     let created = prepare_folder(&store)?;
-    let result = fill_store(&store).and_then(|()| match &settings_file {
-        Some(file) => write_store_setting(file, &store),
-        None => Ok(()),
-    });
+    let result = fill_store(&store)
+        .and_then(|()| {
+            save::first_commit(&store).map_err(|error| Error::Git(store.clone(), error.to_string()))
+        })
+        .and_then(|()| match &settings_file {
+            Some(file) => write_store_setting(file, &store),
+            None => Ok(()),
+        });
     if let Err(error) = result {
         // AlreadyAStore here means that another run finished the store meanwhile; it stays.
         if !matches!(error, Error::AlreadyAStore(_)) {
@@ -625,6 +629,7 @@ pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
         }));
     }
     check_store(&store)?;
+    save::install_hook(&store).map_err(|error| Error::Git(store.clone(), error.to_string()))?;
     let settings_file = env.settings_file()?;
     write_store_setting(&settings_file, &store)?;
     Ok(Outcome {
