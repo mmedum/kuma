@@ -415,7 +415,7 @@ fn assert_findings(report: &Report, expected: &[(&str, usize, &str)]) {
 fn a_valid_store_passes_and_every_file_is_read() {
     let report = Store::valid().check();
     assert_findings(&report, &[]);
-    // Twelve files and fourteen kind files; a checker that reads nothing would also report nothing.
+    // Eleven files and fourteen kind files; a checker that reads nothing would also report nothing.
     assert_eq!(report.files_checked, 25);
 }
 
@@ -950,6 +950,11 @@ fn k006_rejects_a_path_to_a_file_of_the_wrong_kind() {
             DECISION,
             "rests_on: [concepts/timber.md]",
             "rests_on: [hot.md]",
+        ),
+        (
+            DECISION,
+            "rests_on: [concepts/timber.md]",
+            "rests_on: [erased.md]",
         ),
         (
             DECISION,
@@ -2861,14 +2866,68 @@ fn betterleaks_reads_no_variable_from_kuma() {
 
 #[test]
 fn k024_rejects_a_proposed_line_repeated_in_one_item() {
-    let store = Store::valid();
+    let agreed = "- 2026-12-01 | She builds the shed in March. | owner";
     let line = "- 2026-12-01 | She builds the shed in March. | claude | proposed";
-    store.edit(
-        PERSON,
-        "- 2026-12-01 | She builds the shed in March. | owner",
-        &format!("{line}\n{line}"),
-    );
-    assert_findings(&store.check(), &[(PERSON, 21, "K024")]);
+    let spaced = "- 2026-12-01 |  She builds the shed <!-- c --> in March. | claude |  proposed";
+    // The text in place of the "Agreed" line, and the repeats, counted from that line.
+    let cases = [
+        (format!("{line}\n{line}"), vec![1]),
+        (format!("{line}\n{line}\n{line}"), vec![1, 2]),
+        (format!("{line}\n{spaced}"), vec![1]),
+    ];
+    for (new, repeats) in cases {
+        let store = Store::valid();
+        let first = store.line_of(PERSON, agreed);
+        store.edit(PERSON, agreed, &new);
+        let expected: Vec<(&str, usize, &str)> = repeats
+            .iter()
+            .map(|offset| (PERSON, first + offset, "K024"))
+            .collect();
+        assert_findings(&store.check(), &expected);
+    }
+}
+
+#[test]
+fn k024_rejects_a_proposed_line_repeated_in_another_section() {
+    let store = Store::valid();
+    let line = "- 2026-12-01 | Carpenter | claude | proposed";
+    store.edit(PERSON, "- 2026-12-01 | Carpenter | owner", line);
+    let agreed = "- 2026-12-01 | She builds the shed in March. | owner";
+    let at = store.line_of(PERSON, agreed);
+    store.edit(PERSON, agreed, line);
+    assert_findings(&store.check(), &[(PERSON, at, "K024")]);
+}
+
+#[test]
+fn k024_accepts_lines_that_are_not_a_repeated_proposal() {
+    let agreed = "- 2026-12-01 | She builds the shed in March. | owner";
+    let proposed = "- 2026-12-01 | Larch lasts outdoors. | claude | proposed";
+    let set_aside = "- 2026-12-01 | Larch lasts outdoors. | claude | set-aside";
+    let plain = "- 2026-12-01 | Larch lasts outdoors. | claude";
+    let other_date = "- 2026-12-02 | Larch lasts outdoors. | claude | proposed";
+    let other_source = "- 2026-12-01 | Larch lasts outdoors. | owner | proposed";
+    let topic = "- [Timber](../concepts/timber.md)";
+    let cases = [
+        (PERSON, agreed, format!("{set_aside}\n{set_aside}")),
+        (PERSON, agreed, format!("{plain}\n{plain}")),
+        (PERSON, agreed, format!("{other_date}\n{proposed}")),
+        (PERSON, agreed, format!("{proposed}\n{other_source}")),
+        (
+            PERSON,
+            topic,
+            format!("{topic}\n- note | proposed\n- note | proposed"),
+        ),
+        (
+            "erased.md",
+            "title: Erased\n---\n",
+            format!("title: Erased\n---\n\n{proposed}\n{proposed}\n"),
+        ),
+    ];
+    for (path, old, new) in cases {
+        let store = Store::valid();
+        store.edit(path, old, &new);
+        assert_findings(&store.check(), &[]);
+    }
 }
 
 #[test]

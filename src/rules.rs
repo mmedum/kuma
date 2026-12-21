@@ -671,13 +671,14 @@ pub fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
         .iter()
         .filter(|item| line_form(doc, &item.section).is_some())
         .filter_map(|item| {
-            let line = COMMENT.replace_all(&item.text, "");
-            let line = line.trim().to_owned();
-            let proposed = line
-                .rsplit('|')
-                .next()
-                .is_some_and(|mark| mark.trim() == "proposed");
-            (proposed && !seen.insert(line)).then(|| {
+            // The parts as a renderer shows them: comments gone and runs of spaces as one.
+            let parts: Vec<String> = COMMENT
+                .replace_all(&item.text, "")
+                .split('|')
+                .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+                .collect();
+            let proposed = parts.last().is_some_and(|mark| mark == "proposed");
+            (proposed && !seen.insert(parts)).then(|| {
                 doc.finding(
                     item.line,
                     Rule::DuplicateProposal,
@@ -1145,7 +1146,7 @@ mod tests {
     use super::{LineForm, dated_line_error};
 
     /// Lines with their form and whether they are valid, from the design's "Dated lines".
-    const DATED_LINES: [(&str, LineForm, bool); 44] = [
+    const DATED_LINES: [(&str, LineForm, bool); 46] = [
         ("- 2026-12-01 | text | owner", LineForm::Plain, true),
         (
             "- 2026-12-01 | text | owner | proposed",
@@ -1164,12 +1165,22 @@ mod tests {
             true,
         ),
         (
-            "- 2026-12-01 | text | log/laptop/2026-12-20-a1b2.md",
+            "- 2026-12-01 | text | sources/2026-12-20-letter.md",
             LineForm::Plain,
             true,
         ),
         ("- 2026-12-01 | text | session", LineForm::Plain, false),
         ("- 2026-12-01 | text | claude", LineForm::Plain, true),
+        (
+            "- 2026-12-01 | open | what | claude",
+            LineForm::Commitment,
+            true,
+        ),
+        (
+            "- 2026-12-01 | done 2026-12-02 | what | claude",
+            LineForm::Either,
+            true,
+        ),
         (
             "- 2026-12-01 | text | owner | maybe",
             LineForm::Plain,
