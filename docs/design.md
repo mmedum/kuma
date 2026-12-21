@@ -49,7 +49,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma list` | Prints the list of all items. |
 | `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. |
 | `kuma check` | Checks the store against Kuma's own rules. |
-| `kuma save <path>…` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included. |
+| `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
 | `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
 | `kuma review` | Prints the facts for the weekly review. |
@@ -263,9 +263,10 @@ A dated line has one form everywhere, with the date first:
 ```
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
-- The source is one of four things: `owner`, `claude`, the path of a file in the store, or a URL. A line that Claude inferred names `claude`, and the commit that first added the line tells when (D-22). An original without a URL, such as a letter on paper, becomes a source item, and the line names the path of that item.
+- The source is one of four things: `owner`, `claude`, the path of a file in the store, or a URL. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without a URL, such as a letter on paper, becomes a source item, and the line names the path of that item.
 - The mark is `proposed` or `set-aside`. A line that Claude inferred, or that came from outside, ends with `| proposed` until the owner answers. Claude does not use such a line as a fact.
-- The owner's yes removes the mark and renews the date; the source stays, because the commit records the yes. On a commitment the yes removes only the mark, because the opening date never changes (D-23). After the owner's no, Claude deletes the line. A line that gets no answer within a month gets the mark `set-aside`; time never deletes it (D-29).
+- The owner's yes removes the mark; the source stays, because the commit records the yes. In a section whose lines age, the yes also renews the date. In a section without an aging limit, such as "Entries", the date is the day of the event and stays. On a commitment the yes removes only the mark, because the opening date never changes (D-23).
+- After the owner's no, Claude deletes the line. On a commitment whose new state Claude inferred, the no puts back the earlier state and its source instead, so the commitment stays. A line that gets no answer within a month gets the mark `set-aside`; time never deletes it (D-29).
 - To renew a date, Claude rewrites the date on the line. Git keeps the old one.
 
 A dated section holds only dated lines, and the check rejects a paragraph there.
@@ -300,7 +301,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 
 | Event | Comes from | Meaning |
 |---|---|---|
-| `added`, `changed`, `removed` | The diff | An item was added, changed or removed. |
+| `added`, `changed`, `removed` | The diff | A file of the store, such as an item, a kind, `hot.md` or `.kuma.toml`, was added, changed or removed. |
 | `proposed` | The diff | An item or a line was added with `proposed`. |
 | `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item. |
 | `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
@@ -310,12 +311,15 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
 - Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
-- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs a proposed or set-aside line that lost its mark, or `status` going to `current`. `--no` needs a proposed or set-aside line that is gone, or `status` going to `rejected`.
+- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs, in one section of the item, a removed line with a mark and an added line without one that has the same source, or `status` going to `current`. `--no` needs a removed line with a mark and no such added line, or `status` going to `rejected`.
+- On a commitment, `--yes` keeps the state and `--no` puts back the earlier state, so `kuma save` tells them apart by the state of the added line with the same opening date and text.
+- A save that removes a mark in this way, or moves `status` from `proposed` or `set-aside` to `current` or `rejected`, is refused unless `--yes` or `--no` names the item, because only the owner answers a proposal.
 - An item named in both `--yes` and `--no` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
-- Without `--no`, a proposed line that disappears is part of a `changed` event, so a move to a history item, a merge or a fix to fit a kind is never counted as a rejection.
+- A move to a history item, a merge and a fix to fit a kind keep the mark, so they are `changed` events and never count as an answer.
 - Claude passes `--used` and `--missed` with the next save of the session, at the latest at the wrap-up. A save with only these options makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask-list entry for `kuma save --confirm` matches nothing else.
 - The commit message is `Save <path>`, or `Save N files` with the list of paths, followed by the trailers.
+- `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. The pull keeps a commit that its rebase empties (`--empty=keep`), so the trailers survive when two machines made the same change.
 - `kuma use` refuses a shallow clone, because the record needs the whole history.
 
 ### File names
@@ -414,7 +418,7 @@ Once a week, at the start of a session, Claude gives one short review (D-34).
 - the lines and items that are `set-aside`;
 - what is past its aging limit;
 - the items that no link or field points to and that point to nothing;
-- the counts of the week from the running record.
+- the counts of the week from the running record, which count items and not lines.
 
 The review reports and never blocks.
 A save gives no warning about an item without links.
@@ -452,7 +456,7 @@ The default kinds have these:
 
 - "That is wrong" or "that changed" replaces. The old version stays as an item.
 - "Forget this" deletes. Claude names exactly what goes, and the owner confirms. One ordinary commit deletes the item, its history items, every dated line that links to it, and every path to it in a field. The commit adds a line to `erased.md`, so the running record shows one `erased` event, which names `erased.md` and not what was forgotten.
-- `kuma log` hides every path that a commit with an `erased` event deleted, in every event and trailer that names it. The record keeps those paths in the history, as it keeps the deleted text (D-14).
+- `kuma log` hides every path that a commit with an `erased` event deleted, in every event and trailer that names it, up to and including that commit. A file created later at the same path shows again. The record keeps those paths in the history, as it keeps the deleted text (D-14).
 - A dated line in `erased.md` names the topic, not the content, so that Claude does not propose it again.
 - The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner.
 - Deleting does not reach what a session already sent to the model's provider.
@@ -719,7 +723,7 @@ The date on the left and the source on the right have closed forms, so everythin
 The text then needs no escape for a `|`.
 An escape such as `\|` would show in a markdown renderer like a separator, and would need a rule for code spans.
 The source is a closed set, so that every source can be found again.
-The source `claude` is found through the commit that first added the line, with `git log -S`; `git blame` names only the last commit that changed it.
+The source `claude` is found through the history of the line, with `git log -L`, which follows the line back through its edits; `git blame` names only the last commit that changed it.
 
 Rejected: an escape for `|`; `session` as a source, because it names nothing that can be found.
 
