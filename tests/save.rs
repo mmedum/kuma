@@ -298,6 +298,87 @@ fn save_fixes_spacing_before_it_commits() {
 }
 
 #[test]
+fn a_change_that_the_formatting_undoes_is_no_change() {
+    let fixture = with_jane(&[]);
+    let head = fixture.head();
+    let padded = format!("{}\n\n", jane(&[], "current"));
+    fixture.write(JANE, &padded);
+    let (code, _, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr, "kuma save: nothing to do\n");
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.status(), "");
+
+    fixture.write(JANE, &padded);
+    let (code, _, stderr) = fixture.kuma(&["save", JANE, "--used", "./people/jane-doe.md"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        last_message(&fixture.store()),
+        "Save the record\n\nUsed: people/jane-doe.md"
+    );
+    assert_eq!(fixture.committed(), "");
+
+    git(
+        &fixture.store(),
+        &["commit", "--quiet", "--allow-empty", "-m", "By hand"],
+    );
+    fixture.write(JANE, &padded);
+    let (code, _, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr, "kuma save: nothing to do, and pushed\n");
+    assert_eq!(fixture.remote_head(), fixture.head());
+}
+
+#[test]
+fn a_save_without_a_change_leaves_no_other_version_staged() {
+    let fixture = with_jane(&[]);
+    let store = fixture.store();
+    // Staged with another text, or staged as deleted, while the file on disk equals HEAD.
+    let edit = || {
+        fixture.write(JANE, &jane(&[SHED_YES], "current"));
+        git(&store, &["add", JANE]);
+        fixture.write(JANE, &jane(&[], "current"));
+    };
+    let delete = || {
+        git(&store, &["rm", "--quiet", "--cached", JANE]);
+    };
+    for stage in [&edit as &dyn Fn(), &delete] {
+        for args in [vec!["save", JANE], vec!["save", JANE, "--used", JANE]] {
+            stage();
+            assert_ne!(fixture.status(), "");
+            let (code, _, stderr) = fixture.kuma(&args);
+            assert_eq!(code, Some(0), "{args:?}: {stderr}");
+            assert_eq!(fixture.status(), "", "{args:?}");
+            assert_eq!(fixture.remote_head(), fixture.head());
+        }
+    }
+}
+
+#[test]
+fn a_refused_save_without_a_change_keeps_what_is_staged() {
+    let fixture = with_jane(&[]);
+    fixture.write(JANE, &jane(&[SHED_YES], "current"));
+    git(&fixture.store(), &["add", JANE]);
+    fixture.write(JANE, &jane(&[], "current"));
+    let (code, _, stderr) = fixture.kuma(&["save", JANE, "--yes", JANE]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(fixture.status(), format!("MM {JANE}"));
+}
+
+#[test]
+fn a_file_whose_changes_git_skips_does_not_stop_the_notes() {
+    let fixture = with_jane(&[]);
+    git(&fixture.store(), &["update-index", "--skip-worktree", JANE]);
+    for text in [jane(&[], "current"), jane(&[SHED_YES], "current")] {
+        fixture.write(JANE, &text);
+        let (code, stdout, stderr) = fixture.kuma(&["save", JANE, "--used", JANE]);
+        assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+        assert_eq!(fixture.committed(), "");
+        assert_eq!(fixture.read(JANE), text);
+    }
+}
+
+#[test]
 fn save_refuses_a_markdown_finding_that_is_not_spacing() {
     let fixture = Fixture::new();
     fixture.write("hot.md", &format!("{CORE}\n* a list item\n"));
@@ -358,6 +439,53 @@ fn save_refuses_to_delete_an_item_that_a_field_names() {
         format!("{decision}:13: [K006] a path in `project` names no file in the store\n")
     );
     assert_eq!(fixture.head(), head);
+}
+
+/// Removes both files of the person kind, as a deletion of the kind does.
+fn delete_person_kind(fixture: &Fixture) {
+    for file in PERSON_KIND {
+        fs::remove_file(fixture.store().join(file)).unwrap();
+    }
+}
+
+const PERSON_KIND: [&str; 2] = ["kinds/person.toml", "kinds/person.md"];
+
+#[test]
+fn a_kind_is_deleted_only_when_no_item_is_left() {
+    let fixture = with_jane(&[]);
+    let store = fixture.store();
+    let john = fixture.new_item("person", "John Roe", &[]);
+    assert_eq!(fixture.save(&[&john]).0, Some(0));
+    delete_person_kind(&fixture);
+    let head = fixture.head();
+    let orphan: String = [JANE, &john]
+        .map(|item| format!("{item}:1: [K018] no kind declares the folder `people/`; put the item in the folder of its kind, or add the kind in `kinds/`\n"))
+        .concat();
+    let (code, stdout, stderr) = fixture.save(&PERSON_KIND);
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(stdout, orphan);
+    git(&store, &["add", "--all", "kinds"]);
+    let output = git_output(&store, &["commit", "--quiet", "-m", "By hand"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with(&orphan), "{stderr}");
+    assert_eq!(fixture.head(), head);
+
+    for item in [JANE, &john] {
+        fs::remove_file(store.join(item)).unwrap();
+    }
+    let (code, stdout, stderr) = fixture.save(&[PERSON_KIND[0], PERSON_KIND[1], JANE, &john]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+}
+
+#[test]
+fn deleting_only_the_definition_of_a_kind_checks_its_items() {
+    let fixture = with_jane(&[]);
+    let definition = PERSON_KIND[0];
+    fs::remove_file(fixture.store().join(definition)).unwrap();
+    let (code, stdout, stderr) = fixture.save(&[definition]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stdout.contains("people/jane-doe.md:1: [K018]"), "{stdout}");
 }
 
 #[test]
@@ -1281,6 +1409,25 @@ fn a_save_of_a_miss_alone_commits_the_record() {
 }
 
 #[test]
+fn a_save_of_notes_alone_ignores_the_unsaved_edits_of_another_session() {
+    let fixture = Fixture::new();
+    let project = fixture.new_item("project", "Garden", &[]);
+    let decision = fixture.new_item(
+        "decision",
+        "Plant roses",
+        &[&format!("project={project}"), "decided=2026-12-20"],
+    );
+    assert_eq!(fixture.save(&[&project, &decision]).0, Some(0));
+    // A deletion that is staged, one that is not, and a loosened never rule.
+    git(&fixture.store(), &["rm", "--quiet", &project]);
+    fs::remove_file(fixture.store().join(&decision)).unwrap();
+    store_file_with(&fixture, "secrets = \"block\"", "secrets = \"off\"");
+    let (code, stdout, stderr) = fixture.kuma(&["save", "--used", &decision]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(fixture.committed(), "");
+}
+
+#[test]
 fn an_edit_of_erased_md_without_a_new_line_is_no_forgetting() {
     let fixture = with_jane(&[SHED]);
     fixture.write(JANE, &jane(&[], "current"));
@@ -1370,6 +1517,31 @@ fn the_log_derives_the_events_from_the_history() {
     let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "2"]);
     assert!(!stdout.contains("2030-01-08"), "{stdout}");
     assert!(stdout.starts_with("- 2030-01-09 | used |"), "{stdout}");
+}
+
+#[test]
+fn the_log_names_an_item_once_per_event_and_commit() {
+    let fixture = with_jane(&[SHED]);
+    fixture.write(JANE, &jane(&[SHED_YES], "current"));
+    for args in [
+        vec![
+            "save", JANE, "--yes", JANE, "--yes", JANE, "--missed", JANE, "--missed", JANE,
+        ],
+        // A miss in a second save is a second miss.
+        vec!["save", "--missed", JANE],
+    ] {
+        let saved = kuma_on(&fixture, "2030-01-09", &args);
+        assert_eq!(saved.0, Some(0), "{saved:?}");
+    }
+    let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "2"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "- 2030-01-09 | missed | people/jane-doe.md\n\
+         - 2030-01-09 | changed | people/jane-doe.md\n\
+         - 2030-01-09 | confirmed | people/jane-doe.md\n\
+         - 2030-01-09 | missed | people/jane-doe.md\n"
+    );
 }
 
 #[test]

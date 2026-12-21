@@ -37,7 +37,8 @@ struct Commit {
 /// commits of that day and later count.
 ///
 /// A path that a "forget this" commit deleted is left out of that commit and of every older one,
-/// and a `used` line comes at most once per item and day.
+/// an event comes at most once per item and commit, and a `used` line at most once per item and
+/// day.
 pub fn events(store: &Path, since: Option<&str>) -> Result<Vec<Event>, Error> {
     let log = save::git_ok(
         store,
@@ -71,8 +72,11 @@ pub fn events(store: &Path, since: Option<&str>) -> Result<Vec<Event>, Error> {
         if since.is_some_and(|since| commit.date.as_str() < since) {
             continue;
         }
+        // A save can name one item twice in the same option.
+        let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
         for event in &commit.events {
             if hidden.contains(event.path.as_str())
+                || !seen.insert((event.event, &event.path))
                 || (event.event == "used" && !used.insert((&event.date, &event.path)))
             {
                 continue;

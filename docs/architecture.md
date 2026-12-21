@@ -176,7 +176,7 @@ These rules are fixed because Claude and the owner rely on them to trust and to 
 
 | Change | What `kuma` does |
 |---|---|
-| Delete a kind that has items | `kuma check` reports K018 for each item of the kind, because no kind declares its folder. `kuma save` does not refuse the deletion. |
+| Delete a kind that has items | Refuses: each item of the kind gets a K018 finding, because no kind declares its folder. |
 | Rename a kind or its folder | Refuses, because the path of every item would change. |
 | Any other change to a kind file | `kuma save` checks every item of that kind and refuses until all of them fit. |
 
@@ -285,7 +285,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
 - A save with only `--used` and `--missed` makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask-list entry for `kuma save --confirm` matches nothing else.
-- The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file changed, followed by the trailers.
+- The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file differs from the last commit after the formatting, followed by the trailers.
 - `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. The rebase of the pull keeps a commit that it empties (`git rebase --empty=keep`), so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
 - `kuma save` checks the answers, and the pre-commit hook does not. A plain `git commit` by the owner is the owner's own answer and carries no trailer.
 - `kuma use` refuses a shallow clone, because the record needs the whole history.
