@@ -157,7 +157,9 @@ impl Fixture {
     }
 
     fn write(&self, path: &str, text: &str) {
-        fs::write(self.store().join(path), text).unwrap();
+        let full = self.store().join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
     }
 
     fn read(&self, path: &str) -> String {
@@ -1000,5 +1002,555 @@ fn a_new_file_that_is_staged_and_then_deleted_is_refused_plainly() {
     assert_eq!(
         stderr,
         format!("kuma save: {item} names no file, and the last commit has none\n")
+    );
+}
+
+// The owner's answers, the record of use, and the running record (D-24).
+
+const JANE: &str = "people/jane-doe.md";
+const SHED: &str = "- 2026-12-20 | She builds the shed in March. | claude | proposed";
+const SHED_YES: &str = "- 2026-12-20 | She builds the shed in March. | claude";
+const TEA: &str = "- 2026-12-19 | She drinks tea. | claude | proposed";
+
+/// Lines of a page, or the options of a save.
+type Lines<'a> = &'a [&'a str];
+
+/// A person page with `lines` under "Agreed".
+fn jane(lines: &[&str], status: &str) -> String {
+    let agreed = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n\n", lines.join("\n"))
+    };
+    format!(
+        "---\ntype: person\ntitle: Jane Doe\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\nrests_on: []\nstatus: {status}\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n\n{agreed}## Topics\n\n## Entries\n"
+    )
+}
+
+/// A store with Jane's page saved, holding `lines` under "Agreed".
+fn with_jane(lines: &[&str]) -> Fixture {
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(lines, "current"));
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    fixture
+}
+
+/// The message of the last commit.
+fn last_message(store: &Path) -> String {
+    git(store, &["log", "-1", "--format=%B"])
+}
+
+#[test]
+fn an_answer_that_agrees_with_the_change_is_saved_as_a_trailer() {
+    let edited = "- 2026-12-20 | She builds the shed in April. | claude";
+    let set_aside = "- 2026-12-20 | She builds the shed in March. | claude | set-aside";
+    let cases: [(Lines, Lines, Lines, &str); 5] = [
+        (
+            &[SHED],
+            &[SHED_YES],
+            &["--yes", JANE],
+            "Yes: people/jane-doe.md",
+        ),
+        (
+            &[SHED],
+            &[edited],
+            &["--yes", JANE],
+            "Yes: people/jane-doe.md",
+        ),
+        (&[SHED], &[], &["--no", JANE], "No: people/jane-doe.md"),
+        (
+            &[SHED, TEA],
+            &[SHED],
+            &["--withdraw", JANE],
+            "Withdraw: people/jane-doe.md",
+        ),
+        (&[SHED], &[set_aside], &[], ""),
+    ];
+    for (before, after, options, trailer) in cases {
+        let fixture = with_jane(before);
+        fixture.write(JANE, &jane(after, "current"));
+        let mut args = vec!["save", JANE];
+        args.extend(options);
+        let (code, stdout, stderr) = fixture.kuma(&args);
+        assert_eq!(
+            code,
+            Some(0),
+            "{options:?}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        let expected = if trailer.is_empty() {
+            "Save people/jane-doe.md".to_owned()
+        } else {
+            format!("Save people/jane-doe.md\n\n{trailer}")
+        };
+        assert_eq!(last_message(&fixture.store()), expected, "{options:?}");
+        assert_eq!(fixture.remote_head(), fixture.head());
+    }
+}
+
+#[test]
+fn an_answer_that_the_change_does_not_show_is_refused() {
+    let cases: [(Lines, Lines, Lines); 8] = [
+        (&[SHED], &[SHED_YES], &[]),
+        (&[SHED], &[], &[]),
+        (&[SHED], &[], &["--yes", JANE]),
+        (&[SHED], &[SHED_YES], &["--no", JANE]),
+        (&[SHED], &[SHED_YES], &["--withdraw", JANE]),
+        (&[SHED, TEA], &[SHED_YES], &["--yes", JANE]),
+        (&[SHED], &[], &["--no", JANE, "--withdraw", JANE]),
+        (&[SHED], &[SHED], &["--yes", JANE]),
+    ];
+    for (before, after, options) in cases {
+        let fixture = with_jane(before);
+        fixture.write(JANE, &jane(after, "current"));
+        let head = fixture.head();
+        let mut args = vec!["save", JANE];
+        args.extend(options);
+        let (code, stdout, stderr) = fixture.kuma(&args);
+        assert_eq!(
+            code,
+            Some(1),
+            "{options:?}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        assert!(
+            stdout.starts_with("people/jane-doe.md: "),
+            "{options:?}: {stdout}"
+        );
+        assert_eq!(stderr, "kuma save: refused, so nothing was committed\n");
+        assert_eq!(fixture.head(), head, "{options:?}");
+    }
+}
+
+#[test]
+fn a_status_that_leaves_proposed_needs_an_answer() {
+    let cases = [
+        ("current", &[][..], Some(1)),
+        ("current", &["--yes", JANE][..], Some(0)),
+        ("rejected", &["--no", JANE][..], Some(0)),
+        ("rejected", &["--yes", JANE][..], Some(1)),
+        ("set-aside", &[][..], Some(0)),
+        ("replaced", &[][..], Some(0)),
+    ];
+    for (status, options, expected) in cases {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &jane(&[], "proposed"));
+        assert_eq!(fixture.save(&[JANE]).0, Some(0));
+        fixture.write(JANE, &jane(&[], status));
+        let mut args = vec!["save", JANE];
+        args.extend(options);
+        let (code, stdout, stderr) = fixture.kuma(&args);
+        assert_eq!(
+            code, expected,
+            "{status} {options:?}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_no_on_a_commitment_puts_back_its_earlier_state() {
+    let project = |line: &str| {
+        format!(
+            "---\ntype: project\ntitle: Shed\nsummary: A shed.\naliases: []\ncreated: 2026-12-01\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nstate: active\nreplaced_by:\n---\n\n## Purpose\n\n## Current state\n\n## Commitments\n\n{line}\n\n## People\n\n## Tried and dropped\n\n## Where things live\n\n## Topics\n\n## Entries\n"
+        )
+    };
+    let inferred = "- 2026-12-01 | done 2026-12-20 | Order the boards | claude | proposed";
+    let confirmed = "- 2026-12-01 | done 2026-12-20 | Order the boards | claude";
+    let restored = "- 2026-12-01 | open | Order the boards | owner";
+    let cases = [
+        (restored, "--no", Some(0)),
+        (restored, "--yes", Some(1)),
+        (confirmed, "--yes", Some(0)),
+        (confirmed, "--no", Some(1)),
+    ];
+    for (after, option, expected) in cases {
+        let fixture = Fixture::new();
+        fixture.write("projects/shed.md", &project(inferred));
+        assert_eq!(fixture.save(&["projects/shed.md"]).0, Some(0));
+        fixture.write("projects/shed.md", &project(after));
+        let (code, stdout, stderr) =
+            fixture.kuma(&["save", "projects/shed.md", option, "projects/shed.md"]);
+        assert_eq!(
+            code, expected,
+            "{after} {option}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_moved_deleted_or_erased_proposal_needs_no_answer() {
+    let history = "history/people-jane-doe-1.md";
+    let fixture = with_jane(&[SHED, TEA]);
+    fixture.write(JANE, &jane(&[SHED], "current"));
+    fixture.write(
+        history,
+        &format!("---\ntype: history\ntitle: Jane Doe, older lines\nsummary: Older lines of the page.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\npage: {JANE}\n---\n\n## Agreed\n\n{TEA}\n"),
+    );
+    let (code, stdout, stderr) = fixture.save(&[JANE, history]);
+    assert_eq!(code, Some(0), "moved\nstdout: {stdout}\nstderr: {stderr}");
+
+    fixture.write(JANE, &jane(&[], "current"));
+    fixture.write(
+        "erased.md",
+        &format!(
+            "{}\n- 2026-12-20 | A topic. | owner\n",
+            fixture.read("erased.md")
+        ),
+    );
+    let (code, stdout, stderr) = fixture.save(&[JANE, "erased.md"]);
+    assert_eq!(code, Some(0), "erased\nstdout: {stdout}\nstderr: {stderr}");
+
+    let fixture = with_jane(&[SHED]);
+    fs::remove_file(fixture.store().join(JANE)).unwrap();
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "deleted\nstdout: {stdout}\nstderr: {stderr}");
+}
+
+#[test]
+fn an_answer_for_an_item_that_the_save_leaves_out_is_refused() {
+    let fixture = with_jane(&[SHED]);
+    fixture.write(JANE, &jane(&[SHED_YES], "current"));
+    fixture.write("hot.md", &format!("{CORE}\nA line.\n"));
+    let (code, stdout, _) = fixture.kuma(&["save", "hot.md", "--yes", JANE]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with("people/jane-doe.md: --yes needs "),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_save_of_use_alone_commits_the_record() {
+    let fixture = with_jane(&[]);
+    fixture.write("hot.md", &format!("{CORE}\nStaged, not saved.\n"));
+    git(&fixture.store(), &["add", "hot.md"]);
+    let (code, stdout, stderr) = fixture.kuma(&["save", "--used", JANE, "--missed", JANE]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stderr.starts_with("kuma save: saved the record in "),
+        "{stderr}"
+    );
+    assert_eq!(
+        last_message(&fixture.store()),
+        "Save the record\n\nUsed: people/jane-doe.md\nMissed: people/jane-doe.md"
+    );
+    assert_eq!(fixture.committed(), "");
+    // The edit stays out of the commit; the autostash of the pull puts it back unstaged.
+    assert_eq!(fixture.status(), " M hot.md");
+    assert_eq!(fixture.remote_head(), fixture.head());
+}
+
+#[test]
+fn notes_on_a_path_that_is_no_item_or_a_save_of_nothing_cannot_run() {
+    let fixture = with_jane(&[]);
+    fixture.write(".draft.md", "A draft.\n");
+    fixture.write("people/.draft.md", &jane(&[], "current"));
+    let head = fixture.head();
+    for (option, path) in [
+        ("--used", "people/none.md"),
+        ("--missed", "people/none.md"),
+        ("--used", "hot.md"),
+        ("--used", ".draft.md"),
+        ("--used", "people/.draft.md"),
+        ("--used", "people"),
+    ] {
+        let (code, _, stderr) = fixture.kuma(&["save", option, path]);
+        assert_eq!(code, Some(2), "{option} {path}: {stderr}");
+        assert_eq!(
+            stderr,
+            format!("kuma save: {path} names no item that the store holds after the save\n")
+        );
+    }
+    let (code, _, stderr) = fixture.kuma(&["save"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(
+        stderr,
+        "kuma save: name the files to save; only a save with --used or --missed may name none\n"
+    );
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
+fn a_save_of_a_miss_alone_commits_the_record() {
+    let fixture = with_jane(&[]);
+    let (code, stdout, stderr) = fixture.kuma(&["save", "--missed", JANE]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        last_message(&fixture.store()),
+        "Save the record\n\nMissed: people/jane-doe.md"
+    );
+}
+
+#[test]
+fn an_edit_of_erased_md_without_a_new_line_is_no_forgetting() {
+    let fixture = with_jane(&[SHED]);
+    fixture.write(JANE, &jane(&[], "current"));
+    let erased = fixture
+        .read("erased.md")
+        .replace("title: Erased", "title: Erased topics");
+    fixture.write("erased.md", &erased);
+    let (code, stdout, _) = fixture.save(&[JANE, "erased.md"]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with("people/jane-doe.md: the change answers"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_deletion_that_git_already_staged_is_saved() {
+    let fixture = with_jane(&[]);
+    git(&fixture.store(), &["rm", "--quiet", JANE]);
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(fixture.committed(), JANE);
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn log_refuses_zero_days() {
+    let fixture = with_jane(&[]);
+    let (code, _, stderr) = fixture.kuma(&["log", "--days", "0"]);
+    assert_eq!(code, Some(2), "{stderr}");
+}
+
+#[test]
+fn a_rebase_keeps_a_save_that_another_machine_already_made() {
+    let fixture = with_jane(&[SHED]);
+    let clone = fixture.clone("laptop");
+    fs::write(clone.join(JANE), jane(&[SHED_YES], "current")).unwrap();
+    push_from(&clone, "Laptop");
+    fixture.write(JANE, &jane(&[SHED_YES], "current"));
+    let (code, stdout, stderr) = fixture.kuma(&["save", JANE, "--yes", JANE]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(fixture.remote_head(), fixture.head());
+    assert_eq!(
+        last_message(&fixture.store()),
+        "Save people/jane-doe.md\n\nYes: people/jane-doe.md"
+    );
+}
+
+/// Runs kuma with its commits dated `date` and today set to 2030-01-10.
+fn kuma_on(fixture: &Fixture, date: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    let stamp = format!("{date}T12:00:00+00:00");
+    fixture.kuma_with(
+        &[("GIT_AUTHOR_DATE", &stamp), ("KUMA_TODAY", "2030-01-10")],
+        args,
+    )
+}
+
+#[test]
+fn the_log_derives_the_events_from_the_history() {
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[SHED], "current"));
+    assert_eq!(kuma_on(&fixture, "2030-01-08", &["save", JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[SHED_YES], "current"));
+    let saved = kuma_on(
+        &fixture,
+        "2030-01-09",
+        &["save", JANE, "--yes", JANE, "--used", JANE],
+    );
+    assert_eq!(saved.0, Some(0), "{saved:?}");
+    let used = kuma_on(
+        &fixture,
+        "2030-01-09",
+        &["save", "--used", JANE, "--missed", JANE],
+    );
+    assert_eq!(used.0, Some(0), "{used:?}");
+    let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "3"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "- 2030-01-09 | used | people/jane-doe.md\n\
+         - 2030-01-09 | missed | people/jane-doe.md\n\
+         - 2030-01-09 | changed | people/jane-doe.md\n\
+         - 2030-01-09 | confirmed | people/jane-doe.md\n\
+         - 2030-01-08 | added | people/jane-doe.md\n\
+         - 2030-01-08 | proposed | people/jane-doe.md\n"
+    );
+    let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "2"]);
+    assert!(!stdout.contains("2030-01-08"), "{stdout}");
+    assert!(stdout.starts_with("- 2030-01-09 | used |"), "{stdout}");
+}
+
+#[test]
+fn the_log_hides_an_erased_path_until_the_erasure() {
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[], "current"));
+    assert_eq!(kuma_on(&fixture, "2030-01-08", &["save", JANE]).0, Some(0));
+    fs::remove_file(fixture.store().join(JANE)).unwrap();
+    fixture.write(
+        "erased.md",
+        &format!(
+            "{}\n- 2030-01-09 | A person. | owner\n",
+            fixture.read("erased.md")
+        ),
+    );
+    let erased = kuma_on(&fixture, "2030-01-09", &["save", JANE, "erased.md"]);
+    assert_eq!(erased.0, Some(0), "{erased:?}");
+    fixture.write(JANE, &jane(&[], "current"));
+    assert_eq!(kuma_on(&fixture, "2030-01-10", &["save", JANE]).0, Some(0));
+    let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "3"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "- 2030-01-10 | added | people/jane-doe.md\n\
+         - 2030-01-09 | erased | erased.md\n"
+    );
+}
+
+#[test]
+fn use_refuses_a_shallow_clone() {
+    let fixture = with_jane(&[]);
+    let shallow = fixture.home.path().join("shallow");
+    let source = format!("file://{}", fixture.remote().display());
+    git(
+        fixture.home.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--depth",
+            "1",
+            &source,
+            shallow.to_str().unwrap(),
+        ],
+    );
+    let (code, _, stderr) = fixture.kuma(&["use", shallow.to_str().unwrap()]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("is a shallow clone"), "{stderr}");
+}
+
+#[test]
+fn the_log_does_not_count_a_moved_proposal_as_proposed() {
+    let history = "history/people-jane-doe-1.md";
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[SHED, TEA], "current"));
+    assert_eq!(kuma_on(&fixture, "2030-01-09", &["save", JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[SHED], "current"));
+    fixture.write(
+        history,
+        &format!("---\ntype: history\ntitle: Jane Doe, older lines\nsummary: Older lines of the page.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: claude\npage: {JANE}\n---\n\n## Agreed\n\n{TEA}\n"),
+    );
+    let moved = kuma_on(&fixture, "2030-01-10", &["save", JANE, history]);
+    assert_eq!(moved.0, Some(0), "{moved:?}");
+    let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "- 2030-01-10 | added | history/people-jane-doe-1.md\n\
+         - 2030-01-10 | changed | people/jane-doe.md\n"
+    );
+}
+
+#[test]
+fn the_log_names_each_kind_of_event() {
+    let ann = "people/ann-bee.md";
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[], "proposed"));
+    assert_eq!(kuma_on(&fixture, "2030-01-04", &["save", JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[SHED, TEA], "proposed"));
+    let second = kuma_on(&fixture, "2030-01-05", &["save", JANE, "--used", JANE]);
+    assert_eq!(second.0, Some(0), "{second:?}");
+    fixture.write(JANE, &jane(&[SHED], "proposed"));
+    fixture.write(ann, &jane(&[], "current"));
+    let third = kuma_on(
+        &fixture,
+        "2030-01-06",
+        &[
+            "save",
+            JANE,
+            ann,
+            "--withdraw",
+            JANE,
+            "--used",
+            JANE,
+            "--used",
+            ann,
+        ],
+    );
+    assert_eq!(third.0, Some(0), "{third:?}");
+    let erased = fixture
+        .read("erased.md")
+        .replace("title: Erased", "title: Erased topics");
+    fixture.write("erased.md", &erased);
+    fs::rename(
+        fixture.store().join(ann),
+        fixture.store().join("people/ann-b.md"),
+    )
+    .unwrap();
+    let fourth = kuma_on(
+        &fixture,
+        "2030-01-07",
+        &["save", "erased.md", ann, "people/ann-b.md"],
+    );
+    assert_eq!(fourth.0, Some(0), "{fourth:?}");
+    let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "7"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "- 2030-01-07 | changed | erased.md\n\
+         - 2030-01-07 | added | people/ann-b.md\n\
+         - 2030-01-07 | removed | people/ann-bee.md\n\
+         - 2030-01-06 | added | people/ann-bee.md\n\
+         - 2030-01-06 | changed | people/jane-doe.md\n\
+         - 2030-01-06 | withdrawn | people/jane-doe.md\n\
+         - 2030-01-06 | used | people/jane-doe.md\n\
+         - 2030-01-06 | used | people/ann-bee.md\n\
+         - 2030-01-05 | changed | people/jane-doe.md\n\
+         - 2030-01-05 | proposed | people/jane-doe.md\n\
+         - 2030-01-05 | used | people/jane-doe.md\n\
+         - 2030-01-04 | added | people/jane-doe.md\n\
+         - 2030-01-04 | proposed | people/jane-doe.md\n"
+    );
+}
+
+#[test]
+fn the_log_ignores_the_owners_git_settings() {
+    let configs = [
+        "[color]\n\tui = always\n[diff]\n\tnoprefix = true\n[log]\n\tshowRoot = false\n",
+        "[diff \"up\"]\n\ttextconv = tr a-z A-Z <\n",
+        "",
+    ];
+    let attributes = ["", "*.md diff=up\n", "*.md -diff\n"];
+    for (config, attributes) in configs.into_iter().zip(attributes) {
+        let fixture = Fixture::new();
+        fs::write(fixture.home.path().join(".gitconfig"), config).unwrap();
+        let git_config = fixture.home.path().join(".config/git");
+        fs::create_dir_all(&git_config).unwrap();
+        fs::write(git_config.join("attributes"), attributes).unwrap();
+        // A mark with no space after the bar is still a mark.
+        fixture.write(
+            JANE,
+            &jane(&[&SHED.replace("| proposed", "|proposed")], "current"),
+        );
+        assert_eq!(kuma_on(&fixture, "2030-01-10", &["save", JANE]).0, Some(0));
+        let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(
+            stdout,
+            "- 2030-01-10 | added | people/jane-doe.md\n\
+             - 2030-01-10 | proposed | people/jane-doe.md\n",
+            "{config:?} {attributes:?}"
+        );
+        // The first commit of the store shows its files even when log.showRoot is off.
+        let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log"]);
+        assert!(stdout.contains(" | added | .kuma.toml\n"), "{stdout}");
+    }
+}
+
+#[test]
+fn the_log_dates_a_commit_in_the_local_time_zone() {
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[], "current"));
+    let late = [
+        ("GIT_AUTHOR_DATE", "2030-01-10T01:00:00+14:00"),
+        ("KUMA_TODAY", "2030-01-10"),
+        ("TZ", "UTC"),
+    ];
+    assert_eq!(fixture.kuma_with(&late, &["save", JANE]).0, Some(0));
+    let (code, stdout, stderr) = fixture.kuma_with(&late, &["log", "--days", "2"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stdout.starts_with("- 2030-01-09 | added | people/jane-doe.md\n"),
+        "{stdout}"
     );
 }

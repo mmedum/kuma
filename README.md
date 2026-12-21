@@ -26,10 +26,12 @@ kuma path              # Print the path of the store.
 kuma edit              # Pull, then open the store in $VISUAL, else $EDITOR.
 kuma check             # Check every item. Exit 0 when clean, 1 on an error, 2 when the check cannot run.
 kuma save people/jane-doe.md   # Format, check and commit the named files, then pull with a rebase and push.
+kuma log --days 7              # Print the running record of the last 7 days, derived from git.
 ```
 
 `kuma save` exits 0 when it saved or when nothing changed, 1 when a check refuses the change, 2 when it cannot run, and 3 when the commit stays local because the pull or the push failed.
 The next save pushes a commit that stayed local.
+Claude names the owner's answers to proposals with `--yes`, `--no` and `--withdraw`, and what a session used and missed with `--used` and `--missed`; the save checks the answers against the change and writes all five as trailers of the commit.
 A change that loosens the never rules in `.kuma.toml` needs `kuma save --confirm`. Add that command to Claude Code's ask list, so that a dialog shows you the change before it runs.
 
 `kuma init` and `kuma use` install a pre-commit hook in the store, so a plain `git commit` runs the same checks.
