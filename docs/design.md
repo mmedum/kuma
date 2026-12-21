@@ -304,17 +304,19 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 | `added`, `changed`, `removed` | The diff | A file of the store, such as an item, a kind, `hot.md` or `.kuma.toml`, was added, changed or removed. |
 | `proposed` | The diff | An item or a line was added with `proposed`. |
 | `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item. |
+| `withdrawn` | The diff, for the item that Claude names | Claude removed its own proposed line that repeats another proposal in other words. |
 | `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
 | `used` | Claude | An answer relied on the item. |
 | `missed` | Claude | The owner pointed out something that Claude should have known. The line names the item that Claude creates after it. |
 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
-- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
-- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark, in the same section and with the same source, or `status` going to `current`. `--no` needs removed lines with a mark that have no such added line, or `status` going to `rejected`.
+- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for its own duplicate proposal, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
+- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark, in the same section and with the same source, or `status` going to `current`. `--no` and `--withdraw` need removed lines with a mark that have no such added line, or for `--no`, `status` going to `rejected`.
 - On a commitment, `--yes` keeps the state and `--no` puts back the earlier state, so `kuma save` tells them apart by the state of the added line with the same opening date and text.
-- A save that removes a line with a mark from an item, or moves `status` from `proposed` or `set-aside` to `current` or `rejected`, is refused unless `--yes` or `--no` names the item, because only the owner answers a proposal. Three cases need no answer: the same commit adds the line, mark included, to another file, as a move to a history item or a merge does; the item keeps an identical line, as when Claude removes a duplicate; and the line stays with its mark, as in a fix to fit a kind.
-- An item named in both `--yes` and `--no` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
+- A save that removes a line with a mark from an item, or moves `status` from `proposed` or `set-aside` to `current` or `rejected`, is refused unless `--yes`, `--no` or `--withdraw` names the item, because only the owner answers a proposal. Two cases need no option: the same commit adds the line, mark included, to another file, as a move to a history item or a merge does; and the line stays with its mark, as in a fix to fit a kind.
+- `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves only for a proposal that repeats another in other words. A withdrawal counts as neither a yes nor a no. Claude tells the owner, who can say "undo that", and the weekly review shows the count of withdrawals.
+- An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
 - Claude passes `--used` and `--missed` with the next save of the session, at the latest at the wrap-up. A save with only these options makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask-list entry for `kuma save --confirm` matches nothing else.
 - The commit message is `Save <path>`, or `Save N files` with the list of paths, followed by the trailers.
@@ -746,6 +748,8 @@ Claude names the item and not the line, so no line needs an id and no line text 
 
 No AI memory tool that the research for Kuma checked stores an approval as an event of its own: Mem0 keeps a history of adds, updates and deletes ([Mem0, storage.py](https://github.com/mem0ai/mem0/blob/main/mem0/memory/storage.py)).
 Git review records an acceptance in the commit, as the `Reviewed-by` trailer does ([Linux, submitting patches](https://www.kernel.org/doc/html/latest/process/submitting-patches.html)).
+
+Claude withdraws its own duplicate proposal with an event of its own: keeping it makes the owner answer the same thing twice and uses the cap of 7, and counting it as a no records a rejection that the owner never gave.
 
 Rejected: one file per session under `log/`; one file per machine and day; answers derived from the diff alone; answered lines named by their text or their line number; a free note on each line; ids on dated lines.
 
