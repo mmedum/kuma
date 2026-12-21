@@ -311,15 +311,15 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
 - Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
-- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs, in one section of the item, a removed line with a mark and an added line without one that has the same source, or `status` going to `current`. `--no` needs a removed line with a mark and no such added line, or `status` going to `rejected`.
+- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark, in the same section and with the same source, or `status` going to `current`. `--no` needs removed lines with a mark that have no such added line, or `status` going to `rejected`.
 - On a commitment, `--yes` keeps the state and `--no` puts back the earlier state, so `kuma save` tells them apart by the state of the added line with the same opening date and text.
-- A save that removes a mark in this way, or moves `status` from `proposed` or `set-aside` to `current` or `rejected`, is refused unless `--yes` or `--no` names the item, because only the owner answers a proposal.
+- A save that removes a line with a mark from an item, or moves `status` from `proposed` or `set-aside` to `current` or `rejected`, is refused unless `--yes` or `--no` names the item, because only the owner answers a proposal. Three cases need no answer: the same commit adds the line, mark included, to another file, as a move to a history item or a merge does; the item keeps an identical line, as when Claude removes a duplicate; and the line stays with its mark, as in a fix to fit a kind.
 - An item named in both `--yes` and `--no` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
-- A move to a history item, a merge and a fix to fit a kind keep the mark, so they are `changed` events and never count as an answer.
 - Claude passes `--used` and `--missed` with the next save of the session, at the latest at the wrap-up. A save with only these options makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask-list entry for `kuma save --confirm` matches nothing else.
 - The commit message is `Save <path>`, or `Save N files` with the list of paths, followed by the trailers.
-- `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. The pull keeps a commit that its rebase empties (`--empty=keep`), so the trailers survive when two machines made the same change.
+- `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. The rebase of the pull keeps a commit that it empties (`git rebase --empty=keep`), so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
+- `kuma save` checks the answers, and the pre-commit hook does not. A plain `git commit` by the owner is the owner's own answer and carries no trailer.
 - `kuma use` refuses a shallow clone, because the record needs the whole history.
 
 ### File names
