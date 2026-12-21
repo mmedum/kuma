@@ -21,7 +21,7 @@ Claude runs `kuma`. The owner talks, answers yes or no, and types no `kuma` comm
 | Part | What it is |
 |---|---|
 | The program | The `kuma` command, written in Rust, in a public repository under Apache-2.0. It holds no one's memory. |
-| The store | One private git repository per owner, made by `kuma init`. It holds the items, the kinds and the running record. |
+| The store | One private git repository per owner, made by `kuma init`. It holds the items and the kinds, and its git history holds the running record. |
 | The Claude Code setup | A skill, a hook at the start of a session, access to the store from any folder, and a wrap-up at the end of a session. Planned. |
 
 The program and the store are separate repositories, so that the program can be shared and a store never is (D-01).
@@ -31,7 +31,7 @@ The program and the store are separate repositories, so that the program can be 
 | Path | Content |
 |---|---|
 | `~/.local/share/kuma` | The default store, in the XDG data folder. `XDG_DATA_HOME` moves it. |
-| `~/.config/kuma/config.toml` | The settings of one machine: the absolute path of the store, and the name of the machine, which names its folder under `log/`. `XDG_CONFIG_HOME` moves it. |
+| `~/.config/kuma/config.toml` | The settings of one machine: the absolute path of the store. `XDG_CONFIG_HOME` moves it. |
 
 `kuma` looks for the store in this order: the `--store` option, the `KUMA_STORE` variable, the settings file, the default path.
 A `KUMA_STORE` that names a missing folder is an error.
@@ -42,14 +42,15 @@ A folder without `.kuma.toml` is not a store.
 | Command | What it does |
 |---|---|
 | `kuma init [path]` | Creates a store with the default kinds, and installs the merge driver and the pre-commit hook. It writes a path other than the default into the settings file. It refuses an existing store and points to `kuma use`, and it refuses a folder that is not empty. |
-| `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the merge driver and the pre-commit hook. It refuses a folder that is not a store. |
+| `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the merge driver and the pre-commit hook. It refuses a folder that is not a store, and a shallow clone. |
 | `kuma path` | Prints the path of the store. |
 | `kuma edit` | Pulls, then opens `$EDITOR` in the store. When the pull fails, it says so and opens the store anyway. |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items. |
 | `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. |
 | `kuma check` | Checks the store against Kuma's own rules. |
-| `kuma save <path>…` | Formats, runs both checks, writes the events of the change to the running record, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included. |
+| `kuma save <path>…` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included. |
+| `kuma log` | Prints the running record, derived from the git history. |
 | `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
 | `kuma review` | Prints the facts for the weekly review. |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
@@ -66,7 +67,6 @@ Claude runs the others (D-21).
 | `kinds/` | Two files per kind: `<kind>.toml`, the definition, and `<kind>.md`, the template. |
 | One folder per kind, such as `people/` | The items. One item is one file, directly in the folder of its kind. |
 | `sources/` | Source items, and the raw files beside them. |
-| `log/<machine>/YYYY-MM-DD-<session>.md` | The running record: one file per session, with one line per event. |
 | `hot.md` | The core that every session reads first. |
 | `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
 
@@ -151,7 +151,7 @@ A single item keeps `verified`.
 
 A new kind is worth its own folder when it differs from every other kind in its fields, its aging limit, its confirmation level, or the cue by which Claude looks for it.
 A topic or a project never creates a folder.
-Two kinds cannot share a folder, and a kind cannot take a folder that the store uses itself: `log` and `kinds`.
+Two kinds cannot share a folder, and a kind cannot take a folder that the store uses itself: `kinds`.
 
 ### What a kind declares
 
@@ -263,9 +263,9 @@ A dated line has one form everywhere, with the date first:
 ```
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
-- The source is one of three things: `owner`, the path of a file in the store, or a URL. A session names its own file of the running record, such as `log/laptop/2026-12-20-a1b2.md`. An original without a URL, such as a letter on paper, becomes a source item, and the line names the path of that item.
+- The source is one of four things: `owner`, `claude`, the path of a file in the store, or a URL. A line that Claude inferred names `claude`, and the commit that first added the line tells when (D-22). An original without a URL, such as a letter on paper, becomes a source item, and the line names the path of that item.
 - The mark is `proposed` or `set-aside`. A line that Claude inferred, or that came from outside, ends with `| proposed` until the owner answers. Claude does not use such a line as a fact.
-- The owner's yes removes the mark. After the owner's no, Claude deletes the line. A line that gets no answer within a month gets the mark `set-aside`; time never deletes it (D-29).
+- The owner's yes removes the mark and renews the date; the source stays, because the commit records the yes. On a commitment the yes removes only the mark, because the opening date never changes (D-23). After the owner's no, Claude deletes the line. A line that gets no answer within a month gets the mark `set-aside`; time never deletes it (D-29).
 - To renew a date, Claude rewrites the date on the line. Git keeps the old one.
 
 A dated section holds only dated lines, and the check rejects a paragraph there.
@@ -285,32 +285,38 @@ A commitment is a dated line with a state after the date:
 
 - The first date is the day on which the commitment was opened, and it never changes (D-23).
 - The state is `open`, or `done` or `dropped` with the date of that state. Aging counts from the date of the state, which for an open commitment is the opening date.
-- The source names who stated the latest state. A state that Claude inferred gets the path of the session's file as its source, and the mark `proposed`.
+- The source names who stated the latest state. A state that Claude inferred gets the source `claude` and the mark `proposed`.
 - Commitments are ordered by their opening date, so a line keeps its place when its state changes.
 
-### Lines of the running record
+### The running record
 
-A line of the running record has its own form:
+The running record lists the events of the store, one line per event:
 
 ```text
 - YYYY-MM-DD | event | path
 ```
 
-| Event | Written by | Meaning |
+No file holds it: `kuma log` derives it from the git history of the store, with the author date of each commit, which a rebase keeps (D-24).
+
+| Event | Comes from | Meaning |
 |---|---|---|
-| `added`, `changed`, `removed`, `proposed` | `kuma save`, from the diff | An item or a line was added, changed, removed or proposed. |
-| `confirmed`, `rejected` | `kuma save`, told by Claude | The owner answered a proposed line or item. |
-| `erased` | `kuma save` | The owner said "forget this". The line names `erased.md`, not what was forgotten. |
-| `used` | Claude | An answer relied on the item. Written at most once per item per session. |
+| `added`, `changed`, `removed` | The diff | An item was added, changed or removed. |
+| `proposed` | The diff | An item or a line was added with `proposed`. |
+| `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item. |
+| `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
+| `used` | Claude | An answer relied on the item. |
 | `missed` | Claude | The owner pointed out something that Claude should have known. The line names the item that Claude creates after it. |
 
-The list of events is closed, and a line has no free note (D-24).
-Claude tells `kuma save` which lines the owner confirmed or rejected.
-`kuma` checks that the diff agrees: the mark is gone from a confirmed line, and a rejected line is gone.
-It refuses the save otherwise.
-A line that the owner changed while confirming it is logged as `confirmed`.
-Lines carry no ids.
-The text of a line before and after a confirmation goes into the commit message, so a line of the record stays short.
+- The list of events is closed, and a line has no free note.
+- `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
+- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
+- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs a proposed or set-aside line that lost its mark, or `status` going to `current`. `--no` needs a proposed or set-aside line that is gone, or `status` going to `rejected`.
+- An item named in both `--yes` and `--no` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
+- Without `--no`, a proposed line that disappears is part of a `changed` event, so a move to a history item, a merge or a fix to fit a kind is never counted as a rejection.
+- Claude passes `--used` and `--missed` with the next save of the session, at the latest at the wrap-up. A save with only these options makes a commit without a change to a file.
+- No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask-list entry for `kuma save --confirm` matches nothing else.
+- The commit message is `Save <path>`, or `Save N files` with the list of paths, followed by the trailers.
+- `kuma use` refuses a shallow clone, because the record needs the whole history.
 
 ### File names
 
@@ -359,7 +365,7 @@ The check does not yet verify that `replaces`, `replaced_by` and `status` agree 
 | Path | Confirmation |
 |---|---|
 | The owner states it, including a correction, a decision or a deletion | None. The statement is the confirmation. |
-| The running record; a renewed `verified` date after Claude checked a live source | None |
+| A renewed `verified` date after Claude checked a live source | None |
 | A merge of two duplicates that Claude finds | None. Claude tells the owner in the conversation, and the owner can say "undo that". |
 | Items and dated lines that Claude inferred from a session | In a batch at the wrap-up, at most 7 per wrap-up |
 | A change to the core; a replacement of a decision; anything from mail, documents or the web; a deletion that Claude proposes; a fact about money that the owner did not state | One by one, when it arises |
@@ -375,7 +381,7 @@ At the start of a session, Claude gets:
 
 1. The core, `hot.md`: who the owner is, the facts that every session needs, and the routing rules.
 2. The texts of the kinds.
-3. The latest entries of the running record.
+3. The latest entries of the running record, from `kuma log`.
 4. The number of `proposed` items.
 5. Once a week, the facts for [the weekly review](#the-weekly-review).
 
@@ -445,7 +451,8 @@ The default kinds have these:
 ## Forgetting and removing
 
 - "That is wrong" or "that changed" replaces. The old version stays as an item.
-- "Forget this" deletes. Claude names exactly what goes, and the owner confirms. One ordinary commit deletes the item, its history items, every dated line that links to it, every path to it in a field, and the lines of the running record that name it. The running record gets one `erased` line, which names `erased.md` and not what was forgotten.
+- "Forget this" deletes. Claude names exactly what goes, and the owner confirms. One ordinary commit deletes the item, its history items, every dated line that links to it, and every path to it in a field. The commit adds a line to `erased.md`, so the running record shows one `erased` event, which names `erased.md` and not what was forgotten.
+- `kuma log` hides every path that a commit with an `erased` event deleted, in every event and trailer that names it. The record keeps those paths in the history, as it keeps the deleted text (D-14).
 - A dated line in `erased.md` names the topic, not the content, so that Claude does not propose it again.
 - The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner.
 - Deleting does not reach what a session already sent to the model's provider.
@@ -510,7 +517,6 @@ Claude commits and pushes in the store by itself.
 
 - When the pull or the push of a save fails, such as without a network or on a conflict, the commit stays local and `kuma` tells Claude. The next save or the next start of a session tries again (D-15).
 - Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs. A scheduled run that pulls, pushes and reports its failures may follow.
-- The running record is one file per session, so two sessions never write the same file.
 - A session saves only the files that it changed itself, and a lock lets one save run at a time.
   The pull stashes the edits that no save took and puts them back, so another session's unsaved work survives it.
 - When the remote changed a file that holds edits that no save took, the save does not pull: the commit stays local, and kuma names the file to save first.
@@ -713,6 +719,7 @@ The date on the left and the source on the right have closed forms, so everythin
 The text then needs no escape for a `|`.
 An escape such as `\|` would show in a markdown renderer like a separator, and would need a rule for code spans.
 The source is a closed set, so that every source can be found again.
+The source `claude` is found through the commit that first added the line, with `git log -S`; `git blame` names only the last commit that changed it.
 
 Rejected: an escape for `|`; `session` as a source, because it names nothing that can be found.
 
@@ -722,16 +729,21 @@ With one date that moves at each change of state, the day on which a commitment 
 The opening date is fixed, and the state carries its own date.
 In a test of 9 runs across three Claude models, all 63 lines that the models wrote in this form were valid. All 18 lines with a `|` in the text kept it unescaped, and all 36 changes of a state and its date were correct.
 
-### D-24: The running record has a closed list of events
+### D-24: The running record is derived from git and has a closed list of events
 
-`kuma save` sees in the diff what was added, changed, removed and proposed, so it writes those events and Claude cannot forget them.
-Claude writes only what no diff shows: that an answer used an item, and that the owner pointed out a miss.
+The git history already holds every change, so the record is derived from it and not stored: a stored file is a second copy that can disagree with the history, and a plain `git commit` would be missing from it.
+Every event that a diff shows comes from the diff, so Claude cannot forget it.
+Claude names only what no diff shows: the owner's answers, that an answer used an item, and that the owner pointed out a miss.
 A closed list can be counted for the weekly review, and a free note cannot.
-Claude names the lines that the owner confirmed or rejected, because a diff alone cannot tell a confirmed line that was edited from a rejected line that was replaced.
 
-The text of a confirmed line goes into the commit message, where git already keeps the change.
+Claude names the item of each answer, because a diff alone counts a line that was set aside, moved to a history item, merged or fixed to fit a kind as rejected, and the rejections steer what Claude proposes.
+Claude names the item and not the line, so no line needs an id and no line text passes through the shell.
+`kuma save` checks each answer against the diff, and the commit holds the text of the line before and after.
 
-Rejected: a free note on each line; ids on dated lines.
+No AI memory tool that the research for Kuma checked stores an approval as an event of its own: Mem0 keeps a history of adds, updates and deletes ([Mem0, storage.py](https://github.com/mem0ai/mem0/blob/main/mem0/memory/storage.py)).
+Git review records an acceptance in the commit, as the `Reviewed-by` trailer does ([Linux, submitting patches](https://www.kernel.org/doc/html/latest/process/submitting-patches.html)).
+
+Rejected: one file per session under `log/`; one file per machine and day; answers derived from the diff alone; answered lines named by their text or their line number; a free note on each line; ids on dated lines.
 
 ### D-25: A merge driver joins two versions of an item
 
@@ -815,7 +827,7 @@ So does an item that names a `current` item in `replaces`, and an item that name
 ### O-06: A size limit for kinds that are not pages
 
 The limits apply to pages and to the core.
-A single item and a file of the running record have none.
+A single item has none.
 
 ### O-07: Unknown sections
 
@@ -851,7 +863,6 @@ With configurable kinds, these rules need to become behaviors that a kind can ch
 ### O-13: Commands that are planned
 
 Built: `kuma init`, `kuma use`, `kuma path`, `kuma edit`, `kuma kinds`, `kuma list`, `kuma new`, `kuma check` and `kuma save` without the running record.
-Not decided: the form of the commit message for an item, which is `Save <path>` until the running record exists; and how Claude tells `kuma save` which lines the owner confirmed or rejected.
 
 ### O-26: The schema line
 
