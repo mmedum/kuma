@@ -671,7 +671,7 @@ pub fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
         .iter()
         .filter(|item| line_form(doc, &item.section).is_some())
         .filter_map(|item| {
-            // The parts as a renderer shows them: comments gone and runs of spaces as one.
+            // Each part with comments removed and runs of whitespace read as one.
             let parts: Vec<String> = COMMENT
                 .replace_all(&item.text, "")
                 .split('|')
