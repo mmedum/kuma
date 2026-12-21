@@ -10,19 +10,48 @@ use crate::kinds::{self, Kinds};
 /// Hidden entries, such as `.git/`, `.kuma.toml` or an editor's swap file, are no part of the
 /// items.
 pub fn files(store: &Path) -> io::Result<Vec<PathBuf>> {
+    walk(store, false)
+}
+
+/// Every hidden file in the store and every file in a hidden folder, as paths from the store
+/// root, sorted. `.git` is left out, because git commits nothing under that name.
+pub fn hidden_files(store: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = walk(store, true)?;
+    files.retain(|file| is_hidden(file));
+    Ok(files)
+}
+
+/// Whether a hidden file or folder is gone or refuses to be read. Git can commit neither, and a
+/// save checks its own copy, so the check skips it.
+pub fn is_out_of_reach(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    )
+}
+
+/// Whether a path from the store root names a hidden file or a file in a hidden folder.
+pub fn is_hidden(relative: &Path) -> bool {
+    relative
+        .iter()
+        .any(|name| name.as_encoded_bytes().starts_with(b"."))
+}
+
+fn walk(store: &Path, hidden: bool) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut folders = vec![store.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(&folder)? {
+        let entries = match fs::read_dir(&folder) {
+            Err(error) if hidden && is_out_of_reach(&error) => continue,
+            entries => entries?,
+        };
+        for entry in entries {
             let entry = entry?;
             // The type of the entry itself: a symlink to a folder is not followed.
             let is_dir = entry.file_type()?.is_dir();
             let path = entry.path();
             let relative = path.strip_prefix(store).unwrap_or(&path).to_path_buf();
-            if path
-                .file_name()
-                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
-            {
+            if is_hidden(&relative) && (!hidden || relative.iter().any(|name| name == ".git")) {
                 continue;
             }
             if is_dir {

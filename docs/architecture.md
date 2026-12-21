@@ -74,7 +74,7 @@ Claude runs the others (D-21).
 | `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
 
 The store holds no generated file: `kuma` computes the list of items on request (D-26).
-`kuma` reads `.kuma.toml`. Every other hidden file or folder holds no item, and the check skips it ([#13](https://github.com/mmedum/kuma/issues/13)).
+`kuma` reads `.kuma.toml`. A hidden file or folder holds no item, so the check applies only [the never rules](#the-never-rules) to it, because git commits it like any other file. The check skips `.git`, a hidden file with a zero byte, which holds no text, and one that it may not read.
 
 ### The store file
 
@@ -362,7 +362,7 @@ The store holds no secret, only a reference to where it is kept, such as "in the
 - Kuma's password rule finds a cue word followed by `:`, `=`, `is` or `er` and one word of 4 or more characters with a digit or a symbol, such as "Wifi password is Sommer2024!". The cue words are password, passwd, pwd, pw, passphrase, adgangskode, kodeord, pin and pinkode; after pin or pinkode, the word is 4 to 8 digits. Other forms rest on Claude's judgment.
 - The national identity numbers are the Danish CPR number, the Swedish personnummer, the Norwegian fødselsnummer, the Finnish henkilötunnus, the US Social Security number, the UK National Insurance number and the German tax ID. Each must pass its date, its check digit or its letter rules, so that ordinary numbers rarely match.
 - A false alarm is allowed by adding the SHA-256 of the matched text to `allowed` under `[never]`. The hash allows that text in every file and under every rule. A card, IBAN or national identity number is hashed without its spaces and dashes. A line carries no marker that turns a rule off (D-20).
-- A finding names the rule and the line, and never repeats the matched text.
+- A finding names the rule and the line, and never repeats the matched text. Any other message that would repeat it leaves its text out. rumdl quotes the text of a file, so its findings in a file with a secret or a personal number always show only the place and the rule.
 
 Claude changes neither a level nor the allowance list without the owner's yes, and a hook in the store enforces part of that (D-32).
 The hook refuses a commit that lowers a level in `[never]` or adds to the allowance list, unless the commit runs through `kuma save --confirm`.
@@ -406,7 +406,8 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 
 - `rumdl fmt` may rewrite spacing only. Some of its other fixes change meaning: a paragraph that starts with `#52` becomes a heading. Every other finding is fixed by hand.
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
-- `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only.
+- `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
+- `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
 - Paths in fields and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).

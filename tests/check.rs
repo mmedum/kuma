@@ -1351,6 +1351,82 @@ fn hidden_files_and_folders_are_skipped() {
 
 #[cfg(unix)]
 #[test]
+fn the_never_rules_read_hidden_files_but_no_symlink_and_not_git() {
+    let store = Store::valid();
+    let password = "Wifi password is Sommer2024!\n";
+    store.write(".notes/wifi", password);
+    store.write(".git/note", password);
+    store.write(".notes/.git/note", password);
+    let utf16: Vec<u8> = "\u{feff}"
+        .chars()
+        .chain(password.chars())
+        .flat_map(|c| (c as u16).to_le_bytes())
+        .collect();
+    store.write_bytes(".utf16", &utf16);
+    // A raw file that holds no text, which is no hidden file.
+    store.replace_plan("sources/2026-12-02-shed-plan.pdf", password.as_bytes());
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("wifi"), password).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("wifi"), store.file(".link")).unwrap();
+    assert_findings(
+        &store.check(),
+        &[(".notes/wifi", 1, "K010"), (".utf16", 1, "K010")],
+    );
+}
+
+#[test]
+fn a_finding_repeats_no_secret_of_the_same_check() {
+    for secret in [fake_token(), "4111 1111 1111 1111".to_owned()] {
+        let store = Store::valid();
+        store.write("kinds/odd.toml", &format!("\"{secret}\" = 1\n"));
+        let report = store.check();
+        let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.starts_with("the text is left out")),
+            "{messages:?}"
+        );
+        assert!(!messages.concat().contains(&secret), "{messages:?}");
+    }
+
+    // The few letters of a value that is mostly punctuation hide no other finding.
+    let store = Store::valid();
+    store.edit(
+        CONCEPT,
+        "Larch and oak last outdoors without treatment.",
+        "Password: a!-!\n\nLarch and oak last outdoors, see [[Jane Doe]].",
+    );
+    let report = store.check();
+    let link = report.findings.iter().find(|f| f.rule.code() == "K007");
+    assert!(link.unwrap().message.starts_with("use a relative"));
+    assert_eq!(report.findings.len(), 2);
+}
+
+#[test]
+fn a_hidden_file_that_holds_no_text_is_not_scanned() {
+    let store = Store::valid();
+    store.write_bytes(".thumb", b"\0\nWifi password is Sommer2024!\n");
+    assert_findings(&store.check(), &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_hidden_file_or_folder_stops_no_check() {
+    use std::os::unix::fs::PermissionsExt;
+    let store = Store::valid();
+    store.write(".private/a", "x");
+    store.write(".locked", "x");
+    for path in [".private", ".locked"] {
+        fs::set_permissions(store.file(path), fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let report = store.check();
+    fs::set_permissions(store.file(".private"), fs::Permissions::from_mode(0o700)).unwrap();
+    assert_findings(&report, &[]);
+}
+
+#[cfg(unix)]
+#[test]
 fn k005_reports_a_symlink_or_a_pipe_without_reading_it() {
     let store = Store::valid();
     std::os::unix::fs::symlink("..", store.file("people/loop")).unwrap();

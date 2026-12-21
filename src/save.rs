@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use crate::answers::{self, Notes, Version};
 use crate::check;
-use crate::finding::{Finding, Severity};
+use crate::finding::{Finding, Rule, Severity};
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
 use crate::store::{self, Place};
@@ -180,10 +180,7 @@ pub fn save(
     if !markdown.is_empty() {
         let output = rumdl(store, "fmt", &markdown)?;
         if !output.status.success() {
-            return Err(Error::Rumdl(format!(
-                "rumdl fmt failed: {}",
-                text(&output.stderr).trim()
-            )));
+            return Err(rumdl_failed(store, "fmt", &text(&output.stderr)));
         }
     }
     let snapshot = Snapshot::of_save(store, &files)?;
@@ -250,7 +247,7 @@ pub fn save(
 fn check_notes(tree: &Path, notes: &Notes) -> Result<(), Error> {
     let kinds = check::load_kinds(tree).map_err(|error| Error::Check(error.to_string()))?;
     for path in notes.used.iter().chain(&notes.missed) {
-        let item = matches!(store::place(path, &kinds), Place::Item(_)) && !hidden(path);
+        let item = matches!(store::place(path, &kinds), Place::Item(_)) && !store::is_hidden(path);
         if !(item && tree.join(path).is_file()) {
             return Err(Error::BadPath(
                 path.clone(),
@@ -284,14 +281,14 @@ fn stage(store: &Path, files: &[PathBuf]) -> Result<(), Error> {
 /// The checks of the pre-commit hook: what the commit stores, as the index holds it, against
 /// Kuma's rules, rumdl and the guard on the never rules.
 pub fn pre_commit(store: &Path, confirm: bool) -> Result<Checked, Error> {
-    let staged = git_ok(
+    let staged = git_bytes(
         store,
         ["diff", "--cached", "--name-only", "-z", "--no-renames"],
     )?;
     let changed: Vec<PathBuf> = staged
-        .split('\0')
+        .split(|byte| *byte == 0)
         .filter(|name| !name.is_empty())
-        .map(PathBuf::from)
+        .map(path_of)
         .collect();
     let snapshot = Snapshot::of_index(store, None)?;
     check_tree(store, snapshot.tree(), &changed, confirm)
@@ -311,24 +308,19 @@ fn check_tree(
     let old_never = old.status.success().then(|| text(&old.stdout));
     // A change to the never rules can make them stricter, so the whole store is checked.
     let whole = new_never != old_never;
-    let items: Vec<PathBuf> = changed
-        .iter()
-        // A deleted file stays in the list, because the items of a deleted kind need a check.
-        .filter(|file| !hidden(file))
-        .cloned()
-        .collect();
-    let report = check::run(tree, (!whole).then_some(items.as_slice())).map_err(|error| {
+    // A deleted file stays in the list, because the items of a deleted kind need a check.
+    let report = check::run(tree, (!whole).then_some(changed)).map_err(|error| {
         Error::Check(
             error
                 .to_string()
                 .replace(&tree.display().to_string(), &store.display().to_string()),
         )
     })?;
-    let markdown = linted(tree, &items);
+    let markdown = linted(tree, changed);
     let markdown = if markdown.is_empty() {
         Vec::new()
     } else {
-        rumdl_findings(tree, &markdown)?
+        rumdl_findings(tree, &markdown, &report)?
     };
     let loosened = match (&new_never, &old_never) {
         (Some(new), Some(old)) if !confirm && whole => {
@@ -434,6 +426,7 @@ impl Snapshot {
         let checkout = [
             OsStr::new("checkout-index"),
             OsStr::new("--all"),
+            OsStr::new("--ignore-skip-worktree-bits"),
             prefix_arg.as_os_str(),
         ];
         match index {
@@ -443,7 +436,52 @@ impl Snapshot {
         let tree = dir.path().join("tree");
         // An index with no files writes no folder, and the checks need one.
         fs::create_dir_all(&tree).map_err(|error| Error::Io(tree.clone(), error))?;
+        Snapshot::hidden_as_stored(store, &tree, index)?;
         Ok(Snapshot { dir, tree })
+    }
+
+    /// Writes each hidden file with the bytes that git stores, because a git attribute can make
+    /// git check out other bytes, in which the never rules find nothing.
+    fn hidden_as_stored(store: &Path, tree: &Path, index: Option<&Path>) -> Result<(), Error> {
+        let run = |arguments: &[&str]| {
+            let mut command = git_command(store);
+            if let Some(index) = index {
+                command.env("GIT_INDEX_FILE", index);
+            }
+            let output = command
+                .args(arguments)
+                .output()
+                .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+            if output.status.success() {
+                Ok(output.stdout)
+            } else {
+                Err(Error::Git(format!(
+                    "git {} failed: {}",
+                    arguments[0],
+                    one_line(&output.stderr)
+                )))
+            }
+        };
+        // Each entry is `<mode> <object> <stage>`, a tab and the name.
+        for entry in run(&["ls-files", "--stage", "-z"])?.split(|byte| *byte == 0) {
+            let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
+                continue;
+            };
+            let name = path_of(&entry[tab + 1..]);
+            let about = text(&entry[..tab]);
+            let mut about = about.split(' ');
+            // A mode that starts with 100 is a file, not a symlink or a submodule.
+            let is_file = about.next().is_some_and(|mode| mode.starts_with("100"));
+            if let Some(object) = about.next()
+                && is_file
+                && store::is_hidden(&name)
+            {
+                let full = tree.join(&name);
+                fs::write(&full, run(&["cat-file", "blob", object])?)
+                    .map_err(|error| Error::Io(full, error))?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether a snapshot of a save holds other content than HEAD.
@@ -692,28 +730,41 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
 }
 
 /// The files that rumdl reads: markdown files that exist, outside `sources/`, which holds raw
-/// material byte for byte, and outside hidden folders.
+/// material byte for byte, and outside hidden folders. A symlink, or a file in a folder that is
+/// one, is left out, because `rumdl fmt` would rewrite a file outside the store.
 fn linted(store: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     files
         .iter()
         .filter(|file| {
             file.extension().is_some_and(|ext| ext == "md")
                 && !file.starts_with("sources")
-                && !hidden(file)
+                && !store::is_hidden(file)
                 && store.join(file).is_file()
+                && !file
+                    .ancestors()
+                    .filter(|part| !part.as_os_str().is_empty())
+                    .any(|part| store.join(part).is_symlink())
         })
         .cloned()
         .collect()
 }
 
-fn hidden(file: &Path) -> bool {
-    file.iter()
-        .any(|name| name.as_encoded_bytes().starts_with(b"."))
-}
-
 fn rumdl(store: &Path, command: &str, files: &[PathBuf]) -> Result<Output, Error> {
     Command::new("rumdl")
-        .args([command, "--no-cache", "--deny-config-warnings", "--"])
+        .args([
+            command,
+            "--no-cache",
+            "--deny-config-warnings",
+            // The store's `.rumdl.toml` can name commands for rumdl to run on code blocks.
+            "--no-code-block-tools",
+            // `.rumdl.toml` can set another format, in which Kuma reads no finding.
+            "--output-format",
+            "text",
+            "--",
+        ])
+        .env("NO_COLOR", "1")
+        .env_remove("FORCE_COLOR")
+        .env_remove("CLICOLOR_FORCE")
         .args(files)
         .current_dir(store)
         .output()
@@ -728,21 +779,64 @@ fn rumdl(store: &Path, command: &str, files: &[PathBuf]) -> Result<Output, Error
         })
 }
 
-/// The findings of `rumdl check`; it exits 1 when it finds any.
-fn rumdl_findings(store: &Path, files: &[PathBuf]) -> Result<Vec<String>, Error> {
+/// The findings of `rumdl check`; it exits 1 when it finds any. Rumdl quotes the text of a file, so
+/// a finding shows only its place and rule when its file holds a secret or a personal number, or
+/// when the finding repeats one of another file.
+fn rumdl_findings(
+    store: &Path,
+    files: &[PathBuf],
+    report: &check::Report,
+) -> Result<Vec<String>, Error> {
     let output = rumdl(store, "check", files)?;
+    let holders: Vec<&Path> = report
+        .findings
+        .iter()
+        .filter(|finding| matches!(finding.rule, Rule::Secret | Rule::PersonalNumber))
+        .map(|finding| finding.path.as_path())
+        .collect();
+    let shown = |line: &str| {
+        let Some((place, message)) = line.split_once(": [MD") else {
+            return line.to_owned();
+        };
+        let mut parts = place.rsplitn(3, ':');
+        let file = Path::new(parts.nth(2).unwrap_or(place));
+        // With a `.rumdl.toml` in a folder, rumdl names a file from that folder.
+        let holds = |holder: &&Path| {
+            *holder == file || (holder.ends_with(file) && !files.iter().any(|named| named == file))
+        };
+        if holders.iter().any(holds) || report.values.are_in(message) {
+            let rule = message.split(']').next().unwrap_or_default();
+            format!("{place}: [MD{rule}] {}", never::LEFT_OUT)
+        } else {
+            line.to_owned()
+        }
+    };
     match output.status.code() {
         Some(0) => Ok(Vec::new()),
         Some(1) => Ok(text(&output.stdout)
             .lines()
             .filter(|line| line.contains(": [MD"))
-            .map(str::to_owned)
+            .map(shown)
             .collect()),
-        _ => Err(Error::Rumdl(format!(
-            "rumdl check failed: {}",
-            format!("{}\n{}", text(&output.stdout), text(&output.stderr)).trim()
-        ))),
+        _ => Err(rumdl_failed(
+            store,
+            "check",
+            &format!("{}\n{}", text(&output.stdout), text(&output.stderr)),
+        )),
     }
+}
+
+/// The failure of a rumdl command, without its message when that repeats a secret or a personal
+/// number. The message can quote any settings file of the store, so the whole store is read.
+fn rumdl_failed(store: &Path, command: &str, message: &str) -> Error {
+    let message = match check::run(store, None) {
+        Ok(report) if report.values.are_in(message) => never::LEFT_OUT.to_owned(),
+        Ok(_) => message.trim().to_owned(),
+        Err(error) => format!(
+            "its message is left out, because the never rules cannot check it for secrets: {error}"
+        ),
+    };
+    Error::Rumdl(format!("rumdl {command} failed: {message}"))
 }
 
 /// `Save <path>`, or `Save N files` with the list, then the trailers of the notes; a commit of
@@ -800,10 +894,19 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    git_bytes(store, arguments).map(|output| text(&output))
+}
+
+/// The output of `git_ok` as bytes, because a file name may not be UTF-8.
+fn git_bytes<I, S>(store: &Path, arguments: I) -> Result<Vec<u8>, Error>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let arguments: Vec<S> = arguments.into_iter().collect();
     let output = git(store, &arguments)?;
     if output.status.success() {
-        Ok(text(&output.stdout))
+        Ok(output.stdout)
     } else {
         let name = arguments.first().map_or_else(String::new, |first| {
             first.as_ref().to_string_lossy().into_owned()
@@ -840,6 +943,17 @@ fn git_dir(store: &Path) -> Result<PathBuf, Error> {
     Ok(PathBuf::from(
         git_ok(store, ["rev-parse", "--absolute-git-dir"])?.trim(),
     ))
+}
+
+#[cfg(unix)]
+fn path_of(name: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(OsStr::from_bytes(name))
+}
+
+#[cfg(not(unix))]
+fn path_of(name: &[u8]) -> PathBuf {
+    PathBuf::from(text(name))
 }
 
 fn text(bytes: &[u8]) -> String {
