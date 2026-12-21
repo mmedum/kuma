@@ -12,5 +12,6 @@ pub mod kinds;
 pub mod location;
 pub mod never;
 pub mod rules;
+pub mod save;
 pub mod secrets;
 pub mod store;

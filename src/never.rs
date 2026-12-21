@@ -80,7 +80,12 @@ impl TryFrom<String> for Allowed {
 pub fn read(store_dir: &Path) -> Result<Settings, String> {
     let file = store_dir.join(STORE_FILE);
     let text = fs::read_to_string(&file).map_err(|error| error.to_string())?;
-    let parsed: StoreFile = toml::from_str(&text).map_err(|error| error.to_string())?;
+    parse(&text)
+}
+
+/// Reads the `[never]` table from the text of a `.kuma.toml`.
+pub fn parse(text: &str) -> Result<Settings, String> {
+    let parsed: StoreFile = toml::from_str(text).map_err(|error| error.to_string())?;
     let table = parsed.never.ok_or_else(|| {
         "the table `[never]` is missing; it sets `secrets` and `personal_numbers` to block, warn or off".to_owned()
     })?;
@@ -93,6 +98,50 @@ pub fn read(store_dir: &Path) -> Result<Settings, String> {
             .map(|Allowed(hash)| hash)
             .collect(),
     })
+}
+
+impl Level {
+    fn name(self) -> &'static str {
+        match self {
+            Level::Block => "block",
+            Level::Warn => "warn",
+            Level::Off => "off",
+        }
+    }
+
+    fn strength(self) -> u8 {
+        match self {
+            Level::Off => 0,
+            Level::Warn => 1,
+            Level::Block => 2,
+        }
+    }
+}
+
+/// How `new` loosens the never rules against `old`: a lower level, or a hash added to
+/// `allowed`. Tightening is not listed, because it cannot let a secret in (D-32).
+pub fn loosened(old: &Settings, new: &Settings) -> Vec<String> {
+    let mut changes = Vec::new();
+    for (name, before, after) in [
+        ("secrets", old.secrets, new.secrets),
+        (
+            "personal_numbers",
+            old.personal_numbers,
+            new.personal_numbers,
+        ),
+    ] {
+        if after.strength() < before.strength() {
+            changes.push(format!(
+                "{name} goes from {} to {}",
+                before.name(),
+                after.name()
+            ));
+        }
+    }
+    for hash in new.allowed.difference(&old.allowed) {
+        changes.push(format!("`allowed` gains {hash}"));
+    }
+    changes
 }
 
 struct Candidate {

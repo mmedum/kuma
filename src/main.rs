@@ -8,7 +8,8 @@ use kuma::check;
 use kuma::finding::Severity;
 use kuma::items::{self, NewError, NewItem};
 use kuma::kind::is_date;
-use kuma::location::{self, Env, Outcome};
+use kuma::location::{self, Env, STORE_FILE};
+use kuma::save::{self, Checked, Outcome, Sync};
 
 /// Creates, checks and saves the items of a Kuma store.
 #[derive(Parser)]
@@ -73,6 +74,27 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Format, check and commit the named files, then pull with a rebase and push.
+    ///
+    /// Exit 0 when saved or when nothing changed, 1 when a check refuses the change, 2 when the
+    /// save cannot run, and 3 when the commit stays local because the pull or the push failed;
+    /// the next save tries again.
+    Save {
+        /// The files to save, as paths from the store root, such as `people/jane-doe.md`. A
+        /// deleted file is named too. Only these files go into the commit.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Let the change loosen the never rules in `.kuma.toml`; only with the owner's yes.
+        #[arg(long)]
+        confirm: bool,
+    },
+    /// Run the checks of a save on a plain `git commit`; the store's pre-commit hook calls it.
+    #[command(hide = true)]
+    Hook {
+        /// The hook that git runs.
+        #[arg(value_parser = ["pre-commit"])]
+        name: String,
+    },
     /// Print every item, one per line: path, kind, status and title, separated by tabs.
     List {
         /// Only items of this kind.
@@ -132,6 +154,8 @@ fn main() -> ExitCode {
             name.as_deref(),
         ),
         Command::List { kind, status } => run_list(flag, &env, kind.as_deref(), status.as_deref()),
+        Command::Save { paths, confirm } => run_save(flag, &env, &paths, confirm),
+        Command::Hook { name: _ } => run_hook(&env),
     }
 }
 
@@ -143,7 +167,7 @@ fn fail(command: &str, message: &str) -> ExitCode {
 fn report(
     command: &str,
     env: &Env,
-    result: Result<Outcome, location::Error>,
+    result: Result<location::Outcome, location::Error>,
     done: &str,
 ) -> ExitCode {
     match result {
@@ -179,6 +203,9 @@ fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
     else {
         return fail("kuma edit", "set VISUAL or EDITOR to the editor to open");
     };
+    if let Err(message) = save::pull_if_tracked(&store) {
+        eprintln!("kuma edit: {message}; the store opens without the newest changes");
+    }
     // The editor value may hold arguments, such as `code --wait`, so a shell splits it, as git does.
     let mut script = editor;
     script.push(r#" "$@""#);
@@ -323,6 +350,89 @@ fn run_new(
             ExitCode::from(1)
         }
         Err(error) => fail("kuma new", &error.to_string()),
+    }
+}
+
+fn run_save(flag: Option<&Path>, env: &Env, paths: &[PathBuf], confirm: bool) -> ExitCode {
+    let store = match location::open(flag, env) {
+        Ok(store) => store,
+        Err(error) => return fail("kuma save", &error.to_string()),
+    };
+    match save::save(&store, paths, confirm) {
+        Ok(Outcome::Refused(checked)) => {
+            print_checked(&checked);
+            eprintln!("kuma save: refused, so nothing was committed");
+            ExitCode::from(1)
+        }
+        Ok(Outcome::Nothing(sync)) => {
+            eprintln!("kuma save: nothing to do{}", sync_note(&sync));
+            sync_code(&sync)
+        }
+        Ok(Outcome::Saved {
+            commit,
+            files,
+            checked,
+            sync,
+        }) => {
+            print_checked(&checked);
+            let plural = if files.len() == 1 { "" } else { "s" };
+            eprintln!(
+                "kuma save: saved {} file{plural} in {commit}{}",
+                files.len(),
+                sync_note(&sync)
+            );
+            sync_code(&sync)
+        }
+        Err(error) => fail("kuma save", &error.to_string()),
+    }
+}
+
+fn run_hook(env: &Env) -> ExitCode {
+    let confirm = std::env::var_os(save::CONFIRM).is_some_and(|value| value == "1");
+    match save::pre_commit(&env.cwd, confirm) {
+        Ok(checked) => {
+            print_checked(&checked);
+            if checked.refuses() {
+                eprintln!("kuma hook: the commit breaks Kuma's rules, so git stops it");
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(error) => fail("kuma hook", &error.to_string()),
+    }
+}
+
+fn print_checked(checked: &Checked) {
+    for finding in &checked.findings {
+        println!("{finding}");
+    }
+    for line in &checked.markdown {
+        println!("{line}");
+    }
+    for change in &checked.loosened {
+        println!(
+            "{STORE_FILE}: the change loosens the never rules: {change}; it needs the owner's yes and kuma save --confirm"
+        );
+    }
+}
+
+fn sync_note(sync: &Sync) -> String {
+    match sync {
+        Sync::Pushed => ", and pushed".to_owned(),
+        Sync::UpToDate => String::new(),
+        Sync::NoRemote => "; the store has no remote, so nothing was pushed".to_owned(),
+        Sync::Failed(message) => format!(
+            "; not pushed, because {message}; the commit stays local, and the next save tries again"
+        ),
+    }
+}
+
+fn sync_code(sync: &Sync) -> ExitCode {
+    if matches!(sync, Sync::Failed(_)) {
+        ExitCode::from(3)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 

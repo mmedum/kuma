@@ -6,6 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A store made by `kuma init` in an empty home, and kuma run against it with a clean
+/// A git identity for the commits that kuma makes, because the cleared environment has none.
+const GIT_IDENTITY: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "Kuma Test"),
+    ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+    ("GIT_COMMITTER_NAME", "Kuma Test"),
+    ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+];
+
 /// environment and a fixed date.
 struct Store {
     home: tempfile::TempDir,
@@ -30,6 +38,7 @@ impl Store {
             .current_dir(self.home.path())
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
+            .envs(GIT_IDENTITY)
             .env("HOME", self.home.path())
             .env("KUMA_TODAY", "2026-12-20")
             .args(args)
@@ -47,6 +56,7 @@ impl Store {
             .current_dir(self.home.path())
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
+            .envs(GIT_IDENTITY)
             .env("HOME", self.home.path())
             .env("KUMA_TODAY", today)
             .args(args)
@@ -511,6 +521,7 @@ fn a_settings_file_that_is_a_symlink_stays_one() {
         .current_dir(home.path())
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
+        .envs(GIT_IDENTITY)
         .env("HOME", home.path())
         .args(["init", "brain"])
         .output()
@@ -722,6 +733,7 @@ fn kinds_names_itself_when_it_cannot_run() {
     let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
+        .envs(GIT_IDENTITY)
         .env("HOME", home.path())
         .arg("kinds")
         .output()
@@ -742,6 +754,7 @@ fn writing_the_settings_keeps_their_mode() {
         .current_dir(home.path())
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
+        .envs(GIT_IDENTITY)
         .env("HOME", home.path())
         .args(["init", "brain"])
         .output()
