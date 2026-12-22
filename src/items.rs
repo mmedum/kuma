@@ -267,7 +267,8 @@ fn render(key: &str, value: &str) -> Result<String, NewError> {
     )))
 }
 
-/// The file name without `.md`: the short name, with the date first for a dated kind.
+/// The file name without `.md`: the short name, with the date first for a dated kind. A short
+/// name that already starts with that date keeps one.
 fn file_stem(
     kind: &Kind,
     request: &NewItem<'_>,
@@ -305,9 +306,30 @@ fn file_stem(
                         kind.name
                     ))
                 })?;
-            Ok(format!("{date}-{short}"))
+            let rest = match short.strip_prefix(date) {
+                Some("") => "",
+                Some(rest) => rest.strip_prefix('-').unwrap_or(&short),
+                None => &short,
+            };
+            if rest.is_empty() {
+                return Err(NewError::Name(format!(
+                    "only the date is left for the file name, and `{field}` gives that already; give one with `--name`"
+                )));
+            }
+            if request.name.is_some() && rest == short && starts_with_date(rest) {
+                return Err(NewError::Name(format!(
+                    "the file name starts with the date in `{field}`, {date}; leave the date out of the name `{short}`"
+                )));
+            }
+            Ok(format!("{date}-{rest}"))
         }
     }
+}
+
+fn starts_with_date(short: &str) -> bool {
+    short
+        .split_at_checked(10)
+        .is_some_and(|(date, rest)| is_date(date) && (rest.is_empty() || rest.starts_with('-')))
 }
 
 /// Lowercase letters, digits and single hyphens, made from free text. Danish and other Latin

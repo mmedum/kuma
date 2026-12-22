@@ -416,6 +416,144 @@ fn new_names_a_dated_kind_after_its_date_field() {
 }
 
 #[test]
+fn new_writes_the_date_of_a_dated_kind_once() {
+    let store = Store::new();
+    let new = |title: &str, more: &[&str]| {
+        let mut args = vec!["new", "decision", "--title", title, "--summary", "Larch."];
+        args.extend_from_slice(&["--origin", "owner", "--field", "decided=2026-11-30"]);
+        args.extend_from_slice(more);
+        store.kuma(&args)
+    };
+    for (title, more, expected) in [
+        (
+            "Larch",
+            &["--name", "2026-11-30-use-larch"][..],
+            "decisions/2026-11-30-use-larch.md",
+        ),
+        ("2026-11-30 Use oak", &[], "decisions/2026-11-30-use-oak.md"),
+        (
+            "2026-10-01 rule dropped",
+            &[],
+            "decisions/2026-11-30-2026-10-01-rule-dropped.md",
+        ),
+        (
+            "Larch",
+            &["--name", "2026-plan"],
+            "decisions/2026-11-30-2026-plan.md",
+        ),
+        (
+            "Larch",
+            &["--name", "use-larch-wood"],
+            "decisions/2026-11-30-use-larch-wood.md",
+        ),
+        (
+            "Larch",
+            &["--name", "2026-10-0123-budget"],
+            "decisions/2026-11-30-2026-10-0123-budget.md",
+        ),
+        (
+            "Larch",
+            &["--name", "2026-11-30-2026-10-01-dropped"],
+            "decisions/2026-11-30-2026-10-01-dropped.md",
+        ),
+    ] {
+        let (code, stdout, stderr) = new(title, more);
+        assert_eq!(code, Some(0), "{title} {more:?}: {stderr}");
+        assert_eq!(stdout.lines().next(), Some(expected), "{title} {more:?}");
+    }
+    for (title, more, expected) in [
+        (
+            "Larch",
+            &["--name", "2026-10-01-use-larch"][..],
+            "leave the date out",
+        ),
+        ("Larch", &["--name", "2026-10-01"], "leave the date out"),
+        ("Larch", &["--name", "2026-11-30"], "give one with `--name`"),
+        ("2026-11-30", &[], "give one with `--name`"),
+        ("2026-11-30 会議", &[], "give one with `--name`"),
+    ] {
+        let (code, stdout, stderr) = new(title, more);
+        assert_eq!(code, Some(2), "{title} {more:?}: {stdout}");
+        assert!(stderr.contains(expected), "{title} {more:?}: {stderr}");
+    }
+    let path = store.new_item(&[
+        "fact",
+        "--title",
+        "Larch",
+        "--summary",
+        "Larch.",
+        "--origin",
+        "owner",
+        "--name",
+        "2026-11-30-larch",
+    ]);
+    assert_eq!(path, "facts/2026-11-30-larch.md");
+}
+
+#[test]
+fn a_reader_that_stops_early_changes_no_exit_code() {
+    let store = Store::new();
+    let closed = || {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        writer
+    };
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kuma"))
+            .current_dir(store.home.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .envs(GIT_IDENTITY)
+            .env("HOME", store.home.path())
+            .env("KUMA_TODAY", "2026-12-20")
+            .args(args)
+            .stdout(closed())
+            .stderr(closed())
+            .status()
+            .unwrap()
+            .code()
+    };
+    let new = [
+        "new",
+        "fact",
+        "--title",
+        "Larch",
+        "--summary",
+        "Larch.",
+        "--origin",
+        "owner",
+    ];
+    assert_eq!(run(&new), Some(0));
+    assert_eq!(run(&["save", "facts/larch.md"]), Some(0));
+    for command in ["path", "kinds", "list", "log", "check"] {
+        assert_eq!(run(&[command]), Some(0), "{command}");
+    }
+    store.edit("facts/larch.md", "status: current", "status: maybe");
+    assert_eq!(run(&["check"]), Some(1));
+    assert_eq!(run(&["save", "facts/larch.md"]), Some(1));
+    assert_eq!(run(&["save"]), Some(2));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn output_that_cannot_be_written_is_a_failure() {
+    let store = Store::new();
+    for stream in ["1", "2"] {
+        let status = Command::new("sh")
+            .current_dir(store.home.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", store.home.path())
+            .args(["-c", &format!("\"$0\" \"$@\" {stream}>/dev/full")])
+            .arg(env!("CARGO_BIN_EXE_kuma"))
+            .args(if stream == "1" { ["path"] } else { ["check"] })
+            .status()
+            .unwrap();
+        assert!(!status.success(), "stream {stream}: {status}");
+    }
+}
+
+#[test]
 fn new_makes_a_plain_file_name_and_quotes_what_yaml_would_misread() {
     let store = Store::new();
     let path = store.new_item(&[

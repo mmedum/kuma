@@ -1,5 +1,7 @@
 //! The `kuma` command.
 
+use std::fmt;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode};
 
@@ -12,6 +14,37 @@ use kuma::kind::is_date;
 use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::record;
 use kuma::save::{self, Checked, Outcome, Sync};
+
+// These take the place of the macros of the standard library, which panic when the reader of the
+// output has stopped, as in `kuma list | head -1`. The exit code must still tell the result.
+macro_rules! print {
+    ($($arg:tt)*) => { to_stdout(format_args!($($arg)*)) };
+}
+macro_rules! println {
+    () => { to_stdout(format_args!("\n")) };
+    ($($arg:tt)*) => { to_stdout(format_args!("{}\n", format_args!($($arg)*))) };
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => { to_stderr(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+fn to_stdout(text: fmt::Arguments<'_>) {
+    check_write(io::stdout().write_fmt(text), "stdout");
+}
+
+fn to_stderr(text: fmt::Arguments<'_>) {
+    check_write(io::stderr().write_fmt(text), "stderr");
+}
+
+/// Panics on any error but a closed pipe, as the standard macros do.
+fn check_write(result: io::Result<()>, stream: &str) {
+    if let Err(error) = result {
+        assert!(
+            error.kind() == io::ErrorKind::BrokenPipe,
+            "failed printing to {stream}: {error}"
+        );
+    }
+}
 
 /// Creates, checks and saves the items of a Kuma store.
 #[derive(Parser)]
@@ -72,7 +105,7 @@ enum Command {
         /// A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat.
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
-        /// The short name of the file. By default, made from the title.
+        /// The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
         #[arg(long)]
         name: Option<String>,
     },

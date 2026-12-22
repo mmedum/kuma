@@ -13,7 +13,20 @@ use regex::Regex;
 )]
 static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)*_]*(?:\s|$)"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)\]}*_]*(?:\s|$)"#,
+    )
+    .expect("a valid pattern")
+});
+
+// A quoted value, as in JSON and TOML, where the cue can be a quoted key and text can follow the
+// closing quote directly.
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a literal, and the tests compile it"
+)]
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)(?:["']\]?)?\s*[:=]\s*["']([^\s"'`]{4,})["']"#,
     )
     .expect("a valid pattern")
 });
@@ -25,26 +38,28 @@ static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
 /// a PIN counts when it is 4 to 8 digits.
 pub fn passwords(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(captures) = PASSWORD.captures_at(line, from) {
-        let (Some(cue), Some(word)) = (captures.get(1), captures.get(2)) else {
-            break;
-        };
-        let mut value = word.as_str();
-        let counts = if cue.as_str().to_lowercase().starts_with("pin") {
-            value = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-            (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
-        } else {
-            value.chars().any(|c| !c.is_alphabetic())
-                && !value
-                    .chars()
-                    .all(|c| matches!(c, '*' | '.' | 'x' | 'X' | '•'))
-        };
-        if counts && !found.contains(&value) {
-            found.push(value);
+    for pattern in [&PASSWORD, &QUOTED] {
+        let mut from = 0;
+        while let Some(captures) = pattern.captures_at(line, from) {
+            let (Some(cue), Some(word)) = (captures.get(1), captures.get(2)) else {
+                break;
+            };
+            let mut value = word.as_str();
+            let counts = if cue.as_str().to_lowercase().starts_with("pin") {
+                value = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
+                (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+            } else {
+                value.chars().any(|c| !c.is_alphabetic())
+                    && !value
+                        .chars()
+                        .all(|c| matches!(c, '*' | '.' | 'x' | 'X' | '•'))
+            };
+            if counts && !found.contains(&value) {
+                found.push(value);
+            }
+            // The word after an empty cue, such as `PIN:`, can be the next cue.
+            from = cue.end();
         }
-        // The word after an empty cue, such as `PIN:`, can be the next cue.
-        from = cue.end();
     }
     found
 }
@@ -69,6 +84,21 @@ mod tests {
             ("my_password=hunter22", vec!["hunter22"]),
             ("Min pinkode er 4821.", vec!["4821"]),
             ("PIN: 4821,", vec!["4821"]),
+            (
+                "values = [\"blue\", \"password: hunter22\"]",
+                vec!["hunter22"],
+            ),
+            ("color = {note = \"password: hunter22\"}", vec!["hunter22"]),
+            (
+                "{\"password\":\"hunter22\",\"user\":\"a\"}",
+                vec!["hunter22"],
+            ),
+            ("{'password': 'hunter22'}", vec!["hunter22"]),
+            ("config[\"password\"] = \"hunter22\";", vec!["hunter22"]),
+            ("{password=\"hunter22\",user=\"a\"}", vec!["hunter22"]),
+            ("{\"pin\":\"4821\"}", vec!["4821"]),
+            ("[PIN: 4821]", vec!["4821"]),
+            ("{pin: 4821}", vec!["4821"]),
             ("pinkode: 12345678", vec!["12345678"]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");
@@ -97,6 +127,12 @@ mod tests {
             "mypassword: hunter22",
             "PIN: GPIO17",
             "PIN: 482,",
+            "\"password\": \"string\",",
+            "\"password\": \"****\",",
+            "\"password\": \"in Bitwarden\",",
+            "\"password\": null,",
+            "\"password\": \"\",",
+            "\"pin\": \"GPIO17\",",
         ] {
             assert_eq!(passwords(line), Vec::<&str>::new(), "line {line:?}");
         }
