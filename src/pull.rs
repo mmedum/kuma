@@ -12,6 +12,7 @@ use tempfile::TempDir;
 use crate::check;
 use crate::finding::Rule;
 use crate::location::{self, STORE_FILE};
+use crate::marks;
 use crate::save::{
     self, Checked, Error, Snapshot, git, git_bytes, git_command, git_ok, git_ok_with_index,
     one_line, path_of, with_input,
@@ -362,7 +363,7 @@ fn merge(store: &Path, sides: &Sides) -> Result<String, Stop> {
     }
 }
 
-/// Checks the joined files as a save checks its files.
+/// Checks the joined files as a save checks its files, and the proposals and answers in them.
 fn check_merged(store: &Path, sides: &Sides, tree: &str, found: &mut Checked) -> Result<(), Stop> {
     let mut files = changed(store, &sides.this, tree)?;
     files.extend(changed(store, &sides.other, tree)?);
@@ -379,6 +380,7 @@ fn check_merged(store: &Path, sides: &Sides, tree: &str, found: &mut Checked) ->
         }
         Err(error) => return Err(error.into()),
     };
+    found.answers = marks::unsettled(store, sides, tree)?;
     if found.refuses() {
         return Err(Stop::Unsettled(
             "the joined files need the changes that the lines above name".to_owned(),

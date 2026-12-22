@@ -30,7 +30,9 @@ impl fmt::Display for Event {
 pub(crate) struct Commit {
     pub(crate) id: String,
     date: String,
-    events: Vec<Event>,
+    pub(crate) events: Vec<Event>,
+    /// Whether the owner said "forget this": the commit adds a line to `erased.md`.
+    pub(crate) forgets: bool,
     /// The paths that a "forget this" deleted.
     erased: Vec<String>,
 }
@@ -201,6 +203,7 @@ fn read_commit(chunk: &str) -> Option<Commit> {
         id,
         date,
         events,
+        forgets,
         erased,
     })
 }

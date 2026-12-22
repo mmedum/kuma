@@ -89,6 +89,9 @@ const MARKS: [&str; 2] = ["proposed", "set-aside"];
 /// The values of `status` that wait for an answer.
 const WAITING: [&str; 2] = ["proposed", "set-aside"];
 
+/// What stands for the `status` of an item in [`Version::waiting`]. A line has more parts.
+pub(crate) const STATUS: &str = "status";
+
 /// The values of `status` that the owner's answer gives.
 const ANSWERS: [&str; 2] = ["current", "rejected"];
 
@@ -184,6 +187,27 @@ impl Version {
             .iter()
             .filter(|line| line.mark && line.parts.last().is_some_and(|mark| mark == "proposed"));
         lines.count() + usize::from(self.status.as_deref() == Some("proposed"))
+    }
+
+    /// What waits for the owner's answer: each line with a mark, as its parts without the mark, and
+    /// [`STATUS`] when the `status` waits.
+    pub(crate) fn waiting(&self) -> BTreeSet<Vec<String>> {
+        let lines = self.lines.iter().filter(|line| line.mark);
+        let status = self.status.as_deref();
+        let status = status.is_some_and(|status| WAITING.contains(&status));
+        lines
+            .map(|line| line.unmarked().to_vec())
+            .chain(status.then(|| vec![STATUS.to_owned()]))
+            .collect()
+    }
+
+    /// Each line as its parts without the date and the mark, so that a line whose date was renewed
+    /// or whose proposal was answered is known again.
+    pub(crate) fn undated(&self) -> BTreeSet<Vec<String>> {
+        self.lines
+            .iter()
+            .map(|line| line.unmarked()[1..].to_vec())
+            .collect()
     }
 
     /// The lines of this version that `before` lacks, as their parts, mark included.

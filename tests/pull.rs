@@ -631,6 +631,160 @@ fn a_missing_tool_is_no_error_of_the_joined_files() {
     }
 }
 
+// Marks and answers.
+
+const SHED: &str = "- 2030-01-03 | Builds the shed. | claude | proposed";
+const AROUND: [&str; 4] = [
+    "- 2030-01-06 | Likes oak. | claude",
+    "- 2030-01-05 | Likes ash. | claude",
+    "- 2030-01-02 | Likes elm. | claude",
+    "- 2030-01-01 | Likes fir. | claude",
+];
+
+/// Jane's page with `first` on top, and `shed` between the other lines.
+fn sheds(first: &[&str], shed: &[&str]) -> String {
+    let lines = [first, &AROUND[..2], shed, &AROUND[2..]].concat();
+    page("Jane Doe", &lines, &[])
+}
+
+#[test]
+fn a_yes_against_a_no_stops_also_when_git_joins_them() {
+    let no = sheds(&[], &[]);
+    let yes = sheds(&["- 2030-01-09 | Builds the shed. | claude"], &[]);
+    let (no, yes) = ((&no, "--no"), (&yes, "--yes"));
+    for (first, last) in [(no, yes), (yes, no)] {
+        let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
+        m.save("two", &[(JANE, first.0)], &[first.1, JANE]).is(0);
+        let remote = m.remote();
+        m.save("one", &[(JANE, last.0)], &[last.1, JANE])
+            .is(3)
+            .prints("people/jane-doe.md: one machine saved the owner's yes for this item, and the other a no\n");
+        m.only_saved(&remote);
+
+        // The way out that the README gives.
+        let merge = [
+            "merge",
+            "-q",
+            "--no-ff",
+            "--no-commit",
+            "-X",
+            "no-renames",
+            "@{upstream}",
+        ];
+        m.git("one", &merge);
+        m.git("one", &["commit", "-q", "-m", "By hand"]);
+        m.kuma("one", &["save", JANE]).is(0);
+        assert_eq!(m.head("one"), m.remote());
+    }
+    let yes = yes.0;
+
+    // The same yes against a change of another line.
+    let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
+    let entry = "- 2030-01-08 | Called. | claude";
+    let called = sheds(&[], &[SHED]).replace("## Entries\n", &format!("## Entries\n\n{entry}\n"));
+    m.save("two", &[(JANE, &called)], &[]).is(0);
+    m.save("one", &[(JANE, yes)], &["--yes", JANE]).is(0);
+    let joined = m.read("one", JANE);
+    assert!(
+        joined.contains(entry) && !joined.contains("proposed"),
+        "{joined}"
+    );
+}
+
+#[test]
+fn an_answered_proposal_that_the_other_machine_moved_does_not_come_back() {
+    let john = page("John Roe", &[], &[]);
+    let m = Machines::with(&[(JANE, &sheds(&[], &[SHED])), (JOHN, &john)]);
+    m.save(
+        "two",
+        &[
+            (JANE, &sheds(&[], &[])),
+            (JOHN, &page("John Roe", &[SHED], &[])),
+        ],
+        &[],
+    )
+    .is(0);
+    let remote = m.remote();
+    m.save("one", &[(JANE, &sheds(&[], &[]))], &["--no", JANE])
+        .is(3)
+        .prints("people/john-roe.md: the merge would bring back a proposal that one machine answered or withdrew\n");
+    m.only_saved(&remote);
+}
+
+#[test]
+fn a_forgotten_line_does_not_come_back() {
+    let line = "- 2030-01-03 | Is ill. | owner";
+    let start = sheds(&[], &[line]);
+    let john = page("John Roe", &[], &[]);
+    let renewed = "- 2030-01-09 | Is ill. | owner";
+    let reworded = "- 2030-01-09 | Is not well. | owner";
+    for (file, text, message) in [
+        (
+            JANE,
+            sheds(&[renewed], &[]),
+            "one machine forgot something in this file, and the other changed the file",
+        ),
+        (
+            JANE,
+            sheds(&[reworded], &[]),
+            "one machine forgot something in this file, and the other changed the file",
+        ),
+        (
+            JOHN,
+            page("John Roe", &[renewed], &[]),
+            "the merge would bring back a line that one machine forgot",
+        ),
+        (JOHN, page("John Roe", &[AROUND[0]], &[]), ""),
+    ] {
+        for forgets_first in [false, true] {
+            let m = Machines::with(&[(JANE, &start), (JOHN, &john)]);
+            let forget = |store: &str| {
+                let erased = m.erased(store);
+                m.save(
+                    store,
+                    &[(JANE, &sheds(&[], &[])), ("erased.md", &erased)],
+                    &[],
+                )
+            };
+            let last = if forgets_first {
+                forget("two").is(0);
+                m.save("one", &[(file, &text)], &[])
+            } else {
+                m.save("two", &[(file, &text)], &[]).is(0);
+                forget("one")
+            };
+            if message.is_empty() {
+                last.is(0);
+                assert_eq!(m.remote(), m.head("one"));
+            } else {
+                last.is(3).prints(&format!("{file}: {message}\n"));
+                assert_ne!(m.remote(), m.head("one"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_that_the_forgetting_machine_kept_elsewhere_stops_nothing() {
+    let line = "- 2030-01-03 | Is ill. | owner";
+    let john = |entries: &[&str]| page("John Roe", &[line], entries);
+    let m = Machines::with(&[(JANE, &sheds(&[], &[line])), (JOHN, &john(&[]))]);
+    m.save(
+        "two",
+        &[(JOHN, &john(&["- 2030-01-08 | Called. | claude"]))],
+        &[],
+    )
+    .is(0);
+    let erased = m.erased("one");
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[])), ("erased.md", &erased)],
+        &[],
+    )
+    .is(0);
+    assert_eq!(m.head("one"), m.remote());
+}
+
 // Two sessions on one machine.
 
 #[test]
