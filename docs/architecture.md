@@ -360,7 +360,7 @@ Claude commits and pushes in the store by itself.
 - The checks read a copy of what the commit stores, so edits that the commit leaves out change no result.
 - A save takes whole files. When two sessions edit the same item, the first save carries both edits; see [Known weak points](#known-weak-points).
 
-The merge driver for two machines is planned; see [Storage and git](plans/2026-12-21-first-build.md#storage-and-git) in the plan.
+A pull that merges in memory instead of a rebase, and a way to settle a conflict, are planned; see [Joining the changes of two machines](plans/2026-12-22-merge-two-machines.md) (D-36).
 
 ## Checks
 
@@ -410,7 +410,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-22 | [A dated line is read from both ends](#d-22-a-dated-line-is-read-from-both-ends) | accepted |
 | D-23 | [A commitment keeps its opening date](#d-23-a-commitment-keeps-its-opening-date) | accepted |
 | D-24 | [The running record is derived from git and has a closed list of events](#d-24-the-running-record-is-derived-from-git-and-has-a-closed-list-of-events) | accepted |
-| D-25 | [A merge driver joins two versions of an item](#d-25-a-merge-driver-joins-two-versions-of-an-item) | accepted |
+| D-25 | [A merge driver joins two versions of an item](#d-25-a-merge-driver-joins-two-versions-of-an-item) | superseded by D-36 |
 | D-26 | [Each relation is stored once](#d-26-each-relation-is-stored-once) | accepted |
 | D-27 | [On a page, trust lives in each dated line](#d-27-on-a-page-trust-lives-in-each-dated-line) | accepted |
 | D-28 | [A history item repeats the headings of its page](#d-28-a-history-item-repeats-the-headings-of-its-page) | accepted |
@@ -421,6 +421,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-33 | [The browser view is a static copy](#d-33-the-browser-view-is-a-static-copy) | accepted |
 | D-34 | [One review a week, and no warnings at a save](#d-34-one-review-a-week-and-no-warnings-at-a-save) | accepted |
 | D-35 | [Kuma does not look for personal numbers](#d-35-kuma-does-not-look-for-personal-numbers) | accepted |
+| D-36 | [Two machines are joined by a merge in memory, and Claude settles each conflict](#d-36-two-machines-are-joined-by-a-merge-in-memory-and-claude-settles-each-conflict) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -550,7 +551,7 @@ A failed push stays local and is tried again, so a save works without a network.
 
 No process syncs in the background, because background sync fails without anyone seeing it.
 One sync tool for Claude's memory, claude-memsync, stayed stuck for about three months while its status said that it ran.
-In Logseq, git driven by a timer corrupted the `.git` folder after the machine slept ([Logseq issue 11614](https://github.com/logseq/logseq/issues/11614)).
+A Logseq user reports that the timer for git commits kept corrupting the `.git` file, and suspects hibernation as the cause ([Logseq issue 11614](https://github.com/logseq/logseq/issues/11614)).
 
 Rejected: one push per session; a background process.
 
@@ -657,7 +658,9 @@ Rejected: one file per session under `log/`; one file per machine and day; answe
 
 ### D-25: A merge driver joins two versions of an item
 
-Status: accepted
+Status: superseded by D-36
+
+The driver needs a setup on each machine and rules for when two lines are the same, and Claude can settle the same conflicts without it.
 
 Every save rewrites `updated`, and every new line of a dated section is inserted at the same place.
 Without a driver, two machines that edit one item on different days get a conflict on both.
@@ -751,6 +754,32 @@ Such a list needs upkeep for each language and country, and it misses a number w
 
 Rejected: a check of the number alone; a check that also needs a word near the number; a warning that the owner switches off.
 
+### D-36: Two machines are joined by a merge in memory, and Claude settles each conflict
+
+Status: accepted
+
+Supersedes D-25.
+
+`kuma` merges the last commits of both machines in memory, checks exactly that result, pushes it as a merge commit, and only then changes the store folder.
+A conflict therefore leaves the folder as it was, with no stopped rebase and no hidden stash between two commands.
+The push comes first, so a crash before the folder changes leaves a machine that is only behind its remote.
+A merge commit keeps the commits of both machines with their dates and trailers, which the running record reads (D-24).
+
+Claude settles every conflict with `kuma resolve`, because the owner types no git command (D-21).
+Nothing is pushed while a conflict waits, so the remote never holds a state that nobody settled.
+An item that one machine forgot stays forgotten when the other machine edited it, and Claude tells the owner (D-14).
+When one machine holds the owner's yes and the other the no, Claude asks the owner, and the merge commit records the final answer.
+
+Rejected:
+
+- The merge driver of D-25: git skips a driver that is not configured without a word, and leaves no conflict markers when its command is missing. A driver also has to know a line again after its date or its mark changed, and a wrong guess turns a refused proposal into a fact.
+- Joining dated lines inside `kuma`, for now: it needs no setup, but the same guess about lines. The [plan](plans/2026-12-22-merge-two-machines.md#how-well-claude-settles-conflicts) states when it is added.
+- One combined commit in place of the merge: the unpushed saves lose their own dates and entries in the running record.
+- The rebase of the pull: it stops in the middle on a conflict, and git runs no check on the commits that it replays.
+- A copy of one version beside the other, as [Joplin](https://joplinapp.org/help/apps/conflict) makes: the copy waits unseen, and the record would show an answer that the item does not hold.
+
+Cost: every page that both machines changed at the same place is a conflict, which takes Claude's time. While one waits, the other machine gets no save of this one and no sign of the conflict.
+
 ## Known weak points
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
@@ -759,4 +788,4 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.
 - No study compares these choices for a store that an agent maintains for one person.
-- The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. The [merge driver](plans/2026-12-21-first-build.md#storage-and-git) joins the versions of two machines, not two edits in one working folder. This is accepted for the first version.
+- The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. The planned merge (D-36) joins the commits of two machines, not two edits in one working folder. This is accepted for the first version.

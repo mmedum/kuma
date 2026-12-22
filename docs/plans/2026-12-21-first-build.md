@@ -13,15 +13,10 @@ Each part moves into `docs/architecture.md` in the change that builds it.
 
 | Command | What it does |
 |---|---|
+| `kuma resolve [<folder> <path>…]` | Settles a conflict between two machines. See [Joining the changes of two machines](2026-12-22-merge-two-machines.md#a-conflict). |
 | `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
 | `kuma review` | Prints the facts for the weekly review. |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
-
-### The store
-
-| Path in the store | Content |
-|---|---|
-| `.gitattributes` | Names the merge driver for the items. See [Storage and git](#storage-and-git). |
 
 ### The store file
 
@@ -278,24 +273,13 @@ The owner puts that command on the list of commands for which Claude Code asks, 
 
 | Moment | What happens |
 |---|---|
-| A session starts | Pull, with a rebase. When the rebase fails, Claude aborts it and tells the owner. |
+| A session starts | Pull, and report a conflict that waits. |
 | `kuma view` | Pull before opening |
 
 - When the pull or the push of a save fails, the next start of a session also tries again (D-15).
 - A scheduled run that pulls, pushes and reports its failures may follow.
 
-When two machines changed the same item, a merge driver of `kuma` joins the two versions (D-25).
-`kuma init` and `kuma use` install it, and `.gitattributes` in the store names it for the items.
-
-| Part of the item | What the driver does |
-|---|---|
-| `updated` | Takes the later date. |
-| Other fields | Merges them key by key. |
-| A dated section | Merges the lines as a set against the common ancestor, so a line that one side deleted stays deleted. It then sorts the lines in the declared order. |
-| Anything else | Leaves conflict markers, and Claude shows the owner both versions. |
-
-The driver knows a commitment by its opening date plus its text.
-When two machines gave one commitment two different states, the driver gives up on that line and leaves it to the owner.
+[Joining the changes of two machines](2026-12-22-merge-two-machines.md) holds how a pull merges in memory, and how `kuma resolve` settles a conflict (D-36).
 
 ## Checks
 
