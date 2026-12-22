@@ -186,11 +186,13 @@ fn forgotten(
     let after = versions(store, &commit.id, &files)?;
     let lines =
         |files: &Files, path: &Path| files.get(path).map_or_else(BTreeSet::new, Version::undated);
+    let none = Version::default();
     let mut gone = BTreeSet::new();
     let mut plain = BTreeSet::new();
     for (path, version) in versions(store, &before, &files)? {
         gone.extend(version.undated().difference(&lines(&after, &path)).cloned());
-        plain.extend(version.plain().iter().cloned());
+        let kept = after.get(&path).unwrap_or(&none).plain();
+        plain.extend(version.plain().difference(kept).cloned());
     }
     // Two items can hold the same plain line, so one that the machine kept anywhere is not gone.
     if !plain.is_empty() {

@@ -896,6 +896,11 @@ fn a_forgotten_sentence_that_is_no_dated_line_does_not_come_back() {
     let cases = [
         (hot, &*core, EMPTY_CORE, body(sentence), true),
         (hot, &core, EMPTY_CORE, body("- Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("1. Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("1) Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("> Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("- [ ] Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("> - [x] Jane is ill."), true),
         (hot, &core, EMPTY_CORE, summary(sentence), true),
         (hot, &core, EMPTY_CORE, title(sentence), true),
         (
@@ -957,6 +962,40 @@ fn a_forgotten_sentence_that_is_no_dated_line_does_not_come_back() {
     let erased = m.erased("one");
     m.save("one", &[(hot, EMPTY_CORE), ("erased.md", &erased)], &[])
         .is(0);
+}
+
+#[test]
+fn a_line_that_nobody_forgot_stops_nothing() {
+    // The first save forgets one sentence, and a later one rewords the other.
+    let kept = "Jane likes oak.";
+    let m = Machines::with(&[("hot.md", &format!("{EMPTY_CORE}\nJane is ill.\n{kept}\n"))]);
+    let erased = m.erased("one");
+    m.save(
+        "one",
+        &[("hot.md", &m.core(kept)), ("erased.md", &erased)],
+        &[],
+    )
+    .is(0);
+    m.save("one", &[("hot.md", &m.core("Jane likes ash."))], &[])
+        .is(0);
+    let john = page("John Roe", &[], &[]).replace("A carpenter.", kept);
+    m.save("two", &[(JOHN, &john)], &[]).is(0);
+
+    // Two dated lines that differ only before the line break.
+    let ill = "- 2030-01-03 | Is ill\n  since May. | owner";
+    let home = "- 2030-01-04 | Is at home\n  since May. | owner";
+    let m = Machines::with(&[(JANE, &sheds(&[], &[ill]))]);
+    let erased = m.erased("one");
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[])), ("erased.md", &erased)],
+        &[],
+    )
+    .is(0);
+    m.save("two", &[(JOHN, &page("John Roe", &[home], &[]))], &[])
+        .is(0);
+    assert_eq!(m.read("two", JOHN), page("John Roe", &[home], &[]));
+    assert_eq!(m.head("two"), m.remote());
 }
 
 #[test]

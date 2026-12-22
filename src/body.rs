@@ -49,6 +49,8 @@ pub struct Link {
 pub struct Item {
     /// The line of the list marker, counted from 1 in the whole file.
     pub line: usize,
+    /// The last of the item's own lines, counted in the same way.
+    pub last_line: usize,
     /// The text of the nearest `##` heading above, or empty before the first one.
     pub section: String,
     /// The item's own lines from its marker on, trimmed and joined with spaces, without the
@@ -223,7 +225,8 @@ fn own_items(
             .filter(|&list_start| list_start > range.start && list_start < range.end)
             .min()
             .unwrap_or(range.end);
-        let text = body[range.start..own_end]
+        let own = body[range.start..own_end].trim_end();
+        let text = own
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
@@ -231,6 +234,7 @@ fn own_items(
             .join(" ");
         result.items.push(Item {
             line: line_of(range.start),
+            last_line: line_of(range.start + own.len().saturating_sub(1)),
             section,
             text,
             depth,

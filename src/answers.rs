@@ -90,6 +90,15 @@ static COMMENTS: LazyLock<Regex> =
 static LINKS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)").expect("a valid pattern"));
 
+/// The markers of a quote, a list item and a task in front of a line.
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a literal, and the tests run it"
+)]
+static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:> ?|[-*+] |[0-9]{1,9}[.)] |\[[ xX]\] )+").expect("a valid pattern")
+});
+
 /// The marks that may end a dated line.
 const MARKS: [&str; 2] = ["proposed", "set-aside"];
 
@@ -183,7 +192,7 @@ impl Version {
         for item in &body.items {
             if let Some(line) = Line::read(&item.section, &item.text) {
                 lines.push(line);
-                read.insert(item.line);
+                read.extend(item.line..=item.last_line);
             }
         }
         let fields = ["title", "summary"].into_iter();
@@ -194,9 +203,8 @@ impl Version {
             .map(|(_, line)| line)
             .chain(fields.filter_map(|key| front_matter.text(key)))
             .map(|line| {
-                let words: Vec<&str> = line.split_whitespace().collect();
-                let marker = matches!(words.first(), Some(&("-" | "*" | "+")));
-                words[usize::from(marker)..].join(" ")
+                let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+                MARKERS.replace(&words, "").into_owned()
             })
             // A table border says nothing, and many items hold the same link.
             .filter(|line| LINKS.replace_all(line, "").contains(char::is_alphanumeric))
@@ -209,7 +217,7 @@ impl Version {
     }
 
     /// The other text that a "forget this" can take away: each line of the body that is neither
-    /// dated, a heading nor only links, without its list marker, and the values of `title` and `summary`.
+    /// dated, a heading nor only links, without the markers in front of it, and the values of `title` and `summary`.
     pub(crate) fn plain(&self) -> &BTreeSet<String> {
         &self.plain
     }
