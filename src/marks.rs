@@ -33,21 +33,23 @@ pub(crate) fn unsettled(store: &Path, sides: &Sides, tree: &str) -> Result<Vec<S
 
     let mut found = wrong_marks(&ancestor, &this, &other, &merged);
     found.extend(opposite_answers(&this_commits, &other_commits));
-    for (commits, side, others) in [
-        (&this_commits, &this, &by_other),
-        (&other_commits, &other, &by_this),
+    for (commits, id, side, others) in [
+        (&this_commits, &sides.this, &this, &by_other),
+        (&other_commits, &sides.other, &other, &by_this),
     ] {
         for commit in commits.iter().filter(|commit| commit.forgets) {
-            found.extend(forgotten(store, commit, side, others, &merged)?);
+            found.extend(forgotten(store, commit, (id, side), others, &merged)?);
         }
     }
     Ok(found.into_iter().collect())
 }
 
 fn versions(store: &Path, tree: &str, files: &BTreeSet<PathBuf>) -> Result<Files, Error> {
-    let read = save::files_at(store, tree, |path| {
-        store::is_markdown(path) && files.contains(path)
-    })?;
+    read(store, tree, |path| files.contains(path))
+}
+
+fn read(store: &Path, tree: &str, wanted: impl Fn(&Path) -> bool) -> Result<Files, Error> {
+    let read = save::files_at(store, tree, |path| store::is_markdown(path) && wanted(path))?;
     Ok(read
         .into_iter()
         .map(|(path, bytes)| (path, Version::read(&save::text(&bytes))))
@@ -158,11 +160,12 @@ fn opposite_answers(this: &[Commit], other: &[Commit]) -> BTreeSet<String> {
 }
 
 /// The files in which something that `commit`, a "forget this", took away can come back. `side` is
-/// the last commit of the machine that forgot, and `others` the files that the other one changed.
+/// the last commit of the machine that forgot, with its files that the merge concerns, and
+/// `others` the files that the other one changed.
 fn forgotten(
     store: &Path,
     commit: &Commit,
-    side: &Files,
+    (id, side): (&str, &Files),
     others: &BTreeSet<PathBuf>,
     merged: &Files,
 ) -> Result<BTreeSet<String>, Error> {
@@ -184,8 +187,16 @@ fn forgotten(
     let lines =
         |files: &Files, path: &Path| files.get(path).map_or_else(BTreeSet::new, Version::undated);
     let mut gone = BTreeSet::new();
+    let mut plain = BTreeSet::new();
     for (path, version) in versions(store, &before, &files)? {
         gone.extend(version.undated().difference(&lines(&after, &path)).cloned());
+        plain.extend(version.plain().iter().cloned());
+    }
+    // Two items can hold the same plain line, so one that the machine kept anywhere is not gone.
+    if !plain.is_empty() {
+        for version in read(store, id, |path| path != erased)?.values() {
+            plain.retain(|line| !version.plain().contains(line));
+        }
     }
     // The other machine can have moved such a line to another file.
     for (path, version) in merged.iter().filter(|(path, _)| *path != erased) {
@@ -194,6 +205,7 @@ fn forgotten(
             .undated()
             .iter()
             .any(|line| gone.contains(line) && !kept.contains(line))
+            || !version.plain().is_disjoint(&plain)
         {
             found.insert(format!(
                 "{}: the merge would bring back a line that one machine forgot",
@@ -247,6 +259,8 @@ mod tests {
             "a: the merge would bring back a proposal that one machine answered or withdrew";
         let back_b =
             "b: the merge would bring back a proposal that one machine answered or withdrew";
+        let back_c =
+            "c: the merge would bring back a proposal that one machine answered or withdrew";
         // The ancestor, one side, the other side and the result, then the message.
         let cases = [
             // Both sides hold the mark.
@@ -272,6 +286,7 @@ mod tests {
             // An answer for one item does not count for a new item that waits.
             (["a:?", "a:", "a:?, b:?", "a:, b:?"], ""),
             (["a:?, c:?", "a:, c:?", "a:?, b:?", "a:, b:?"], ""),
+            (["a:?", "a:", "a:, b:?", "a:, b:?"], ""),
             // The result deletes the item, or keeps one that a side deleted.
             (["a:?x", "", "a:?x", ""], ""),
             (["a:?x", "", "a:?x y", "a:?x y"], ""),
@@ -281,6 +296,18 @@ mod tests {
             (
                 ["a:?x, b:?x", "a:x, b:?x", "a:?x, b:?x", "a:?x, b:?x"],
                 back_a,
+            ),
+            // One side copied the line to another file, and the other side answered the first one.
+            (["a:?x, b:", "a:?x, b:?x", "a:x, b:", "a:x, b:?x"], ""),
+            // The same, moved from one of two files that held it.
+            (
+                [
+                    "a:?x, b:?x, c:",
+                    "a:, b:?x, c:?x",
+                    "a:, b:?x, c:",
+                    "a:, b:?x, c:?x",
+                ],
+                back_c,
             ),
             // One side moved the line to another file, and the other side left or answered it.
             (["a:?x, b:", "a:, b:?x", "a:?x, b:", "a:, b:?x"], ""),

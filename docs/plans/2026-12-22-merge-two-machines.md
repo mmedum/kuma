@@ -34,6 +34,7 @@ It refuses the settlement, pushes nothing and keeps the folder when:
 - a file still holds a marker line with the id of a side;
 - the result holds a path that a side forgot since the ancestor, and the last commit of that side does not hold it;
 - the same is true of a dated line in the file that the "forget this" changed. The date does not count;
+- the result holds a plain line, a `title` or a `summary` that a "forget this" took away and that the last commit of that side holds in no file;
 - a check of the merge finds an error;
 - Claude changed `.kuma.toml`, the same loosening is reported against both sides, and `--confirm` is missing (D-32).
 

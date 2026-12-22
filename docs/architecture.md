@@ -437,8 +437,9 @@ A line is known by its file and its whole text without the mark, with the date a
 The merge stops when one of these is true:
 
 - **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
-- **A yes meets a no.** The commits of one side since the ancestor carry `Yes:` for an item, and those of the other carry `No:` for it. The trailer names the item and not the line, so the two can be about different lines.
-- **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too. The same holds for a file of the result with a line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
+- **A yes meets a no.** The commits of one side since the ancestor carry `Yes:` for an item, and those of the other carry `No:` for it. The trailer names the item and not the line, so a yes and a no for two different proposals of one item stop the merge too.
+- **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
+- **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and a list marker does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
 
 ### A crash
 
@@ -886,6 +887,6 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - The other machine does not see that a conflict waits, and can contradict an answer that waits.
 - A clean merge can hold an unmarked line twice, and `kuma` does not notice.
 - An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.
-- `kuma` cannot tell that a line says something forgotten in other words.
+- `kuma` cannot tell that a line says something forgotten in other words, and does not see a forgotten sentence inside a longer line or broken over two lines. It compares a dated line only with dated lines. A short forgotten line, such as "None.", stops a merge when the other machine writes the same one.
 - The undo of a move can disturb another git command that holds `index.lock` at that moment.
 - The oldest git version that has every option of the merge is not known.

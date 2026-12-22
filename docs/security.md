@@ -63,6 +63,7 @@ The same holds for the ask rule in the README: Claude Code compares the text of 
 - When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file.
 - The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge` and `git cherry-pick` skip it. The next save pushes such a commit unchecked, unless another machine saved too: then `kuma` checks the joined files, but not the older text in the history.
 - The files of the store are not encrypted. Anyone who can read the folder, a clone or the remote can read the memory.
+- A forgotten text can come back from another machine in other words, inside a longer line, or as a dated line that was a plain one; see [Proposals in a merge](architecture.md#proposals-in-a-merge).
 - A deleted text stays in the git history; see [Forgetting and removing](architecture.md#forgetting-and-removing).
 - The files that an undone pull set aside lie in the git folder of the store without a check, until somebody removes them; see [A crash](architecture.md#a-crash). Git never pushes them.
 

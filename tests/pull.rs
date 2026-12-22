@@ -810,6 +810,16 @@ fn a_forgotten_line_does_not_come_back() {
             "the merge would bring back a line that one machine forgot",
         ),
         (JOHN, page("John Roe", &[AROUND[0]], &[]), ""),
+        // The forgotten line waited for an answer.
+        (
+            JOHN,
+            page(
+                "John Roe",
+                &["- 2030-01-09 | Is ill. | owner | proposed"],
+                &[],
+            ),
+            "the merge would bring back a line that one machine forgot",
+        ),
     ] {
         for forgets_first in [false, true] {
             let m = Machines::with(&[(JANE, &start), (JOHN, &john)]);
@@ -858,6 +868,120 @@ fn a_line_that_the_forgetting_machine_kept_elsewhere_stops_nothing() {
     )
     .is(0);
     assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn a_forgotten_sentence_that_is_no_dated_line_does_not_come_back() {
+    let sentence = "Jane is ill.";
+    let john = page("John Roe", &[], &[]);
+    let body = |line: &str| john.replace("## Topics\n", &format!("## Topics\n\n{line}\n"));
+    let summary = |text: &str| john.replace("A carpenter.", text);
+    let title = |text: &str| john.replace("John Roe", text);
+    let oak = |title: &str| {
+        page(title, &[], &[])
+            .replace(
+                "## Topics\n",
+                "## Topics\n\n- [Ann Poe](ann-poe.md)\n\n### Oak\n",
+            )
+            .replace("updated: 2026-12-20", "updated: 2026-12-21")
+    };
+    let core = format!("{EMPTY_CORE}\n{sentence}\n");
+    let hot = "hot.md";
+    // The file with the forgotten sentence, its text before and after, and the page of John that
+    // the other machine saves.
+    let cases = [
+        (hot, &*core, EMPTY_CORE, body(sentence), true),
+        (hot, &core, EMPTY_CORE, body("- Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, summary(sentence), true),
+        (hot, &core, EMPTY_CORE, title(sentence), true),
+        (
+            JANE,
+            &page("Jane Doe", &[], &[]).replace("A carpenter.", sentence),
+            &page("Jane Doe", &[], &[]),
+            body(sentence),
+            true,
+        ),
+        (
+            JANE,
+            &page(sentence, &[], &[]),
+            &page("Jane Doe", &[], &[]),
+            body(sentence),
+            true,
+        ),
+        // Headings, links and the other fields repeat in every item, and other text is not forgotten.
+        (JANE, &page("Jane Doe", &[], &[]), "", john.clone(), false),
+        (JANE, &oak("Jane Doe"), "", oak("John Roe"), false),
+        (hot, &core, EMPTY_CORE, body("Jane is well."), false),
+    ];
+    for (number, (file, before, after, saved, stops)) in cases.iter().enumerate() {
+        // The first case runs in both orders, and the others alternate.
+        for forgets_first in [false, true] {
+            if number > 0 && forgets_first == (number % 2 == 0) {
+                continue;
+            }
+            let m = Machines::with(&[
+                (file, before),
+                ("people/ann-poe.md", &page("Ann Poe", &[], &[])),
+            ]);
+            let forget = |store: &str| {
+                let erased = m.erased(store);
+                m.save(store, &[(file, after), ("erased.md", &erased)], &[])
+            };
+            let last = if forgets_first {
+                forget("two").is(0);
+                m.save("one", &[(JOHN, saved)], &[])
+            } else {
+                m.save("two", &[(JOHN, saved)], &[]).is(0);
+                forget("one")
+            };
+            if *stops {
+                last.is(3).prints(&format!(
+                    "{JOHN}: the merge would bring back a line that one machine forgot\n"
+                ));
+                assert_ne!(m.remote(), m.head("one"));
+            } else {
+                last.is(0);
+                assert_eq!(m.remote(), m.head("one"));
+            }
+        }
+    }
+
+    // The machine that forgot keeps the sentence in an item that nobody changed.
+    let ann = page("Ann Poe", &[], &[]).replace("A carpenter.", sentence);
+    let m = Machines::with(&[(hot, &core), ("people/ann-poe.md", &ann)]);
+    m.save("two", &[(JOHN, &body(sentence))], &[]).is(0);
+    let erased = m.erased("one");
+    m.save("one", &[(hot, EMPTY_CORE), ("erased.md", &erased)], &[])
+        .is(0);
+}
+
+#[test]
+fn what_both_machines_have_already_settles_nothing_new() {
+    // A yes and a "forget this" from before the last shared commit.
+    let second = "- 2030-01-04 | Builds the fence. | claude | proposed";
+    let line = "- 2030-01-03 | Is ill. | owner";
+    let m = Machines::with(&[(JANE, &sheds(&[], &[second, SHED, line]))]);
+    let fence = second.replace(" | proposed", "");
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[&fence, SHED, line]))],
+        &["--yes", JANE],
+    )
+    .is(0);
+    let erased = m.erased("one");
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[&fence, SHED])), ("erased.md", &erased)],
+        &[],
+    )
+    .is(0);
+    m.kuma_with("two", &[("EDITOR", "true")], &["edit"]).is(0);
+
+    m.save("one", &[(JANE, &sheds(&[], &[&fence]))], &["--no", JANE])
+        .is(0);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    assert_eq!(m.head("two"), m.remote());
+    assert_eq!(m.read("two", JANE), sheds(&[], &[&fence]));
 }
 
 // Two sessions on one machine.
