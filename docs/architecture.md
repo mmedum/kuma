@@ -310,7 +310,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 | A new dated line without a mark has `claude`, an address or a file in `sources/` as its source | `--yes` |
 
 - A line with a mark needs no option when it keeps its mark in its file, as in a fix to fit a kind. The same holds when it leaves its file and another file of the commit adds it with the mark, as in a move to a history item or a merge of duplicates.
-- A line that the owner did not state is not new when a line without a mark of the same commit held its text before, as for a new date, a new state of a commitment or a move. It is not new either when it keeps the source of a line that the commit removes from the same file, because that is an edit. The raw text of a source item states nothing.
+- A line that the owner did not state is not new when a dated line without a mark, in a file of the same commit, held its text before, as for a new date, a new state of a commitment or a move. It is not new either when it keeps the source of a line that the commit removes from the same file, because that is an edit. The raw text of a source item states nothing.
 - What Claude did or checked itself has the source `claude` too, so a line about it needs `--yes` or the mark.
 - A commit that adds a line to `erased.md` is the owner's "forget this". It needs no option for what goes away, lines and files. Every other change in the table needs its option there too.
 - No option covers a line that loses its mark while the commit states its text in another section or file, or with another date. The same holds for a deleted item that waits, when the commit adds a `current` item of the same title. Claude first saves the yes in place, and moves the text in a later save.

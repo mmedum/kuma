@@ -171,12 +171,16 @@ impl Line {
             .map_or_else(|| self.says(), |(_, _, what)| what)
     }
 
-    /// Whether the line states as a fact what Claude inferred or took from outside: it is a dated
-    /// line without a mark whose source is `claude`, an address or a file in `sources/`.
+    /// Whether the line states a fact: it has no mark, and it starts with a valid date.
+    fn is_fact(&self) -> bool {
+        !self.mark && self.parts[0].strip_prefix("- ").is_some_and(is_date)
+    }
+
+    /// Whether the line states as a fact what Claude inferred or took from outside: its source is
+    /// `claude`, an address or a file in `sources/`.
     fn is_unconfirmed(&self) -> bool {
         let source = self.source();
-        !self.mark
-            && self.parts[0].strip_prefix("- ").is_some_and(is_date)
+        self.is_fact()
             && (source == "claude"
                 || rules::address(source).is_some()
                 || source.starts_with("sources/"))
@@ -312,7 +316,7 @@ struct Others {
     said: BTreeSet<Vec<String>>,
     /// The titles of the new items with the status `current`.
     titles: BTreeSet<String>,
-    /// What the lines without a mark are about that any file of the commit held before.
+    /// What the facts are about that any file of the commit held before.
     known: BTreeSet<Vec<String>>,
 }
 
@@ -416,7 +420,7 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
     let known: BTreeSet<Vec<String>> = edits
         .iter()
         .filter_map(|edit| edit.old.as_ref())
-        .flat_map(|old| old.lines.iter().filter(|line| !line.mark))
+        .flat_map(|old| old.lines.iter().filter(|line| line.is_fact()))
         .map(|line| line.about().to_vec())
         .collect();
     edits
@@ -508,7 +512,7 @@ fn change(old: &Version, new: &Version, others: &Others) -> Change {
             None => gone.push(line),
         }
     }
-    let mut edited: Vec<&Line> = removed.iter().filter(|line| !line.mark).collect();
+    let mut edited: Vec<&Line> = removed.iter().filter(|line| line.is_fact()).collect();
     gone.extend(confirm(plain, &mut added, &mut edited, &mut result));
     // A line that another file takes over with its mark waits there, unless it also stays here
     // without the mark.
@@ -629,7 +633,7 @@ fn unconfirmed(
 ) -> usize {
     let mut edited: Vec<&Line> = removed
         .iter()
-        .filter(|line| !line.mark)
+        .filter(|line| line.is_fact())
         // A line that is still stated somewhere was not edited into another one.
         .filter(|line| {
             !said.contains(line.says()) && !added.iter().any(|other| other.about() == line.about())
@@ -955,6 +959,9 @@ mod tests {
                 &format!("{other}\n{}", mail.replace("12-10", "12-12")),
                 1,
             ),
+            // A line without a valid date stated nothing before, and is no fact that was edited.
+            ("- **2026-12-10** | Pay 10 euro. | claude", guess, 1),
+            ("- Ann | Called. | claude", guess, 1),
             // From the owner, or not stated as a fact.
             ("", &format!("{guess} | proposed"), 0),
             ("", "- 2026-12-10 | Pay 10 euro. | owner", 0),
