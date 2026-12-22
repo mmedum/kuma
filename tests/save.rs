@@ -2020,7 +2020,7 @@ fn the_hook_reads_each_hidden_file_as_git_stores_it() {
         git(&store, &["reset", "--quiet"]);
     };
 
-    let name = std::ffi::OsStr::from_bytes(b".caf\xe9");
+    let name = std::ffi::OsStr::from_bytes(b".note\xff");
     fs::write(store.join(name), password).unwrap();
     git(&store, &["add", "--all"]);
     refused("a name that is not UTF-8");
