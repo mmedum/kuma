@@ -22,8 +22,10 @@ use crate::store;
 pub struct Report {
     /// Every finding, sorted by path, line and rule.
     pub findings: Vec<Finding>,
-    /// How many files the rules for one file read.
+    /// How many files the rules for one file read, without the hidden files.
     pub files_checked: usize,
+    /// The secrets and personal numbers that the findings are about.
+    pub values: never::Values,
 }
 
 impl Report {
@@ -71,8 +73,8 @@ impl std::error::Error for Error {}
 /// Checks the store at `store_dir`.
 ///
 /// `selected` names the files for the rules that read one file, as paths from the store root;
-/// `None` means every file. Paths in fields and the links between source items and raw files
-/// are always checked in the whole store.
+/// `None` means every file. A hidden file is read for the never rules only. Paths in fields and the
+/// links between source items and raw files are always checked in the whole store.
 pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
     let never_settings = never::read(store_dir)
         .map_err(|message| Error::Never(store_dir.join(STORE_FILE), message))?;
@@ -127,13 +129,49 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
         }
     }
     findings.extend(rules::raw_links(&documents, &raws));
-    findings.extend(never::findings(&texts, &never_settings).map_err(Error::Scan)?);
+    // A hidden file is no item, but git commits it like any other file.
+    let hidden = hidden_texts(store_dir, is_selected)?;
+    texts.extend(hidden.iter().map(|(p, t)| (p.as_path(), t.as_str())));
+    let (never_findings, values) = never::findings(&texts, &never_settings).map_err(Error::Scan)?;
+    for finding in &mut findings {
+        if values.are_in(&finding.message) {
+            never::LEFT_OUT.clone_into(&mut finding.message);
+        }
+    }
+    findings.extend(never_findings);
     findings.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
     findings.dedup();
     Ok(Report {
         findings,
         files_checked,
+        values,
     })
+}
+
+/// The text of each selected hidden file, for the never rules. A symlink is never read. A file
+/// with a zero byte holds no text, unless it is UTF-16 with a byte order mark.
+fn hidden_texts(
+    store_dir: &Path,
+    is_selected: impl Fn(&PathBuf) -> bool,
+) -> Result<Vec<(PathBuf, String)>, Error> {
+    let mut texts = Vec::new();
+    let all = store::hidden_files(store_dir)
+        .map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
+    for path in all.into_iter().filter(is_selected) {
+        let full = store_dir.join(&path);
+        let read = fs::symlink_metadata(&full)
+            .and_then(|meta| meta.is_file().then(|| fs::read(&full)).transpose());
+        let content = match read {
+            Ok(Some(content)) => content,
+            Ok(None) => continue,
+            Err(error) if store::is_out_of_reach(&error) => continue,
+            Err(error) => return Err(Error::Io(full, error)),
+        };
+        if !content.contains(&0) || matches!(content[..], [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]) {
+            texts.push((path, decode_text(&content)));
+        }
+    }
+    Ok(texts)
 }
 
 /// Reads each file to check: a markdown file as a document, any other file as a raw file.

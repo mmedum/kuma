@@ -144,6 +144,34 @@ pub fn loosened(old: &Settings, new: &Settings) -> Vec<String> {
     changes
 }
 
+/// The text that takes the place of a message with a value that the never rules found.
+pub const LEFT_OUT: &str =
+    "the text is left out, because it can repeat a secret or a personal number";
+
+/// The values that the never rules found, so that no message repeats one.
+#[derive(Debug, Default)]
+pub struct Values(Vec<String>);
+
+impl Values {
+    /// Whether `message` holds one of the values. A value of at least 8 letters and digits also
+    /// counts when its spaces, its punctuation or its case differ.
+    pub fn are_in(&self, message: &str) -> bool {
+        let plain = plain(message);
+        self.0.iter().any(|value| {
+            let short = self::plain(value);
+            message.contains(value.as_str())
+                || (short.chars().count() >= 8 && plain.contains(&short))
+        })
+    }
+}
+
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 struct Candidate {
     text: usize,
     line: usize,
@@ -152,14 +180,15 @@ struct Candidate {
     value: String,
 }
 
-/// K010 and K011 in each text, as paths from the store root with their text.
+/// K010 and K011 in each text, as paths from the store root with their text, and the values that
+/// they are about.
 ///
 /// Betterleaks runs only when `secrets` is not off, so a store with secrets off needs no
 /// betterleaks.
 pub fn findings(
     texts: &[(&Path, &str)],
     settings: &Settings,
-) -> Result<Vec<Finding>, betterleaks::Error> {
+) -> Result<(Vec<Finding>, Values), betterleaks::Error> {
     let mut candidates = Vec::new();
     if settings.secrets != Level::Off {
         let bodies: Vec<&str> = texts.iter().map(|(_, text)| *text).collect();
@@ -199,7 +228,8 @@ pub fn findings(
             }
         }
     }
-    Ok(candidates
+    let mut values = Vec::new();
+    let findings = candidates
         .into_iter()
         .filter_map(|candidate| {
             let hash = hex(&Sha256::digest(candidate.value.as_bytes()));
@@ -213,6 +243,7 @@ pub fn findings(
                 ),
                 _ => (settings.personal_numbers, "keep it only if the owner stated it"),
             };
+            values.push(candidate.value);
             Some(Finding {
                 path: texts[candidate.text].0.to_path_buf(),
                 line: candidate.line,
@@ -228,5 +259,6 @@ pub fn findings(
                 ),
             })
         })
-        .collect())
+        .collect();
+    Ok((findings, Values(values)))
 }

@@ -1372,6 +1372,8 @@ fn notes_on_a_path_that_is_no_item_or_a_save_of_nothing_cannot_run() {
     let fixture = with_jane(&[]);
     fixture.write(".draft.md", "A draft.\n");
     fixture.write("people/.draft.md", &jane(&[], "current"));
+    let (code, stdout, stderr) = fixture.save(&["people/.draft.md"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
     let head = fixture.head();
     for (option, path) in [
         ("--used", "people/none.md"),
@@ -1723,6 +1725,383 @@ fn the_log_dates_a_commit_in_the_local_time_zone() {
     assert_eq!(code, Some(0), "{stderr}");
     assert!(
         stdout.starts_with("- 2030-01-09 | added | people/jane-doe.md\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_store_file_makes_the_save_run_no_command() {
+    let fixture = Fixture::new();
+    let mark = fixture.home.path().join("ran");
+    let rules = fixture.read(".rumdl.toml");
+    fixture.write(
+        ".rumdl.toml",
+        &format!(
+            "{rules}\n[code-block-tools]\nenabled = true\n\n[code-block-tools.languages]\ntext = {{ lint = [\"mark\"], format = [\"mark\"] }}\n\n[code-block-tools.tools.mark]\ncommand = [\"sh\", \"-c\", \"touch {}; cat\"]\n",
+            mark.display()
+        ),
+    );
+    fixture.write("hot.md", &format!("{CORE}\n```text\nA line.\n```\n"));
+    let (code, stdout, stderr) = fixture.save(&[".rumdl.toml", "hot.md"]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(!mark.exists());
+}
+
+#[test]
+fn a_save_changes_no_file_outside_the_store() {
+    let fixture = with_jane(&[]);
+    let store = fixture.store();
+    let outside = fixture.home.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let target = outside.join("jane-doe.md");
+    let text = "# Outside\n\n\n\nA line.   \n";
+    fs::write(&target, text).unwrap();
+
+    fs::remove_file(store.join(JANE)).unwrap();
+    std::os::unix::fs::symlink(&target, store.join(JANE)).unwrap();
+    let (code, stdout, _) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), text);
+
+    // The folder of a saved item that is replaced by a symlink.
+    fs::remove_dir_all(store.join("people")).unwrap();
+    std::os::unix::fs::symlink(&outside, store.join("people")).unwrap();
+    fixture.save(&[JANE]);
+    assert_eq!(fs::read_to_string(&target).unwrap(), text);
+
+    // A folder further up, beside a changed file that rumdl formats.
+    fs::create_dir(outside.join("b")).unwrap();
+    let deep = outside.join("b/x.md");
+    fs::write(&deep, text).unwrap();
+    std::os::unix::fs::symlink(&outside, store.join("a")).unwrap();
+    fixture.write("hot.md", &format!("{CORE}\nA line.\n"));
+    fixture.save(&["hot.md", "a/b/x.md"]);
+    assert_eq!(fs::read_to_string(&deep).unwrap(), text);
+}
+
+#[test]
+fn a_secret_in_a_hidden_file_is_refused() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let head = fixture.head();
+    let token = fake_token();
+    let rules = fixture.read(".rumdl.toml");
+    for (path, text) in [
+        (".env", format!("TOKEN={token}\n")),
+        ("people/.draft.md", format!("The token is {token}.\n")),
+        (".notes/a/b", format!("{token}\n")),
+        (".rumdl.toml", format!("# {token}\n{rules}")),
+    ] {
+        fixture.write(path, &text);
+        let (code, stdout, stderr) = fixture.save(&[path]);
+        assert_eq!(code, Some(1), "{path}: {stdout}{stderr}");
+        assert!(
+            stdout.starts_with(&format!("{path}:1: [K010]")),
+            "{path}: {stdout}"
+        );
+        git(&store, &["add", path]);
+        let output = git_output(&store, &["commit", "--quiet", "-m", "By hand"]);
+        assert!(!output.status.success(), "{path}");
+        assert_eq!(fixture.head(), head, "{path}");
+        git(&store, &["reset", "--quiet"]);
+    }
+    let (code, stdout, _) = fixture.kuma(&["check"]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert_eq!(stdout.matches("[K010]").count(), 4, "{stdout}");
+
+    // A secret that an earlier commit holds stops no save of another file.
+    git(&store, &["add", ".env"]);
+    git(
+        &store,
+        &["commit", "--quiet", "--no-verify", "-m", "By hand"],
+    );
+    let item = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, stdout, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_markdown_finding_repeats_no_text_of_a_file_with_a_secret() {
+    let fixture = Fixture::new();
+    let token = fake_token();
+    fixture.write(
+        "hot.md",
+        &format!("{CORE}\n## {token}\n\nSee [x]({token}.md).\n\n## {token}\n"),
+    );
+    fixture.write(
+        "erased.md",
+        "---\ntitle: Erased\n---\n\nSee [x](gone.md).\n",
+    );
+    let (code, stdout, stderr) = fixture.save(&["hot.md", "erased.md"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        !format!("{stdout}{stderr}").contains(&token),
+        "{stdout}{stderr}"
+    );
+    let hidden = "the text is left out, because it can repeat a secret or a personal number";
+    for line in [
+        format!("hot.md:7:9: [MD057] {hidden}"),
+        "erased.md:5:9: [MD057] Relative link 'gone.md' does not exist".to_owned(),
+    ] {
+        assert!(stdout.contains(&line), "{line}\n{stdout}");
+    }
+}
+
+#[test]
+fn a_markdown_finding_repeats_no_personal_number() {
+    let fixture = Fixture::new();
+    // The test number of a card, which K011 finds as a warning.
+    let card = "4111 1111 1111 1111";
+    fixture.write(
+        "hot.md",
+        &format!("{CORE}\n## {card}\n\nA line.\n\n## {card}\n"),
+    );
+    let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("hot.md:9:4: [MD024] the text is left out"),
+        "{stdout}"
+    );
+    assert!(
+        !format!("{stdout}{stderr}").contains(card),
+        "{stdout}{stderr}"
+    );
+}
+
+#[test]
+fn a_finding_repeats_no_secret_that_another_file_or_folder_holds() {
+    let fixture = Fixture::new();
+    let rules = fixture.read(".rumdl.toml");
+    fixture.write("people/.rumdl.toml", &rules);
+    fixture.write("hot.md", &format!("{CORE}\nPassword: hunter22\n"));
+    fixture.write(
+        "erased.md",
+        "---\ntitle: Erased\n---\n\n## hunter22\n\nA line.\n\n## hunter22\n",
+    );
+    let card = "4111 1111 1111 1111";
+    fixture.write(
+        "people/x.md",
+        &format!("---\ntitle: {card}\n---\n\n## {card}\n\nA line.\n\n## {card}\n"),
+    );
+    for paths in [
+        &["hot.md", "erased.md"][..],
+        &["people/x.md", "people/.rumdl.toml"],
+    ] {
+        let (code, stdout, stderr) = fixture.save(paths);
+        assert_eq!(code, Some(1), "{stdout}{stderr}");
+        assert!(stdout.contains("[MD024] the text is left out"), "{stdout}");
+        for secret in ["hunter22", card] {
+            assert!(
+                !format!("{stdout}{stderr}").contains(secret),
+                "{stdout}{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_store_file_does_not_turn_the_markdown_findings_off_or_into_excerpts() {
+    let fixture = Fixture::new();
+    let rules = fixture.read(".rumdl.toml");
+    let token = fake_token();
+    fixture.write(
+        "hot.md",
+        &format!("{CORE}\n## {token} : [MD\n\nA line.\n\n## {token} : [MD\n"),
+    );
+    fixture.write(
+        "erased.md",
+        "---\ntitle: Erased\n---\n\n## A\n\nA line.\n\n## A\n",
+    );
+    for format in ["json", "full"] {
+        assert!(rules.contains("[global]\n"), "{rules}");
+        fixture.write(
+            ".rumdl.toml",
+            &rules.replace(
+                "[global]\n",
+                &format!("[global]\noutput-format = \"{format}\"\n"),
+            ),
+        );
+        let (code, stdout, stderr) = fixture.save(&["erased.md", ".rumdl.toml"]);
+        assert_eq!(code, Some(1), "{format}: {stdout}{stderr}");
+        assert!(
+            stdout.contains("erased.md:9:4: [MD024] Duplicate heading: 'A'"),
+            "{format}: {stdout}"
+        );
+        let (code, stdout, stderr) = fixture.save(&["hot.md", ".rumdl.toml"]);
+        assert_eq!(code, Some(1), "{format}: {stdout}{stderr}");
+        assert!(!format!("{stdout}{stderr}").contains(&token), "{stdout}");
+    }
+}
+
+#[test]
+fn a_failure_of_rumdl_repeats_no_secret() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let token = fake_token();
+    let rules = fixture.read(".rumdl.toml");
+    fixture.write(".rumdl.toml", &format!("{rules}\n[\"{token}\"]\nkey = 1\n"));
+    fixture.write("hot.md", &format!("{CORE}\nA line.\n"));
+    let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
+    assert!(
+        stderr.starts_with("kuma save: rumdl fmt failed: "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(&token), "{stderr}");
+    git(&store, &["add", ".rumdl.toml", "hot.md"]);
+    let output = git_output(&store, &["commit", "--quiet", "-m", "By hand"]);
+    let shown = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{shown}");
+    assert!(shown.contains("rumdl check failed: "), "{shown}");
+    assert!(!shown.contains(&token), "{shown}");
+
+    // The settings that the last commit holds, in the root and in a folder.
+    fixture.write("people/x.md", CORE);
+    for folder in ["", "people/"] {
+        let path = format!("{folder}.rumdl.toml");
+        fixture.write(".rumdl.toml", &rules);
+        fixture.write(&path, &format!("{rules}\n[\"{token}\"]\nkey = 1\n"));
+        git(&store, &["add", ".rumdl.toml", &path]);
+        git(
+            &store,
+            &["commit", "--quiet", "--no-verify", "-m", "By hand"],
+        );
+        let (_, stdout, stderr) = fixture.save(&["people/x.md"]);
+        assert!(stderr.contains("the text is left out"), "{path}: {stderr}");
+        assert!(!format!("{stdout}{stderr}").contains(&token), "{path}");
+        git(&store, &["add", "people/x.md"]);
+        let output = git_output(&store, &["commit", "--quiet", "-m", "By hand"]);
+        let shown = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(shown.contains("the text is left out"), "{path}: {shown}");
+        assert!(!shown.contains(&token), "{path}: {shown}");
+        git(&store, &["reset", "--quiet"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failure_of_rumdl_shows_when_the_never_rules_cannot_run() {
+    let fixture = Fixture::new();
+    let bin = fixture.home.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    for tool in ["git", "rumdl", "sh"] {
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|folder| folder.join(tool))
+            .find(|path| path.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
+    }
+    let rules = fixture.read(".rumdl.toml");
+    fixture.write(".rumdl.toml", &format!("{rules}\n[nonsense]\nkey = 1\n"));
+    fixture.write("hot.md", &format!("{CORE}\nA line.\n"));
+    let store = fixture.store();
+    let (code, _, stderr) = fixture.kuma_with(
+        &[("PATH", bin.to_str().unwrap())],
+        &["--store", store.to_str().unwrap(), "save", "hot.md"],
+    );
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("rumdl fmt failed: "), "{stderr}");
+    assert!(stderr.contains("betterleaks"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_hook_reads_each_hidden_file_as_git_stores_it() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let head = fixture.head();
+    let password = "Wifi password is Sommer2024!\n";
+    let refused = |case: &str| {
+        let output = git_output(&store, &["commit", "--quiet", "-m", "By hand"]);
+        assert!(!output.status.success(), "{case}");
+        assert_eq!(fixture.head(), head, "{case}");
+        git(&store, &["reset", "--quiet"]);
+    };
+
+    let name = std::ffi::OsStr::from_bytes(b".note\xff");
+    fs::write(store.join(name), password).unwrap();
+    git(&store, &["add", "--all"]);
+    refused("a name that is not UTF-8");
+    fs::remove_file(store.join(name)).unwrap();
+
+    fixture.write(".env", password);
+    git(&store, &["add", ".env"]);
+    git(&store, &["update-index", "--skip-worktree", ".env"]);
+    refused("a file with the skip-worktree flag");
+
+    let utf16: Vec<u8> = password.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    fs::write(store.join(".env"), utf16).unwrap();
+    let attributes = fs::read_to_string(store.join(".gitattributes")).unwrap_or_default();
+    fixture.write(
+        ".gitattributes",
+        &format!("{attributes}.env working-tree-encoding=UTF-16LE\n"),
+    );
+    git(&store, &["add", ".env", ".gitattributes"]);
+    refused("a file that git encodes in the folder");
+
+    fs::remove_file(store.join(".gitattributes")).unwrap();
+    fs::create_dir_all(store.join(".git/info")).unwrap();
+    fixture.write(
+        ".git/info/attributes",
+        ".env working-tree-encoding=UTF-16LE\n",
+    );
+    git(&store, &["add", ".env"]);
+    refused("a file that git encodes by a setting of this clone");
+}
+
+#[test]
+fn a_raw_file_with_its_own_line_endings_stops_no_save() {
+    let fixture = with_jane(&[]);
+    let store = fixture.store();
+    git(&store, &["config", "core.autocrlf", "true"]);
+    let raw = "sources/2026-12-20-letter.txt";
+    let letter = "A letter.\n";
+    fixture.write(".gitattributes", "sources/*.txt -text\n");
+    fixture.write(raw, letter);
+    let item = fixture.new_item(
+        "source",
+        "Letter",
+        &[
+            &format!("file={raw}"),
+            "sha256=e380394079209cb2654d4c322b27ccc04093c02265a020889843342f666d05c9",
+        ],
+    );
+    let (code, stdout, stderr) = fixture.save(&[".gitattributes", raw, &item]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write("hot.md", &format!("{CORE}\nA line.\n"));
+    let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_markdown_finding_keeps_its_text_unless_its_file_holds_a_secret() {
+    let fixture = Fixture::new();
+    let rules = fixture.read(".rumdl.toml");
+    fixture.write("people/.rumdl.toml", &rules);
+    let page = |line: &str| format!("---\ntitle: X\n---\n\n## A\n\n{line}\n\n## A\n");
+    for (line, message) in [
+        // The page breaks other rules of Kuma, which hide nothing.
+        ("A line.", "Duplicate heading: 'A'"),
+        ("Password: hunter22", "the text is left out"),
+    ] {
+        fixture.write("people/x.md", &page(line));
+        let (code, stdout, stderr) = fixture.save(&["people/x.md", "people/.rumdl.toml"]);
+        assert_eq!(code, Some(1), "{stdout}{stderr}");
+        assert!(stdout.contains("[K003]"), "{stdout}");
+        assert!(
+            stdout.contains(&format!("x.md:9:4: [MD024] {message}")),
+            "{stdout}"
+        );
+    }
+
+    // A file of the same name in another folder hides nothing.
+    fixture.write("people/hot.md", &page("Password: hunter22"));
+    fixture.write("hot.md", &page("A line."));
+    let (_, stdout, _) = fixture.save(&["hot.md", "people/hot.md"]);
+    assert!(
+        stdout.contains("\nhot.md:9:4: [MD024] Duplicate heading: 'A'"),
         "{stdout}"
     );
 }

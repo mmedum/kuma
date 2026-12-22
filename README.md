@@ -13,7 +13,7 @@ cargo install --path .
 ```
 
 `kuma init` needs git with a name and an email for commits, and `kuma edit` needs `VISUAL` or `EDITOR` set.
-`kuma save` needs [rumdl](https://github.com/rvben/rumdl) on `PATH`.
+`kuma save` needs [rumdl](https://github.com/rvben/rumdl) 0.2.65 or later on `PATH`.
 `kuma check` needs [betterleaks](https://github.com/betterleaks/betterleaks) 2.0.3 on `PATH`, which finds the keys and tokens of named services. A store that sets `secrets = "off"` does not need it.
 
 ## Use
