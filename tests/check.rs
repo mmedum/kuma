@@ -1404,6 +1404,116 @@ fn a_finding_repeats_no_secret_of_the_same_check() {
 }
 
 #[test]
+fn an_allowed_value_hides_no_other_value_on_its_line() {
+    let other_token = ["ghp_", "Zq7Rm2Lx9Kd4Vb6Tn1Wc8Ys3Hp5Jf0AgEuOi"].concat();
+    let token = fake_token();
+    for (line, first, second) in [
+        (
+            "CPR 010190-1234 and 020280-4321",
+            "0101901234",
+            "0202804321",
+        ),
+        (
+            "Cards 4111 1111 1111 1111 5500 0000 0000 0004",
+            "4111111111111111",
+            "5500000000000004",
+        ),
+        (
+            "IBANs DK50 0040 0440 1162 43 GB82 WEST 1234 5698 7654 32",
+            "DK5000400440116243",
+            "GB82WEST12345698765432",
+        ),
+        (
+            "Cards 4111 1111 1111 1111 12/28 5500 0000 0000 0004",
+            "4111111111111111",
+            "5500000000000004",
+        ),
+        ("Password: hunter22 PIN: 4821", "hunter22", "4821"),
+        (
+            "Password: hunter22 PIN: Password: Sommer2024 Password: Sommer2024",
+            "hunter22",
+            "Sommer2024",
+        ),
+        ("Password: PIN: 4821", "PIN:", "4821"),
+        (
+            &format!("Tokens {token} {other_token}"),
+            &token,
+            &other_token,
+        ),
+    ] {
+        let store = Store::valid();
+        store.write(
+            ".kuma.toml",
+            &store_file("block", "block", &[sha256(first.as_bytes())]),
+        );
+        store.append("hot.md", &format!("\n{line}\n"));
+        let report = store.check();
+        assert_eq!(report.findings.len(), 1, "{line}: {:?}", report.findings);
+        assert!(
+            report.findings[0]
+                .message
+                .contains(&sha256(second.as_bytes())),
+            "{line}: {:?}",
+            report.findings
+        );
+    }
+}
+
+#[test]
+fn a_value_that_a_line_repeats_is_found_once() {
+    let token = fake_token();
+    let store = Store::valid();
+    store.append(
+        "hot.md",
+        &format!(
+            "\nTokens {token} {} {token}\n",
+            ["ghp_", "Zq7Rm2Lx9Kd4Vb6Tn1Wc8Ys3Hp5Jf0AgEuOi"].concat()
+        ),
+    );
+    assert_eq!(store.check().findings.len(), 2);
+}
+
+#[test]
+fn a_kind_that_the_check_can_read_shows_no_secret_in_its_findings() {
+    let store = Store::valid();
+    let token = fake_token();
+    store.edit(
+        "kinds/person.md",
+        "\norigin:\n",
+        &format!("\norigin: {token}\n"),
+    );
+    let report = store.check_only(&["hot.md"]);
+    let shown: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
+    assert_ne!(shown, Vec::<String>::new());
+    assert!(!shown.concat().contains(&token), "{shown:?}");
+}
+
+#[test]
+fn a_value_that_only_an_unnamed_kind_file_holds_hides_no_message() {
+    let store = Store::valid();
+    store.append(PERSON_KIND, "\n# Password: hunter_22\n");
+    store.edit(PERSON, "replaced_by:\n", "replaced_by:\nhunter_22: x\n");
+    let report = store.check_only(&["people/jane-doe.md"]);
+    let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
+    assert!(messages.concat().contains("hunter_22"), "{messages:?}");
+}
+
+#[test]
+fn a_kind_file_that_the_check_does_not_name_shows_no_secret() {
+    let store = Store::valid();
+    let token = fake_token();
+    store.write("kinds/odd.toml", &format!("{token} = 1\n"));
+    let report = store.check_only(&["hot.md"]);
+    assert_ne!(report.findings, []);
+    assert_eq!(report.files_checked, 1);
+    for finding in &report.findings {
+        assert!(!finding.message.contains(&token), "{finding}");
+        // The check reads only the named files for the never rules.
+        assert_ne!(finding.rule.code(), "K010", "{finding}");
+    }
+}
+
+#[test]
 fn a_hidden_file_that_holds_no_text_is_not_scanned() {
     let store = Store::valid();
     store.write_bytes(".thumb", b"\0\nWifi password is Sommer2024!\n");

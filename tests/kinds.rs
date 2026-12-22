@@ -233,7 +233,49 @@ fn kinds_exits_1_and_names_a_broken_kind_file() {
         stderr.starts_with("kinds/fact.toml:12: [K019] "),
         "{stderr}"
     );
+    assert!(!stderr.contains("left out"), "{stderr}");
     assert!(!stdout.contains("## fact\n"));
+    assert!(stdout.contains("## person\n"));
+}
+
+#[test]
+fn kinds_keeps_a_message_that_repeats_a_value_of_an_item() {
+    let store = Store::new();
+    fs::write(
+        store.root().join("hot.md"),
+        "---\ntitle: Core\n---\n\nPassword: hunter22\n",
+    )
+    .unwrap();
+    store.edit("kinds/fact.toml", "page = false", "hunter22 = 1");
+    let (code, _, stderr) = store.kuma(&["kinds"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("hunter22"), "{stderr}");
+}
+
+#[test]
+fn kinds_repeats_no_secret_of_a_broken_kind_file() {
+    let store = Store::new();
+    let token = ["ghp_", "k8Jd3Qz9XvLm2Rt7Wb5Np1Ya4Cs6Hf0GeUi8"].concat();
+    store.edit("kinds/fact.toml", "page = false", &format!("{token} = 1"));
+    let (code, stdout, stderr) = store.kuma(&["kinds"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("[K019] the text is left out"), "{stderr}");
+    assert!(!format!("{stdout}{stderr}").contains(&token), "{stderr}");
+    assert!(stdout.contains("## person\n"));
+
+    // Without the never rules, the message is left out and the kinds still print.
+    fs::write(
+        store.root().join(".kuma.toml"),
+        "store_format = 1\nnever = 1\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = store.kuma(&["kinds"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("[K019] its message is left out"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(&token), "{stderr}");
     assert!(stdout.contains("## person\n"));
 }
 

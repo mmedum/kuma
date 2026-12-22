@@ -1,6 +1,7 @@
 //! Kuma's own patterns of the never rules: a password after its cue word, and card, IBAN and
 //! national identity numbers. Betterleaks finds the keys and tokens of named services.
 
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
@@ -85,69 +86,102 @@ static NATIONAL_IDS: LazyLock<Vec<(&'static str, Regex, IdCheck)>> = LazyLock::n
         .collect()
 });
 
-/// The values that `line` gives as a password, such as `Sommer2024!` in "Wifi password is
+/// The values that `line` gives as a password, each once, such as `Sommer2024!` in "Wifi password is
 /// Sommer2024!".
 ///
 /// A value counts when it holds a digit or a symbol and is not a mask such as `****`; the value of
 /// a PIN counts when it is 4 to 8 digits.
 pub fn passwords(line: &str) -> Vec<&str> {
-    PASSWORD[0]
-        .1
-        .captures_iter(line)
-        .filter_map(|captures| {
-            let cue = captures.get(1)?.as_str().to_lowercase();
-            let mut value = captures.get(2)?.as_str();
-            let counts = if cue.starts_with("pin") {
-                value = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-                (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
-            } else {
-                value.chars().any(|c| !c.is_alphabetic())
-                    && !value
-                        .chars()
-                        .all(|c| matches!(c, '*' | '.' | 'x' | 'X' | '•'))
-            };
-            counts.then_some(value)
-        })
-        .collect()
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(captures) = PASSWORD[0].1.captures_at(line, from) {
+        let (Some(cue), Some(word)) = (captures.get(1), captures.get(2)) else {
+            break;
+        };
+        let mut value = word.as_str();
+        let counts = if cue.as_str().to_lowercase().starts_with("pin") {
+            value = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+            (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+        } else {
+            value.chars().any(|c| !c.is_alphabetic())
+                && !value
+                    .chars()
+                    .all(|c| matches!(c, '*' | '.' | 'x' | 'X' | '•'))
+        };
+        if counts && !found.contains(&value) {
+            found.push(value);
+        }
+        // The word after an empty cue, such as `PIN:`, can be the next cue.
+        from = cue.end();
+    }
+    found
 }
 
-/// The kinds of personal numbers that `line` seems to hold, each with the number without its
-/// spaces and dashes.
+/// The personal numbers that `line` seems to hold, each once, with its kind and without its spaces
+/// and dashes.
 pub fn personal_numbers(line: &str) -> Vec<(&'static str, String)> {
     let mut found = Vec::new();
-    // A match may run into the next number, such as an expiry date, so every run of whole
-    // groups inside it is tried.
-    if let Some(run) = CARD[0]
-        .1
-        .find_iter(line)
-        .find_map(|m| group_runs(m.as_str(), &[' ', '-']).find(|run| luhn(run)))
-    {
-        found.push(("a card number", run));
+    for number in runs(&CARD[0].1, line, luhn, card_groups) {
+        found.push(("a card number", number));
     }
-    if let Some(run) = IBAN[0].1.find_iter(line).find_map(|m| {
-        group_runs(m.as_str(), &[' '])
-            .filter(|run| run.starts_with(|c: char| c.is_ascii_uppercase()))
-            .find(|run| iban(run))
-    }) {
-        found.push(("an IBAN", run));
+    for number in runs(&IBAN[0].1, line, iban, |_| true) {
+        found.push(("an IBAN", number));
     }
     for (name, regex, check) in NATIONAL_IDS.iter() {
-        if let Some(number) = regex
-            .captures_iter(line)
-            .find(|c| check(c))
-            .map(|c| c[0].replace([' ', '-'], ""))
-        {
-            found.push((*name, number));
+        for captures in regex.captures_iter(line).filter(|c| check(c)) {
+            found.push((*name, captures[0].replace([' ', '-'], "")));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    found.retain(|number| seen.insert(number.clone()));
+    found
+}
+
+/// The numbers in `line` that match `regex` and pass `check`, without their separators.
+///
+/// A match may start or end with groups of another number, such as an expiry date, so every run of
+/// whole groups is tried. A run that starts inside a match that failed must also pass `inside`.
+fn runs(
+    regex: &Regex,
+    line: &str,
+    check: fn(&str) -> bool,
+    inside: fn(&str) -> bool,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    let mut failed_to = 0;
+    while let Some(m) = regex.find_at(line, from) {
+        let text = m.as_str();
+        let ends: Vec<usize> = text
+            .match_indices([' ', '-'])
+            .map(|(end, _)| end)
+            .chain([text.len()])
+            .collect();
+        let whole = m.start() >= failed_to;
+        let run = ends.iter().find_map(|&end| {
+            let number = text[..end].replace([' ', '-'], "");
+            (check(&number) && (whole || inside(&text[..end]))).then_some((number, end))
+        });
+        if let Some((number, end)) = run {
+            found.push(number);
+            from = m.start() + end;
+            failed_to = from;
+        } else {
+            from = m.start() + ends[0];
+            if whole {
+                failed_to = m.end();
+            }
         }
     }
     found
 }
 
-/// Every run of whole groups in `text` that starts at its first group, joined without the
-/// separators.
-fn group_runs<'a>(text: &'a str, separators: &'a [char]) -> impl Iterator<Item = String> + 'a {
-    let groups: Vec<&str> = text.split(separators).filter(|g| !g.is_empty()).collect();
-    (1..=groups.len()).map(move |end| groups[..end].concat())
+/// Whether the groups of `run` are those of a card: 4 or more digits, except in the last group.
+/// Shorter groups, such as those of phone numbers, often pass the Luhn check by chance.
+fn card_groups(run: &str) -> bool {
+    let mut groups = run.rsplit([' ', '-']);
+    groups.next();
+    groups.all(|group| group.len() >= 4)
 }
 
 fn luhn(candidate: &str) -> bool {
@@ -328,6 +362,19 @@ mod tests {
     }
 
     #[test]
+    fn a_line_gives_every_password_once() {
+        for (line, expected) in [
+            ("password: unknown pin: 4821", vec!["4821"]),
+            (
+                "password: hunter22 password: other123 password: hunter22",
+                vec!["hunter22", "other123"],
+            ),
+        ] {
+            assert_eq!(passwords(line), expected, "line {line:?}");
+        }
+    }
+
+    #[test]
     fn finds_personal_numbers() {
         let cases = [
             ("Card 4111 1111 1111 1111 on file", vec!["a card number"]),
@@ -335,6 +382,9 @@ mod tests {
             ("CPR 010190-1234", vec!["a Danish CPR number"]),
             ("card 4111 1111 1111 1111 123", vec!["a card number"]),
             ("card 4111 1111 1111 1111 12/28", vec!["a card number"]),
+            ("12/28 4111 1111 1111 1111", vec!["a card number"]),
+            ("2024 4111 1111 1111 1111", vec!["a card number"]),
+            ("2024 3782 822463 10005", vec!["a card number"]),
             ("IBAN DK50 0040 0440 1162 43 DKK", vec!["an IBAN"]),
             ("IBAN DK50 0040 0440 1162 43 BIC DABADKKK", vec!["an IBAN"]),
             ("DK5000400440116243 TO ACCOUNT", vec!["an IBAN"]),
@@ -440,7 +490,29 @@ mod tests {
         );
         assert_eq!(
             personal_numbers("Cards 4222222222222 and 4111111111111111110"),
-            vec![("a card number", "4222222222222".to_owned())]
+            vec![
+                ("a card number", "4222222222222".to_owned()),
+                ("a card number", "4111111111111111110".to_owned()),
+            ]
+        );
+        assert_eq!(
+            personal_numbers("Card 4111-1111-1111-1112, 5500-0000-0000-0004-123"),
+            vec![("a card number", "5500000000000004".to_owned())]
+        );
+        assert_eq!(
+            personal_numbers("Card 4111 1111 1111 1111 00"),
+            vec![("a card number", "4111111111111111".to_owned())]
+        );
+        // One number can be of two kinds.
+        assert_eq!(
+            personal_numbers("Number 010190-1239 and 010190-1239"),
+            vec![
+                ("a Danish CPR number", "0101901239".to_owned()),
+                (
+                    "a Swedish personal identity number",
+                    "0101901239".to_owned()
+                ),
+            ]
         );
         assert_eq!(
             personal_numbers("Card 4111111111111111110"),
@@ -458,6 +530,8 @@ mod tests {
             "Order 151390-1234 has month 13",
             "Order 320190-1234 has day 32",
             "Order 000190-1234 has day 0",
+            // After its first group it passes the Luhn test, but a card has groups of 4 or more.
+            "Ref 1 41 11 11 11 11 11 11 11",
             // The first 12 digits pass the Luhn test, but a card number has 13 to 19.
             "Ref 4111 1111 1117 0",
             // Its first three groups pass mod 97, but an IBAN has at least 15 characters.
