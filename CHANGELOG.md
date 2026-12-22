@@ -17,6 +17,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma links` prints what points to an item and what it points to.
 - `kuma log` prints the running record, derived from the git history.
 - `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages.
+- A Claude Code plugin gives every session the memory and tells Claude how to use it. The README lists the permissions to add.
 - `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.
 
 [Unreleased]: https://github.com/mmedum/kuma/commits/main

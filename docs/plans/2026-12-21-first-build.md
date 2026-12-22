@@ -7,7 +7,7 @@ Each part moves into `docs/architecture.md` in the change that builds it.
 
 | Part | What it is |
 |---|---|
-| The Claude Code setup | A skill, a hook at the start of a session, access to the store from any folder, and a wrap-up at the end of a session. Planned. |
+| The Claude Code setup | The plugin; see [The plugin](../architecture.md#the-plugin). Open: the page of the project of the current folder at the start, and a pull at the start. |
 
 ### Commands
 
@@ -170,13 +170,9 @@ Loading the page of the project that matches the session's folder is a trial; se
 
 ### The Claude Code setup
 
-Not built and not tested: how a session in any folder gets the core and access to the store; whether the pull finishes before the core loads; whether the push of a save reaches the remote without a prompt; whether Claude Code's own memory feature stays on beside Kuma; and how the setup is installed on each machine.
+The plugin is built; see [The plugin](../architecture.md#the-plugin).
 The page of the project that matches the session's folder, loaded at the start, is a trial with no usage report behind it.
-
-Claude Code caps each output of a hook at 10,000 characters.
-It saves a longer output to a file, and Claude gets only the path and a preview of up to 2,000 characters ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)).
-It measures each hook by itself, so the core and the texts of the kinds come from separate hooks.
-Each hook warns when its text is over the cap, because a core of 200 lines and a store with many kinds can both pass it.
+Not built: a pull at the start of a session. It waits for [the merge of two machines](2026-12-22-merge-two-machines.md).
 
 ## How the owner stays in control
 
@@ -260,7 +256,7 @@ These rows and rules move into [Security](../security.md) in the change that bui
 
 ### The never rules
 
-The owner adds `kuma save --confirm` and `kuma resolve --confirm` to Claude Code's ask list, so that a dialog shows the exact change.
+The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confirm` and `kuma resolve --confirm`, so that a dialog shows the exact change.
 
 ## Storage and git
 

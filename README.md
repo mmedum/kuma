@@ -36,7 +36,7 @@ kuma start             # Print what Claude reads when a session starts. It chang
 `kuma save` exits 0 when it saved or when nothing changed, 1 when a check refuses the change, 2 when it cannot run, and 3 when the commit stays local because the pull or the push failed.
 The next save pushes a commit that stayed local.
 Claude names the owner's answers to proposals with `--yes`, `--no` and `--withdraw`, and what a session used and missed with `--used` and `--missed`; the save checks the answers against the change and writes all five as trailers of the commit.
-A change that loosens the never rules in `.kuma.toml` needs `kuma save --confirm`. Add that command to Claude Code's ask list, so that a dialog shows you the change before it runs.
+A change that loosens the never rules in `.kuma.toml` needs `kuma save --confirm`.
 
 `kuma init` and `kuma use` install a pre-commit hook in the store, so a plain `git commit` runs the same checks.
 
@@ -49,6 +49,49 @@ kuma finds the store in this order:
 
 A folder is a store when it holds a `.kuma.toml` with `store_format = 1`.
 kuma refuses a store of another format, and names the version that it needs.
+
+## Set up Claude Code
+
+The plugin in this repository gives every session the memory, and tells Claude how to look things up and save them.
+Install `kuma` and create the store first. Then run these commands on each machine:
+
+```sh
+claude plugin marketplace add mmedum/kuma
+claude plugin install kuma@kuma
+```
+
+A plugin cannot set permissions for a whole session, so add these lines to `~/.claude/settings.json` yourself.
+They let Claude read and change the store from any folder, and run the `kuma` commands of daily use without a question.
+Name your own path when the store is not in the default place.
+
+```json
+{
+  "permissions": {
+    "additionalDirectories": ["~/.local/share/kuma"],
+    "allow": [
+      "Edit(~/.local/share/kuma/**)",
+      "Bash(kuma check *)",
+      "Bash(kuma kinds *)",
+      "Bash(kuma links *)",
+      "Bash(kuma list *)",
+      "Bash(kuma log *)",
+      "Bash(kuma new *)",
+      "Bash(kuma path *)",
+      "Bash(kuma save *)",
+      "Bash(kuma start *)"
+    ],
+    "ask": ["Bash(kuma *--confirm*)"]
+  }
+}
+```
+
+Claude asks for your yes before it forgets something. In Claude Code's default permission mode, deleting a page also opens a dialog.
+The `ask` line makes a dialog show you each change that loosens the never rules, wherever `--confirm` stands in the command.
+On Windows, add the same lines with `PowerShell` in the place of `Bash`, because Claude Code can use either shell there.
+
+Start a new session and talk to Claude as usual. You can say "remember this", "forget this" and "wrap up".
+Update the plugin with `claude plugin marketplace update kuma` and `claude plugin update kuma@kuma`.
+The plugin does not reach cloud sessions, because the store is on your machine.
 
 ## A store
 

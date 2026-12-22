@@ -291,3 +291,60 @@ fn the_home_folder_has_its_own_variable_on_windows_only() {
     );
     assert_eq!(output.status.success(), cfg!(windows), "{output:?}");
 }
+
+#[test]
+fn the_plugin_runs_commands_that_exist() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    kuma(home, &["init"]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+    let json = |path: &str| serde_json::from_str::<serde_json::Value>(&read(path)).unwrap();
+
+    let market = json(".claude-plugin/marketplace.json");
+    assert_eq!(market["plugins"][0]["source"], "./plugin");
+    let manifest = json("plugin/.claude-plugin/plugin.json");
+    assert_eq!(manifest["name"], market["plugins"][0]["name"]);
+    // Claude Code takes each commit as an update only when no version is set.
+    assert_eq!(manifest.get("version"), None);
+
+    let hook = |part: &str| {
+        serde_json::json!({
+            "type": "command", "command": "kuma", "args": ["start", part], "timeout": 10
+        })
+    };
+    // No matcher, so that the hooks also run after a compaction, and no hook that saves.
+    assert_eq!(
+        json("plugin/hooks/hooks.json")["hooks"],
+        serde_json::json!({ "SessionStart": [{ "hooks": [hook("core"), hook("index")] }] })
+    );
+    let title = |part: &str| {
+        let (text, _) = kuma(home, &["start", part]);
+        text.lines().next().unwrap().to_owned()
+    };
+    assert_eq!(title("core"), "# Kuma, the owner's memory");
+    assert_eq!(title("index"), "# What Kuma holds");
+
+    let skill = read("plugin/skills/memory/SKILL.md");
+    let found = |pattern: &str| {
+        let pattern = regex::Regex::new(pattern).unwrap();
+        let found = pattern.captures_iter(&skill);
+        found
+            .map(|found| found[1].to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let mut help = String::new();
+    let commands = found("`kuma ([a-z]+)");
+    assert!(commands.contains("save"), "{commands:?}");
+    for command in commands {
+        help.push_str(&kuma(home, &[&command, "--help"]).0);
+    }
+    let options = found("(--[a-z]+)");
+    assert!(options.contains("--yes"), "{options:?}");
+    for option in options {
+        assert!(
+            help.contains(&format!("{option} ")) || help.contains(&format!("{option}\n")),
+            "{option}"
+        );
+    }
+}

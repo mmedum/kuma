@@ -30,6 +30,7 @@ Claude runs `kuma`. The owner talks, answers yes or no, and types no `kuma` comm
 |---|---|
 | The program | The `kuma` command, written in Rust, in a public repository under Apache-2.0. It holds no one's memory. |
 | The store | One private git repository per owner, made by `kuma init`. It holds the items and the kinds, and its git history holds the running record. |
+| The plugin | The folder `plugin/` of the program's repository: a skill and two hooks for Claude Code. `.claude-plugin/marketplace.json` lists it, so that Claude Code can install it from the repository. |
 
 The program and the store are separate repositories, so that the program can be shared and a store never is (D-01).
 
@@ -288,7 +289,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves only for a proposal that repeats another in other words, or with another date or source. A withdrawal counts as neither a yes nor a no.
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
 - A save with only `--used` and `--missed` makes a commit without a change to a file.
-- No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask-list entry for `kuma save --confirm` matches nothing else.
+- No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask rule `Bash(kuma *--confirm*)` matches no other option.
 - The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file differs from the last commit after the formatting, followed by the trailers.
 - `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. The rebase of the pull keeps a commit that it empties (`git rebase --empty=keep`), so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
 - `kuma save` checks the answers, and the pre-commit hook does not. A plain `git commit` by the owner is the owner's own answer and carries no trailer.
@@ -350,6 +351,16 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - Claude Code passes on at most 10,000 characters of each hook ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)). `kuma` cuts a longer part at a line, and the first line then tells Claude what to read. The forgotten topics take at most 3,000 of them, and the core comes last, so a long core loses its end and nothing else.
 - The exit code is always 0, and a problem is part of the text, because Claude sees nothing of a hook that fails.
 - The command changes nothing and does not pull, so the text can lack what another machine pushed.
+
+### The plugin
+
+- Two `SessionStart` hooks run `kuma start core` and `kuma start index`. They have no matcher, so they also run when a session resumes and after a compaction.
+- A hook names the command and its arguments apart, so no shell takes part and the same file works on every system. It stops after 10 seconds, because the first message of the owner waits for it.
+- The skill `memory` holds the rules for looking up, saving, answering proposals, forgetting and wrapping up. Its description is in every session and the rest loads when Claude uses it, so the description names the occasions.
+- Claude saves during the session, because a session can end at any time and Claude cannot act after its end. No hook saves anything.
+- The plugin sets no permission, because Claude Code gives a plugin no way to set one for a whole session; the README lists the lines that the owner adds.
+- `plugin.json` has no `version`, so that Claude Code takes each commit as an update ([Claude Code, versions and updates](https://code.claude.com/docs/en/plugins/loading#versions-and-updates)).
+- A subagent gets no text from the hooks, so the main session gives it the facts and saves.
 
 ## Status and replacement
 

@@ -1,0 +1,114 @@
+---
+name: memory
+description: Kuma, the owner's lasting memory across all sessions and folders. Use it when the owner names a person, project or decision that Kuma may hold, asks what was said or decided before, or refers to something from another session. Use it when the owner states something worth keeping, such as a decision with its reason, a fact about themselves, a person they deal with, a commitment, or the state of a project. Use it when the owner corrects such a thing, says "remember this", "forget this" or "wrap up", or answers a proposal with yes or no. Not for facts about one codebase, which belong in that codebase, and not for the plan of one task. What Kuma holds is private: keep it out of commits, pull requests, issues, messages and other repositories unless the owner asks.
+---
+
+# Kuma, the owner's memory
+
+Kuma is a folder of markdown files in git, called the store.
+You run every `kuma` command yourself, and the owner only talks to you.
+Run each `kuma` command on its own and from any folder, without `cd` or `git`, because a joined command asks the owner for permission.
+At the start of the session, `kuma start` printed the path of the store, the core, the kinds and the pages.
+When that text is missing, run `kuma start`.
+When `kuma` is not found or cannot read the store, tell the owner once and go on without it.
+
+## Look things up
+
+1. Find the item: use the pages that `kuma start` printed, `kuma list` for every item, or a text search in the store.
+2. Read the file before you answer. Its path starts at the folder of the store, not at your current folder.
+3. Run `kuma links <path>` to see what points to an item and what it points to.
+
+- Use only items with `status: current` as facts. A `proposed` item, and a line that ends in `| proposed`, is a guess that the owner has not confirmed; say so when you mention it.
+- The code, the mail and the calendar win over the store. When they differ, tell the owner and propose the correction. Never overwrite what the owner stated without a yes.
+- When Kuma holds nothing about a name, say that and do not guess.
+
+## Decide what to save
+
+Save something when all three answers are yes:
+
+1. Would a later session do something differently because of it?
+2. Would a later session fail to find it in a live source, such as the code or the mail?
+3. Will it still be true in a few weeks? An open commitment counts as yes.
+
+Save it during the session, when it comes up, and tell the owner in one line what you saved. That line belongs in the reply that follows the save, before any question.
+A session can end at any time, and what you did not save is then lost.
+
+## Tell a statement from a guess
+
+A statement is what the owner said. What seems to follow from it is a guess, however likely it is.
+"The ladder is in my garage again" states where a ladder is. That Ann gave it back is a guess.
+Save a statement with the source `owner`. Save a guess as a proposal, or ask at once and save the answer.
+
+## Keep the details
+
+A later session has only the page, not this conversation. Write so that it can go on from there without asking the owner again.
+
+- Keep the reason, the numbers, names, dates and places, the conditions, and the options that the owner rejected with the reason for each.
+- Quote the owner's own words where the wording matters, such as in the evidence of a decision.
+- Write "the offer from Ann Lee is $4,200 and holds until January 10", not "there is an offer".
+- Put each detail on the page where a later session looks for it. One message can hold a decision, a person and a commitment: save each in its place and link them.
+- When an important detail is missing, such as why, ask one short question. Save what you have first.
+- Add nothing that the owner did not say or that you did not see. Leave out small talk and the steps of the work.
+
+## Save
+
+1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title that exists makes a second page.
+2. Otherwise run `kuma new <kind> --title "…" --summary "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision. It prints the path and what each section holds. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead. The origin is `owner` when the owner said it, `claude` when you inferred it, and `external` when it came from a mail, a document or the web.
+3. Edit the file. Fill the sections that you know something about and leave the others empty.
+4. Set `updated` to today in an item that you change.
+5. Run `kuma save <path> <path>…` with exactly the files that you changed. It formats, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.
+
+- A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, a path in the store or a URL.
+- A commitment has a state after the date, and only a section of commitments takes it, such as "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date.
+- Put a promise that belongs to a project on the page of that project, also when a person made it. Any other promise is a line without a state under "Agreed" of the person. When the owner says that it is settled, rewrite that line so that it says so, with the date.
+- What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. A general rule that you draw from single remarks is inferred too.
+- A guess never changes what is on the page. Add it as a new line under "Entries" of the page, such as `- YYYY-MM-DD | The boards seem to be ordered | claude | proposed`, also when it is about a field, a commitment or a section without dates. Make the change itself after the yes. A guess about a decision or a fact is a new item; see [Correct and forget](#correct-and-forget).
+- A rule for how Claude should work belongs in the owner's `CLAUDE.md` and not in Kuma. Suggest it there.
+- Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. A path in a field starts at the store, such as `projects/shed.md`.
+- Name the items that your answers relied on with `--used <path>`, in the next save. When the owner points out something that you should have known, name the item that you save for it with `--missed <path>`. They need no save of their own before the wrap-up.
+- Ask the owner before you change `hot.md` or a file in `kinds/`. The core is for what every session needs, so keep it short.
+- Never rename or move an item, and never edit a raw file in `sources/`.
+- Do not save files that another session left unsaved.
+- Save no password, key or token. Save where it is kept instead, such as "in the password manager under X". When `kuma save` finds one, take it out. When the owner calls it a false alarm or wants it kept, add the SHA-256 that the finding names to `allowed` in `.kuma.toml`, and leave the check itself on. That save needs `--confirm`, so say first what it loosens, and for a real secret that the git history keeps it for good. When the owner refuses the command, undo both edits, so that the secret does not stay in the file.
+
+## Ask about proposals
+
+Ask at a pause in the work, at most 7 at a time, and show the evidence for each: the sentence from the session or the quote from the source.
+
+| Answer | Item with `status: proposed` | Line that ends in `\| proposed` | Save with |
+|---|---|---|---|
+| Yes | Set `status: current`, and `verified` to today where the kind has it. | Remove the mark, and make the change that the line proposes. | `--yes <path>` |
+| Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, remove the mark, and make the change. | `--yes <path>` |
+| No | Set `status: rejected`. | Delete the line. | `--no <path>` |
+
+- An answer goes in the same command as the file: `kuma save facts/shoe-size.md --yes facts/shoe-size.md`.
+- To reword or take back your own open proposal, save with `--withdraw <path>`. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
+- When a yes corrects the date of a decision, make a new item with the right date and `--origin owner`, because the date is in the file name. Set the proposed one to `status: replaced` with `replaced_by`, and save both without an answer.
+- One save takes one kind of answer per file. For a yes and a no on the same page, save the first answer before you edit the second.
+
+## Correct and forget
+
+- When something on a page changes, add a new dated line. Do not make a second page.
+- When a decision or a fact changes, make a new item with `--field replaces=<old path>`. In the old item set `status: replaced` and `replaced_by` to the new path. Save both together. When you only inferred the change, leave the old item as it is until the owner says yes to the new one, and then save both with `--yes <new path>`.
+- When the owner says "forget this", follow the steps below. When it is about one line and not the whole item, only that line goes.
+
+### Forget something
+
+1. Find everything that holds it: `kuma links <path>`, and a text search in the store for the name and the aliases. Include the items that it replaced or that replaced it, its items in `history/`, and the raw file of a source.
+2. Name exactly what will go, and wait for the yes.
+3. Delete the files first, because that step can need the owner's permission.
+4. Delete every line, link, field and mention that is left in other items, and its hash in `allowed` of `.kuma.toml` when it was a secret.
+5. Add `- YYYY-MM-DD | topic | owner` to `erased.md`, with the topic and not the content.
+6. Save all of these files together, the deleted ones too. Tell the owner that the git history still holds the text.
+
+Do not bring up a topic in `erased.md`, and do not propose to remember it.
+
+## Wrap up
+
+When the owner says "wrap up" or ends the work, save what is worth keeping and not saved, then ask about the proposals of this session.
+
+## Keep it private
+
+The store is about one person's life.
+Do not put its content in another repository, a commit, an issue or a message unless the owner asks for it.
+Only the main session saves: give a subagent the facts that it needs, not the task of saving.
