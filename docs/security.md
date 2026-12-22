@@ -42,9 +42,10 @@ The same holds for the ask rule in the README: Claude Code compares the text of 
 |---|---|---|
 | Outside content to the store | Text from mail, documents and the web that a session read | The never rules check the files that a save or a commit stores, hidden files included. The field `origin` and the source of a dated line say where a text came from, as Claude wrote them. |
 | The store to its remote and its clones | Every item, with its whole history | `kuma` pushes to the remote that the owner set. It does not check that the remote is private. |
-| The remote to the store | The commits of other clones | Nothing. A pull checks no commit, so another clone can also loosen the never rules. `kuma check` reads the files on disk, at the level that the store sets, and not the history. |
+| The remote to the store | The commits of other clones | A pull that only moves to them prints what the never rules find in the changed files, and does not stop. A pull that joins them with commits of this machine checks the joined files as a save does. No commit is checked by itself, and another clone can loosen the never rules. `kuma check` reads the files on disk, at the level that the store sets, and not the history. |
 | The settings of the store to rumdl | The markdown rules in `.rumdl.toml` | `kuma` follows them, but lets them run no command and set no output format. With `extends`, they can load a settings file from outside the store. |
 | The environment to `kuma edit` | The editor in `VISUAL` or `EDITOR` | `kuma` runs that text as a shell command. |
+| The environment to git | The `GIT_` variables | Every git command of `kuma` runs without the variables that name a repository, such as `GIT_DIR`, and without the settings of a `git -c`, because a hook of another repository sets them. The settings in `GIT_CONFIG_COUNT` count, because a person sets them for every repository. The pre-commit hook reads `GIT_INDEX_FILE`, which names the files of the commit. |
 | The store to the provider of the model | Every item that a session reads | Nothing. What a session reads is sent to the provider. |
 | `kuma` to other commands | The files of the store | `kuma` runs `git`, `rumdl` and `betterleaks` from `PATH`. It checks the version and the rules of `betterleaks` only. |
 | The program to its public repository | Code, docs and examples | The repository holds nothing about any user. Tests use made-up people and fake tokens. |
@@ -60,9 +61,11 @@ The same holds for the ask rule in the README: Claude Code compares the text of 
 - The never rules read no UTF-16 text without a byte order mark. They read only the content of a file, not its name, which also goes into the commit message.
 - `kuma kinds`, `kuma new`, `kuma list` and `kuma start` print texts of the store as they are, without the never rules. A hook runs `kuma start` in every session, so the core and the forgotten topics reach every session.
 - When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file.
-- The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge` and `git cherry-pick` skip it.
+- The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge` and `git cherry-pick` skip it. The next save pushes such a commit unchecked, unless another machine saved too: then `kuma` checks the joined files, but not the older text in the history.
 - The files of the store are not encrypted. Anyone who can read the folder, a clone or the remote can read the memory.
+- A forgotten text can come back from another machine in other words, inside a longer line, or as a dated line that was a plain one; see [Proposals in a merge](architecture.md#proposals-in-a-merge).
 - A deleted text stays in the git history; see [Forgetting and removing](architecture.md#forgetting-and-removing).
+- The files that an undone pull set aside lie in the git folder of the store without a check, until somebody removes them; see [A crash](architecture.md#a-crash). Git never pushes them.
 
 A secret that reached a commit is compromised.
 Change it at the service that issued it, because deleting it from the store does not remove it from the history.

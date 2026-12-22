@@ -2,7 +2,7 @@
 //! files need Unix, because they make symlinks and shell scripts.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// The SHA-256 of `one` and `two` on a line each, with CRLF and with LF.
@@ -139,6 +139,123 @@ fn git(folder: &Path, home: &Path, args: &[&str]) -> Vec<u8> {
         .unwrap();
     assert!(output.status.success(), "git {args:?}: {output:?}");
     output.stdout
+}
+
+/// The store of a new home, and a second clone of its remote.
+fn two_machines(home: &Path) -> (PathBuf, PathBuf) {
+    fs::write(home.join("gitconfig"), "[core]\n\tautocrlf = true\n").unwrap();
+    kuma(home, &["init"]);
+    let one = home.join(".local").join("share").join("kuma");
+    let remote = home.join("remote.git");
+    let remote = remote.to_str().unwrap();
+    git(home, home, &["init", "--bare", "-q", "-b", "main", remote]);
+    git(&one, home, &["remote", "add", "origin", remote]);
+    git(&one, home, &["push", "-q", "-u", "origin", "main"]);
+    git(home, home, &["clone", "-q", remote, "two"]);
+    (one, home.join("two"))
+}
+
+/// Writes a line below the title of a page such as `hot.md`, and saves it.
+fn save_line(home: &Path, store: &Path, file: &str, line: &str) -> Output {
+    let text = fs::read_to_string(store.join(file)).unwrap();
+    fs::write(store.join(file), format!("{}\n\n{line}\n", text.trim_end())).unwrap();
+    run(
+        home,
+        &[],
+        &["--store", store.to_str().unwrap(), "save", file],
+    )
+}
+
+#[test]
+fn the_saves_of_two_machines_are_joined() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let (one, two) = two_machines(home);
+    let head = |store: &Path| git(store, home, &["rev-parse", "HEAD"]);
+
+    let topic = "- 2026-12-20 | A topic. | owner";
+    let saved = save_line(home, &two, "erased.md", topic);
+    assert!(saved.status.success(), "{saved:?}");
+    let saved = save_line(home, &one, "hot.md", "From one.");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(
+        head(&one),
+        git(home, home, &["-C", "remote.git", "rev-parse", "main"])
+    );
+    assert_eq!(
+        String::from_utf8(git(&one, home, &["log", "-1", "--format=%s"])).unwrap(),
+        "Merge the saves of another machine\n"
+    );
+    assert!(
+        fs::read_to_string(one.join("erased.md"))
+            .unwrap()
+            .contains(topic)
+    );
+    assert_eq!(git(&one, home, &["status", "--porcelain"]), b"");
+
+    // The second machine does not have the merge, and changes the same place.
+    let saved = save_line(home, &two, "hot.md", "From two.");
+    assert_eq!(saved.status.code(), Some(3), "{saved:?}");
+    assert!(
+        String::from_utf8_lossy(&saved.stderr).contains("both machines to hot.md do not fit"),
+        "{saved:?}"
+    );
+    assert_eq!(
+        head(&one),
+        git(home, home, &["-C", "remote.git", "rev-parse", "main"])
+    );
+}
+
+#[test]
+fn a_move_that_stopped_halfway_is_undone() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let (one, two) = two_machines(home);
+    fs::create_dir(two.join(".notes")).unwrap();
+    fs::write(two.join(".notes").join("new.txt"), "Two.\n").unwrap();
+    git(&two, home, &["add", ".notes"]);
+    git(
+        &two,
+        home,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-qm",
+            "Two",
+        ],
+    );
+    let saved = save_line(home, &two, "hot.md", "From two.");
+    assert!(saved.status.success(), "{saved:?}");
+    git(&one, home, &["fetch", "-q"]);
+
+    let id = |name: &str| String::from_utf8(git(&one, home, &["rev-parse", name])).unwrap();
+    let (this, target) = (id("HEAD"), id("@{upstream}"));
+    fs::write(
+        one.join(".git").join("kuma-move"),
+        format!("{this}{target}"),
+    )
+    .unwrap();
+    git(&one, home, &["read-tree", target.trim()]);
+    fs::create_dir(one.join(".notes")).unwrap();
+    fs::write(one.join(".notes").join("new.txt"), "Tw").unwrap();
+
+    let saved = run(
+        home,
+        &[],
+        &["--store", one.to_str().unwrap(), "save", "hot.md"],
+    );
+    assert!(saved.status.success(), "{saved:?}");
+    assert!(!one.join(".git").join("kuma-move").exists());
+    let aside = one.join(".git").join("kuma").join("aside");
+    assert_eq!(
+        fs::read(aside.join(".notes").join("new.txt")).unwrap(),
+        b"Tw"
+    );
+    assert_eq!(id("HEAD"), target);
+    assert_eq!(git(&one, home, &["status", "--porcelain"]), b"");
 }
 
 #[test]

@@ -268,7 +268,7 @@ The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confir
 - When the pull or the push of a save fails, the next start of a session also tries again (D-15).
 - A scheduled run that pulls, pushes and reports its failures may follow.
 
-[Joining the changes of two machines](2026-12-22-merge-two-machines.md) holds how a pull merges in memory, and how `kuma resolve` settles a conflict (D-36).
+[Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [The plan for a settlement](2026-12-22-merge-two-machines.md) holds how `kuma resolve` settles a conflict (D-36).
 
 ## Checks
 

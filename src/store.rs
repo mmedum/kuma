@@ -49,7 +49,8 @@ pub fn portable(relative: &Path) -> PathBuf {
     }
 }
 
-fn walk(store: &Path, hidden: bool) -> io::Result<Vec<PathBuf>> {
+/// Every file in the folder, hidden ones only with `hidden`, as paths from there, sorted.
+pub(crate) fn walk(store: &Path, hidden: bool) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut folders = vec![store.to_path_buf()];
     while let Some(folder) = folders.pop() {

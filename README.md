@@ -25,16 +25,28 @@ kuma init              # Create a store in ~/.local/share/kuma.
 kuma init ~/brain      # Create it elsewhere; the settings file then names it.
 kuma use ~/brain       # Point the settings at an existing store, such as a clone on a second machine.
 kuma path              # Print the path of the store.
-kuma edit              # Pull, then open the store in $VISUAL, else $EDITOR.
+kuma edit              # Pull and push, then open the store in $VISUAL, else $EDITOR.
 kuma check             # Check every item. Exit 0 when clean, 1 on an error, 2 when the check cannot run.
-kuma save people/jane-doe.md   # Format, check and commit the named files, then pull with a rebase and push.
+kuma save people/jane-doe.md   # Format, check and commit the named files, then pull and push.
 kuma links people/jane-doe.md  # Print what points to a file of the store, and what it points to.
 kuma log --days 7              # Print the running record of the last 7 days, derived from git.
 kuma start             # Print what Claude reads when a session starts. It changes nothing.
 ```
 
-`kuma save` exits 0 when it saved or when nothing changed, 1 when a check refuses the change, 2 when it cannot run, and 3 when the commit stays local because the pull or the push failed.
-The next save pushes a commit that stayed local.
+`kuma save` exits 0 when it saved or when nothing changed, 1 when a check refuses the change, 2 when it cannot run, and 3 when the pull or the push failed or the changes of two machines do not fit together.
+After exit 3 the commit is kept. The next save tries again, and a commit that stayed local is pushed then.
+
+Two machines can each save without the other: the next save joins both in one merge commit and checks the joined files.
+When both changed the same place, or the joined files break a rule, `kuma` names the files and changes and pushes nothing.
+This version cannot settle that. Join the two sides by hand in the store folder, and correct the files that `kuma` named before the commit:
+
+```sh
+git merge --no-ff --no-commit -s ort -X no-renames @{upstream}
+git add <file>...      # Each file that you corrected.
+git commit             # The hook checks the files.
+kuma save <file>       # Any file of the store. The save pushes the merge.
+```
+
 Claude names the owner's answers to proposals with `--yes`, `--no` and `--withdraw`, and what a session used and missed with `--used` and `--missed`; the save checks the answers against the change and writes all five as trailers of the commit.
 A change that loosens the never rules in `.kuma.toml` needs `kuma save --confirm`.
 

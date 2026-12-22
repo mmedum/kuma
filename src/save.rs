@@ -1,5 +1,5 @@
-//! `kuma save` and the pre-commit hook of a store: format, check, commit, pull with a rebase and
-//! push (D-15), with the guard on the never rules (D-32).
+//! `kuma save` and the pre-commit hook of a store: format, check, commit, then pull and push
+//! (D-15), with the guard on the never rules (D-32).
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::LazyLock;
 
 use tempfile::TempDir;
 
@@ -16,6 +17,7 @@ use crate::check;
 use crate::finding::{Finding, Rule, Severity};
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
+use crate::pull::{self, Pull, Sync};
 use crate::store::{self, Place};
 
 /// The variable that `kuma save --confirm` sets for its commit, so that the hook lets the never
@@ -45,16 +47,20 @@ pub enum Error {
     Check(String),
     /// The `[never]` table that the change would commit cannot be read.
     Never(String),
-    /// rumdl could not run.
+    /// rumdl failed on the files or the settings of the store.
     Rumdl(String),
+    /// A command that a check needs is missing or cannot scan, or the copy that it reads is out of
+    /// reach.
+    Tool(String),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Git(message) | Error::Rumdl(message) | Error::Check(message) => {
-                write!(f, "{message}")
-            }
+            Error::Git(message)
+            | Error::Rumdl(message)
+            | Error::Check(message)
+            | Error::Tool(message) => write!(f, "{message}"),
             Error::Io(path, error) => write!(f, "{}: {error}", path.display()),
             Error::BadPath(path, why) => write!(f, "{} {why}", path.display()),
             Error::Locked(path, holder) => write!(
@@ -102,24 +108,11 @@ impl Checked {
     }
 }
 
-/// What happened between the store and its remote.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Sync {
-    /// The pull and the push worked.
-    Pushed,
-    /// No commit waited for a push.
-    UpToDate,
-    /// The branch has no upstream, so nothing was pulled or pushed.
-    NoRemote,
-    /// The pull or the push failed; the commits stay local.
-    Failed(String),
-}
-
 /// What a save did.
 #[derive(Debug)]
 pub enum Outcome {
     /// None of the files changed.
-    Nothing(Sync),
+    Nothing(Pull),
     /// The files and the notes were committed.
     Saved {
         /// The short hash of the commit.
@@ -130,14 +123,20 @@ pub enum Outcome {
         /// The checks, with any warnings.
         checked: Checked,
         /// The pull and the push.
-        sync: Sync,
+        pull: Pull,
     },
     /// A check refused the change, and nothing was committed.
     Refused(Checked),
+    /// The save names files that the undo of a stopped pull put back, and nothing was committed.
+    PutBack {
+        /// The ones whose other text was set aside.
+        aside: Vec<PathBuf>,
+        /// The ones that were missing.
+        missing: Vec<PathBuf>,
+    },
 }
 
-/// Formats, checks and commits the named files with the notes as trailers, then pulls with a
-/// rebase and pushes.
+/// Formats, checks and commits the named files with the notes as trailers, then pulls and pushes.
 ///
 /// `paths` are read from the store root, as in fields; an absolute path inside the store works
 /// too. A deleted file is named like any other. Only these files go into the commit, so another
@@ -149,14 +148,25 @@ pub fn save(
     confirm: bool,
     notes: &Notes,
 ) -> Result<Outcome, Error> {
-    let git_dir = git_dir(store)?;
-    if !git(store, ["symbolic-ref", "--quiet", "HEAD"])?
-        .status
-        .success()
-    {
-        return Err(Error::Detached);
+    let begun = begin(store)?;
+    let git_dir = &begun.git_dir;
+    let root = normalize(store);
+    let named: BTreeSet<PathBuf> = paths
+        .iter()
+        .filter_map(|path| relative(&root, path).ok())
+        .collect();
+    let of = |files: &BTreeSet<PathBuf>| -> Vec<PathBuf> {
+        named.intersection(files).cloned().collect()
+    };
+    let (aside, mut missing) = (of(&begun.aside), of(&begun.missing));
+    if !missing.is_empty() {
+        // The list can come from a killed command, and somebody can have changed the file since.
+        let changed = pull::unlike(store, &begun.missing, "HEAD")?;
+        missing.retain(|file| !changed.contains(file));
     }
-    let _lock = Lock::take(&git_dir)?;
+    if !aside.is_empty() || !missing.is_empty() {
+        return Ok(Outcome::PutBack { aside, missing });
+    }
     let files = resolve(store, paths)?;
     let status = if files.is_empty() {
         String::new()
@@ -170,7 +180,7 @@ pub fn save(
         )?
     };
     if status.is_empty() && notes.is_empty() {
-        return Ok(Outcome::Nothing(push_waiting(store, &git_dir)?));
+        return Ok(Outcome::Nothing(pull::catch_up(store, git_dir)));
     }
     let markdown = if status.is_empty() {
         Vec::new()
@@ -190,7 +200,7 @@ pub fn save(
     let restage = !status.is_empty() && !changed;
     if !changed && notes.is_empty() {
         stage(store, &files)?;
-        return Ok(Outcome::Nothing(push_waiting(store, &git_dir)?));
+        return Ok(Outcome::Nothing(pull::catch_up(store, git_dir)));
     }
     let mut checked = check_tree(store, snapshot.tree(), &files, confirm)?;
     check_notes(snapshot.tree(), notes)?;
@@ -233,12 +243,42 @@ pub fn save(
     let commit = git_ok(store, ["rev-parse", "--short", "HEAD"])?
         .trim()
         .to_owned();
-    let sync = sync(store, &git_dir);
     Ok(Outcome::Saved {
         commit,
         files,
         checked,
-        sync,
+        pull: pull::sync(store, git_dir),
+    })
+}
+
+/// What every command that commits or pulls holds while it works.
+pub(crate) struct Begun {
+    pub(crate) git_dir: PathBuf,
+    /// The files that the undo of a stopped pull set aside, as paths from the store root.
+    aside: BTreeSet<PathBuf>,
+    /// The files that were missing before that undo.
+    missing: BTreeSet<PathBuf>,
+    // Held so that no other command of kuma changes the store meanwhile.
+    _lock: Lock,
+}
+
+/// Takes the lock of the store and undoes a pull that stopped halfway.
+pub(crate) fn begin(store: &Path) -> Result<Begun, Error> {
+    let git_dir = git_dir(store)?;
+    if !git(store, ["symbolic-ref", "--quiet", "HEAD"])?
+        .status
+        .success()
+    {
+        return Err(Error::Detached);
+    }
+    let lock = Lock::take(&git_dir)?;
+    let aside = pull::undo(store, &git_dir)?.into_iter().collect();
+    let missing = pull::missing(&git_dir)?;
+    Ok(Begun {
+        git_dir,
+        aside,
+        missing,
+        _lock: lock,
     })
 }
 
@@ -281,16 +321,29 @@ fn stage(store: &Path, files: &[PathBuf]) -> Result<(), Error> {
 /// The checks of the pre-commit hook: what the commit stores, as the index holds it, against
 /// Kuma's rules, rumdl and the guard on the never rules.
 pub fn pre_commit(store: &Path, confirm: bool) -> Result<Checked, Error> {
-    let staged = git_bytes(
-        store,
-        ["diff", "--cached", "--name-only", "-z", "--no-renames"],
-    )?;
+    // For a commit of named files, git writes an index of its own and names it here.
+    let index = std::env::var_os("GIT_INDEX_FILE").map(PathBuf::from);
+    let mut diff = git_command(store);
+    if let Some(index) = &index {
+        diff.env("GIT_INDEX_FILE", index);
+    }
+    let staged = diff
+        .args(["diff", "--cached", "--name-only", "-z", "--no-renames"])
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    if !staged.status.success() {
+        return Err(Error::Git(format!(
+            "git diff failed: {}",
+            one_line(&staged.stderr)
+        )));
+    }
     let changed: Vec<PathBuf> = staged
+        .stdout
         .split(|byte| *byte == 0)
         .filter(|name| !name.is_empty())
         .map(path_of)
         .collect();
-    let snapshot = Snapshot::of_index(store, None)?;
+    let snapshot = Snapshot::of_index(store, index.as_deref())?;
     check_tree(store, snapshot.tree(), &changed, confirm)
 }
 
@@ -310,23 +363,9 @@ fn check_tree(
         .success()
         .then(|| String::from_utf8(old.stdout).ok())
         .flatten();
-    // A change to the never rules can make them stricter, so the whole store is checked.
     let whole = new_never != old_never;
-    // A deleted file stays in the list, because the items of a deleted kind need a check.
-    let report = check::run(tree, (!whole).then_some(changed)).map_err(|error| {
-        Error::Check(
-            error
-                .to_string()
-                .replace(&tree.display().to_string(), &store.display().to_string()),
-        )
-    })?;
-    let markdown = linted(tree, changed);
-    let markdown = if markdown.is_empty() {
-        Vec::new()
-    } else {
-        rumdl_findings(tree, &markdown, &report)?
-    };
-    let loosened = match &new_never {
+    let mut checked = check_files(store, tree, changed, whole)?;
+    checked.loosened = match &new_never {
         Some(new) if !confirm && whole => {
             let new = never::parse(new).map_err(Error::Never)?;
             match old_never.map(|old| never::parse(&old)) {
@@ -342,12 +381,43 @@ fn check_tree(
         }
         _ => Vec::new(),
     };
+    Ok(checked)
+}
+
+/// Runs `kuma check` and `rumdl check` on the changed files in `tree`, a copy of what a commit
+/// stores. `whole` says that the never rules changed: the change can make them stricter, so
+/// `kuma check` reads the whole store.
+pub(crate) fn check_files(
+    store: &Path,
+    tree: &Path,
+    changed: &[PathBuf],
+    whole: bool,
+) -> Result<Checked, Error> {
+    // A deleted file stays in the list, because the items of a deleted kind need a check.
+    let report = check::run(tree, (!whole).then_some(changed))
+        .map_err(|error| check_failed(store, tree, &error))?;
+    let markdown = linted(tree, changed);
+    let markdown = if markdown.is_empty() {
+        Vec::new()
+    } else {
+        rumdl_findings(tree, &markdown, &report)?
+    };
     Ok(Checked {
         findings: report.findings,
         markdown,
-        loosened,
-        answers: Vec::new(),
+        ..Checked::default()
     })
+}
+
+/// Why `kuma check` could not run on `tree`, a copy of the files of the store.
+pub(crate) fn check_failed(store: &Path, tree: &Path, error: &check::Error) -> Error {
+    let message = error
+        .to_string()
+        .replace(&tree.display().to_string(), &store.display().to_string());
+    match error {
+        check::Error::Never(..) => Error::Check(message),
+        _ => Error::Tool(message),
+    }
 }
 
 /// Checks the answers in `notes` against the change of each markdown file in `tree`, the copy
@@ -401,7 +471,7 @@ fn answer_disagreements(
 /// A copy of the files that a commit would store, in a temporary folder that is removed when
 /// the snapshot is dropped. Checks read it rather than the store, so that edits that the commit
 /// leaves out, such as another session's unsaved work, change no result.
-struct Snapshot {
+pub(crate) struct Snapshot {
     // Held so that the folder lives as long as the snapshot.
     dir: TempDir,
     tree: PathBuf,
@@ -417,6 +487,14 @@ impl Snapshot {
         if !files.is_empty() {
             git_ok_with_index(store, &index, args(&["add", "--all", "--"], files))?;
         }
+        Snapshot::fill(store, dir, Some(&index))
+    }
+
+    /// The files of a commit or a tree.
+    pub(crate) fn of_tree(store: &Path, tree: &str) -> Result<Snapshot, Error> {
+        let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+        let index = dir.path().join("index");
+        git_ok_with_index(store, &index, ["read-tree", tree])?;
         Snapshot::fill(store, dir, Some(&index))
     }
 
@@ -500,117 +578,9 @@ impl Snapshot {
         Ok(tree != git_ok(store, ["rev-parse", "HEAD^{tree}"])?)
     }
 
-    fn tree(&self) -> &Path {
+    pub(crate) fn tree(&self) -> &Path {
         &self.tree
     }
-}
-
-/// Pulls with a rebase and pushes; a failure leaves the commits local, so the next save tries
-/// again (D-15).
-fn sync(store: &Path, git_dir: &Path) -> Sync {
-    if !has_upstream(store) {
-        return no_upstream(store);
-    }
-    if let Err(message) = pull(store, git_dir) {
-        return Sync::Failed(message);
-    }
-    match git(store, ["push", "--quiet"]) {
-        Ok(output) if output.status.success() => Sync::Pushed,
-        Ok(output) => Sync::Failed(format!("the push failed: {}", one_line(&output.stderr))),
-        Err(error) => Sync::Failed(error.to_string()),
-    }
-}
-
-/// Pushes the commits that an earlier save left local, if any.
-fn push_waiting(store: &Path, git_dir: &Path) -> Result<Sync, Error> {
-    if !has_upstream(store) {
-        return Ok(no_upstream(store));
-    }
-    let waiting = git_ok(store, ["rev-list", "--count", "@{upstream}..HEAD"])?;
-    if waiting.trim() == "0" {
-        Ok(Sync::UpToDate)
-    } else {
-        Ok(sync(store, git_dir))
-    }
-}
-
-/// Pulls with a rebase when the branch has an upstream. Edits that no save took are stashed
-/// and put back. A failed rebase is aborted, so the store is left as it was.
-pub fn pull_if_tracked(store: &Path) -> Result<(), String> {
-    if !has_upstream(store) {
-        return Ok(());
-    }
-    let git_dir = git_dir(store).map_err(|error| error.to_string())?;
-    pull(store, &git_dir)
-}
-
-fn pull(store: &Path, git_dir: &Path) -> Result<(), String> {
-    let run = |arguments: &[&str]| git_ok(store, arguments).map_err(|error| error.to_string());
-    run(&["fetch", "--quiet"]).map_err(|error| format!("the pull failed: {error}"))?;
-    // A rebase that touches a file with unsaved edits would stash them and could leave them in
-    // conflict, so such a pull waits until a save takes the file.
-    // Without rename detection a renamed file lists its old name too, so an edit of it clashes.
-    let incoming = run(&[
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "-z",
-        "HEAD...@{upstream}",
-    ])?;
-    let edited = run(&["diff", "--name-only", "--no-renames", "-z", "HEAD"])?
-        + &run(&["ls-files", "--others", "--exclude-standard", "-z"])?;
-    let edited: Vec<&str> = edited.split('\0').filter(|name| !name.is_empty()).collect();
-    let clashes: Vec<&str> = incoming
-        .split('\0')
-        .filter(|name| !name.is_empty() && edited.contains(name))
-        .collect();
-    if !clashes.is_empty() {
-        let (holds, them) = if clashes.len() == 1 {
-            ("holds", "it")
-        } else {
-            ("hold", "them")
-        };
-        return Err(format!(
-            "the remote changed {}, which {holds} edits that no save took; save {them} first",
-            clashes.join(", ")
-        ));
-    }
-    // A commit that another machine already made keeps its trailers, which the running record
-    // reads (D-24): git drops such a commit before the rebase, and an emptied one during it.
-    match git(
-        store,
-        [
-            "rebase",
-            "--autostash",
-            "--reapply-cherry-picks",
-            "--empty=keep",
-            "--quiet",
-            "@{upstream}",
-        ],
-    ) {
-        Ok(output) if output.status.success() => Ok(()),
-        Ok(output) => {
-            if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
-                let _ = git(store, ["rebase", "--abort"]);
-            }
-            Err(format!("the pull failed: {}", one_line(&output.stderr)))
-        }
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// What a save without an upstream reports: nothing to push when the store has no remote, else
-/// a failure, because the commits would never reach the remote.
-fn no_upstream(store: &Path) -> Sync {
-    let remotes = git_ok(store, ["remote"]).unwrap_or_default();
-    let Some(remote) = remotes.lines().next() else {
-        return Sync::NoRemote;
-    };
-    let branch = git_ok(store, ["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map_or_else(|_| String::new(), |name| name.trim().to_owned());
-    Sync::Failed(format!(
-        "the branch {branch} has no upstream; run git push --set-upstream {remote} {branch} once"
-    ))
 }
 
 /// The files whose content the last commit lacks, deleted ones included.
@@ -648,8 +618,8 @@ pub fn unpushed(store: &Path) -> Result<Option<String>, Error> {
             "The store is on no branch, so nothing can be saved. Tell the owner; it must switch to its branch, such as main.".to_owned(),
         ));
     }
-    if !has_upstream(store) {
-        return Ok(match no_upstream(store) {
+    if !pull::has_upstream(store) {
+        return Ok(match pull::no_upstream(store) {
             Sync::Failed(message) => Some(format!("No save is pushed, because {message}.")),
             _ => None,
         });
@@ -667,10 +637,23 @@ pub fn unpushed(store: &Path) -> Result<Option<String>, Error> {
 /// The markdown files, the kind files and the store file as the last commit holds them, with
 /// their paths from the store root. A symlink and any other hidden file are left out.
 pub fn committed(store: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
+    files_at(store, "HEAD", |path| {
+        path == Path::new(STORE_FILE)
+            || (!store::is_hidden(path) && (store::is_markdown(path) || store::is_kind_file(path)))
+    })
+}
+
+/// The files of a commit or a tree that `wanted` takes, with their paths from the store root. A
+/// symlink is left out.
+pub(crate) fn files_at(
+    store: &Path,
+    tree: &str,
+    wanted: impl Fn(&Path) -> bool,
+) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
     let mut paths = Vec::new();
     let mut objects = String::new();
     // Each entry is `<mode> <type> <object>`, a tab and the name.
-    for entry in git_bytes(store, ["ls-tree", "-r", "-z", "HEAD"])?.split(|byte| *byte == 0) {
+    for entry in git_bytes(store, ["ls-tree", "-r", "-z", tree])?.split(|byte| *byte == 0) {
         let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
             continue;
         };
@@ -678,9 +661,7 @@ pub fn committed(store: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
         let about = text(&entry[..tab]);
         // A mode that starts with 100 is a file, not a symlink or a submodule.
         if about.starts_with("100")
-            && (path == Path::new(STORE_FILE)
-                || (!store::is_hidden(&path)
-                    && (store::is_markdown(&path) || store::is_kind_file(&path))))
+            && wanted(&path)
             && let Some(object) = about.split(' ').nth(2)
         {
             paths.push(path);
@@ -689,26 +670,10 @@ pub fn committed(store: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
         }
     }
 
-    let failed = |error: io::Error| Error::Git(format!("cannot run git: {error}"));
-    let mut child = git_command(store)
-        .args(["cat-file", "--batch"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(failed)?;
-    let input = child.stdin.take();
-    // A thread of its own writes the names, because git stops reading them while its output waits.
-    let output = std::thread::scope(|scope| {
-        scope.spawn(move || {
-            // When git stops early, its exit code or a missing file below tells it.
-            if let Some(mut input) = input {
-                let _ = input.write_all(objects.as_bytes());
-            }
-        });
-        child.wait_with_output()
-    })
-    .map_err(failed)?;
+    let output = with_input(
+        git_command(store).args(["cat-file", "--batch"]),
+        objects.as_bytes(),
+    )?;
 
     // Each file is a line that ends with its size, then its bytes and a line break.
     let mut rest = output.stdout.as_slice();
@@ -732,17 +697,27 @@ pub fn committed(store: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
     Ok(files)
 }
 
-fn has_upstream(store: &Path) -> bool {
-    git(
-        store,
-        [
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ],
-    )
-    .is_ok_and(|output| output.status.success())
+/// Runs a git command with `input` on its stdin.
+pub(crate) fn with_input(command: &mut Command, input: &[u8]) -> Result<Output, Error> {
+    let failed = |error: io::Error| Error::Git(format!("cannot run git: {error}"));
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let stdin = child.stdin.take();
+    // A thread of its own writes the input, because git stops reading it while its output waits.
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // When git stops early, its exit code or its output tells it.
+            if let Some(mut stdin) = stdin {
+                let _ = stdin.write_all(input);
+            }
+        });
+        child.wait_with_output()
+    })
+    .map_err(failed)
 }
 
 /// Writes the hook that runs this kuma on a plain `git commit`, and points the store's git
@@ -802,20 +777,29 @@ fn make_executable(_path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// The path given to a save as a path from `root`, the store root.
+fn relative(root: &Path, path: &Path) -> Result<PathBuf, Error> {
+    let full = normalize(&root.join(path));
+    let Ok(relative) = full.strip_prefix(root) else {
+        return Err(Error::BadPath(path.to_path_buf(), "is outside the store"));
+    };
+    let relative = store::portable(relative);
+    if relative.as_os_str().is_empty() || relative.iter().any(|name| name == ".git") {
+        return Err(Error::BadPath(
+            path.to_path_buf(),
+            "is not a file of the store",
+        ));
+    }
+    Ok(relative)
+}
+
 /// Turns the paths given to a save into paths from the store root.
 fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
     let root = normalize(store);
     let mut files = Vec::new();
     for path in paths {
-        let full = normalize(&root.join(path));
-        let Ok(relative) = full.strip_prefix(&root) else {
-            return Err(Error::BadPath(path.clone(), "is outside the store"));
-        };
-        let relative = &store::portable(relative);
-        if relative.as_os_str().is_empty() || relative.iter().any(|name| name == ".git") {
-            return Err(Error::BadPath(path.clone(), "is not a file of the store"));
-        }
-        match fs::symlink_metadata(&full) {
+        let relative = &relative(&root, path)?;
+        match fs::symlink_metadata(root.join(relative)) {
             Ok(meta) if meta.is_dir() => {
                 return Err(Error::BadPath(path.clone(), "is a folder; name its files"));
             }
@@ -899,11 +883,11 @@ fn rumdl(store: &Path, command: &str, files: &[PathBuf]) -> Result<Output, Error
         .output()
         .map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
-                Error::Rumdl(
+                Error::Tool(
                     "the rumdl command is missing; install rumdl and run the save again".to_owned(),
                 )
             } else {
-                Error::Rumdl(format!("cannot run rumdl: {error}"))
+                Error::Tool(format!("cannot run rumdl: {error}"))
             }
         })
 }
@@ -999,14 +983,47 @@ fn args(first: &[&str], files: &[PathBuf]) -> Vec<OsString> {
         .collect()
 }
 
-fn git_command(store: &Path) -> Command {
+/// A git command without any `GIT_` variable.
+pub(crate) fn bare_git() -> Command {
     let mut command = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().to_uppercase().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// A git command that finds its repository by the folder alone. In a hook of another repository,
+/// variables such as `GIT_DIR` name that one.
+pub(crate) fn plain_git() -> Command {
+    static LOCAL: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let output = bare_git().args(["rev-parse", "--local-env-vars"]).output();
+        // When this one cannot run, no other git command can.
+        output.map_or_else(
+            |_| Vec::new(),
+            |output| text(&output.stdout).lines().map(str::to_owned).collect(),
+        )
+    });
+    let mut command = Command::new("git");
+    for name in LOCAL.iter() {
+        // A person sets this one for every repository, such as an identity in a container. The
+        // settings of one `git -c` come in GIT_CONFIG_PARAMETERS instead.
+        if name != "GIT_CONFIG_COUNT" {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+pub(crate) fn git_command(store: &Path) -> Command {
+    let mut command = plain_git();
     // A save runs without a person at the terminal, so git must fail rather than ask.
     command.arg("-C").arg(store).env("GIT_TERMINAL_PROMPT", "0");
     command
 }
 
-fn git<I, S>(store: &Path, arguments: I) -> Result<Output, Error>
+pub(crate) fn git<I, S>(store: &Path, arguments: I) -> Result<Output, Error>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -1027,7 +1044,7 @@ where
 }
 
 /// The output of `git_ok` as bytes, because a file name may not be UTF-8.
-fn git_bytes<I, S>(store: &Path, arguments: I) -> Result<Vec<u8>, Error>
+pub(crate) fn git_bytes<I, S>(store: &Path, arguments: I) -> Result<Vec<u8>, Error>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -1048,7 +1065,11 @@ where
 }
 
 /// Runs git with `GIT_INDEX_FILE` set, so that it reads and writes that index, not the store's.
-fn git_ok_with_index<I, S>(store: &Path, index: &Path, arguments: I) -> Result<String, Error>
+pub(crate) fn git_ok_with_index<I, S>(
+    store: &Path,
+    index: &Path,
+    arguments: I,
+) -> Result<String, Error>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -1068,29 +1089,29 @@ where
     }
 }
 
-fn git_dir(store: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn git_dir(store: &Path) -> Result<PathBuf, Error> {
     Ok(PathBuf::from(
         git_ok(store, ["rev-parse", "--absolute-git-dir"])?.trim(),
     ))
 }
 
 #[cfg(unix)]
-fn path_of(name: &[u8]) -> PathBuf {
+pub(crate) fn path_of(name: &[u8]) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     PathBuf::from(OsStr::from_bytes(name))
 }
 
 #[cfg(not(unix))]
-fn path_of(name: &[u8]) -> PathBuf {
+pub(crate) fn path_of(name: &[u8]) -> PathBuf {
     PathBuf::from(text(name))
 }
 
-fn text(bytes: &[u8]) -> String {
+pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// Git's message on one line, for a report of one line.
-fn one_line(bytes: &[u8]) -> String {
+pub(crate) fn one_line(bytes: &[u8]) -> String {
     text(bytes)
         .lines()
         .map(str::trim)

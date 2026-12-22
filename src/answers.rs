@@ -83,11 +83,30 @@ impl Notes {
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").expect("a valid pattern"));
 
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a literal, and the tests run it"
+)]
+static LINKS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)").expect("a valid pattern"));
+
+/// The markers of a quote, a list item and a task in front of a line.
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a literal, and the tests run it"
+)]
+static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:> ?|[-*+] |[0-9]{1,9}[.)] |\[[ xX]\] )+").expect("a valid pattern")
+});
+
 /// The marks that may end a dated line.
 const MARKS: [&str; 2] = ["proposed", "set-aside"];
 
 /// The values of `status` that wait for an answer.
 const WAITING: [&str; 2] = ["proposed", "set-aside"];
+
+/// What stands for the `status` of an item in [`Version::waiting`]. A line has more parts.
+pub(crate) const STATUS: &str = "status";
 
 /// The values of `status` that the owner's answer gives.
 const ANSWERS: [&str; 2] = ["current", "rejected"];
@@ -153,10 +172,11 @@ impl Line {
 pub struct Version {
     lines: Vec<Line>,
     status: Option<String>,
+    plain: BTreeSet<String>,
 }
 
 impl Version {
-    /// Reads the dated lines and the `status` of a markdown file.
+    /// Reads the dated lines, the plain lines and the `status` of a markdown file.
     pub fn read(text: &str) -> Version {
         let Ok(front_matter) = front_matter::parse(text) else {
             return Version::default();
@@ -166,15 +186,40 @@ impl Version {
             .take(front_matter.body_line - 1)
             .map(str::len)
             .sum();
-        let lines = body::read(text, start)
-            .items
-            .iter()
-            .filter_map(|item| Line::read(&item.section, &item.text))
+        let body = body::read(text, start);
+        let mut lines = Vec::new();
+        let mut read: BTreeSet<usize> = body.headings.iter().map(|found| found.line).collect();
+        for item in &body.items {
+            if let Some(line) = Line::read(&item.section, &item.text) {
+                lines.push(line);
+                read.extend(item.line..=item.last_line);
+            }
+        }
+        let fields = ["title", "summary"].into_iter();
+        let plain = (1..)
+            .zip(text.lines())
+            .skip(front_matter.body_line - 1)
+            .filter(|(number, _)| !read.contains(number))
+            .map(|(_, line)| line)
+            .chain(fields.filter_map(|key| front_matter.text(key)))
+            .map(|line| {
+                let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+                MARKERS.replace(&words, "").into_owned()
+            })
+            // A table border says nothing, and many items hold the same link.
+            .filter(|line| LINKS.replace_all(line, "").contains(char::is_alphanumeric))
             .collect();
         Version {
             lines,
             status: front_matter.text("status").map(str::to_owned),
+            plain,
         }
+    }
+
+    /// The other text that a "forget this" can take away: each line of the body that is neither
+    /// dated, a heading nor only links, without the markers in front of it, and the values of `title` and `summary`.
+    pub(crate) fn plain(&self) -> &BTreeSet<String> {
+        &self.plain
     }
 
     /// How many proposals wait for the owner: a `status` of `proposed`, and each line with that mark.
@@ -184,6 +229,27 @@ impl Version {
             .iter()
             .filter(|line| line.mark && line.parts.last().is_some_and(|mark| mark == "proposed"));
         lines.count() + usize::from(self.status.as_deref() == Some("proposed"))
+    }
+
+    /// What waits for the owner's answer: each line with a mark, as its parts without the mark, and
+    /// [`STATUS`] when the `status` waits.
+    pub(crate) fn waiting(&self) -> BTreeSet<Vec<String>> {
+        let lines = self.lines.iter().filter(|line| line.mark);
+        let status = self.status.as_deref();
+        let status = status.is_some_and(|status| WAITING.contains(&status));
+        lines
+            .map(|line| line.unmarked().to_vec())
+            .chain(status.then(|| vec![STATUS.to_owned()]))
+            .collect()
+    }
+
+    /// Each line as its parts without the date and the mark, so that a line whose date was renewed
+    /// or whose proposal was answered is known again.
+    pub(crate) fn undated(&self) -> BTreeSet<Vec<String>> {
+        self.lines
+            .iter()
+            .map(|line| line.unmarked()[1..].to_vec())
+            .collect()
     }
 
     /// The lines of this version that `before` lacks, as their parts, mark included.

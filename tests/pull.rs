@@ -1,0 +1,1457 @@
+//! Tests of the pull and the push: two machines, each with its own clone of one bare repository.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const JANE: &str = "people/jane-doe.md";
+const JOHN: &str = "people/john-roe.md";
+const EMPTY_CORE: &str = "---\ntitle: Core\n---\n";
+
+/// A home folder with the stores `one` and `two` and their remote.
+struct Machines {
+    home: tempfile::TempDir,
+}
+
+struct Run {
+    code: Option<i32>,
+    out: String,
+    err: String,
+}
+
+impl Run {
+    fn is(self, code: i32) -> Run {
+        assert_eq!(
+            self.code,
+            Some(code),
+            "stdout: {}\nstderr: {}",
+            self.out,
+            self.err
+        );
+        self
+    }
+
+    fn says(self, text: &str) -> Run {
+        assert!(self.err.contains(text), "no {text:?} in: {}", self.err);
+        self
+    }
+
+    fn prints(self, text: &str) -> Run {
+        assert!(self.out.contains(text), "no {text:?} in: {}", self.out);
+        self
+    }
+}
+
+impl Machines {
+    /// Both machines hold `files`, saved by the first one.
+    fn with(files: &[(&str, &str)]) -> Machines {
+        let home = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
+        let machines = Machines { home };
+        fs::write(machines.path("gitconfig"), "").unwrap();
+        machines.kuma("one", &["init"]).is(0);
+        machines.git(".", &["init", "--bare", "-q", "-b", "main", "remote.git"]);
+        machines.git("one", &["remote", "add", "origin", "../remote.git"]);
+        machines.git("one", &["push", "-q", "-u", "origin", "main"]);
+        if !files.is_empty() {
+            machines.save("one", files, &[]).is(0);
+        }
+        machines.git(".", &["clone", "-q", "remote.git", "two"]);
+        machines
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.home.path().join(name)
+    }
+
+    fn command(&self, program: &str, folder: &str) -> Command {
+        let mut command = Command::new(program);
+        command
+            .current_dir(self.path(folder))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.home.path())
+            .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Kuma Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Kuma Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .env("KUMA_TODAY", "2030-01-10");
+        command
+    }
+
+    fn kuma(&self, store: &str, args: &[&str]) -> Run {
+        self.kuma_with(store, &[], args)
+    }
+
+    fn kuma_with(&self, store: &str, vars: &[(&str, &str)], args: &[&str]) -> Run {
+        let output = self
+            .command(env!("CARGO_BIN_EXE_kuma"), ".")
+            .envs(vars.iter().copied())
+            .arg("--store")
+            .arg(self.path(store))
+            .args(args)
+            .output()
+            .unwrap();
+        Run {
+            code: output.status.code(),
+            out: String::from_utf8(output.stdout).unwrap(),
+            err: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+
+    fn try_git(&self, folder: &str, args: &[&str]) -> Output {
+        self.command("git", folder).args(args).output().unwrap()
+    }
+
+    fn git(&self, folder: &str, args: &[&str]) -> String {
+        let output = self.try_git(folder, args);
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn write(&self, store: &str, file: &str, text: &str) {
+        let full = self.path(store).join(file);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
+    }
+
+    fn read(&self, store: &str, file: &str) -> String {
+        fs::read_to_string(self.path(store).join(file)).unwrap()
+    }
+
+    /// Writes the files and saves them with `options`. An empty text deletes the file.
+    fn save(&self, store: &str, files: &[(&str, &str)], options: &[&str]) -> Run {
+        let mut args = vec!["save"];
+        for (file, text) in files {
+            if text.is_empty() {
+                fs::remove_file(self.path(store).join(file)).unwrap();
+            } else {
+                self.write(store, file, text);
+            }
+            args.push(file);
+        }
+        args.extend(options);
+        self.kuma(store, &args)
+    }
+
+    /// Commits the files with plain git and without a check.
+    fn commit(&self, store: &str, files: &[(&str, &str)], message: &str) {
+        for (file, text) in files {
+            self.write(store, file, text);
+            self.git(store, &["add", "-f", file]);
+        }
+        self.git(store, &["commit", "-q", "--no-verify", "-m", message]);
+    }
+
+    fn head(&self, store: &str) -> String {
+        self.git(store, &["rev-parse", "HEAD"])
+    }
+
+    fn remote(&self) -> String {
+        self.git("remote.git", &["rev-parse", "main"])
+    }
+
+    fn status(&self, store: &str) -> String {
+        self.git(store, &["status", "--porcelain", "-uall"])
+    }
+
+    /// Asserts that the last save of the first machine is kept, and that neither the remote nor
+    /// anything else in the store folder changed since `remote`.
+    fn only_saved(&self, remote: &str) {
+        assert_eq!(self.remote(), remote, "the remote changed");
+        assert_eq!(self.status("one"), "");
+        assert_eq!(
+            self.git("one", &["rev-list", "--count", "@{upstream}..HEAD"]),
+            "1"
+        );
+        assert_eq!(self.git("one", &["log", "-1", "--format=%P"]).len(), 40);
+    }
+
+    /// A program that git runs on the remote while it receives a push.
+    fn on_push(&self, script: &str) {
+        let hook = self.path("remote.git/hooks/pre-receive");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, format!("#!/bin/sh\nunset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n{script}\n")).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn core(&self, line: &str) -> String {
+        assert!(self.home.path().exists());
+        format!("{EMPTY_CORE}\n{line}\n")
+    }
+
+    /// The text of `erased.md` with one more topic.
+    fn erased(&self, store: &str) -> String {
+        format!(
+            "{}\n\n- 2030-01-09 | A topic. | owner\n",
+            self.read(store, "erased.md").trim_end()
+        )
+    }
+}
+
+/// A person page with `agreed` and `entries` as dated lines.
+fn page(title: &str, agreed: &[&str], entries: &[&str]) -> String {
+    let lines = |lines: &[&str]| {
+        if lines.is_empty() {
+            String::new()
+        } else {
+            format!("\n{}\n", lines.join("\n"))
+        }
+    };
+    format!(
+        "---\ntype: person\ntitle: {title}\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
+        lines(agreed),
+        lines(entries)
+    )
+}
+
+// The pull and the push.
+
+#[test]
+fn two_saves_of_different_items_meet_in_one_merge_commit() {
+    let m = Machines::with(&[]);
+    m.save("two", &[(JOHN, &page("John Roe", &[], &[]))], &[])
+        .is(0);
+    let other = m.head("two");
+    m.write("one", "hot.md", &m.core("Not saved yet."));
+    m.write("one", "erased.md", &m.erased("one"));
+    m.git("one", &["add", "erased.md"]);
+    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(0)
+        .says(", and pushed\n");
+    let this = m.git("one", &["rev-parse", "HEAD^1"]);
+    assert_eq!(
+        m.git("one", &["log", "-1", "--format=%s", &this]),
+        format!("Save {JANE}")
+    );
+    assert_eq!(
+        m.git("one", &["log", "-1", "--format=%P%n%an <%ae>%n%B"]),
+        format!(
+            "{this} {other}\nKuma Test <test@example.invalid>\nMerge the saves of another machine"
+        )
+    );
+    assert_eq!(m.remote(), m.head("one"));
+    assert!(m.path("one").join(JOHN).exists());
+    // The edits that no save took stay as they are, the staged one included.
+    assert_eq!(m.status("one"), "M  erased.md\n M hot.md");
+    assert!(!m.path("one/.git/kuma-move").exists());
+
+    let head = m.head("one");
+    let again = m.kuma("one", &["save", JANE]).is(0);
+    assert_eq!(again.err, "kuma save: nothing to do\n");
+    assert_eq!((m.head("one"), m.remote()), (head.clone(), head.clone()));
+
+    // The other machine only moves.
+    m.kuma_with("two", &[("EDITOR", "true")], &["edit"]).is(0);
+    assert_eq!(m.head("two"), head);
+    assert_eq!(m.status("two"), "");
+}
+
+#[test]
+fn a_rejected_push_stops_after_one_merge() {
+    let m = Machines::with(&[]);
+    m.save("two", &[(JOHN, &page("John Roe", &[], &[]))], &[])
+        .is(0);
+    let remote = m.remote();
+    let pushes = m.path("pushes");
+    m.on_push(&format!("echo push >>{}\nexit 1", pushes.display()));
+    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(3)
+        .says("; not pushed, because the push failed: ")
+        .says("; the commit stays local, and the next save tries again\n");
+    assert_eq!(fs::read_to_string(&pushes).unwrap(), "push\n");
+    m.only_saved(&remote);
+    assert!(!m.path("one").join(JOHN).exists());
+
+    fs::remove_file(m.path("remote.git/hooks/pre-receive")).unwrap();
+    m.kuma("one", &["save", JANE]).is(0).says(", and pushed\n");
+    assert_eq!(m.remote(), m.head("one"));
+    assert!(m.path("one").join(JOHN).exists());
+}
+
+#[test]
+fn edit_pushes_the_saves_that_wait() {
+    let m = Machines::with(&[]);
+    m.commit("one", &[("hot.md", &m.core("By hand."))], "By hand");
+    let run = m.kuma_with("one", &[("EDITOR", "true")], &["edit"]).is(0);
+    assert_eq!(run.err, "");
+    assert_eq!(m.remote(), m.head("one"));
+}
+
+#[test]
+fn edit_opens_the_store_as_it_is_when_the_pull_stops() {
+    let m = Machines::with(&[]);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    m.save("one", &[("hot.md", &m.core("One."))], &[]).is(3);
+    let editor = [("EDITOR", "touch ../opened.txt;:")];
+    m.kuma_with("one", &editor, &["edit"])
+        .is(0)
+        .says("kuma edit: the changes of both machines to hot.md do not fit together; ")
+        .says("; the store opens without the newest changes\n");
+    assert!(m.path("opened.txt").exists());
+
+    // Another command holds the lock.
+    fs::remove_file(m.path("opened.txt")).unwrap();
+    fs::write(m.path("one/.git/kuma-save.lock"), "process 1").unwrap();
+    m.kuma_with("one", &editor, &["edit"])
+        .is(0)
+        .says("kuma-save.lock");
+    assert!(m.path("opened.txt").exists());
+}
+
+#[test]
+fn a_save_with_nothing_to_do_catches_up() {
+    let m = Machines::with(&[]);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    m.git("one", &["fetch", "-q"]);
+    let run = m.kuma("one", &["save", "erased.md"]).is(0);
+    assert_eq!(run.err, "kuma save: nothing to do, and pulled\n");
+    assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn another_store_format_on_one_side_stops_the_merge() {
+    let m = Machines::with(&[]);
+    let store_file = m.read("two", ".kuma.toml");
+    let newer = store_file.replace("store_format = 1", "store_format = 2");
+    m.commit("two", &[(".kuma.toml", &newer)], "A newer format");
+    m.git("two", &["push", "-q"]);
+    let remote = m.remote();
+    m.save("one", &[("hot.md", &m.core("One."))], &[])
+        .is(3)
+        .says("`store_format` in .kuma.toml differs")
+        .says("the next save tries again");
+    m.only_saved(&remote);
+}
+
+#[test]
+fn a_remote_with_another_history_is_not_joined() {
+    let m = Machines::with(&[]);
+    m.git("two", &["checkout", "-q", "--orphan", "new"]);
+    m.git(
+        "two",
+        &["commit", "-q", "--no-verify", "-m", "Another start"],
+    );
+    m.git("two", &["push", "-q", "--force", "origin", "new:main"]);
+    let remote = m.remote();
+    let head = m.head("one");
+    m.save("one", &[("hot.md", &m.core("One."))], &[])
+        .is(3)
+        .says("do not share exactly one last commit");
+    assert_eq!(m.remote(), remote);
+    assert_eq!(m.git("one", &["rev-parse", "HEAD^"]), head);
+}
+
+// What git may not decide.
+
+#[test]
+fn no_setting_or_attributes_file_joins_a_conflict() {
+    let union = "* merge=union\n";
+    let places: [(&str, &str, &str); 7] = [
+        ("one/.git/info/attributes", union, ""),
+        (
+            "attributes",
+            union,
+            "[core]\n\tattributesFile = ~/attributes\n",
+        ),
+        (".config/git/attributes", union, ""),
+        ("unused", "", "[merge]\n\tdefault = union\n"),
+        (".gitconfig", "[merge]\n\tdefault = union\n", ""),
+        ("one/.gitattributes", union, ""),
+        ("unused", "", ""),
+    ];
+    for (place, text, config) in places {
+        let m = Machines::with(&[]);
+        if place == "one/.gitattributes" {
+            m.save("one", &[(".gitattributes", text)], &[]).is(0);
+            m.git("two", &["pull", "-q"]);
+        } else {
+            m.write(".", place, text);
+        }
+        fs::write(m.path("gitconfig"), config).unwrap();
+        m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+        let remote = m.remote();
+        m.write("one", "hot.md", &m.core("One."));
+        // The last case sets union in the environment.
+        let vars = if text.is_empty() && config.is_empty() {
+            vec![
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "merge.default"),
+                ("GIT_CONFIG_VALUE_0", "union"),
+            ]
+        } else {
+            Vec::new()
+        };
+        let run = m.kuma_with("one", &vars, &["save", "hot.md"]);
+        assert_eq!(run.code, Some(3), "{place} {config}: {}", run.err);
+        assert!(
+            run.err.contains(
+                "; the changes of both machines to hot.md do not fit together; this version of kuma cannot settle that, so nothing was pushed, the commits stay local and the store folder did not change\n"
+            ),
+            "{place} {config}: {}",
+            run.err
+        );
+        m.only_saved(&remote);
+        assert_eq!(m.read("one", "hot.md"), m.core("One."));
+    }
+}
+
+#[test]
+fn an_edit_of_a_forgotten_item_does_not_land_in_a_similar_one() {
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
+    let entry = "- 2030-01-08 | Called. | claude";
+    m.save("two", &[(JANE, &page("Jane Doe", &[], &[entry]))], &[])
+        .is(0);
+    let remote = m.remote();
+    m.save(
+        "one",
+        &[
+            (JANE, ""),
+            (JOHN, &page("John Roe", &[], &[])),
+            ("erased.md", &m.erased("one")),
+        ],
+        &[],
+    )
+    .is(3)
+    .says("the changes of both machines to people/jane-doe.md do not fit together");
+    m.only_saved(&remote);
+}
+
+#[test]
+fn a_file_that_git_does_not_show_stops_the_move_and_stays() {
+    // An ignored file, and edits that a flag in the index hides from git status.
+    for flag in ["", "--skip-worktree", "--assume-unchanged"] {
+        for diverged in [false, true] {
+            let m = Machines::with(&[]);
+            let file = if flag.is_empty() {
+                fs::write(m.path("one/.git/info/exclude"), "notes.txt\n").unwrap();
+                m.commit("two", &[("notes.txt", "From two.\n")], "Two");
+                m.git("two", &["push", "-q"]);
+                "notes.txt"
+            } else {
+                m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+                m.git("one", &["update-index", flag, "hot.md"]);
+                "hot.md"
+            };
+            let remote = m.remote();
+            m.write("one", file, "Only here.\n");
+            let run = if diverged {
+                m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+            } else {
+                m.git("one", &["fetch", "-q"]);
+                m.kuma("one", &["save", "erased.md"])
+            }
+            .is(3);
+            let reason = if flag.is_empty() {
+                "the remote added notes.txt, where this machine holds a file that git ignores"
+            } else {
+                "the remote changed hot.md, which holds edits that no save took"
+            };
+            let run = run.says(reason);
+            assert_eq!(
+                run.err.contains("this machine lacks the newest changes"),
+                !diverged
+            );
+            assert_eq!(m.read("one", file), "Only here.\n");
+            // Git keeps no copy of a text that nobody saved.
+            let id = m.git("one", &["hash-object", file]);
+            assert!(!m.try_git("one", &["cat-file", "-e", &id]).status.success());
+            assert_eq!(m.remote(), remote);
+            assert!(!m.path("one/.git/kuma-move").exists());
+            assert!(!m.path("one/.git/kuma/aside").exists());
+        }
+    }
+}
+
+#[test]
+fn a_staged_edit_of_a_file_that_the_remote_changed_stops_the_pull() {
+    let m = Machines::with(&[]);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    m.write("one", "hot.md", &m.core("Staged."));
+    m.git("one", &["add", "hot.md"]);
+    m.write("one", "hot.md", EMPTY_CORE);
+    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(3)
+        .says("the remote changed hot.md, which holds edits");
+    assert_eq!(
+        format!("{}\n", m.git("one", &["show", ":hot.md"])),
+        m.core("Staged.")
+    );
+}
+
+#[test]
+fn the_owners_merge_settings_do_not_change_the_move() {
+    for config in [
+        "[merge]\n\tverifySignatures = true\n",
+        "[branch \"main\"]\n\tmergeOptions = --squash\n",
+        "[branch \"main\"]\n\tmergeOptions = --no-ff --no-commit\n",
+        "[branch \"main\"]\n\tmergeOptions = -s ours\n",
+        "[branch \"main\"]\n\tmergeOptions = -s subtree\n",
+        "[pull]\n\ttwohead = ours\n",
+        "[pull]\n\ttwohead = subtree\n",
+        "[merge]\n\tff = false\n\tautoStash = true\n[commit]\n\tgpgSign = true\n",
+    ] {
+        let m = Machines::with(&[]);
+        m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+        m.commit("one", &[("erased.md", &m.erased("one"))], "By hand");
+        m.write("one", ".rumdl.toml", "# Staged.\n");
+        m.git("one", &["add", ".rumdl.toml"]);
+        fs::write(m.path("gitconfig"), config).unwrap();
+        m.kuma("one", &["save", "erased.md"]).is(0);
+        assert_eq!(m.head("one"), m.remote(), "{config}");
+        assert_eq!(m.read("one", "hot.md"), m.core("Two."), "{config}");
+        assert_eq!(m.status("one"), "M  .rumdl.toml", "{config}");
+    }
+}
+
+#[test]
+fn a_git_variable_of_another_repository_changes_nothing() {
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        let m = Machines::with(&[]);
+        m.git(".", &["init", "--bare", "-q", "-b", "main", "other.git"]);
+        m.git(".", &["clone", "-q", "other.git", "other"]);
+        m.commit("other", &[("a.txt", "Pushed.\n")], "Pushed");
+        m.git("other", &["push", "-q"]);
+        let pushed = m.head("other");
+        m.commit("other", &[("a.txt", "Private.\n")], "Private");
+        m.write("other", "a.txt", "Not saved.\n");
+        let folder = match name {
+            "GIT_WORK_TREE" => m.path("other"),
+            "GIT_INDEX_FILE" => m.path("other/.git/index"),
+            "GIT_OBJECT_DIRECTORY" => m.path("other/.git/objects"),
+            _ => m.path("other/.git"),
+        };
+        let vars = [(name, folder.to_str().unwrap()), ("EDITOR", "true")];
+        let index = fs::read(m.path("other/.git/index")).unwrap();
+
+        m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+        let run = m.kuma_with("one", &vars, &["edit"]).is(0);
+        assert_eq!(run.err, "", "{name}");
+        assert_eq!(m.read("one", "hot.md"), m.core("Two."), "{name}");
+        m.write("one", JANE, &page("Jane Doe", &[], &[]));
+        m.kuma_with("one", &vars, &["save", JANE]).is(0);
+        assert_eq!(m.head("one"), m.remote(), "{name}");
+        assert_eq!(m.status("one"), "", "{name}");
+        // The first store of another folder is made there.
+        m.kuma_with("three", &vars, &["init"]).is(0);
+        assert!(m.path("three/.git/HEAD").exists(), "{name}");
+
+        assert_eq!(m.git("other.git", &["rev-parse", "main"]), pushed, "{name}");
+        assert_eq!(
+            m.git("other", &["log", "-1", "--format=%s"]),
+            "Private",
+            "{name}"
+        );
+        assert_eq!(m.read("other", "a.txt"), "Not saved.\n", "{name}");
+        assert_eq!(
+            fs::read(m.path("other/.git/index")).unwrap(),
+            index,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_setting_for_every_repository_in_the_environment_counts_and_one_of_another_command_does_not() {
+    let m = Machines::with(&[]);
+    m.write("one", JANE, &page("Jane Doe", &[], &[]));
+    let vars = [
+        ("GIT_CONFIG_COUNT", "2"),
+        ("GIT_CONFIG_KEY_0", "commit.gpgSign"),
+        ("GIT_CONFIG_VALUE_0", "true"),
+        ("GIT_CONFIG_KEY_1", "gpg.program"),
+        ("GIT_CONFIG_VALUE_1", "false"),
+    ];
+    m.kuma_with("one", &vars, &["save", JANE]).is(2);
+    let vars = [(
+        "GIT_CONFIG_PARAMETERS",
+        "'commit.gpgSign'='true' 'gpg.program'='false'",
+    )];
+    m.kuma_with("one", &vars, &["save", JANE]).is(0);
+}
+
+// The checks of the joined files.
+
+#[test]
+fn an_error_in_the_joined_files_stops_the_pull() {
+    let john = page("John Roe", &[], &[]);
+    let field =
+        page("Jane Doe", &[], &[]).replace("rests_on: []", "rests_on: [people/john-roe.md]");
+    let link = page("Jane Doe", &[], &[])
+        .replace("## Topics\n", "## Topics\n\nSee [John Roe](john-roe.md).\n");
+    for (jane, finding) in [
+        (&field, "people/jane-doe.md:9: [K006]"),
+        (&link, "people/jane-doe.md:24:16: [MD057]"),
+    ] {
+        let m = Machines::with(&[(JOHN, &john)]);
+        m.save("two", &[(JOHN, "")], &[]).is(0);
+        let remote = m.remote();
+        m.save("one", &[(JANE, jane)], &[])
+            .is(3)
+            .prints(finding)
+            .says("; the joined files need the changes that the lines above name; this version of kuma cannot settle that");
+        m.only_saved(&remote);
+        assert!(m.path("one").join(JOHN).exists());
+    }
+}
+
+#[test]
+fn a_changed_kind_or_never_rule_widens_the_check_of_the_joined_files() {
+    // One machine asks for a field that the item of the other lacks.
+    let m = Machines::with(&[]);
+    m.save("two", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(0);
+    let kind = m.read("one", "kinds/person.toml");
+    let template = m.read("one", "kinds/person.md");
+    let stricter = kind.replace(
+        "[fields.rests_on]",
+        "[fields.phone]\nrequired = true\n\n[fields.rests_on]",
+    );
+    let with_phone = template.replace("\nrests_on:", "\nphone:\nrests_on:");
+    let remote = m.remote();
+    m.save(
+        "one",
+        &[
+            ("kinds/person.toml", &stricter),
+            ("kinds/person.md", &with_phone),
+        ],
+        &[],
+    )
+    .is(3)
+    .prints("people/jane-doe.md:")
+    .prints("`phone`");
+    assert_eq!(m.remote(), remote);
+
+    // Another machine makes the never rules stricter than an unchanged file allows.
+    let token = format!("{EMPTY_CORE}\nToken {}\n", fake_token());
+    let m = Machines::with(&[]);
+    let strict = m.read("one", ".kuma.toml");
+    let warns = strict.replace("\"block\"", "\"warn\"");
+    m.save("one", &[(".kuma.toml", &warns)], &["--confirm"])
+        .is(0);
+    m.save("one", &[("hot.md", &token)], &[]).is(0);
+    m.git("two", &["pull", "-q"]);
+    m.commit("two", &[(".kuma.toml", &strict)], "Stricter");
+    m.git("two", &["push", "-q"]);
+    let remote = m.remote();
+    let run = m
+        .save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(3)
+        .prints("hot.md:5: [K010]");
+    assert!(!run.out.contains(&fake_token()), "{}", run.out);
+    m.only_saved(&remote);
+}
+
+/// A token in the form of a GitHub token, made at run time so that no secret sits in the source.
+fn fake_token() -> String {
+    format!("ghp_{}", "k8Jd3Qz9XvLm2Rt7Wb5Np1Ya4Cs6Hf0GeUi8")
+}
+
+#[test]
+fn a_secret_in_a_pulled_file_is_printed_and_does_not_stop_the_move() {
+    let m = Machines::with(&[]);
+    let broken = format!("{EMPTY_CORE}\nToken {}\n\n[[Jane]]\n", fake_token());
+    m.commit("two", &[("hot.md", &broken)], "Two");
+    m.git("two", &["push", "-q"]);
+    m.git("one", &["fetch", "-q"]);
+    let run = m
+        .kuma("one", &["save", "erased.md"])
+        .is(0)
+        .says(", and pulled; the never rules find");
+    assert!(run.out.starts_with("hot.md:5: [K010]"), "{}", run.out);
+    // Only the never rules run, and the token is not repeated.
+    assert_eq!(run.out.lines().count(), 1, "{}", run.out);
+    assert!(!run.out.contains(&fake_token()), "{}", run.out);
+    assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn a_missing_tool_is_no_error_of_the_joined_files() {
+    let m = Machines::with(&[]);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    m.commit("one", &[(JANE, &page("Jane Doe", &[], &[]))], "By hand");
+    let tools = m.path("tools");
+    fs::create_dir(&tools).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    for missing in ["betterleaks", "rumdl"] {
+        for tool in ["git", "sh", "rumdl", "betterleaks"] {
+            let link = tools.join(tool);
+            let _ = fs::remove_file(&link);
+            let found = std::env::split_paths(&path)
+                .map(|folder| folder.join(tool))
+                .find(|file| file.is_file())
+                .unwrap();
+            if tool != missing {
+                std::os::unix::fs::symlink(found, link).unwrap();
+            }
+        }
+        let remote = m.remote();
+        let run = m
+            .kuma_with(
+                "one",
+                &[("PATH", tools.to_str().unwrap())],
+                &["save", "erased.md"],
+            )
+            .is(3)
+            .says("; the commit stays local, and the next save tries again\n");
+        assert!(run.err.contains(missing), "{missing}: {}", run.err);
+        m.only_saved(&remote);
+    }
+}
+
+// Marks and answers.
+
+const SHED: &str = "- 2030-01-03 | Builds the shed. | claude | proposed";
+const AROUND: [&str; 4] = [
+    "- 2030-01-06 | Likes oak. | claude",
+    "- 2030-01-05 | Likes ash. | claude",
+    "- 2030-01-02 | Likes elm. | claude",
+    "- 2030-01-01 | Likes fir. | claude",
+];
+
+/// Jane's page with `first` on top, and `shed` between the other lines.
+fn sheds(first: &[&str], shed: &[&str]) -> String {
+    let lines = [first, &AROUND[..2], shed, &AROUND[2..]].concat();
+    page("Jane Doe", &lines, &[])
+}
+
+#[test]
+fn a_yes_against_a_no_stops_also_when_git_joins_them() {
+    let no = sheds(&[], &[]);
+    let yes = sheds(&["- 2030-01-09 | Builds the shed. | claude"], &[]);
+    let (no, yes) = ((&no, "--no"), (&yes, "--yes"));
+    for (first, last) in [(no, yes), (yes, no)] {
+        let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
+        m.save("two", &[(JANE, first.0)], &[first.1, JANE]).is(0);
+        let remote = m.remote();
+        m.save("one", &[(JANE, last.0)], &[last.1, JANE])
+            .is(3)
+            .prints("people/jane-doe.md: one machine saved the owner's yes for this item, and the other a no\n");
+        m.only_saved(&remote);
+
+        // The way out that the README gives.
+        let merge = [
+            "merge",
+            "-q",
+            "--no-ff",
+            "--no-commit",
+            "-s",
+            "ort",
+            "-X",
+            "no-renames",
+            "@{upstream}",
+        ];
+        m.git("one", &merge);
+        m.git("one", &["commit", "-q", "-m", "By hand"]);
+        m.kuma("one", &["save", JANE]).is(0);
+        assert_eq!(m.head("one"), m.remote());
+    }
+    let yes = yes.0;
+
+    // The same yes against a change of another line.
+    let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
+    let entry = "- 2030-01-08 | Called. | claude";
+    let called = sheds(&[], &[SHED]).replace("## Entries\n", &format!("## Entries\n\n{entry}\n"));
+    m.save("two", &[(JANE, &called)], &[]).is(0);
+    m.save("one", &[(JANE, yes)], &["--yes", JANE]).is(0);
+    let joined = m.read("one", JANE);
+    assert!(
+        joined.contains(entry) && !joined.contains("proposed"),
+        "{joined}"
+    );
+}
+
+#[test]
+fn an_answered_proposal_that_the_other_machine_moved_does_not_come_back() {
+    let john = page("John Roe", &[], &[]);
+    let m = Machines::with(&[(JANE, &sheds(&[], &[SHED])), (JOHN, &john)]);
+    m.save(
+        "two",
+        &[
+            (JANE, &sheds(&[], &[])),
+            (JOHN, &page("John Roe", &[SHED], &[])),
+        ],
+        &[],
+    )
+    .is(0);
+    let remote = m.remote();
+    m.save("one", &[(JANE, &sheds(&[], &[]))], &["--no", JANE])
+        .is(3)
+        .prints("people/john-roe.md: the merge would bring back a proposal that one machine answered or withdrew\n");
+    m.only_saved(&remote);
+}
+
+#[test]
+fn a_forgotten_line_does_not_come_back() {
+    let line = "- 2030-01-03 | Is ill. | owner";
+    let start = sheds(&[], &[line]);
+    let john = page("John Roe", &[], &[]);
+    let renewed = "- 2030-01-09 | Is ill. | owner";
+    let reworded = "- 2030-01-09 | Is not well. | owner";
+    for (file, text, message) in [
+        (
+            JANE,
+            sheds(&[renewed], &[]),
+            "one machine forgot something in this file, and the other changed the file",
+        ),
+        (
+            JANE,
+            sheds(&[reworded], &[]),
+            "one machine forgot something in this file, and the other changed the file",
+        ),
+        (
+            JOHN,
+            page("John Roe", &[renewed], &[]),
+            "the merge would bring back a line that one machine forgot",
+        ),
+        (JOHN, page("John Roe", &[AROUND[0]], &[]), ""),
+        // The forgotten line waited for an answer.
+        (
+            JOHN,
+            page(
+                "John Roe",
+                &["- 2030-01-09 | Is ill. | owner | proposed"],
+                &[],
+            ),
+            "the merge would bring back a line that one machine forgot",
+        ),
+    ] {
+        for forgets_first in [false, true] {
+            let m = Machines::with(&[(JANE, &start), (JOHN, &john)]);
+            let forget = |store: &str| {
+                let erased = m.erased(store);
+                m.save(
+                    store,
+                    &[(JANE, &sheds(&[], &[])), ("erased.md", &erased)],
+                    &[],
+                )
+            };
+            let last = if forgets_first {
+                forget("two").is(0);
+                m.save("one", &[(file, &text)], &[])
+            } else {
+                m.save("two", &[(file, &text)], &[]).is(0);
+                forget("one")
+            };
+            if message.is_empty() {
+                last.is(0);
+                assert_eq!(m.remote(), m.head("one"));
+            } else {
+                last.is(3).prints(&format!("{file}: {message}\n"));
+                assert_ne!(m.remote(), m.head("one"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_that_the_forgetting_machine_kept_elsewhere_stops_nothing() {
+    let line = "- 2030-01-03 | Is ill. | owner";
+    let john = |entries: &[&str]| page("John Roe", &[line], entries);
+    let m = Machines::with(&[(JANE, &sheds(&[], &[line])), (JOHN, &john(&[]))]);
+    m.save(
+        "two",
+        &[(JOHN, &john(&["- 2030-01-08 | Called. | claude"]))],
+        &[],
+    )
+    .is(0);
+    let erased = m.erased("one");
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[])), ("erased.md", &erased)],
+        &[],
+    )
+    .is(0);
+    assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn a_forgotten_sentence_that_is_no_dated_line_does_not_come_back() {
+    let sentence = "Jane is ill.";
+    let john = page("John Roe", &[], &[]);
+    let body = |line: &str| john.replace("## Topics\n", &format!("## Topics\n\n{line}\n"));
+    let summary = |text: &str| john.replace("A carpenter.", text);
+    let title = |text: &str| john.replace("John Roe", text);
+    let oak = |title: &str| {
+        page(title, &[], &[])
+            .replace(
+                "## Topics\n",
+                "## Topics\n\n- [Ann Poe](ann-poe.md)\n\n### Oak\n",
+            )
+            .replace("updated: 2026-12-20", "updated: 2026-12-21")
+    };
+    let core = format!("{EMPTY_CORE}\n{sentence}\n");
+    let hot = "hot.md";
+    // The file with the forgotten sentence, its text before and after, and the page of John that
+    // the other machine saves.
+    let cases = [
+        (hot, &*core, EMPTY_CORE, body(sentence), true),
+        (hot, &core, EMPTY_CORE, body("- Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("1. Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("1) Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("> Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("- [ ] Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, body("> - [x] Jane is ill."), true),
+        (hot, &core, EMPTY_CORE, summary(sentence), true),
+        (hot, &core, EMPTY_CORE, title(sentence), true),
+        (
+            JANE,
+            &page("Jane Doe", &[], &[]).replace("A carpenter.", sentence),
+            &page("Jane Doe", &[], &[]),
+            body(sentence),
+            true,
+        ),
+        (
+            JANE,
+            &page(sentence, &[], &[]),
+            &page("Jane Doe", &[], &[]),
+            body(sentence),
+            true,
+        ),
+        // Headings, links and the other fields repeat in every item, and other text is not forgotten.
+        (JANE, &page("Jane Doe", &[], &[]), "", john.clone(), false),
+        (JANE, &oak("Jane Doe"), "", oak("John Roe"), false),
+        (hot, &core, EMPTY_CORE, body("Jane is well."), false),
+    ];
+    for (number, (file, before, after, saved, stops)) in cases.iter().enumerate() {
+        // The first case runs in both orders, and the others alternate.
+        for forgets_first in [false, true] {
+            if number > 0 && forgets_first == (number % 2 == 0) {
+                continue;
+            }
+            let m = Machines::with(&[
+                (file, before),
+                ("people/ann-poe.md", &page("Ann Poe", &[], &[])),
+            ]);
+            let forget = |store: &str| {
+                let erased = m.erased(store);
+                m.save(store, &[(file, after), ("erased.md", &erased)], &[])
+            };
+            let last = if forgets_first {
+                forget("two").is(0);
+                m.save("one", &[(JOHN, saved)], &[])
+            } else {
+                m.save("two", &[(JOHN, saved)], &[]).is(0);
+                forget("one")
+            };
+            if *stops {
+                last.is(3).prints(&format!(
+                    "{JOHN}: the merge would bring back a line that one machine forgot\n"
+                ));
+                assert_ne!(m.remote(), m.head("one"));
+            } else {
+                last.is(0);
+                assert_eq!(m.remote(), m.head("one"));
+            }
+        }
+    }
+
+    // The machine that forgot keeps the sentence in an item that nobody changed.
+    let ann = page("Ann Poe", &[], &[]).replace("A carpenter.", sentence);
+    let m = Machines::with(&[(hot, &core), ("people/ann-poe.md", &ann)]);
+    m.save("two", &[(JOHN, &body(sentence))], &[]).is(0);
+    let erased = m.erased("one");
+    m.save("one", &[(hot, EMPTY_CORE), ("erased.md", &erased)], &[])
+        .is(0);
+}
+
+#[test]
+fn a_line_that_nobody_forgot_stops_nothing() {
+    // The first save forgets one sentence, and a later one rewords the other.
+    let kept = "Jane likes oak.";
+    let m = Machines::with(&[("hot.md", &format!("{EMPTY_CORE}\nJane is ill.\n{kept}\n"))]);
+    let erased = m.erased("one");
+    m.save(
+        "one",
+        &[("hot.md", &m.core(kept)), ("erased.md", &erased)],
+        &[],
+    )
+    .is(0);
+    m.save("one", &[("hot.md", &m.core("Jane likes ash."))], &[])
+        .is(0);
+    let john = page("John Roe", &[], &[]).replace("A carpenter.", kept);
+    m.save("two", &[(JOHN, &john)], &[]).is(0);
+
+    // Two dated lines that differ only before the line break.
+    let ill = "- 2030-01-03 | Is ill\n  since May. | owner";
+    let home = "- 2030-01-04 | Is at home\n  since May. | owner";
+    let m = Machines::with(&[(JANE, &sheds(&[], &[ill]))]);
+    let erased = m.erased("one");
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[])), ("erased.md", &erased)],
+        &[],
+    )
+    .is(0);
+    m.save("two", &[(JOHN, &page("John Roe", &[home], &[]))], &[])
+        .is(0);
+    assert_eq!(m.read("two", JOHN), page("John Roe", &[home], &[]));
+    assert_eq!(m.head("two"), m.remote());
+}
+
+#[test]
+fn what_both_machines_have_already_settles_nothing_new() {
+    // A yes and a "forget this" from before the last shared commit.
+    let second = "- 2030-01-04 | Builds the fence. | claude | proposed";
+    let line = "- 2030-01-03 | Is ill. | owner";
+    let m = Machines::with(&[(JANE, &sheds(&[], &[second, SHED, line]))]);
+    let fence = second.replace(" | proposed", "");
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[&fence, SHED, line]))],
+        &["--yes", JANE],
+    )
+    .is(0);
+    let erased = m.erased("one");
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[&fence, SHED])), ("erased.md", &erased)],
+        &[],
+    )
+    .is(0);
+    m.kuma_with("two", &[("EDITOR", "true")], &["edit"]).is(0);
+
+    m.save("one", &[(JANE, &sheds(&[], &[&fence]))], &["--no", JANE])
+        .is(0);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    assert_eq!(m.head("two"), m.remote());
+    assert_eq!(m.read("two", JANE), sheds(&[], &[&fence]));
+}
+
+// Two sessions on one machine.
+
+#[test]
+fn an_edit_or_a_commit_during_the_push_stops_the_move() {
+    for (script, reason) in [
+        (
+            "echo Edited. >>hot.md",
+            "the remote changed hot.md, which holds edits",
+        ),
+        (
+            "git commit -q --allow-empty --no-verify -m Between",
+            "another git command changed the branch meanwhile",
+        ),
+    ] {
+        let m = Machines::with(&[]);
+        m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+        m.on_push(&format!("cd {} && {script}", m.path("one").display()));
+        m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+            .is(3)
+            .says(reason);
+        assert!(!m.path("one/.git/kuma-move").exists());
+        fs::remove_file(m.path("remote.git/hooks/pre-receive")).unwrap();
+        // The merge is on the remote, and the next command goes on from there.
+        assert_eq!(
+            m.git("remote.git", &["log", "-1", "--format=%s", "main"]),
+            "Merge the saves of another machine"
+        );
+        if script.starts_with("echo") {
+            assert_eq!(m.read("one", "hot.md"), format!("{EMPTY_CORE}Edited.\n"));
+            m.git("one", &["checkout", "-q", "hot.md"]);
+        }
+        m.kuma("one", &["save", JANE]).is(0);
+        assert_eq!(m.head("one"), m.remote());
+        assert_eq!(m.read("one", "hot.md"), m.core("Two."));
+    }
+}
+
+// A crash.
+
+/// A first machine that is behind the second one by a change of `hot.md` and a new page of John,
+/// with the note of a move to there. Returns the machines and both ids.
+fn stopped() -> (Machines, String, String) {
+    let m = Machines::with(&[]);
+    m.save(
+        "two",
+        &[
+            ("hot.md", &m.core("Two.")),
+            (JOHN, &page("John Roe", &[], &[])),
+        ],
+        &[],
+    )
+    .is(0);
+    m.git("one", &["fetch", "-q"]);
+    let (this, target) = (m.head("one"), m.remote());
+    m.write("one", ".git/kuma-move", &format!("{this}\n{target}\n"));
+    (m, this, target)
+}
+
+#[test]
+fn a_move_that_stopped_halfway_is_undone_and_made_again() {
+    let (m, _, target) = stopped();
+    // The index and one file are new, and the branch and the other file are old.
+    m.git("one", &["read-tree", &target]);
+    m.write("one", "hot.md", &m.core("Two."));
+    m.write("one", ".git/index.lock", "");
+    let run = m.kuma("one", &["save", "erased.md"]).is(0);
+    assert_eq!(
+        run.err,
+        "kuma save: nothing to do, and pulled\nkuma save: a pull that stopped halfway was undone, and these files were missing: people/john-roe.md; if you deleted one, look whether it is back, and delete it again\n"
+    );
+    assert_eq!(m.head("one"), target);
+    assert_eq!(m.status("one"), "");
+    assert!(!m.path("one/.git/kuma-move").exists());
+}
+
+const ANN: &str = "people/ann-poe.md";
+
+/// A first machine whose move to the second one stopped: that one changed Jane's page, deleted
+/// Ann's and added John's. All three are missing here.
+fn stopped_and_missing() -> Machines {
+    let jane = page("Jane Doe", &[], &[]);
+    let m = Machines::with(&[(JANE, &jane), (ANN, &page("Ann Poe", &[], &[]))]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    let john = page("John Roe", &[], &[]);
+    m.save("two", &[(JANE, &called), (ANN, ""), (JOHN, &john)], &[])
+        .is(0);
+    m.git("one", &["fetch", "-q"]);
+    let note = format!("{}\n{}\n", m.head("one"), m.remote());
+    m.write("one", ".git/kuma-move", &note);
+    fs::remove_file(m.path("one").join(JANE)).unwrap();
+    fs::remove_file(m.path("one").join(ANN)).unwrap();
+    m
+}
+
+#[test]
+fn a_save_of_a_file_that_was_missing_after_a_stopped_move_stops() {
+    for file in [JANE, ANN, JOHN] {
+        let m = stopped_and_missing();
+        let (head, remote) = (m.head("one"), m.remote());
+        m.write("one", "erased.md", &m.erased("one"));
+        let next = if file == JOHN {
+            "the next pull brings it"
+        } else {
+            "it is back at the last commit"
+        };
+        m.kuma("one", &["save", file, "erased.md"]).is(1).says(&format!(
+            "kuma save: {file} was missing after a pull that stopped halfway, and kuma cannot tell who deleted it, so nothing was committed; {next}; "
+        ));
+        assert_eq!((m.head("one"), m.remote()), (head, remote));
+        assert_eq!(m.status("one"), "M erased.md");
+        assert_eq!(m.path("one").join(file).exists(), file != JOHN);
+
+        if file == JANE {
+            // Named again, the deletion is saved, and it meets the change of the other machine.
+            let run = m.save("one", &[(JANE, "")], &[]).is(3);
+            let run = run
+                .says("saved 1 file")
+                .says("people/jane-doe.md do not fit");
+            assert!(!run.err.contains("missing"), "{}", run.err);
+        }
+    }
+}
+
+#[test]
+fn a_file_that_was_missing_after_a_stopped_move_is_named_once() {
+    let missing =
+        "these files were missing: people/ann-poe.md, people/jane-doe.md, people/john-roe.md; ";
+    let editor = [("EDITOR", "true")];
+    for args in [&["edit"][..], &["save", "erased.md"]] {
+        let m = stopped_and_missing();
+        m.write("one", "erased.md", &m.erased("one"));
+        m.kuma_with("one", &editor, args).is(0).says(missing);
+        assert_eq!(
+            [JANE, ANN, JOHN].map(|file| m.path("one").join(file).exists()),
+            [true, false, true]
+        );
+        let run = m.kuma_with("one", &editor, args).is(0);
+        assert!(!run.err.contains("missing"), "{}", run.err);
+    }
+
+    // An undo that puts one file back and then fails still knows it the next time.
+    let m = stopped_and_missing();
+    let lock = m.path("one/.git/index.lock");
+    m.write("one", "people/jane-doe.md/kept.txt", "Kept.\n");
+    m.kuma("one", &["save", "erased.md"]).is(2);
+    fs::remove_dir_all(m.path("one").join(JANE)).unwrap();
+    m.git("one", &["checkout", "-q", "--", ANN]);
+    assert!(!lock.exists());
+    m.kuma("one", &["save", ANN]).is(1).says(ANN);
+}
+
+#[test]
+fn a_missing_file_that_changed_since_the_undo_is_saved() {
+    // The command that undid the move was killed before it named the file.
+    let jane = page("Jane Doe", &[], &[]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    for (text, code) in [(&*jane, 1), (&called, 0), ("", 0)] {
+        let m = Machines::with(&[(JANE, &jane), (ANN, &page("Ann Poe", &[], &[]))]);
+        m.write("one", ".git/kuma/missing", &format!("{JANE}\0"));
+        m.save("one", &[(JANE, text)], &[])
+            .is(code)
+            .says("these files were missing: people/jane-doe.md; ");
+        assert_eq!(m.status("one"), "");
+        assert_eq!(m.head("one"), m.remote());
+        let saved = m.try_git("remote.git", &["show", &format!("main:{JANE}")]);
+        assert_eq!(String::from_utf8(saved.stdout).unwrap(), text);
+    }
+}
+
+#[test]
+fn an_undo_that_cannot_finish_copies_a_file_once() {
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    m.save("two", &[("hot.md", &m.core("Two.")), (JANE, &called)], &[])
+        .is(0);
+    m.git("one", &["fetch", "-q"]);
+    let note = format!("{}\n{}\n", m.head("one"), m.remote());
+    m.write("one", ".git/kuma-move", &note);
+    m.write("one", "hot.md", "---\ntitle: Co");
+    // Half a copy counts as another text.
+    m.write("one", ".git/kuma/aside/hot.md", "---\ntit");
+    // The folder keeps the undo from its end.
+    fs::remove_file(m.path("one").join(JANE)).unwrap();
+    m.write("one", "people/jane-doe.md/kept.txt", "Kept.\n");
+    for _ in 0..3 {
+        m.kuma("one", &["save", "erased.md"]).is(2);
+        let mut copies: Vec<(String, String)> = fs::read_dir(m.path("one/.git/kuma/aside"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+                (name, fs::read_to_string(path).unwrap())
+            })
+            .collect();
+        copies.sort();
+        let expected = [("hot-2.md", "---\ntitle: Co"), ("hot.md", "---\ntit")];
+        assert_eq!(copies, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
+    }
+}
+
+#[test]
+fn a_merge_that_is_not_kumas_is_no_finished_move() {
+    // It keeps nothing of the other machine.
+    let (m, _, target) = stopped();
+    m.git("one", &["merge", "-q", "-s", "ours", "-m", "Ours", &target]);
+    let head = m.head("one");
+    let editor = [("EDITOR", "true")];
+    m.kuma("one", &["save", "erased.md"])
+        .is(2)
+        .says("kuma-move names: a merge that is not kuma's joined ");
+    m.kuma_with("one", &editor, &["edit"])
+        .is(0)
+        .says("a merge that is not kuma's joined ");
+    assert_eq!((m.head("one"), m.remote()), (head, target));
+    assert!(m.path("one/.git/kuma-move").exists());
+
+    // A commit on top of a finished move is an ordinary one.
+    let (m, _, target) = stopped();
+    m.git("one", &["merge", "-q", "--ff-only", &target]);
+    m.commit("one", &[("hot.md", &m.core("By hand."))], "By hand");
+    m.kuma("one", &["save", "erased.md"]).is(0);
+    assert_eq!(m.head("one"), m.remote());
+    assert_eq!(m.read("one", "hot.md"), m.core("By hand."));
+    assert!(!m.path("one/.git/kuma-move").exists());
+}
+
+#[test]
+fn a_file_with_unknown_text_is_set_aside_until_it_is_removed() {
+    let (m, this, _) = stopped();
+    m.write("one", "hot.md", &m.core("Edited after the crash."));
+    m.write("one", JOHN, "---\ntype: per");
+    // An older copy keeps its name.
+    m.write("one", ".git/kuma/aside/hot.md", "Older.\n");
+    let hot = m.path("one/.git/kuma/aside/hot-2.md");
+    let john = m.path("one/.git/kuma/aside").join(JOHN);
+    m.kuma("one", &["save", "hot.md"])
+        .is(1)
+        .says("kuma save: hot.md is back at the last commit")
+        .says(&format!("left {};", hot.display()))
+        .says(&format!("left {};", john.display()));
+    assert_eq!(
+        fs::read_to_string(&hot).unwrap(),
+        m.core("Edited after the crash.")
+    );
+    assert_eq!(fs::read_to_string(&john).unwrap(), "---\ntype: per");
+    assert_eq!(m.read("one", ".git/kuma/aside/hot.md"), "Older.\n");
+    assert_eq!(m.head("one"), this);
+    assert_eq!(m.status("one"), "");
+    assert!(!m.path("one").join(JOHN).exists());
+
+    let named = |run: Run| run.err.matches("/kuma/aside/").count();
+    assert_eq!(named(m.kuma("one", &["save", "erased.md"]).is(0)), 3);
+    assert_eq!(
+        named(m.kuma_with("one", &[("EDITOR", "true")], &["edit"]).is(0)),
+        3
+    );
+    fs::remove_dir_all(m.path("one/.git/kuma/aside")).unwrap();
+    assert_eq!(named(m.kuma("one", &["save", "erased.md"]).is(0)), 0);
+}
+
+#[test]
+fn an_undo_follows_no_symlink_and_deletes_no_folder() {
+    let (m, _, _) = stopped();
+    m.write(".", "outside.md", "Outside.\n");
+    fs::create_dir_all(m.path("one/people")).unwrap();
+    std::os::unix::fs::symlink(m.path("outside.md"), m.path("one").join(JOHN)).unwrap();
+    m.kuma("one", &["save", JOHN]).is(1);
+    assert_eq!(
+        fs::read_link(m.path("one/.git/kuma/aside").join(JOHN)).unwrap(),
+        m.path("outside.md")
+    );
+    assert_eq!(m.read(".", "outside.md"), "Outside.\n");
+
+    let (m, _, _) = stopped();
+    fs::remove_file(m.path("one/hot.md")).unwrap();
+    m.write("one", "hot.md/kept.txt", "Kept.\n");
+    m.kuma("one", &["save", "erased.md"])
+        .is(2)
+        .says("hot.md is a folder where the last commit holds a file");
+    assert_eq!(m.read("one", "hot.md/kept.txt"), "Kept.\n");
+    assert!(m.path("one/.git/kuma-move").exists());
+}
+
+#[test]
+fn an_undo_leaves_the_other_files_and_a_finished_move_alone() {
+    // The edit is in a file that the move does not touch.
+    let (m, _, target) = stopped();
+    m.write("one", "erased.md", &m.erased("one"));
+    m.kuma("one", &["save", "hot.md"]).is(0);
+    assert_eq!(m.status("one"), "M erased.md");
+    assert_eq!(m.head("one"), target);
+
+    // The move reached its end, and the edit came later.
+    let (m, _, target) = stopped();
+    m.git("one", &["merge", "-q", "--ff-only", &target]);
+    m.write("one", "hot.md", &m.core("Edited later."));
+    m.kuma("one", &["save", "erased.md"]).is(0);
+    assert_eq!(m.read("one", "hot.md"), m.core("Edited later."));
+    assert!(!m.path("one/.git/kuma-move").exists());
+    assert!(!m.path("one/.git/kuma/aside").exists());
+}
+
+#[test]
+fn without_a_stopped_move_nothing_is_undone() {
+    let (m, this, _) = stopped();
+    fs::remove_file(m.path("one/.git/kuma-move")).unwrap();
+    m.write("one", ".git/index.lock", "");
+    m.kuma("one", &["save", "erased.md"])
+        .is(3)
+        .says("another git command is running in the store")
+        .says("index.lock");
+    assert!(m.path("one/.git/index.lock").exists());
+    assert!(!m.path("one/.git/kuma-move").exists());
+    assert_eq!(m.head("one"), this);
+    assert_eq!(m.status("one"), "");
+}
+
+#[test]
+fn a_note_that_names_no_commits_stops_every_command() {
+    let (m, this, _) = stopped();
+    for note in ["", "one line\n", "no\ncommits\n"] {
+        m.write("one", ".git/kuma-move", note);
+        m.save("one", &[("hot.md", &m.core("One."))], &[])
+            .is(2)
+            .says("kuma-move");
+        assert_eq!(m.head("one"), this);
+        assert_eq!(m.read("one", "hot.md"), m.core("One."));
+        assert!(m.path("one/.git/kuma-move").exists());
+    }
+}
+
+#[test]
+fn a_move_that_git_cannot_finish_is_undone_at_once() {
+    let (m, this, target) = stopped();
+    fs::remove_file(m.path("one/.git/kuma-move")).unwrap();
+    // Git writes the files first and the branch last.
+    let lock = m.path("one/.git/refs/heads/main.lock");
+    fs::write(&lock, "").unwrap();
+    m.kuma("one", &["save", "erased.md"])
+        .is(3)
+        .says("the move failed: ")
+        .says("refs/heads/main.lock");
+    let unchanged = || {
+        assert_eq!(m.head("one"), this);
+        assert_eq!(m.status("one"), "");
+        assert_eq!(m.read("one", "hot.md"), EMPTY_CORE);
+        assert!(!m.path("one").join(JOHN).exists());
+        assert!(!m.path("one/.git/kuma-move").exists());
+        assert!(!m.path("one/.git/kuma/aside").exists());
+    };
+    unchanged();
+    fs::remove_file(&lock).unwrap();
+
+    // Git writes hot.md and fails on the page of John.
+    let people = m.path("one/people");
+    fs::create_dir_all(&people).unwrap();
+    fs::set_permissions(&people, fs::Permissions::from_mode(0o555)).unwrap();
+    m.kuma("one", &["save", "erased.md"])
+        .is(3)
+        .says("the move failed: ");
+    fs::set_permissions(&people, fs::Permissions::from_mode(0o755)).unwrap();
+    unchanged();
+
+    m.kuma("one", &["save", "erased.md"]).is(0);
+    assert_eq!(m.head("one"), target);
+}
+
+// The running record.
+
+#[test]
+fn the_log_shows_the_answers_of_a_merge_commit_and_no_other_event_of_it() {
+    let m = Machines::with(&[]);
+    m.save("two", &[(JOHN, &page("John Roe", &[], &[]))], &[])
+        .is(0);
+    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(0);
+    let events = |m: &Machines| -> BTreeSet<String> {
+        let log = m.kuma("one", &["log"]).is(0).out;
+        let count = log.lines().count();
+        let events: BTreeSet<String> = log
+            .lines()
+            .map(|line| line.split_once(" | ").unwrap().1.to_owned())
+            .filter(|event| event.contains("people/"))
+            .collect();
+        assert_eq!(
+            log.matches("people/").count(),
+            events.len(),
+            "{count} lines: {log}"
+        );
+        events
+    };
+    let added = [JANE, JOHN].map(|item| format!("added | {item}"));
+    assert_eq!(events(&m), added.clone().into());
+
+    m.git(
+        "one",
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            "Settle\n\nYes: people/jane-doe.md",
+        ],
+    );
+    let [jane, john] = added;
+    assert_eq!(
+        events(&m),
+        [jane, john, format!("confirmed | {JANE}")].into()
+    );
+}
+
+#[test]
+fn the_log_hides_a_path_that_another_machine_forgot() {
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
+    // The use is recorded after the "forget this", on a machine that does not know of it.
+    m.save("two", &[(JANE, ""), ("erased.md", &m.erased("two"))], &[])
+        .is(0);
+    m.kuma("one", &["save", "--used", JANE]).is(0);
+    let log = m.kuma("one", &["log"]).is(0).out;
+    assert!(log.contains("| erased | erased.md\n"), "{log}");
+    assert!(!log.contains(JANE), "{log}");
+
+    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(0);
+    let log = m.kuma("one", &["log"]).is(0).out;
+    assert_eq!(log.matches(JANE).count(), 1, "{log}");
+    assert!(log.contains(&format!("| added | {JANE}\n")), "{log}");
+}

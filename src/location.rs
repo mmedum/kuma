@@ -7,7 +7,6 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use crate::{defaults, kinds, save};
 
@@ -460,6 +459,14 @@ pub fn check_store(folder: &Path) -> Result<(), Error> {
     }
 }
 
+/// The `store_format` that the text of a `.kuma.toml` names, if it can be read.
+pub(crate) fn format_of(text: &str) -> Option<i64> {
+    text.parse::<toml::Table>()
+        .ok()?
+        .get("store_format")?
+        .as_integer()
+}
+
 /// What `kuma init` or `kuma use` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -620,7 +627,7 @@ fn undo_init(store: &Path, created: Option<&Path>) {
 
 /// Runs git with `args`, and turns a failure into an error that names `store`.
 fn git(store: &Path, args: &[&std::ffi::OsStr]) -> Result<(), Error> {
-    let output = Command::new("git")
+    let output = save::plain_git()
         .args(args)
         .output()
         .map_err(|error| Error::Git(store.to_path_buf(), error.to_string()))?;
@@ -648,7 +655,7 @@ pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
     }
     check_store(&store)?;
     // The running record is derived from the history, so part of it would be missing (D-24).
-    let shallow = Command::new("git")
+    let shallow = save::plain_git()
         .arg("-C")
         .arg(&store)
         .args(["rev-parse", "--is-shallow-repository"])

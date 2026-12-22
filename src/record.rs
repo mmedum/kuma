@@ -26,56 +26,46 @@ impl fmt::Display for Event {
     }
 }
 
-/// The events of one commit, and the paths that it erased.
-struct Commit {
+/// One commit of the history, as the record reads it.
+pub(crate) struct Commit {
+    pub(crate) id: String,
     date: String,
-    events: Vec<Event>,
+    pub(crate) events: Vec<Event>,
+    /// Whether the owner said "forget this": the commit adds a line to `erased.md`.
+    pub(crate) forgets: bool,
+    /// The paths that a "forget this" deleted.
     erased: Vec<String>,
 }
 
 /// The events of the record, newest first. With `since`, a date as YYYY-MM-DD, only the
 /// commits of that day and later count.
 ///
-/// A path that a "forget this" commit deleted is left out of that commit and of every older one,
-/// an event comes at most once per item and commit, and a `used` line at most once per item and
-/// day.
+/// A path that a "forget this" commit deleted is left out of every commit that does not descend
+/// from it, also when another machine made that commit later. An event comes at most once per
+/// item and commit, and a `used` line at most once per item and day.
 pub fn events(store: &Path, since: Option<&str>) -> Result<Vec<Event>, Error> {
-    let log = save::git_ok(
-        store,
-        // The options fix what the owner's git settings could change: color, prefixes, the
-        // diff of the first commit, diff attributes and the time zone of the dates.
-        [
-            "-c",
-            "core.quotePath=false",
-            "-c",
-            "log.showRoot=true",
-            "log",
-            "--no-merges",
-            "--no-renames",
-            "--no-color",
-            "--no-textconv",
-            "--text",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--date=short-local",
-            "--patch-with-raw",
-            "--unified=0",
-            "--format=%x01%ad%x00%(trailers:only,unfold)%x00",
-        ],
-    )?;
-    let commits: Vec<Commit> = log.split('\u{1}').filter_map(read_commit).collect();
-    let mut hidden: BTreeSet<&str> = BTreeSet::new();
+    let commits = commits(store, "HEAD")?;
+    let mut hidden: Vec<(&[String], BTreeSet<String>)> = Vec::new();
+    for commit in commits.iter().filter(|commit| !commit.erased.is_empty()) {
+        let range = format!("{}..HEAD", commit.id);
+        let later = save::git_ok(store, ["rev-list", "--ancestry-path", &range])?;
+        hidden.push((&commit.erased, later.lines().map(str::to_owned).collect()));
+    }
+    let is_hidden = |commit: &Commit, path: &String| {
+        hidden
+            .iter()
+            .any(|(paths, later)| paths.contains(path) && !later.contains(&commit.id))
+    };
     let mut used: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut events = Vec::new();
     for commit in &commits {
-        hidden.extend(commit.erased.iter().map(String::as_str));
         if since.is_some_and(|since| commit.date.as_str() < since) {
             continue;
         }
         // A save can name one item twice in the same option.
         let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
         for event in &commit.events {
-            if hidden.contains(event.path.as_str())
+            if is_hidden(commit, &event.path)
                 || !seen.insert((event.event, &event.path))
                 || (event.event == "used" && !used.insert((&event.date, &event.path)))
             {
@@ -87,9 +77,41 @@ pub fn events(store: &Path, since: Option<&str>) -> Result<Vec<Event>, Error> {
     Ok(events)
 }
 
-/// Reads one commit of the log: the date, the trailers, then the raw lines and the patch.
+/// The commits of `range`, newest first. A merge commit shows only its trailers, because the
+/// commits that it joins hold every other event.
+pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
+    let log = save::git_ok(
+        store,
+        // The options fix what the owner's git settings could change: color, prefixes, the
+        // diff of the first commit, diff attributes and the time zone of the dates.
+        [
+            "-c",
+            "core.quotePath=false",
+            "-c",
+            "log.showRoot=true",
+            "log",
+            "--diff-merges=off",
+            "--no-renames",
+            "--no-color",
+            "--no-textconv",
+            "--text",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--date=short-local",
+            "--patch-with-raw",
+            "--unified=0",
+            "--format=%x01%H%x00%ad%x00%(trailers:only,unfold)%x00",
+            range,
+            "--",
+        ],
+    )?;
+    Ok(log.split('\u{1}').filter_map(read_commit).collect())
+}
+
+/// Reads one commit of the log: the id, the date, the trailers, then the raw lines and the patch.
 fn read_commit(chunk: &str) -> Option<Commit> {
-    let mut fields = chunk.splitn(3, '\0');
+    let mut fields = chunk.splitn(4, '\0');
+    let id = fields.next()?.trim().to_owned();
     let date = fields.next()?.trim().to_owned();
     if date.is_empty() {
         return None;
@@ -129,7 +151,7 @@ fn read_commit(chunk: &str) -> Option<Commit> {
             removed.insert(normal(text));
         }
     }
-    let erase = added
+    let forgets = added
         .get("erased.md")
         .is_some_and(|lines| lines.iter().any(|line| line.starts_with("- ")));
     let mut events = Vec::new();
@@ -147,12 +169,12 @@ fn read_commit(chunk: &str) -> Option<Commit> {
             'D' => "removed",
             _ => "changed",
         };
-        if path == "erased.md" && erase {
+        if path == "erased.md" && forgets {
             push("erased", path);
         } else {
             push(event, path);
         }
-        if *status == 'D' && erase {
+        if *status == 'D' && forgets {
             erased.push(path.clone());
         }
         // A proposed line that the commit removes elsewhere moved, as to a history item.
@@ -178,8 +200,10 @@ fn read_commit(chunk: &str) -> Option<Commit> {
         push(event, value.trim());
     }
     Some(Commit {
+        id,
         date,
         events,
+        forgets,
         erased,
     })
 }
