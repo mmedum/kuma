@@ -1193,23 +1193,38 @@ fn git(folder: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {output:?}");
 }
 
+/// Commits every file of the store without the checks of the hook.
+fn commit_all(store: &Store) {
+    git(&store.root(), &["add", "--all"]);
+    git(
+        &store.root(),
+        &["commit", "--quiet", "--no-verify", "-m", "x"],
+    );
+}
+
+/// The text of one part, from a run that must exit 0 and print nothing else.
+fn start(store: &Store, part: &str) -> String {
+    let (code, stdout, stderr) = store.kuma(&["start", part]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    stdout
+}
+
+/// How `kuma start core` begins in a store.
+fn start_head(store: &Store) -> String {
+    format!(
+        "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n",
+        store.root().display()
+    )
+}
+
+const EMPTY_CORE: &str = "\nThe core page, `hot.md`, is empty.\n";
+
 #[test]
-fn start_prints_the_core_and_what_needs_attention() {
+fn start_prints_the_saved_core_and_what_needs_attention() {
     let store = Store::new();
     let root = store.root();
-    let head = format!(
-        "# Kuma, the owner's memory\n\nThe store is {}.\n",
-        root.display()
-    );
-    let start = || {
-        let (code, stdout, stderr) = store.kuma(&["start", "core"]);
-        assert_eq!((code, stderr.as_str()), (Some(0), ""));
-        stdout
-    };
-    assert_eq!(
-        start(),
-        format!("{head}\nThe core page, `hot.md`, is empty.\n")
-    );
+    let head = start_head(&store);
+    assert_eq!(start(&store, "core"), format!("{head}{EMPTY_CORE}"));
 
     // One proposal is a whole item, and the other is a line of a page that the owner stated.
     let common = ["--title", "Shed", "--summary", "S."];
@@ -1220,26 +1235,30 @@ fn start_prints_the_core_and_what_needs_attention() {
         "## Current state\n",
         "## Current state\n\n- 2026-12-20 | Started | claude | proposed\n- 2026-12-19 | Bought | owner\n- 2026-12-18 | Drawn | claude | set-aside\n",
     );
+    // The body may start right below the field block.
     store.edit(
         "erased.md",
         "title: Erased\n---\n",
-        "title: Erased\n---\n\n- 2026-12-20 | The boat | owner\n",
+        "title: Erased\n---\n- 2026-12-20 | The boat | owner\n",
     );
     store.edit(
         "hot.md",
         "title: Core\n---\n",
         "title: Core\n---\n\nThe owner builds a shed.\n",
     );
-    let rest = "\n## Forgotten topics\n\nThe owner asked to forget these. Do not suggest them again.\n\n- 2026-12-20 | The boat | owner\n\n## Core\n\nThe owner builds a shed.\n";
-    let proposals = "- 2 proposals wait for the owner's yes or no, in people/shed.md, projects/shed.md. Ask at a pause, and use none as a fact before.\n";
+    // Nothing that is not saved shows as content.
     assert_eq!(
-        start(),
+        start(&store, "core"),
         format!(
-            "{head}\n{proposals}- 4 files are not saved: erased.md, hot.md, people/shed.md, projects/shed.md. Another session may be at work there; if none is, save.\n{rest}"
+            "{head}\n- 4 files are not saved, and this text leaves the edits out: erased.md, hot.md, people/shed.md, projects/shed.md. Another session may be at work there, so do not save them. Tell the owner when they are still there at the end.\n{EMPTY_CORE}"
         )
     );
 
-    // A commit that no remote has yet.
+    commit_all(&store);
+    let rest = "\n## Forgotten topics\n\nThe owner asked to forget these. Do not bring them up or propose to remember them again.\n\n- 2026-12-20 | The boat | owner\n\n## Core\n\nThe owner builds a shed.\n";
+    let proposals = "- 2 proposals wait for the owner's yes or no, in people/shed.md, projects/shed.md. Ask at a pause, at most 7 at a time. None is a fact until the owner says yes.\n";
+    assert_eq!(start(&store, "core"), format!("{head}\n{proposals}{rest}"));
+
     git(
         store.home.path(),
         &["init", "--quiet", "--bare", "remote.git"],
@@ -1249,17 +1268,32 @@ fn start_prints_the_core_and_what_needs_attention() {
         &root,
         &["remote", "add", "origin", remote.to_str().unwrap()],
     );
-    git(&root, &["push", "--quiet", "-u", "origin", "main"]);
-    git(&root, &["add", "--all"]);
-    git(&root, &["commit", "--quiet", "--no-verify", "-m", "x"]);
+    let no_upstream = "- No save is pushed, because the branch main has no upstream; run git push --set-upstream origin main once.\n";
     assert_eq!(
-        start(),
+        start(&store, "core"),
+        format!("{head}\n{proposals}{no_upstream}{rest}")
+    );
+    git(&root, &["push", "--quiet", "-u", "origin", "main"]);
+    assert_eq!(start(&store, "core"), format!("{head}\n{proposals}{rest}"));
+    git(
+        &root,
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--no-verify",
+            "-m",
+            "x",
+        ],
+    );
+    assert_eq!(
+        start(&store, "core"),
         format!("{head}\n{proposals}- 1 save is not pushed. The next save tries again.\n{rest}")
     );
 }
 
 #[test]
-fn start_names_the_kinds_and_the_pages_that_are_in_use() {
+fn start_names_the_kinds_and_the_pages() {
     let store = Store::new();
     let new = |kind: &str, title: &str, origin: &str| {
         store.new_item(&[
@@ -1274,38 +1308,52 @@ fn start_names_the_kinds_and_the_pages_that_are_in_use() {
     };
     new("person", "Jane Doe", "owner");
     new("person", "Max", "claude");
+    new("person", "Nora", "owner");
     new("project", "Old shed", "owner");
+    new("project", "Job search", "owner");
     new("fact", "Shoe size", "owner");
+    new("fact", "Coat size", "owner");
     store.edit("people/jane-doe.md", "aliases: []", "aliases: [Janey, JD]");
+    store.edit("people/nora.md", "status: current\n", "");
     store.edit(
         "projects/old-shed.md",
         "status: current",
         "status: replaced",
     );
-    let (code, stdout, stderr) = store.kuma(&["start", "index"]);
-    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    store.edit(
+        "projects/job-search.md",
+        "status: current",
+        "status: set-aside",
+    );
+    assert!(!start(&store, "index").contains("Jane"));
+    commit_all(&store);
+    let index = start(&store, "index");
     assert!(
-        stdout.contains("\n- fact: One item per fact about the owner"),
-        "{stdout}"
+        index.contains(&format!("starts at {}.\n", store.root().display())),
+        "{index}"
     );
     assert!(
-        stdout.contains(" When: The owner decides something that later work depends on.\n"),
-        "{stdout}"
+        index.contains("\n- fact: One item per fact about the owner"),
+        "{index}"
     );
     assert!(
-        stdout.ends_with(
-            "\n## Pages\n\n- Jane Doe, also Janey, JD (person, people/jane-doe.md)\n- Max (person, people/max.md, proposed)\n"
+        index.contains(" When: The owner decides something that later work depends on.\n"),
+        "{index}"
+    );
+    assert!(
+        index.ends_with(
+            "\n## Other items\n\n2 fact. `kuma list --kind <kind>` prints their titles.\n\n## Pages\n\n- Jane Doe, also Janey, JD (person, people/jane-doe.md)\n- Max (person, people/max.md, proposed)\n- Nora (person, people/nora.md, no status)\n- Job search (project, projects/job-search.md, set-aside)\n"
         ),
-        "{stdout}"
+        "{index}"
     );
     // Without a part, both print.
-    let first = store.kuma(&["start", "core"]).1;
+    let first = start(&store, "core");
     let (code, both, _) = store.kuma(&["start"]);
-    assert_eq!((code, both), (Some(0), format!("{first}\n{stdout}")));
+    assert_eq!((code, both), (Some(0), format!("{first}\n{index}")));
 }
 
 #[test]
-fn start_cuts_a_long_core_and_keeps_what_needs_attention() {
+fn start_cuts_long_parts_and_says_where_the_rest_is() {
     let store = Store::new();
     let line = format!("- {}\n", "word ".repeat(30).trim_end());
     store.edit(
@@ -1313,67 +1361,164 @@ fn start_cuts_a_long_core_and_keeps_what_needs_attention() {
         "title: Core\n---\n",
         &format!("title: Core\n---\n\n{}", line.repeat(150)),
     );
+    let topic = "- 2026-12-20 | The boat | owner\n";
     store.edit(
         "erased.md",
         "title: Erased\n---\n",
-        "title: Erased\n---\n\n- 2026-12-20 | The boat | owner\n",
+        &format!("title: Erased\n---\n\n{}", topic.repeat(300)),
     );
-    let (code, stdout, _) = store.kuma(&["start", "core"]);
-    assert_eq!(code, Some(0));
-    assert!(stdout.len() <= 10_000, "{}", stdout.len());
-    let first = stdout.lines().next().unwrap();
-    assert!(first.starts_with("This text is cut"), "{first}");
+    let page = store.read("kinds/person.md");
+    fs::create_dir(store.root().join("people")).unwrap();
+    for number in 0..300 {
+        let page = page.replace("title:", &format!("title: Someone {number}"));
+        fs::write(store.root().join(format!("people/p-{number}.md")), page).unwrap();
+    }
+    commit_all(&store);
+    // More than ten names are counted, not listed.
+    for number in 0..12 {
+        fs::write(store.root().join(format!("people/q-{number:02}.md")), "").unwrap();
+    }
+
+    let core = start(&store, "core");
+    assert!(core.len() <= 10_000, "{}", core.len());
+    assert_eq!(
+        core.lines().next().unwrap(),
+        format!(
+            "The core at the end of this text is cut. Read all of {} before you go on.",
+            store.root().join("hot.md").display()
+        )
+    );
+    assert!(core.contains("people/q-09.md and 2 more. "), "{core}");
+    // The forgotten topics leave room for the core.
     assert!(
-        first.contains(store.root().join("hot.md").to_str().unwrap()),
-        "{first}"
+        core.contains("\nNot every topic is here. Read `erased.md` "),
+        "{core}"
     );
-    assert!(stdout.contains("| The boat |"));
-    assert!(stdout.contains("- 2 files are not saved: "));
-    assert!(stdout.ends_with(&line));
+    let topics = core.matches(topic).count();
+    assert!((80..=93).contains(&topics), "{topics}");
+    assert!(core.matches(&line).count() > 30);
+
+    let index = start(&store, "index");
+    assert!(index.len() <= 10_000, "{}", index.len());
+    assert!(
+        index.starts_with("Not every page is here. Run `kuma list` "),
+        "{index}"
+    );
+    assert!(
+        index.contains("- Someone 0 (person, people/p-0.md"),
+        "{index}"
+    );
 }
 
 #[test]
 fn start_tells_a_problem_in_its_text_and_never_fails() {
     let store = Store::new();
-    store.new_item(&[
-        "person",
-        "--title",
-        "Jane",
-        "--summary",
-        "S.",
-        "--origin",
-        "owner",
-    ]);
+    let owner = ["--title", "Jane", "--summary", "S.", "--origin", "owner"];
+    store.new_item(&[&["person"], &owner[..]].concat());
+    store.new_item(&[&["fact"], &owner[..]].concat());
     store.edit("people/jane.md", "title: Jane", "title: [Jane");
-    store.edit("hot.md", "---\ntitle", "title");
+    // The items of a kind that cannot be read are read all the same.
+    store.edit("facts/jane.md", "status: current", "status: proposed");
     store.edit("kinds/fact.toml", "page = false", "page = 1");
-    let (code, stdout, stderr) = store.kuma(&["start", "core"]);
-    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    store.edit("hot.md", "---\ntitle", "title");
+    store.edit("erased.md", "---\ntitle", "title");
+    // The raw text of a source item proposes nothing.
+    store.new_item(
+        &[
+            &["source"],
+            &owner[..],
+            &["--field", "location=https://example.invalid/a"],
+        ]
+        .concat(),
+    );
+    let source = store.root().join("sources/2026-12-20-jane.md");
+    let raw = fs::read_to_string(&source).unwrap() + "\n- 2026-12-01 | a | b | proposed\n";
+    fs::write(source, raw).unwrap();
+    store.edit(".kuma.toml", "secrets = \"block\"", "secrets = 5");
+    fs::write(
+        store.root().join("people/latin.md"),
+        b"---\ntitle: \xe6\n---\n",
+    )
+    .unwrap();
+    commit_all(&store);
+    let text = start(&store, "core");
     for expected in [
-        "\n- 1 item is not readable: people/jane.md. Run `kuma check`.\n",
+        "\n- 1 proposal waits for the owner's yes or no, in facts/jane.md. ",
+        "\n- 3 files are not readable: hot.md, people/jane.md, people/latin.md. Run `kuma check`.\n",
         "\n- A file in `kinds/` breaks a rule. Run `kuma check`.\n",
+        "\n- The never rules in `.kuma.toml` cannot be read, so nothing can be saved. ",
+        "\n`erased.md`, the forgotten topics, cannot be read.\n",
         "\nThe core page, `hot.md`, cannot be read.\n",
     ] {
-        assert!(stdout.contains(expected), "{expected:?} in {stdout}");
+        assert!(text.contains(expected), "{expected:?} in {text}");
     }
-    let (code, stdout, _) = store.kuma(&["start", "index"]);
-    assert_eq!(code, Some(0));
-    assert!(stdout.contains("\n- person: "), "{stdout}");
-    assert!(!stdout.contains("\n- fact: "), "{stdout}");
+    let index = start(&store, "index");
+    assert!(index.contains("\n- person: "), "{index}");
+    assert!(!index.contains("\n- fact: "), "{index}");
 
-    // Without a store, only one of the two hooks says so.
-    let empty = store.home.path().join("none");
-    let empty = empty.to_str().unwrap();
-    let (code, stdout, stderr) = store.kuma(&["--store", empty, "start", "core"]);
-    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    // Without a store that opens, only the part `core` says so, and not at any length.
+    let unavailable = |args: &[&str]| {
+        let (code, stdout, stderr) = store.kuma(&[args, &["start", "core"]].concat());
+        assert_eq!((code, stderr.as_str()), (Some(0), ""));
+        assert!(
+            stdout.starts_with("Kuma, the owner's memory, cannot be read: "),
+            "{stdout}"
+        );
+        assert!(
+            stdout.ends_with("Tell the owner once, and go on without it.\n"),
+            "{stdout}"
+        );
+        assert!(stdout.len() < 700, "{}", stdout.len());
+        let (code, stdout, stderr) = store.kuma(&[args, &["start", "index"]].concat());
+        assert_eq!((code, stdout.as_str(), stderr.as_str()), (Some(0), "", ""));
+    };
+    let none = store.home.path().join("none");
+    unavailable(&["--store", none.to_str().unwrap()]);
+    let good = store.read(".kuma.toml");
+    let broken = format!("{good}\nkey = \"{}", "a".repeat(6_000));
+    fs::write(store.root().join(".kuma.toml"), broken).unwrap();
+    unavailable(&[]);
+    fs::write(store.root().join(".kuma.toml"), good).unwrap();
+    fs::rename(store.root().join(".git"), store.home.path().join("gone")).unwrap();
+    unavailable(&[]);
+}
+
+#[test]
+fn start_changes_nothing_in_the_store() {
+    let store = Store::new();
+    let root = store.root();
+    git(&root, &["mv", "erased.md", "gone.md"]);
+    let core = root.join("hot.md");
+    // With another time and the same content, git would refresh the index.
+    fs::write(&core, fs::read(&core).unwrap()).unwrap();
+    fs::File::open(&core)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let text = start(&store, "core");
+    assert!(text.contains(": erased.md, gone.md. "), "{text}");
+    assert!(fs::read(root.join(".git/index")).unwrap() == index);
+}
+
+#[test]
+fn start_works_from_a_folder_that_is_gone() {
+    let store = Store::new();
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            "mkdir gone && cd gone && rmdir ../gone && exec \"$0\" start core",
+        ])
+        .arg(env!("CARGO_BIN_EXE_kuma"))
+        .current_dir(store.home.path())
+        .env("HOME", store.home.path())
+        .env_remove("KUMA_STORE")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(
-        stdout.starts_with("Kuma, the owner's memory, cannot be read: "),
-        "{stdout}"
+        output
+            .stdout
+            .starts_with(b"Kuma, the owner's memory, cannot be read: ")
     );
-    assert!(
-        stdout.ends_with("Tell the owner once, and go on without it.\n"),
-        "{stdout}"
-    );
-    let (code, stdout, stderr) = store.kuma(&["--store", empty, "start", "index"]);
-    assert_eq!((code, stdout.as_str(), stderr.as_str()), (Some(0), "", ""));
 }

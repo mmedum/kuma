@@ -57,7 +57,7 @@ The hook guards against a mistake, not against an agent that sets out to get aro
 - Kuma does not look for card, account or identity numbers. The owner decides whether the store holds one (D-35).
 - The never rules do not read a raw file that holds no text, such as a PDF, a photo or a recording, or a hidden file with a zero byte, unless that file is UTF-16 with a byte order mark.
 - The never rules read no UTF-16 text without a byte order mark. They read only the content of a file, not its name, which also goes into the commit message.
-- `kuma kinds`, `kuma new` and `kuma list` print texts of the store as they are, without the never rules.
+- `kuma kinds`, `kuma new`, `kuma list` and `kuma start` print texts of the store as they are, without the never rules. A hook runs `kuma start` in every session, so the core and the forgotten topics reach every session.
 - When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file.
 - The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge` and `git cherry-pick` skip it.
 - The files of the store are not encrypted. Anyone who can read the folder, a clone or the remote can read the memory.

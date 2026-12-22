@@ -343,10 +343,11 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 | Part | Content |
 |---|---|
 | `core` | The path of the store, what needs attention, the forgotten topics, and the core. |
-| `index` | Each kind with its what and when, and the title, the aliases and the path of each page that is `current` or `proposed`. |
+| `index` | Each kind with its what and when, the number of items of each kind that is no page, and the title, the aliases and the path of each page that is not `replaced` or `rejected`. |
 
-- What needs attention is the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, and the files that `kuma` cannot read.
-- Claude Code passes on at most 10,000 characters of each hook ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)). `kuma` cuts a longer part at a line, and the first line then says where the rest is. The core comes last in its part, so what needs attention is never cut before it.
+- The text shows the last commit and not the files on disk, so an edit that waits for the owner's yes reads as a fact in no other session.
+- What needs attention is the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, and the files that `kuma` cannot read. The text tells Claude to leave files that are not saved alone, because another session may be at work on them.
+- Claude Code passes on at most 10,000 characters of each hook ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)). `kuma` cuts a longer part at a line, and the first line then tells Claude what to read. The forgotten topics take at most 3,000 of them, and the core comes last, so a long core loses its end and nothing else.
 - The exit code is always 0, and a problem is part of the text, because Claude sees nothing of a hook that fails.
 - The command changes nothing and does not pull, so the text can lack what another machine pushed.
 

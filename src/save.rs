@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
@@ -614,36 +614,114 @@ fn no_upstream(store: &Path) -> Sync {
 }
 
 /// The files whose content the last commit lacks, deleted ones included.
-pub fn unsaved(store: &Path) -> Result<Vec<String>, Error> {
-    let status = git_ok(
-        store,
-        [
-            // Without this, `git status` can write to the index, which a save may hold.
-            "--no-optional-locks",
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            "--no-renames",
-            "-z",
-        ],
-    )?;
-    Ok(status
-        .split('\0')
+pub fn unsaved(store: &Path) -> Result<Vec<PathBuf>, Error> {
+    let output = git_command(store)
+        // Without these two, `git status` can write to `.git`, also while a save runs.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "core.fsmonitor=false"])
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .args(["--no-renames", "-z", "--", "."])
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    if !output.status.success() {
+        return Err(Error::Git(format!(
+            "git status failed: {}",
+            one_line(&output.stderr)
+        )));
+    }
+    // Each entry is two letters, a space and the name.
+    Ok(output
+        .stdout
+        .split(|byte| *byte == 0)
         .filter_map(|entry| entry.get(3..))
-        .map(str::to_owned)
+        .map(path_of)
         .collect())
 }
 
-/// How many commits the remote branch lacks, as far as the last fetch tells; 0 without one.
-pub fn unpushed(store: &Path) -> Result<usize, Error> {
+/// Why commits of the store are not on its remote, as far as the last fetch tells, if any are not.
+pub fn unpushed(store: &Path) -> Result<Option<String>, Error> {
     if !has_upstream(store) {
-        return Ok(0);
+        return Ok(match no_upstream(store) {
+            Sync::Failed(message) => Some(format!("No save is pushed, because {message}.")),
+            _ => None,
+        });
     }
     let count = git_ok(store, ["rev-list", "--count", "@{upstream}..HEAD"])?;
-    count
-        .trim()
-        .parse()
-        .map_err(|error| Error::Git(format!("cannot read the count of commits: {error}")))
+    Ok(match count.trim() {
+        "0" => None,
+        "1" => Some("1 save is not pushed. The next save tries again.".to_owned()),
+        count => Some(format!(
+            "{count} saves are not pushed. The next save tries again."
+        )),
+    })
+}
+
+/// The markdown files, the kind files and the store file as the last commit holds them, with
+/// their paths from the store root. A symlink is left out.
+pub fn committed(store: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
+    let mut paths = Vec::new();
+    let mut objects = String::new();
+    // Each entry is `<mode> <type> <object>`, a tab and the name.
+    for entry in git_bytes(store, ["ls-tree", "-r", "-z", "HEAD"])?.split(|byte| *byte == 0) {
+        let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
+            continue;
+        };
+        let path = path_of(&entry[tab + 1..]);
+        let about = text(&entry[..tab]);
+        // A mode that starts with 100 is a file, not a symlink or a submodule.
+        if about.starts_with("100")
+            && (store::is_markdown(&path)
+                || store::is_kind_file(&path)
+                || path == Path::new(STORE_FILE))
+            && let Some(object) = about.split(' ').nth(2)
+        {
+            paths.push(path);
+            objects.push_str(object);
+            objects.push('\n');
+        }
+    }
+
+    let failed = |error: io::Error| Error::Git(format!("cannot run git: {error}"));
+    let mut child = git_command(store)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let input = child.stdin.take();
+    // A thread of its own writes the names, because git stops reading them while its output waits.
+    let output = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // When git stops early, its exit code or a missing file below tells it.
+            if let Some(mut input) = input {
+                let _ = input.write_all(objects.as_bytes());
+            }
+        });
+        child.wait_with_output()
+    })
+    .map_err(failed)?;
+
+    // Each file is a line that ends with its size, then its bytes and a line break.
+    let mut rest = output.stdout.as_slice();
+    let mut files = Vec::new();
+    for path in paths {
+        let read = rest.iter().position(|byte| *byte == b'\n').and_then(|end| {
+            let size: usize = text(&rest[..end]).rsplit(' ').next()?.parse().ok()?;
+            let bytes = rest.get(end + 1..end + 1 + size)?.to_vec();
+            rest = rest.get(end + 2 + size..)?;
+            Some(bytes)
+        });
+        let Some(bytes) = read else {
+            return Err(Error::Git(format!(
+                "git cat-file gave no content for {}: {}",
+                path.display(),
+                one_line(&output.stderr)
+            )));
+        };
+        files.push((path, bytes));
+    }
+    Ok(files)
 }
 
 fn has_upstream(store: &Path) -> bool {

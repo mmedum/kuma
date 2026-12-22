@@ -16,7 +16,7 @@ use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::record;
 use kuma::save::{self, Checked, Outcome, Sync};
-use kuma::start;
+use kuma::start::{self, Start};
 use kuma::store;
 
 // These take the place of the macros of the standard library, which panic when the reader of the
@@ -191,7 +191,13 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let env = match Env::from_process() {
         Ok(env) => env,
-        Err(error) => return fail("kuma", &format!("cannot read the current folder: {error}")),
+        Err(error) => {
+            let message = format!("cannot read the current folder: {error}");
+            if let Command::Start { part } = cli.command {
+                return start_without_store(part.as_deref(), &message);
+            }
+            return fail("kuma", &message);
+        }
     };
     let flag = cli.store.as_deref();
     match cli.command {
@@ -643,23 +649,30 @@ fn sync_code(sync: &Sync) -> ExitCode {
 }
 
 fn run_start(flag: Option<&Path>, env: &Env, part: Option<&str>) -> ExitCode {
-    match location::open(flag, env) {
-        Ok(store) => {
-            if part != Some("index") {
-                print!("{}", start::text(&store, start::Part::Core));
-            }
-            if part.is_none() {
-                println!();
-            }
-            if part != Some("core") {
-                print!("{}", start::text(&store, start::Part::Index));
-            }
-        }
-        // Each hook would print the same problem, so only the first part does.
-        Err(error) if part != Some("index") => {
-            print!("{}", start::unavailable(&error.to_string()));
-        }
-        Err(_) => {}
+    let store = match location::open(flag, env) {
+        Ok(store) => store,
+        Err(error) => return start_without_store(part, &error.to_string()),
+    };
+    let start = match Start::read(&store) {
+        Ok(start) => start,
+        Err(error) => return start_without_store(part, &error.to_string()),
+    };
+    if part != Some("index") {
+        print!("{}", start.core());
+    }
+    if part.is_none() {
+        println!();
+    }
+    if part != Some("core") {
+        print!("{}", start.index());
+    }
+    ExitCode::SUCCESS
+}
+
+/// Each hook would print the same problem, so the one for the index prints nothing.
+fn start_without_store(part: Option<&str>, error: &str) -> ExitCode {
+    if part != Some("index") {
+        print!("{}", start::unavailable(error));
     }
     ExitCode::SUCCESS
 }
