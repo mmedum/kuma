@@ -60,7 +60,7 @@ claude plugin marketplace add mmedum/kuma
 claude plugin install kuma@kuma
 ```
 
-A plugin cannot set permissions, so add these lines to `~/.claude/settings.json` yourself.
+A plugin cannot set permissions for a whole session, so add these lines to `~/.claude/settings.json` yourself.
 They let Claude read and change the store from any folder, and run the `kuma` commands of daily use without a question.
 Name your own path when the store is not in the default place.
 
@@ -85,11 +85,12 @@ Name your own path when the store is not in the default place.
 }
 ```
 
-Deleting a page still opens a dialog, so "forget this" asks you once more.
+Claude asks for your yes before it forgets something. In Claude Code's default permission mode, deleting a page also opens a dialog.
 The `ask` line makes a dialog show you each change that loosens the never rules, wherever `--confirm` stands in the command.
 On Windows, add the same lines with `PowerShell` in the place of `Bash`, because Claude Code can use either shell there.
 
 Start a new session and talk to Claude as usual. You can say "remember this", "forget this" and "wrap up".
+Update the plugin with `claude plugin marketplace update kuma` and `claude plugin update kuma@kuma`.
 The plugin does not reach cloud sessions, because the store is on your machine.
 
 ## A store

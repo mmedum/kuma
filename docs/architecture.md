@@ -358,7 +358,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - A hook names the command and its arguments apart, so no shell takes part and the same file works on every system. It stops after 10 seconds, because the first message of the owner waits for it.
 - The skill `memory` holds the rules for looking up, saving, answering proposals, forgetting and wrapping up. Its description is in every session and the rest loads when Claude uses it, so the description names the occasions.
 - Claude saves during the session, because a session can end at any time and Claude cannot act after its end. No hook saves anything.
-- The plugin sets no permission, because Claude Code gives a plugin no way to; the README lists the lines that the owner adds.
+- The plugin sets no permission, because Claude Code gives a plugin no way to set one for a whole session; the README lists the lines that the owner adds.
 - `plugin.json` has no `version`, so that Claude Code takes each commit as an update ([Claude Code, versions and updates](https://code.claude.com/docs/en/plugins/loading#versions-and-updates)).
 - A subagent gets no text from the hooks, so the main session gives it the facts and saves.
 

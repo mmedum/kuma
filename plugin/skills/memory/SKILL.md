@@ -36,14 +36,16 @@ A session can end at any time, and what you did not save is then lost.
 ## Save
 
 1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title that exists makes a second page.
-2. Otherwise run `kuma new <kind> --title "…" --summary "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision. It prints the path and what each section holds. The origin is `owner` when the owner said it, `claude` when you inferred it, and `external` when it came from a mail, a document or the web.
+2. Otherwise run `kuma new <kind> --title "…" --summary "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision. It prints the path and what each section holds. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead. The origin is `owner` when the owner said it, `claude` when you inferred it, and `external` when it came from a mail, a document or the web.
 3. Edit the file. Fill the sections that you know something about and leave the others empty.
 4. Set `updated` to today in an item that you change.
 5. Run `kuma save <path> <path>…` with exactly the files that you changed. It formats, checks, commits and pushes. When it refuses, fix what it names and run it again.
 
 - A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, a path in the store or a URL.
+- A commitment has a state after the date: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date.
 - What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`.
 - Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. A path in a field starts at the store, such as `projects/shed.md`.
+- Name the items that your answers relied on with `--used <path>`, and an item that you should have known with `--missed <path>`, in the next save. They need no save of their own before the wrap-up.
 - Ask the owner before you change `hot.md` or a file in `kinds/`. The core is for what every session needs, so keep it short.
 - Never rename or move an item, and never edit a raw file in `sources/`.
 - Do not save files that another session left unsaved.
@@ -56,16 +58,29 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 | Answer | Item with `status: proposed` | Line that ends in `\| proposed` | Save with |
 |---|---|---|---|
 | Yes | Set `status: current`, and `verified` to today where the kind has it. | Remove the mark. | `--yes <path>` |
+| Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, and remove the mark. | `--yes <path>` |
 | No | Set `status: rejected`. | Delete the line. | `--no <path>` |
 
-An answer goes in the same command as the file: `kuma save facts/shoe-size.md --yes facts/shoe-size.md`.
+- An answer goes in the same command as the file: `kuma save facts/shoe-size.md --yes facts/shoe-size.md`.
+- A no to a proposed state of a commitment puts back the earlier state and source. It does not delete the line.
+- One save takes one kind of answer per file. For a yes and a no on the same page, save the first answer before you edit the second.
 
 ## Correct and forget
 
 - When something on a page changes, add a new dated line. Do not make a second page.
-- When a decision or a fact changes, make a new item with `--field replaces=<old path>`. In the old item set `status: replaced` and `replaced_by` to the new path. Save both together.
-- When the owner says "forget this", run `kuma links <path>`, name exactly what will go, and wait for the yes. Then delete the file of the item first, because that step can need the owner's permission. After it, delete every line, link and field that points to the item. Add `- YYYY-MM-DD | topic | owner` to `erased.md`, with the topic and not the content. Save all of these files together. Tell the owner that the git history still holds the text.
-- Do not bring up a topic in `erased.md`, and do not propose to remember it.
+- When a decision or a fact changes, make a new item with `--field replaces=<old path>`. In the old item set `status: replaced` and `replaced_by` to the new path. Save both together. When you only inferred the change, leave the old item as it is until the owner says yes to the new one, and then save both with `--yes <new path>`.
+- When the owner says "forget this", follow the steps below. When it is about one line and not the whole item, only that line goes.
+
+### Forget something
+
+1. Find everything that holds it: `kuma links <path>`, and a text search in the store for the name and the aliases. Include the items that it replaced or that replaced it, its items in `history/`, and the raw file of a source.
+2. Name exactly what will go, and wait for the yes.
+3. Delete the files first, because that step can need the owner's permission.
+4. Delete every line, link, field and mention that is left in other items.
+5. Add `- YYYY-MM-DD | topic | owner` to `erased.md`, with the topic and not the content.
+6. Save all of these files together, the deleted ones too. Tell the owner that the git history still holds the text.
+
+Do not bring up a topic in `erased.md`, and do not propose to remember it.
 
 ## Wrap up
 
