@@ -280,6 +280,26 @@ fn kinds_repeats_no_secret_of_a_broken_kind_file() {
 }
 
 #[test]
+fn kinds_without_betterleaks_leaves_the_message_of_a_broken_kind_file_out() {
+    let store = Store::new();
+    store.edit("kinds/fact.toml", "page = false", "odd_key = 1");
+    let empty = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
+        .env_clear()
+        .env("PATH", empty.path())
+        .args(["--store", store.root().to_str().unwrap(), "kinds"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("[K019] its message is left out"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("odd_key"), "{stderr}");
+}
+
+#[test]
 fn new_creates_an_item_that_passes_the_check_and_prints_its_kind() {
     let store = Store::new();
     let (code, stdout, stderr) = store.kuma(&[

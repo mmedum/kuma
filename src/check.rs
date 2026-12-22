@@ -93,11 +93,10 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
     // A kind file that cannot be read stops every save, so its findings always show (D-31).
     let mut findings = kinds.findings.clone();
     let mut files_checked = 0;
-    // Every selected file is read for the never rules, kind files and raw files included. The
-    // findings of the kinds always show, so their files are read too, for the text they quote.
+    // Every selected file is read for the never rules, kind files and raw files included. Every
+    // kind file is read too, because the findings of a kind and of its items quote it.
     let kind_texts: Vec<(&PathBuf, String)> = kind_files
         .iter()
-        .filter(|(path, _)| is_selected(path) || !kinds.findings.is_empty())
         .map(|(path, bytes)| (path, String::from_utf8_lossy(bytes).into_owned()))
         .collect();
     files_checked += kind_files

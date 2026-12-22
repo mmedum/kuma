@@ -140,12 +140,14 @@ pub struct Values(Vec<String>);
 
 impl Values {
     /// Whether `message` holds one of the values. A value of at least 8 letters and digits also
-    /// counts when its spaces, its punctuation or its case differ.
+    /// counts when its spaces, its punctuation or its case differ. An error can
+    /// print a value escaped.
     pub fn are_in(&self, message: &str) -> bool {
         let plain = plain(message);
         self.0.iter().any(|value| {
             let short = self::plain(value);
             message.contains(value.as_str())
+                || message.contains(&value.escape_debug().to_string())
                 || (short.chars().count() >= 8 && plain.contains(&short))
         })
     }

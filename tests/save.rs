@@ -1879,6 +1879,22 @@ fn a_markdown_finding_repeats_no_secret_that_only_warns() {
 }
 
 #[test]
+fn a_markdown_finding_in_a_file_with_a_secret_that_only_warns_shows_no_text() {
+    let fixture = Fixture::new();
+    save_secrets_at_warn(&fixture);
+    fixture.write(
+        "hot.md",
+        &format!("{CORE}\nPassword: hunter22\n\n## A\n\nA line.\n\n## A\n"),
+    );
+    let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("hot.md:11:4: [MD024] the text is left out"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn a_finding_repeats_no_secret_that_another_file_or_folder_holds() {
     let fixture = Fixture::new();
     let rules = fixture.read(".rumdl.toml");

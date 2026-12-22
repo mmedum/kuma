@@ -617,10 +617,13 @@ fn k010_rejects_a_secret_even_in_a_source() {
     let store = Store::valid();
     // Built at run time, so that no scanner reads this file as holding a real key.
     let key = fake_token();
-    store.append(SOURCE, &format!("The key was {key}.\n"));
+    store.append(SOURCE, &format!("The key was {key}.\nPassword: hunter22\n"));
     assert_findings(
         &store.check(),
-        &[("sources/2026-12-01-larch-article.md", 16, "K010")],
+        &[
+            ("sources/2026-12-01-larch-article.md", 16, "K010"),
+            ("sources/2026-12-01-larch-article.md", 17, "K010"),
+        ],
     );
 }
 
@@ -1451,13 +1454,66 @@ fn a_kind_that_the_check_can_read_shows_no_secret_in_its_findings() {
 }
 
 #[test]
-fn a_value_that_only_an_unnamed_kind_file_holds_hides_no_message() {
+fn a_finding_of_an_item_shows_no_secret_of_its_kind_file() {
     let store = Store::valid();
-    store.append(PERSON_KIND, "\n# Password: hunter_22\n");
-    store.edit(PERSON, "replaced_by:\n", "replaced_by:\nhunter_22: x\n");
-    let report = store.check_only(&["people/jane-doe.md"]);
+    let token = fake_token();
+    store.append(
+        "kinds/fact.toml",
+        &format!("\n[fields.color]\nvalues = [\"{token}\", \"blue\"]\n"),
+    );
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\ncolor: red\n");
+    let report = store.check_only(&[FACT]);
+    let line = store.line_of(FACT, "color: red");
+    assert_findings(&report, &[(FACT, line, "K004")]);
+    assert_eq!(
+        report.findings[0].message,
+        "the text is left out, because it can repeat a secret"
+    );
+}
+
+#[test]
+fn a_finding_shows_no_secret_in_another_form() {
+    let store = Store::valid();
+    store.append("hot.md", "\nPassword: Sommer-2024\n");
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\nsommer2024: x\n");
+    let report = store.check_only(&["hot.md", FACT]);
+    let unknown = report.findings.iter().find(|f| f.rule.code() == "K014");
+    assert_eq!(
+        unknown.unwrap().message,
+        "the text is left out, because it can repeat a secret"
+    );
+}
+
+#[test]
+fn an_allowed_value_hides_no_message() {
+    let store = Store::valid();
+    store.write(".kuma.toml", &store_file("block", &[sha256(b"hunter_22")]));
+    store.append("hot.md", "\nPassword: hunter_22\n");
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\nhunter_22: x\n");
+    let report = store.check();
+    assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+    assert!(
+        report.findings[0].message.contains("hunter_22"),
+        "{:?}",
+        report.findings
+    );
+}
+
+#[test]
+fn a_finding_shows_no_secret_that_it_prints_escaped() {
+    let store = Store::valid();
+    store.edit(
+        "kinds/fact.toml",
+        "page = false",
+        "page = 'password: a\\bc1'",
+    );
+    let report = store.check();
     let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
-    assert!(messages.concat().contains("hunter_22"), "{messages:?}");
+    assert!(
+        messages.contains(&"the text is left out, because it can repeat a secret"),
+        "{messages:?}"
+    );
+    assert!(!messages.concat().contains("bc1"), "{messages:?}");
 }
 
 #[test]
@@ -1658,8 +1714,11 @@ fn k010_scans_every_raw_text_type() {
     for ext in ["txt", "csv", "eml", "html", "json"] {
         let store = Store::valid();
         let raw = format!("sources/2026-12-02-shed-plan.{ext}");
-        store.replace_plan(&raw, format!("key {key}\n").as_bytes());
-        assert_findings(&store.check(), &[(raw.as_str(), 1, "K010")]);
+        store.replace_plan(&raw, format!("key {key}\npassword: hunter22\n").as_bytes());
+        assert_findings(
+            &store.check(),
+            &[(raw.as_str(), 1, "K010"), (raw.as_str(), 2, "K010")],
+        );
     }
 }
 
@@ -2829,6 +2888,10 @@ fn the_check_cannot_run_without_a_readable_never_table() {
             "missing field `secrets`",
         ),
         ("store_format = 1\n[never]\nsecrets = \"maybe\"\n", "line 3"),
+        (
+            "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\n",
+            "unknown field `personal_numbers`",
+        ),
         (
             "store_format = 1\n[never]\nsecrets = \"block\"\nlevel = 1\n",
             "line 4",
