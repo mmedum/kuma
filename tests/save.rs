@@ -685,12 +685,23 @@ fn lowering_secrets_from_warn_needs_confirm() {
 
 #[test]
 fn a_change_from_rules_that_kuma_cannot_read_needs_confirm_unless_they_are_the_strictest() {
-    for broken in [Some("store_format = 1\n\n[never]\nsecrets = 1\n"), None] {
+    let not_utf8 = [
+        b"store_format = 1\n# \xff\n[never]\nsecrets = \"off\"\nallowed = [\"".as_slice(),
+        "a".repeat(64).as_bytes(),
+        b"\"]\n",
+    ]
+    .concat();
+    for broken in [
+        Some(b"store_format = 1\n\n[never]\nsecrets = 1\n".as_slice()),
+        Some(b"store_format = 1\n"),
+        Some(&not_utf8),
+        None,
+    ] {
         let fixture = Fixture::new();
         let strict = fixture.read(".kuma.toml");
         let break_head = || {
             match broken {
-                Some(text) => fixture.write(".kuma.toml", text),
+                Some(bytes) => fs::write(fixture.store().join(".kuma.toml"), bytes).unwrap(),
                 None => fs::remove_file(fixture.store().join(".kuma.toml")).unwrap(),
             }
             git(&fixture.store(), &["add", ".kuma.toml"]);
@@ -707,6 +718,11 @@ fn a_change_from_rules_that_kuma_cannot_read_needs_confirm_unless_they_are_the_s
                 "secrets goes from block to off".to_owned(),
             ),
             (
+                "secrets = \"block\"",
+                "secrets = \"warn\"".to_owned(),
+                "secrets goes from block to warn".to_owned(),
+            ),
+            (
                 "allowed = []",
                 format!("allowed = [\"{hash}\"]"),
                 format!("`allowed` gains {hash}"),
@@ -718,6 +734,12 @@ fn a_change_from_rules_that_kuma_cannot_read_needs_confirm_unless_they_are_the_s
             let (code, stdout, stderr) = fixture.save(&[".kuma.toml"]);
             assert_eq!(code, Some(1), "{broken:?}: {stdout}{stderr}");
             assert!(stdout.contains(&change), "{broken:?}: {stdout}");
+            // The hook refuses it in a plain commit too.
+            git(&fixture.store(), &["add", ".kuma.toml"]);
+            let output = git_output(&fixture.store(), &["commit", "--quiet", "-m", "By hand"]);
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(!output.status.success(), "{broken:?}: {stderr}");
+            assert!(stderr.contains(&change), "{broken:?}: {stderr}");
             assert_eq!(fixture.head(), head);
             let (code, _, stderr) = fixture.kuma(&["save", "--confirm", ".kuma.toml"]);
             assert_eq!(code, Some(0), "{broken:?}: {stderr}");
@@ -726,6 +748,15 @@ fn a_change_from_rules_that_kuma_cannot_read_needs_confirm_unless_they_are_the_s
         fixture.write(".kuma.toml", &strict);
         let (code, stdout, stderr) = fixture.save(&[".kuma.toml"]);
         assert_eq!(code, Some(0), "{broken:?}: {stdout}{stderr}");
+
+        // A repair checks the whole store, because the broken rules checked nothing.
+        fixture.write("hot.md", &format!("{CORE}\nPassword: hunter22\n"));
+        git(&fixture.store(), &["add", "hot.md"]);
+        break_head();
+        fixture.write(".kuma.toml", &strict);
+        let (code, stdout, stderr) = fixture.save(&[".kuma.toml"]);
+        assert_eq!(code, Some(1), "{broken:?}: {stdout}{stderr}");
+        assert!(stdout.starts_with("hot.md:5:"), "{broken:?}: {stdout}");
     }
 }
 

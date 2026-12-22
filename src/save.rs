@@ -305,7 +305,11 @@ fn check_tree(
     let store_file = tree.join(STORE_FILE);
     let new_never = fs::read_to_string(&store_file).ok();
     let old = git(store, ["show", "HEAD:.kuma.toml"])?;
-    let old_never = old.status.success().then(|| text(&old.stdout));
+    let old_never = old
+        .status
+        .success()
+        .then(|| String::from_utf8(old.stdout).ok())
+        .flatten();
     // A change to the never rules can make them stricter, so the whole store is checked.
     let whole = new_never != old_never;
     // A deleted file stays in the list, because the items of a deleted kind need a check.
