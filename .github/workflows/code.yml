@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: code-${{ github.ref }}
+  # A new push stops the run of a pull request, but not the run of an earlier merge.
+  group: code-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
