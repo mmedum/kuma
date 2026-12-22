@@ -490,6 +490,8 @@ fn the_owners_merge_settings_do_not_change_the_move() {
         "[branch \"main\"]\n\tmergeOptions = --no-ff --no-commit\n",
         "[branch \"main\"]\n\tmergeOptions = -s ours\n",
         "[branch \"main\"]\n\tmergeOptions = -s subtree\n",
+        "[pull]\n\ttwohead = ours\n",
+        "[pull]\n\ttwohead = subtree\n",
         "[merge]\n\tff = false\n\tautoStash = true\n[commit]\n\tgpgSign = true\n",
     ] {
         let m = Machines::with(&[]);
@@ -742,6 +744,8 @@ fn a_yes_against_a_no_stops_also_when_git_joins_them() {
             "-q",
             "--no-ff",
             "--no-commit",
+            "-s",
+            "ort",
             "-X",
             "no-renames",
             "@{upstream}",

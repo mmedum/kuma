@@ -426,7 +426,7 @@ Git decides nothing that its settings can change:
 
 - The merge runs `git merge-tree` in an empty git folder that reads the objects of the store, without the owner's settings, attributes and `GIT_` variables. A `merge=union` in any of them would join a yes and a no.
 - The merge detects no renames, because an edit of a forgotten item could land in another item.
-- The move is `git merge --ff-only` with `--no-overwrite-ignore`, because git otherwise overwrites an ignored file without a word. Other options undo settings that stop the move or leave the branch behind, and `kuma` compares the branch with the target afterward. It empties `branch.<name>.mergeOptions`, because a strategy there, such as `-s ours`, makes a merge that drops the changes of the other machine.
+- The move is `git merge --ff-only` with `--no-overwrite-ignore`, because git otherwise overwrites an ignored file without a word. Other options undo settings that stop the move or leave the branch behind, and `kuma` compares the branch with the target afterward. It names the strategy `ort` and empties `branch.<name>.mergeOptions`. Without that, the strategy `ours` there or in `pull.twohead` makes a merge that drops the changes of the other machine.
 
 ### Proposals in a merge
 

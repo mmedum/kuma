@@ -539,13 +539,15 @@ fn move_to(store: &Path, git_dir: &Path, on: &str, this: &str, target: &str) -> 
         .map_err(|error| Error::Io(note.clone(), error))?;
     let name = on.strip_prefix("refs/heads/").unwrap_or(on);
     let output = git_command(store)
-        // A strategy in this setting makes git ignore --ff-only, and `ours` drops the changes of the
-        // other machine. With `-c`, git would split the name of a branch at an `=`.
+        // The strategies `ours` and `subtree` make git ignore --ff-only, and `ours` drops the changes
+        // of the other machine. Two settings can choose one: this one, which adds to `-s`, and
+        // `pull.twohead`, which `-s` replaces. With `-c`, git would split the name of a branch at an
+        // `=`.
         .arg(format!(
             "--config-env=branch.{name}.mergeOptions=KUMA_NO_OPTIONS"
         ))
         .env("KUMA_NO_OPTIONS", "")
-        .args(["merge", "--quiet", "--ff-only"])
+        .args(["merge", "--quiet", "--ff-only", "-s", "ort"])
         // Without this one, git overwrites an ignored file without a word. The others undo
         // settings of the owner that stop the move or leave the branch behind.
         .arg("--no-overwrite-ignore")
