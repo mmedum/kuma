@@ -43,7 +43,8 @@ This version cannot settle that. Join the two sides by hand in the store folder,
 ```sh
 git merge --no-ff --no-commit -X no-renames @{upstream}
 git add <file>...      # Each file that you corrected.
-git commit             # The hook checks the files. Then `kuma save` pushes the merge.
+git commit             # The hook checks the files.
+kuma save <file>       # Any file of the store. The save pushes the merge.
 ```
 
 Claude names the owner's answers to proposals with `--yes`, `--no` and `--withdraw`, and what a session used and missed with `--used` and `--missed`; the save checks the answers against the change and writes all five as trailers of the commit.
