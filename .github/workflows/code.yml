@@ -90,4 +90,4 @@ jobs:
           .github/scripts/install-pinned.sh betterleaks
           https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/${{ matrix.betterleaks }}
           ${{ matrix.betterleaks_sha256 }}
-      - run: cargo test --all-features --locked ${{ matrix.tests }}
+      - run: cargo test --all-features --locked --no-fail-fast ${{ matrix.tests }}

@@ -692,6 +692,7 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
         let Ok(relative) = full.strip_prefix(&root) else {
             return Err(Error::BadPath(path.clone(), "is outside the store"));
         };
+        let relative = &store::portable(relative);
         if relative.as_os_str().is_empty() || relative.iter().any(|name| name == ".git") {
             return Err(Error::BadPath(path.clone(), "is not a file of the store"));
         }
@@ -704,7 +705,7 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
                     store,
                     args(
                         &["check-ignore", "--quiet", "--"],
-                        &[relative.to_path_buf()],
+                        std::slice::from_ref(relative),
                     ),
                 )?;
                 if ignored.status.success() {
@@ -720,7 +721,7 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
                     store,
                     args(
                         &["ls-tree", "-z", "--name-only", "HEAD", "--"],
-                        &[relative.to_path_buf()],
+                        std::slice::from_ref(relative),
                     ),
                 )?;
                 if known.is_empty() {
@@ -731,8 +732,8 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
                 }
             }
         }
-        if !files.iter().any(|file| file == relative) {
-            files.push(relative.to_path_buf());
+        if !files.contains(relative) {
+            files.push(relative.clone());
         }
     }
     Ok(files)

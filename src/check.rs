@@ -433,7 +433,7 @@ pub fn resolve(
                             .any(|name| name.as_encoded_bytes().starts_with(b".")) =>
                 {
                     if fs::symlink_metadata(&full).is_ok_and(|meta| !meta.is_dir()) {
-                        Ok(relative.to_path_buf())
+                        Ok(store::portable(relative))
                     } else {
                         Err(Error::NotFound(path.clone()))
                     }

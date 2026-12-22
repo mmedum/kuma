@@ -15,6 +15,7 @@ use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::record;
 use kuma::save::{self, Checked, Outcome, Sync};
+use kuma::store;
 
 // These take the place of the macros of the standard library, which panic when the reader of the
 // output has stopped, as in `kuma list | head -1`. The exit code must still tell the result.
@@ -503,7 +504,7 @@ fn from_store_root(store: &Path, path: &Path) -> Result<PathBuf, String> {
     let root = normalize(store);
     let full = normalize(&root.join(path));
     match full.strip_prefix(&root) {
-        Ok(relative) if !relative.as_os_str().is_empty() => Ok(relative.to_path_buf()),
+        Ok(relative) if !relative.as_os_str().is_empty() => Ok(store::portable(relative)),
         _ => Err(format!("{} names no item of the store", path.display())),
     }
 }

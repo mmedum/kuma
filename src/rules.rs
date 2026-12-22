@@ -1088,7 +1088,7 @@ pub(crate) fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
             _ => parts.push(part.into_owned()),
         }
     }
-    Some(parts.iter().collect())
+    Some(PathBuf::from(parts.join("/")))
 }
 
 /// The text with each `%2D` and the like as its character, or as written when that is no UTF-8.
