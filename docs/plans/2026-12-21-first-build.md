@@ -14,7 +14,6 @@ Each part moves into `docs/architecture.md` in the change that builds it.
 | Command | What it does |
 |---|---|
 | `kuma resolve [<folder> <path>…]` | Pulls and pushes, and settles a conflict between two machines. See [Joining the changes of two machines](2026-12-22-merge-two-machines.md#a-settlement). |
-| `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
 | `kuma review` | Prints the facts for the weekly review. |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
 
@@ -126,10 +125,6 @@ Past about 30 kinds, the start of a session loads only the names and the cues, a
 
 - When Claude withdraws a proposal, it tells the owner, who can say "undo that", and the weekly review shows the count of withdrawals.
 - Claude passes `--used` and `--missed` with the next save of the session, at the latest at the wrap-up.
-
-## Links
-
-`kuma links <item>` computes the relations in both directions.
 
 ## Status and replacement
 

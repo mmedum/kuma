@@ -1,5 +1,6 @@
 //! Tests of the kinds of a store through the command: `kuma init` writes them, `kuma kinds`
-//! describes them, `kuma new` creates items from them, and `kuma list` lists the items.
+//! describes them, `kuma new` creates items from them, `kuma list` lists the items, and
+//! `kuma links` prints their relations.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -964,4 +965,106 @@ fn writing_the_settings_keeps_their_mode() {
         fs::metadata(&settings).unwrap().permissions().mode() & 0o777,
         0o600
     );
+}
+
+/// A store with a project, a decision in it, a person and a source, which point to each other in
+/// every way that a relation can be written.
+fn linked_store() -> Store {
+    let store = Store::new();
+    let item = |path: &str, fields: &str, body: &str| {
+        let full = store.root().join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, format!("---\n{fields}---\n{body}")).unwrap();
+    };
+    item(
+        "projects/shed.md",
+        "type: project\ntitle: Shed\nstatus: current\nstate: active\n",
+        "\n## Current state\n\n- 2026-12-02 | The plan came | sources/plan.md | proposed\n- 2026-12-01 | Started | owner\n\n## People\n\n[Jane Doe](../people/jane-doe.md) builds it, and [Jane](../people/jane-doe.md#role) paints it.\n",
+    );
+    item(
+        "decisions/2026-12-01-larch.md",
+        "type: decision\ntitle: Use larch\nstatus: proposed\nproject: projects/shed.md\nrests_on: [sources/plan.md, facts/gone.md]\n",
+        "\nSee [the shed](../projects/shed.md).\n\n## Evidence\n\n`[no](../people/jane-doe.md)` and [the web](https://example.com/people/jane-doe.md)\n",
+    );
+    item(
+        "people/jane-doe.md",
+        "type: person\ntitle: Jane Doe\nstatus: current\n",
+        "",
+    );
+    item(
+        "sources/plan.md",
+        "type: source\ntitle: The plan\nfile: sources/plan.pdf\n",
+        "\nRaw text with [a link](../people/jane-doe.md).\n",
+    );
+    fs::write(store.root().join("sources/plan.pdf"), "x").unwrap();
+    fs::write(
+        store.root().join("hot.md"),
+        "---\ntitle: Core\n---\n\n## Work\n\n[The shed](projects/shed.md)\n",
+    )
+    .unwrap();
+    store
+}
+
+#[test]
+fn links_prints_the_relations_of_an_item_in_both_directions() {
+    let store = linked_store();
+    for (path, expected) in [
+        (
+            "projects/shed.md",
+            "in\t## Work\thot.md\t-\t-\t\n\
+             in\tlink\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
+             in\tproject\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
+             out\t## People\tpeople/jane-doe.md\tperson\tcurrent\tJane Doe\n\
+             out\tsource\tsources/plan.md\tsource\t-\tThe plan\n",
+        ),
+        (
+            "decisions/2026-12-01-larch.md",
+            "out\tlink\tprojects/shed.md\tproject\tcurrent\tShed\n\
+             out\tproject\tprojects/shed.md\tproject\tcurrent\tShed\n\
+             out\trests_on\tfacts/gone.md\t-\tmissing\t\n\
+             out\trests_on\tsources/plan.md\tsource\t-\tThe plan\n",
+        ),
+        (
+            "people/jane-doe.md",
+            "in\t## People\tprojects/shed.md\tproject\tcurrent\tShed\n",
+        ),
+        (
+            "sources/plan.md",
+            "in\trests_on\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
+             in\tsource\tprojects/shed.md\tproject\tcurrent\tShed\n\
+             out\tfile\tsources/plan.pdf\t-\t-\t\n",
+        ),
+        (
+            "sources/plan.pdf",
+            "in\tfile\tsources/plan.md\tsource\t-\tThe plan\n",
+        ),
+        ("erased.md", ""),
+    ] {
+        let (code, stdout, stderr) = store.kuma(&["links", path]);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{path}");
+        assert_eq!(stdout, expected, "{path}");
+    }
+    for path in ["people/gone.md", "../outside.md", "."] {
+        let (code, stdout, stderr) = store.kuma(&["links", path]);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{path}: {stderr}");
+    }
+}
+
+#[test]
+fn links_names_what_it_cannot_read() {
+    let store = linked_store();
+    fs::create_dir_all(store.root().join("facts")).unwrap();
+    fs::write(store.root().join("facts/broken.md"), "no field block\n").unwrap();
+    store.edit("kinds/decision.toml", "page = false", "page = maybe");
+    let (code, stdout, stderr) = store.kuma(&["links", "projects/shed.md"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        stdout,
+        "in\t## Work\thot.md\t-\t-\t\n\
+         out\t## People\tpeople/jane-doe.md\tperson\tcurrent\tJane Doe\n\
+         out\tsource\tsources/plan.md\tsource\t-\tThe plan\n"
+    );
+    for path in ["facts/broken.md", "decisions/2026-12-01-larch.md"] {
+        assert!(stderr.contains(path), "{path}: {stderr}");
+    }
 }

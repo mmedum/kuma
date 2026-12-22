@@ -54,6 +54,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma edit` | Pulls, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull fails, it says so and opens the store anyway. |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items. |
+| `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
 | `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. |
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
@@ -318,6 +319,18 @@ The items form one graph: an item is a node, a reference field is an edge with a
 - One relation is stored twice. A concept keeps `rests_on` and also links to the same items under "Sources", and the check requires that every path in `rests_on` appears as a link there.
 - The store has no free tags. A topic is a concept page, and an item that belongs to a topic links to that page under "Topics" (D-11).
 - A concept page links to its sources and to at most three related concepts.
+
+`kuma links <path>` computes the relations of one file in both directions, one per line:
+
+```text
+in   project    decisions/2026-12-01-larch.md  decision  current  Use larch
+out  ## People  people/jane-doe.md             person    current  Jane Doe
+```
+
+- Tabs separate the columns. `in` means that the other file points to this one, and `out` that this one points to it.
+- The second column is where the relation is written: a field, the section of a link, `link` for a link outside every section, or `source` for the source of a dated line.
+- The core and `erased.md` count as files that point. The text of a source item does not, because it is raw material.
+- A file that the store does not hold shows with the status `missing`. An item that cannot be read is named on stderr.
 
 ## Status and replacement
 

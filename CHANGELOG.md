@@ -14,6 +14,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` formats, checks and commits the named files, then pulls and pushes.
 - `kuma save --confirm` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one.
 - `kuma save` records your answers to proposals, and which items a session used or missed.
+- `kuma links` prints what points to an item and what it points to.
 - `kuma log` prints the running record, derived from the git history.
 
 [Unreleased]: https://github.com/mmedum/kuma/commits/main

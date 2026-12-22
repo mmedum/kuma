@@ -95,13 +95,13 @@ impl Document {
         finding_at(&self.path, line, rule, message)
     }
 
-    fn kind(&self) -> Option<&Kind> {
+    pub(crate) fn kind(&self) -> Option<&Kind> {
         self.kind.as_deref()
     }
 
     /// The body, for the rules that read the body: the core, the erased list and every item
     /// except sources.
-    fn readable_body(&self) -> Option<&Body> {
+    pub(crate) fn readable_body(&self) -> Option<&Body> {
         match (self.place, self.kind()) {
             (Place::Core | Place::Erased, _) => self.body.as_ref(),
             (Place::Item(_), Some(kind)) if !kind.is_source() => self.body.as_ref(),
@@ -789,6 +789,26 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
     if valid { None } else { write }
 }
 
+/// The files of the store that the dated lines of `doc` name as their source.
+pub(crate) fn sources(doc: &Document) -> Vec<PathBuf> {
+    let Some(body) = doc.readable_body() else {
+        return Vec::new();
+    };
+    body.items
+        .iter()
+        .filter_map(|item| {
+            let form = line_form(doc, &item.section)?;
+            let line = COMMENT.replace_all(&item.text, "");
+            if dated_line_error(&line, form).is_some() {
+                return None;
+            }
+            let mut parts = line.rsplit('|').map(str::trim);
+            let source = parts.find(|part| !MARKS.contains(part))?;
+            is_store_path(source).then(|| PathBuf::from(source))
+        })
+        .collect()
+}
+
 /// K012: a page over 500 lines or 40,000 characters.
 pub fn page_too_long(doc: &Document) -> Vec<Finding> {
     if !doc.kind().is_some_and(|kind| kind.page) {
@@ -1045,7 +1065,7 @@ pub fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
 
 /// The path from the store root that a relative link in a file of `folder` names, if it names
 /// one; a URL, an absolute path or a link above the store root names none.
-fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
     let target = target.split(['#', '?']).next().unwrap_or_default();
     if target.is_empty() || target.starts_with('/') || target.contains(':') {
         return None;

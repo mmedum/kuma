@@ -10,6 +10,7 @@ pub mod front_matter;
 pub mod items;
 pub mod kind;
 pub mod kinds;
+pub mod links;
 pub mod location;
 pub mod never;
 pub mod record;

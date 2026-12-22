@@ -11,6 +11,7 @@ use kuma::check;
 use kuma::finding::Severity;
 use kuma::items::{self, NewError, NewItem};
 use kuma::kind::is_date;
+use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::record;
 use kuma::save::{self, Checked, Outcome, Sync};
@@ -151,6 +152,17 @@ enum Command {
         #[arg(value_parser = ["pre-commit"])]
         name: String,
     },
+    /// Print what a file of the store points to and what points to it, one relation per line.
+    ///
+    /// The columns, separated by tabs, are: `in` when the other file points to this one or `out`
+    /// when this one points to it; where the relation is written, which is a field such as
+    /// `project`, a section such as `## People`, `link` for a link outside every section, or
+    /// `source` for a dated line; then the path, kind, status and title of the other file. The
+    /// status is `missing` when the store does not hold that file.
+    Links {
+        /// The file, as a path from the store root, such as `projects/kitchen-renovation.md`.
+        path: PathBuf,
+    },
     /// Print every item, one per line: path, kind, status and title, separated by tabs.
     List {
         /// Only items of this kind.
@@ -209,6 +221,7 @@ fn main() -> ExitCode {
             &fields,
             name.as_deref(),
         ),
+        Command::Links { path } => run_links(flag, &env, &path),
         Command::List { kind, status } => run_list(flag, &env, kind.as_deref(), status.as_deref()),
         Command::Save {
             paths,
@@ -485,16 +498,19 @@ fn run_save(
     }
 }
 
+/// `path`, read from the store root, as a plain path from there.
+fn from_store_root(store: &Path, path: &Path) -> Result<PathBuf, String> {
+    let root = normalize(store);
+    let full = normalize(&root.join(path));
+    match full.strip_prefix(&root) {
+        Ok(relative) if !relative.as_os_str().is_empty() => Ok(relative.to_path_buf()),
+        _ => Err(format!("{} names no item of the store", path.display())),
+    }
+}
+
 /// The items of the notes as paths from the store root, as the paths of a save are read.
 fn notes_from_store_root(store: &Path, notes: Notes) -> Result<Notes, String> {
-    let root = normalize(store);
-    let relative = |path: PathBuf| -> Result<PathBuf, String> {
-        let full = normalize(&root.join(&path));
-        match full.strip_prefix(&root) {
-            Ok(relative) if !relative.as_os_str().is_empty() => Ok(relative.to_path_buf()),
-            _ => Err(format!("{} names no item of the store", path.display())),
-        }
-    };
+    let relative = |path: PathBuf| from_store_root(store, &path);
     Ok(Notes {
         answers: notes
             .answers
@@ -594,6 +610,29 @@ fn sync_code(sync: &Sync) -> ExitCode {
         ExitCode::from(3)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn run_links(flag: Option<&Path>, env: &Env, path: &Path) -> ExitCode {
+    let found = location::open(flag, env)
+        .map_err(|error| error.to_string())
+        .and_then(|store| {
+            let path = from_store_root(&store, path)?;
+            links::links(&store, &path)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("the store holds no file {}", path.display()))
+        });
+    match found {
+        Ok(found) => {
+            for relation in &found.relations {
+                println!("{relation}");
+            }
+            for message in &found.unread {
+                eprintln!("kuma links: {message}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(message) => fail("kuma links", &message),
     }
 }
 
