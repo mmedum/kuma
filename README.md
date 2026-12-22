@@ -54,7 +54,7 @@ kuma refuses a store of another format, and names the version that it needs.
 | `people/`, `projects/`, `concepts/`, `decisions/`, `facts/`, `sources/`, `history/` | The items of the default kinds. One item is one file, and the folder is the kind of the item. |
 | `hot.md` | The core that every session reads first. |
 | `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
-| `.kuma.toml` | The store format, and the levels and the allowance list of the never rules. |
+| `.kuma.toml` | The store format, and the level and the allowance list of the never rules. |
 | `.rumdl.toml` | The markdown rules of the items. |
 
 `kinds/` in this repository holds the default kinds, and `kinds/README.md` defines the keys of a kind.

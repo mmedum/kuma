@@ -633,26 +633,29 @@ fn store_file_with(fixture: &Fixture, from: &str, to: &str) {
     fixture.write(".kuma.toml", &text.replace(from, to));
 }
 
+/// Saves the level `warn` for secrets, as the owner confirmed it.
+fn save_secrets_at_warn(fixture: &Fixture) {
+    store_file_with(fixture, "secrets = \"block\"", "secrets = \"warn\"");
+    let (code, _, stderr) = fixture.kuma(&["save", "--confirm", ".kuma.toml"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+}
+
 #[test]
 fn loosening_the_never_rules_needs_confirm() {
     let fixture = Fixture::new();
-    store_file_with(
-        &fixture,
-        "personal_numbers = \"warn\"",
-        "personal_numbers = \"off\"",
-    );
+    store_file_with(&fixture, "secrets = \"block\"", "secrets = \"off\"");
     let head = fixture.head();
     let (code, stdout, stderr) = fixture.save(&[".kuma.toml"]);
     assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
     assert_eq!(
         stdout,
-        ".kuma.toml: the change loosens the never rules: personal_numbers goes from warn to off; it needs the owner's yes and kuma save --confirm\n"
+        ".kuma.toml: the change loosens the never rules: secrets goes from block to off; it needs the owner's yes and kuma save --confirm\n"
     );
     assert_eq!(fixture.head(), head);
     let (code, _, stderr) = fixture.kuma(&["save", "--confirm", ".kuma.toml"]);
     assert_eq!(code, Some(0), "stderr: {stderr}");
     let saved = git(&fixture.store(), &["show", "HEAD:.kuma.toml"]);
-    assert!(saved.contains("personal_numbers = \"off\""), "{saved}");
+    assert!(saved.contains("secrets = \"off\""), "{saved}");
 }
 
 #[test]
@@ -663,6 +666,19 @@ fn lowering_secrets_from_block_needs_confirm() {
     assert_eq!(code, Some(1));
     assert!(
         stdout.contains(": secrets goes from block to warn;"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn lowering_secrets_from_warn_needs_confirm() {
+    let fixture = Fixture::new();
+    save_secrets_at_warn(&fixture);
+    store_file_with(&fixture, "secrets = \"warn\"", "secrets = \"off\"");
+    let (code, stdout, _) = fixture.save(&[".kuma.toml"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        stdout.contains(": secrets goes from warn to off;"),
         "{stdout}"
     );
 }
@@ -688,11 +704,8 @@ fn an_allowed_hash_needs_confirm() {
 #[test]
 fn tightening_the_never_rules_needs_no_confirm() {
     let fixture = Fixture::new();
-    store_file_with(
-        &fixture,
-        "personal_numbers = \"warn\"",
-        "personal_numbers = \"block\"",
-    );
+    save_secrets_at_warn(&fixture);
+    store_file_with(&fixture, "secrets = \"warn\"", "secrets = \"block\"");
     let (code, stdout, stderr) = fixture.save(&[".kuma.toml"]);
     assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
 }
@@ -700,17 +713,14 @@ fn tightening_the_never_rules_needs_no_confirm() {
 #[test]
 fn tightening_the_never_rules_checks_the_whole_store() {
     let fixture = Fixture::new();
-    fixture.write("hot.md", &format!("{CORE}\nCPR 010190-1234\n"));
+    save_secrets_at_warn(&fixture);
+    fixture.write("hot.md", &format!("{CORE}\nPassword: hunter22\n"));
     assert_eq!(
         fixture.save(&["hot.md"]).0,
         Some(0),
-        "a personal number only warns"
+        "at warn, a secret refuses no save"
     );
-    store_file_with(
-        &fixture,
-        "personal_numbers = \"warn\"",
-        "personal_numbers = \"block\"",
-    );
+    store_file_with(&fixture, "secrets = \"warn\"", "secrets = \"block\"");
     let (code, stdout, _) = fixture.save(&[".kuma.toml"]);
     assert_eq!(code, Some(1));
     assert!(stdout.starts_with("hot.md:5:"), "{stdout}");
@@ -1838,7 +1848,7 @@ fn a_markdown_finding_repeats_no_text_of_a_file_with_a_secret() {
         !format!("{stdout}{stderr}").contains(&token),
         "{stdout}{stderr}"
     );
-    let hidden = "the text is left out, because it can repeat a secret or a personal number";
+    let hidden = "the text is left out, because it can repeat a secret";
     for line in [
         format!("hot.md:7:9: [MD057] {hidden}"),
         "erased.md:5:9: [MD057] Relative link 'gone.md' does not exist".to_owned(),
@@ -1848,13 +1858,13 @@ fn a_markdown_finding_repeats_no_text_of_a_file_with_a_secret() {
 }
 
 #[test]
-fn a_markdown_finding_repeats_no_personal_number() {
+fn a_markdown_finding_repeats_no_secret_that_only_warns() {
     let fixture = Fixture::new();
-    // The test number of a card, which K011 finds as a warning.
-    let card = "4111 1111 1111 1111";
+    save_secrets_at_warn(&fixture);
+    let token = fake_token();
     fixture.write(
         "hot.md",
-        &format!("{CORE}\n## {card}\n\nA line.\n\n## {card}\n"),
+        &format!("{CORE}\n## {token}\n\nA line.\n\n## {token}\n"),
     );
     let (code, stdout, stderr) = fixture.save(&["hot.md"]);
     assert_eq!(code, Some(1), "{stdout}{stderr}");
@@ -1863,7 +1873,7 @@ fn a_markdown_finding_repeats_no_personal_number() {
         "{stdout}"
     );
     assert!(
-        !format!("{stdout}{stderr}").contains(card),
+        !format!("{stdout}{stderr}").contains(&token),
         "{stdout}{stderr}"
     );
 }
@@ -1878,10 +1888,10 @@ fn a_finding_repeats_no_secret_that_another_file_or_folder_holds() {
         "erased.md",
         "---\ntitle: Erased\n---\n\n## hunter22\n\nA line.\n\n## hunter22\n",
     );
-    let card = "4111 1111 1111 1111";
+    let token = fake_token();
     fixture.write(
         "people/x.md",
-        &format!("---\ntitle: {card}\n---\n\n## {card}\n\nA line.\n\n## {card}\n"),
+        &format!("---\ntitle: {token}\n---\n\n## {token}\n\nA line.\n\n## {token}\n"),
     );
     for paths in [
         &["hot.md", "erased.md"][..],
@@ -1890,7 +1900,7 @@ fn a_finding_repeats_no_secret_that_another_file_or_folder_holds() {
         let (code, stdout, stderr) = fixture.save(paths);
         assert_eq!(code, Some(1), "{stdout}{stderr}");
         assert!(stdout.contains("[MD024] the text is left out"), "{stdout}");
-        for secret in ["hunter22", card] {
+        for secret in ["hunter22", token.as_str()] {
             assert!(
                 !format!("{stdout}{stderr}").contains(secret),
                 "{stdout}{stderr}"

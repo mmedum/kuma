@@ -24,7 +24,7 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// How many files the rules for one file read, without the hidden files.
     pub files_checked: usize,
-    /// The secrets and personal numbers that the findings are about.
+    /// The secrets that the findings are about.
     pub values: never::Values,
 }
 
@@ -292,8 +292,8 @@ fn index(documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
     }
 }
 
-/// The findings of `kinds`, the kinds of the store at `store_dir`, without the text of a secret or
-/// a personal number that a kind file holds. Without the never rules, no message shows.
+/// The findings of `kinds`, the kinds of the store at `store_dir`, without the text of a secret
+/// that a kind file holds. Without the never rules, no message shows.
 pub fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
     if kinds.findings.is_empty() {
         return Vec::new();

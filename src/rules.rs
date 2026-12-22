@@ -33,7 +33,7 @@ pub const RAW_TYPES: [&str; 14] = [
     "pdf", "png", "jpg", "jpeg", "webp", "gif", "heic", "txt", "csv", "eml", "html", "json", "mp3",
     "m4a",
 ];
-/// The raw types that hold text, which the check scans for secrets and personal numbers.
+/// The raw types that hold text, which the check scans for secrets.
 pub const TEXT_TYPES: [&str; 5] = ["txt", "csv", "eml", "html", "json"];
 
 /// The date fields that the program defines; a kind adds its own.

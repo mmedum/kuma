@@ -780,8 +780,8 @@ fn rumdl(store: &Path, command: &str, files: &[PathBuf]) -> Result<Output, Error
 }
 
 /// The findings of `rumdl check`; it exits 1 when it finds any. Rumdl quotes the text of a file, so
-/// a finding shows only its place and rule when its file holds a secret or a personal number, or
-/// when the finding repeats one of another file.
+/// a finding shows only its place and rule when its file holds a secret, or when the finding
+/// repeats one of another file.
 fn rumdl_findings(
     store: &Path,
     files: &[PathBuf],
@@ -791,7 +791,7 @@ fn rumdl_findings(
     let holders: Vec<&Path> = report
         .findings
         .iter()
-        .filter(|finding| matches!(finding.rule, Rule::Secret | Rule::PersonalNumber))
+        .filter(|finding| finding.rule == Rule::Secret)
         .map(|finding| finding.path.as_path())
         .collect();
     let shown = |line: &str| {
@@ -826,8 +826,8 @@ fn rumdl_findings(
     }
 }
 
-/// The failure of a rumdl command, without its message when that repeats a secret or a personal
-/// number. The message can quote any settings file of the store, so the whole store is read.
+/// The failure of a rumdl command, without its message when that repeats a secret.
+/// The message can quote any settings file of the store, so the whole store is read.
 fn rumdl_failed(store: &Path, command: &str, message: &str) -> Error {
     let message = match check::run(store, None) {
         Ok(report) if report.values.are_in(message) => never::LEFT_OUT.to_owned(),
