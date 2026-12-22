@@ -96,7 +96,8 @@ enum Command {
     /// Create an item from the template of its kind, and print its path and the kind.
     ///
     /// The item starts `current` when the owner supplied it, else `proposed`. It is checked
-    /// at once and not kept when it breaks a rule (exit 1).
+    /// at once and not kept when it breaks a rule (exit 1). When a page of the same kind has the
+    /// same title or alias, the item is made all the same, and stderr names that page.
     New {
         /// The kind, such as `person`.
         kind: String,
@@ -485,6 +486,20 @@ fn run_new(
             {
                 println!();
                 print!("{}", items::describe(found));
+            }
+            match items::namesakes(&store, &path) {
+                Ok(others) => {
+                    for other in others {
+                        eprintln!(
+                            "kuma new: {} has the same title or alias; if it is about the same, write there and delete {}",
+                            other.display(),
+                            path.display()
+                        );
+                    }
+                }
+                Err(error) => {
+                    eprintln!("kuma new: cannot look for pages of the same name: {error}");
+                }
             }
             ExitCode::SUCCESS
         }

@@ -383,6 +383,43 @@ fn new_never_replaces_a_file_and_numbers_a_taken_name() {
 }
 
 #[test]
+fn new_names_the_pages_of_the_same_kind_that_share_a_name() {
+    let store = Store::new();
+    let new = |kind: &str, title: &str, field: &str| {
+        let options = ["--summary", "x", "--origin", "owner", "--field", field];
+        let (code, stdout, stderr) =
+            store.kuma(&[&["new", kind, "--title", title][..], &options].concat());
+        assert_eq!(code, Some(0), "{title}: {stdout}{stderr}");
+        assert!(store.root().join(stdout.lines().next().unwrap()).is_file());
+        stderr
+    };
+    let same = |page: &str, new: &str| {
+        format!(
+            "kuma new: {page} has the same title or alias; if it is about the same, write there and delete {new}\n"
+        )
+    };
+    let jane = "people/jane-doe.md";
+    assert_eq!(new("person", "Jane Doe", "aliases=[JD, Janey]"), "");
+    assert_eq!(new("person", "Ann Bee", "aliases=[AB]"), "");
+    // Another kind, and a kind that is no page.
+    assert_eq!(new("project", "Jane Doe", "state=active"), "");
+    assert_eq!(new("fact", "Shoe size", "aliases=[]"), "");
+    assert_eq!(new("fact", "Shoe size", "aliases=[]"), "");
+    assert_eq!(
+        new("person", "jane  doe", "aliases=[]"),
+        same(jane, "people/jane-doe-2.md")
+    );
+    assert_eq!(
+        new("person", "Janey", "aliases=[]"),
+        same(jane, "people/janey.md")
+    );
+    assert_eq!(
+        new("person", "John Roe", "aliases=[ab]"),
+        same("people/ann-bee.md", "people/john-roe.md")
+    );
+}
+
+#[test]
 fn new_names_a_dated_kind_after_its_date_field() {
     let store = Store::new();
     let (code, _, stderr) = store.kuma(&[

@@ -52,7 +52,7 @@ A later session has only the page, not this conversation. Write so that it can g
 
 ## Save
 
-1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title that exists makes a second page.
+1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title or an alias that exists makes a second page and names the first one. When both are about the same, delete the second one and write in the first.
 2. Otherwise run `kuma new <kind> --title "…" --summary "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision. It prints the path and what each section holds. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead. The origin is `owner` when the owner said it, `claude` when you inferred it, and `external` when it came from a mail, a document or the web.
 3. Edit the file. Fill the sections that you know something about and leave the others empty.
 4. Set `updated` to today in an item that you change.

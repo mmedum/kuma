@@ -56,7 +56,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
-| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. |
+| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
