@@ -1753,6 +1753,82 @@ fn forgetting_a_source_names_the_lines_that_rest_on_it() {
 }
 
 #[test]
+fn the_log_shows_an_answer_only_when_the_diff_agrees() {
+    let commit = |fixture: &Fixture, page: Option<&str>, trailer: &str| {
+        match page {
+            Some(page) => fixture.write(JANE, page),
+            None => fs::remove_file(fixture.store().join(JANE)).unwrap(),
+        }
+        let store = fixture.store();
+        git(&store, &["add", "--all"]);
+        let message = format!("By hand\n\n{trailer}: {JANE}");
+        let args = [
+            "commit",
+            "-q",
+            "--no-verify",
+            "--allow-empty",
+            "-m",
+            &message,
+        ];
+        git(&store, &args);
+        let log = fixture.kuma(&["log"]).1;
+        let events = ["confirmed", "rejected", "withdrawn"];
+        let shown = events
+            .iter()
+            .filter(|event| log.contains(&format!("| {event} |")));
+        shown.copied().collect::<Vec<_>>().join(" ")
+    };
+    let shed = jane(&[SHED], "current");
+    let yes = jane(&[SHED_YES], "current");
+    let none = jane(&[], "current");
+    let waits = jane(&[], "proposed");
+    // The version that an older kuma accepted as a no: the text stays in another section.
+    let moved = none.replace("## Entries\n", &format!("## Entries\n\n{SHED_YES}\n"));
+    let cases = [
+        (&shed, Some(&shed), "Yes", ""),
+        (&shed, Some(&shed), "No", ""),
+        (&shed, Some(&yes), "Yes", "confirmed"),
+        (&shed, Some(&yes), "No", ""),
+        (&shed, Some(&yes), "Withdraw", ""),
+        (&shed, Some(&none), "Yes", ""),
+        (&shed, Some(&none), "No", "rejected"),
+        (&shed, Some(&none), "Withdraw", "withdrawn"),
+        (&shed, Some(&moved), "No", "rejected"),
+        (&shed, None, "No", "rejected"),
+        (&waits, Some(&none), "Yes", "confirmed"),
+        (&waits, Some(&none), "No", ""),
+        (&waits, None, "Withdraw", "withdrawn"),
+    ];
+    for (before, after, trailer, expected) in cases {
+        let fixture = Fixture::without_remote();
+        fixture.write(JANE, before);
+        assert_eq!(fixture.save(&[JANE]).0, Some(0));
+        let shown = commit(&fixture, after.map(String::as_str), trailer);
+        assert_eq!(shown, expected, "{trailer} on {after:?}");
+    }
+
+    // A path that is none of the store does not stop the log.
+    let fixture = with_jane(&[]);
+    for path in ["../outside.md", "/etc/hosts", "./x.md", "a b.md", "people"] {
+        let message = format!("By hand\n\nYes: {path}");
+        git(
+            &fixture.store(),
+            &[
+                "commit",
+                "-q",
+                "--no-verify",
+                "--allow-empty",
+                "-m",
+                &message,
+            ],
+        );
+        let (code, stdout, stderr) = fixture.kuma(&["log"]);
+        assert_eq!(code, Some(0), "{path}: {stderr}");
+        assert!(!stdout.contains("confirmed"), "{path}: {stdout}");
+    }
+}
+
+#[test]
 fn a_hidden_symlink_makes_the_checks_write_nothing_outside_the_store() {
     let fixture = Fixture::new();
     let outside = fixture.home.path().join("outside.txt");

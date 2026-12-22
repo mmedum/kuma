@@ -1132,7 +1132,7 @@ fn percent_decoded(text: &str) -> Cow<'_, str> {
 /// which separates folders on Windows only.
 ///
 /// It reads the text, not `Path::components`, which drops a `.` inside a path.
-fn is_plain_path(value: &str) -> bool {
+pub(crate) fn is_plain_path(value: &str) -> bool {
     !value.contains('\\')
         && value
             .split('/')

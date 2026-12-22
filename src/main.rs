@@ -148,6 +148,8 @@ enum Command {
         missed: Vec<PathBuf>,
     },
     /// Print the running record, newest first, derived from the git history of the store.
+    ///
+    /// An answer of the owner shows only when the change of its commit agrees.
     Log {
         /// Only the last N days, today included.
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]

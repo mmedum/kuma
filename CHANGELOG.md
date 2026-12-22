@@ -19,7 +19,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A dated line takes an address such as `<https://example.com/page>` as its source.
 - `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines; until then every save is refused.
 - `kuma links` prints what points to an item and what it points to.
-- `kuma log` prints the running record, derived from the git history.
+- `kuma log` prints the running record, derived from the git history. It shows an answer only when the change of its commit agrees.
 - `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages.
 - A Claude Code plugin gives every session the memory and tells Claude how to use it. The README lists the permissions to add.
 - `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.

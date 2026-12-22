@@ -1426,12 +1426,37 @@ fn a_line_that_names_a_source_that_the_other_machine_deleted_stops_the_merge() {
 // The running record.
 
 #[test]
+fn the_log_shows_an_answer_of_a_merge_commit_to_a_proposal_of_either_machine() {
+    let [john, ann] = ["John Roe", "Ann Poe"].map(|name| page(name, &[], &[SHED]));
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
+    m.save("two", &[(JOHN, &john)], &[]).is(0);
+    m.save("one", &[(ANN, &ann)], &[]).is(0);
+    for (path, text) in [(JOHN, &john), (ANN, &ann)] {
+        m.write("one", path, &text.replace(" | proposed", ""));
+        m.git("one", &["add", path]);
+    }
+    let message = format!("Settle\n\nYes: {JOHN}\nYes: {ANN}");
+    m.git("one", &["commit", "-q", "--amend", "-m", &message]);
+    let log = m.kuma("one", &["log"]).is(0).out;
+    for path in [JOHN, ANN] {
+        assert_eq!(
+            log.matches(&format!("| confirmed | {path}\n")).count(),
+            1,
+            "{log}"
+        );
+    }
+}
+
+#[test]
 fn the_log_shows_the_answers_of_a_merge_commit_and_no_other_event_of_it() {
-    let m = Machines::with(&[]);
+    let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
     m.save("two", &[(JOHN, &page("John Roe", &[], &[]))], &[])
         .is(0);
-    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
-        .is(0);
+    let entry = sheds(&[], &[SHED]).replace(
+        "## Entries\n",
+        "## Entries\n\n- 2030-01-08 | Called. | owner\n",
+    );
+    m.save("one", &[(JANE, &entry)], &[]).is(0);
     let events = |m: &Machines| -> BTreeSet<String> {
         let log = m.kuma("one", &["log"]).is(0).out;
         let count = log.lines().count();
@@ -1447,24 +1472,30 @@ fn the_log_shows_the_answers_of_a_merge_commit_and_no_other_event_of_it() {
         );
         events
     };
-    let added = [JANE, JOHN].map(|item| format!("added | {item}"));
-    assert_eq!(events(&m), added.clone().into());
+    let mut expected: BTreeSet<String> = [
+        format!("added | {JANE}"),
+        format!("proposed | {JANE}"),
+        format!("changed | {JANE}"),
+        format!("added | {JOHN}"),
+    ]
+    .into();
+    assert_eq!(events(&m), expected);
 
-    m.git(
-        "one",
-        &[
-            "commit",
-            "-q",
-            "--amend",
-            "-m",
-            "Settle\n\nYes: people/jane-doe.md",
-        ],
-    );
-    let [jane, john] = added;
-    assert_eq!(
-        events(&m),
-        [jane, john, format!("confirmed | {JANE}")].into()
-    );
+    let amend = [
+        "commit",
+        "-q",
+        "--amend",
+        "-m",
+        "Settle\n\nYes: people/jane-doe.md",
+    ];
+    m.git("one", &amend);
+    assert_eq!(events(&m), expected, "a merge that answers nothing");
+
+    m.write("one", JANE, &entry.replace(" | proposed", ""));
+    m.git("one", &["add", JANE]);
+    m.git("one", &amend);
+    expected.insert(format!("confirmed | {JANE}"));
+    assert_eq!(events(&m), expected);
 }
 
 #[test]
