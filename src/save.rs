@@ -158,7 +158,12 @@ pub fn save(
     let of = |files: &BTreeSet<PathBuf>| -> Vec<PathBuf> {
         named.intersection(files).cloned().collect()
     };
-    let (aside, missing) = (of(&begun.aside), of(&begun.missing));
+    let (aside, mut missing) = (of(&begun.aside), of(&begun.missing));
+    if !missing.is_empty() {
+        // The list can come from a killed command, and somebody can have changed the file since.
+        let changed = pull::unlike(store, &begun.missing, "HEAD")?;
+        missing.retain(|file| !changed.contains(file));
+    }
     if !aside.is_empty() || !missing.is_empty() {
         return Ok(Outcome::PutBack { aside, missing });
     }

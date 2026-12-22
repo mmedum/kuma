@@ -1179,6 +1179,24 @@ fn a_file_that_was_missing_after_a_stopped_move_is_named_once() {
 }
 
 #[test]
+fn a_missing_file_that_changed_since_the_undo_is_saved() {
+    // The command that undid the move was killed before it named the file.
+    let jane = page("Jane Doe", &[], &[]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    for (text, code) in [(&*jane, 1), (&called, 0), ("", 0)] {
+        let m = Machines::with(&[(JANE, &jane), (ANN, &page("Ann Poe", &[], &[]))]);
+        m.write("one", ".git/kuma/missing", &format!("{JANE}\0"));
+        m.save("one", &[(JANE, text)], &[])
+            .is(code)
+            .says("these files were missing: people/jane-doe.md; ");
+        assert_eq!(m.status("one"), "");
+        assert_eq!(m.head("one"), m.remote());
+        let saved = m.try_git("remote.git", &["show", &format!("main:{JANE}")]);
+        assert_eq!(String::from_utf8(saved.stdout).unwrap(), text);
+    }
+}
+
+#[test]
 fn an_undo_that_cannot_finish_copies_a_file_once() {
     let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
     let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);

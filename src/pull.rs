@@ -415,7 +415,7 @@ fn never_rules(store: &Path, from: &str, to: &str, found: &mut Checked) -> Strin
 
 /// The files that the store folder holds in another version than `commit`. An ignored file counts,
 /// and so does an edit that a flag in the index hides from `git status`.
-fn unlike(
+pub(crate) fn unlike(
     store: &Path,
     files: &BTreeSet<PathBuf>,
     commit: &str,

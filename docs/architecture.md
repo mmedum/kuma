@@ -451,7 +451,7 @@ Every command that saves or pulls first undoes such a move, and `kuma` also undo
 - A file with neither the version of the branch nor that of the target is half-written, or somebody edited it. `kuma` first copies it to `kuma/aside/` in the git folder, unless an equal copy is there.
 - A file of the move that is missing was deleted by somebody or by the move, or the move had not written it yet. These look the same on disk, so `kuma` lists every such file in `kuma/missing` in the git folder before it puts one back.
 - Then every file that the move touched goes back to the version of the branch, in the index and in the folder.
-- A save that names a file that its own undo set aside or found missing stops, because the file holds the last commit again and not what Claude wanted to save. When somebody deleted the file, Claude deletes it again and repeats the save.
+- A save that names a file that its own undo set aside or found missing stops, because the file holds the last commit again and not what Claude wanted to save. When somebody deleted the file, Claude deletes it again and repeats the save. A missing file that changed again since the undo stops nothing.
 - A save of other files goes through. It and `kuma edit` name the missing files once.
 - Every save and `kuma edit` name the files in `kuma/aside/` until Claude has removed them.
 
