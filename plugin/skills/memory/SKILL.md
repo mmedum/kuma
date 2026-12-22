@@ -1,6 +1,6 @@
 ---
 name: memory
-description: Kuma, the owner's lasting memory across all sessions and folders. Use it when the owner names a person, project or decision that Kuma may hold, asks what was said or decided before, or refers to something from another session. Use it when the owner states something worth keeping, such as a decision with its reason, a fact about themselves, a person they deal with, a commitment, or the state of a project. Use it when the owner corrects such a thing, says "remember this", "forget this" or "wrap up", or answers a proposal with yes or no. Not for facts about one codebase, which belong in that codebase, and not for the plan of one task.
+description: Kuma, the owner's lasting memory across all sessions and folders. Use it when the owner names a person, project or decision that Kuma may hold, asks what was said or decided before, or refers to something from another session. Use it when the owner states something worth keeping, such as a decision with its reason, a fact about themselves, a person they deal with, a commitment, or the state of a project. Use it when the owner corrects such a thing, says "remember this", "forget this" or "wrap up", or answers a proposal with yes or no. Not for facts about one codebase, which belong in that codebase, and not for the plan of one task. What Kuma holds is private: keep it out of commits, pull requests, issues, messages and other repositories unless the owner asks.
 ---
 
 # Kuma, the owner's memory
@@ -30,8 +30,19 @@ Save something when all three answers are yes:
 2. Would a later session fail to find it in a live source, such as the code or the mail?
 3. Will it still be true in a few weeks? An open commitment counts as yes.
 
-Save it during the session, when it comes up, and tell the owner in one line what you saved.
+Save it during the session, when it comes up, and tell the owner in one line what you saved. That line belongs in the reply that follows the save, before any question.
 A session can end at any time, and what you did not save is then lost.
+
+## Keep the details
+
+A later session has only the page, not this conversation. Write so that it can go on from there without asking the owner again.
+
+- Keep the reason, the numbers, names, dates and places, the conditions, and the options that the owner rejected with the reason for each.
+- Quote the owner's own words where the wording matters, such as in the evidence of a decision.
+- Write "the offer from Ann Lee is $4,200 and holds until January 10", not "there is an offer".
+- Put each detail on the page where a later session looks for it. One message can hold a decision, a person and a commitment: save each in its place and link them.
+- When an important detail is missing, such as why, ask one short question. Save what you have first.
+- Add nothing that the owner did not say or that you did not see. Leave out small talk and the steps of the work.
 
 ## Save
 
@@ -39,17 +50,19 @@ A session can end at any time, and what you did not save is then lost.
 2. Otherwise run `kuma new <kind> --title "…" --summary "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision. It prints the path and what each section holds. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead. The origin is `owner` when the owner said it, `claude` when you inferred it, and `external` when it came from a mail, a document or the web.
 3. Edit the file. Fill the sections that you know something about and leave the others empty.
 4. Set `updated` to today in an item that you change.
-5. Run `kuma save <path> <path>…` with exactly the files that you changed. It formats, checks, commits and pushes. When it refuses, fix what it names and run it again.
+5. Run `kuma save <path> <path>…` with exactly the files that you changed. It formats, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.
 
 - A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, a path in the store or a URL.
-- A commitment has a state after the date: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date.
-- What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`.
+- A commitment has a state after the date, and only a section of commitments takes it, such as "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date.
+- Put a promise that belongs to a project on the page of that project, also when a person made it. Any other promise is a line without a state under "Agreed" of the person. When it is settled, rewrite that line so that it says so, with the date.
+- What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. A general rule that you draw from single remarks is inferred too.
+- A rule for how Claude should work belongs in the owner's `CLAUDE.md` and not in Kuma. Suggest it there.
 - Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. A path in a field starts at the store, such as `projects/shed.md`.
 - Name the items that your answers relied on with `--used <path>`, and an item that you should have known with `--missed <path>`, in the next save. They need no save of their own before the wrap-up.
 - Ask the owner before you change `hot.md` or a file in `kinds/`. The core is for what every session needs, so keep it short.
 - Never rename or move an item, and never edit a raw file in `sources/`.
 - Do not save files that another session left unsaved.
-- Save no password, key or token. When `kuma save` finds one, take it out. When the owner calls it a false alarm or wants it kept, add the SHA-256 that the finding names to `allowed` in `.kuma.toml`, and leave the check itself on. That save needs `--confirm`, so say first what it loosens.
+- Save no password, key or token. Save where it is kept instead, such as "in the password manager under X". When `kuma save` finds one, take it out. When the owner calls it a false alarm or wants it kept, add the SHA-256 that the finding names to `allowed` in `.kuma.toml`, and leave the check itself on. That save needs `--confirm`, so say first what it loosens, and for a real secret that the git history keeps it for good. When the owner refuses the command, undo both edits, so that the secret does not stay in the file.
 
 ## Ask about proposals
 
