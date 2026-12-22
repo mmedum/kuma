@@ -78,6 +78,12 @@ just --list   # Show every recipe.
 The pre-commit hook runs the markdown check on every commit, the TOML check when a TOML file is staged, and the Rust checks when a Rust file is staged.
 GitHub Actions runs every check again, including typos, actionlint and cargo-deny.
 
+## Contribute
+
+Bug reports are welcome. Open an issue before you write a pull request; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Report a vulnerability privately, as [SECURITY.md](SECURITY.md) says.
+[CHANGELOG.md](CHANGELOG.md) lists what changed.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

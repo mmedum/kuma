@@ -1,0 +1,18 @@
+# Changelog
+
+This file lists the changes that a user of `kuma` sees.
+The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `kuma init` creates a store with the default kinds, and `kuma use` points the settings at an existing one. Both install a pre-commit hook.
+- `kuma path` prints the path of the store, and `kuma edit` pulls and opens it in your editor.
+- `kuma kinds` prints the kinds, `kuma new` creates an item from its template, and `kuma list` prints all items.
+- `kuma check` checks the items against Kuma's rules, and finds secrets and personal numbers, also in hidden files.
+- `kuma save` formats, checks and commits the named files, then pulls and pushes.
+- `kuma save` records your answers to proposals, and which items a session used or missed.
+- `kuma log` prints the running record, derived from the git history.
+
+[Unreleased]: https://github.com/mmedum/kuma/commits/main
