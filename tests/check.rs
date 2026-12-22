@@ -2482,6 +2482,7 @@ fn k025_rejects_a_source_that_the_store_does_not_hold() {
         (SOURCE, false),
         (PLAN_PDF, false),
         ("kinds/person.md", false),
+        (".notes.txt", false),
         ("<https://example.com/a.md>", false),
         ("mailto:jane@example.com", false),
         ("sources/2026-12-01-gone.md", true),
@@ -2489,6 +2490,7 @@ fn k025_rejects_a_source_that_the_store_does_not_hold() {
         ("sources/2026-12-01-gone.md | proposed", true),
     ] {
         let store = Store::valid();
+        store.write(".notes.txt", "A hidden file is a file of the store too.\n");
         store.edit(PERSON, line, &line.replace("owner", source));
         let expected: &[(&str, usize, &str)] = if found {
             &[(PERSON, agreed, "K025")]

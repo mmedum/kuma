@@ -911,6 +911,8 @@ mod tests {
         ] {
             assert_eq!(kept(&[("a.md", Some(P), Some(&new))]), expected, "{new}");
         }
+        let done = in_b(C.trim_end_matches(" | proposed"));
+        assert_eq!(kept(&[("a.md", Some(C), Some(&done))]), (1, 1));
         let redated = "- 2026-12-02 | done 2026-12-20 | Order boards | claude";
         assert_eq!(kept(&[("a.md", Some(C), Some(redated))]), (1, 1));
         for new in [Some(""), None] {
@@ -920,6 +922,10 @@ mod tests {
                 ("a.md", Some(P), new),
                 ("b.md", Some(renewed), Some(renewed)),
             ];
+            assert_eq!(kept(&files), (1, 0), "{new:?}");
+            // Another proposal of the same text states nothing.
+            let waits = P.replace("12-20", "12-21");
+            let files = [("a.md", Some(P), new), ("b.md", None, Some(&*waits))];
             assert_eq!(kept(&files), (1, 0), "{new:?}");
         }
     }
@@ -934,6 +940,18 @@ mod tests {
         let reworded = "- 2026-12-20 | Builds the red shed. | claude";
         let result = commit(&[("a.md", Some(&both), Some(reworded))]).remove(0);
         assert_eq!((result.confirmed, result.unclear), (1, 0));
+        // The other line resembles the edit as much, or has another source, section or no date.
+        let paints = "- 2026-12-20 | Paints the red shed. | claude";
+        for other in [
+            "- 2026-12-10 | Sells the shed. | claude",
+            "- 2026-12-10 | Paints the red shed. | owner",
+            "\n\n## B\n\n- 2026-12-10 | Paints the red shed. | claude",
+            "- Ann | Paints the red shed. | claude",
+        ] {
+            let both = format!("{P}\n{other}");
+            let result = commit(&[("a.md", Some(&both), Some(paints))]).remove(0);
+            assert_eq!((result.confirmed, result.unclear), (1, 0), "{other}");
+        }
     }
 
     #[test]

@@ -1441,16 +1441,26 @@ fn with_topic(fixture: &Fixture) -> String {
 
 #[test]
 fn a_moved_or_erased_proposal_needs_no_answer() {
-    let fixture = with_jane(&[SHED, TEA]);
-    fixture.write(JANE, &jane(&[SHED], "current"));
-    fixture.write(HISTORY, &history(&[TEA]));
-    let (code, stdout, stderr) = fixture.save(&[JANE, HISTORY]);
-    assert_eq!(code, Some(0), "moved\nstdout: {stdout}\nstderr: {stderr}");
+    for origin in ["owner", "claude"] {
+        let from = |page: String| page.replace("origin: owner", &format!("origin: {origin}"));
+        let fixture = Fixture::new();
+        fixture.write(JANE, &from(jane(&[SHED, TEA], "current")));
+        let yes: Lines = if origin == "claude" {
+            &["--yes", JANE]
+        } else {
+            &[]
+        };
+        assert_eq!(fixture.save(&[&[JANE], yes].concat()).0, Some(0));
+        fixture.write(JANE, &from(jane(&[SHED], "current")));
+        fixture.write(HISTORY, &from(history(&[TEA])));
+        let (code, stdout, stderr) = fixture.save(&[JANE, HISTORY]);
+        assert_eq!(code, Some(0), "{origin}, moved\n{stdout}{stderr}");
 
-    fixture.write(JANE, &jane(&[], "current"));
-    fixture.write("erased.md", &with_topic(&fixture));
-    let (code, stdout, stderr) = fixture.save(&[JANE, "erased.md"]);
-    assert_eq!(code, Some(0), "erased\nstdout: {stdout}\nstderr: {stderr}");
+        fixture.write(JANE, &from(jane(&[], "current")));
+        fixture.write("erased.md", &with_topic(&fixture));
+        let (code, stdout, stderr) = fixture.save(&[JANE, "erased.md"]);
+        assert_eq!(code, Some(0), "{origin}, erased\n{stdout}{stderr}");
+    }
 }
 
 #[test]
@@ -1524,7 +1534,7 @@ fn a_deleted_file_that_waits_needs_a_no_or_a_withdrawal() {
     let item_waits = jane(&[], "proposed");
     let set_aside = jane(&[], "set-aside");
     let nothing_waits = jane(&[SHED_OWNER], "current");
-    let cases: [(&str, Lines, i32); 10] = [
+    let cases: [(&str, Lines, i32); 12] = [
         (&line_waits, &[], 1),
         (&line_waits, &["--yes", JANE], 1),
         (&line_waits, &["--no", JANE], 0),
@@ -1533,6 +1543,8 @@ fn a_deleted_file_that_waits_needs_a_no_or_a_withdrawal() {
         (&item_waits, &["--no", JANE], 0),
         (&item_waits, &["--withdraw", JANE], 0),
         (&set_aside, &[], 1),
+        (&set_aside, &["--no", JANE], 0),
+        (&set_aside, &["--withdraw", JANE], 0),
         (&nothing_waits, &[], 0),
         (&nothing_waits, &["--no", JANE], 1),
     ];
@@ -1543,6 +1555,22 @@ fn a_deleted_file_that_waits_needs_a_no_or_a_withdrawal() {
         fs::remove_file(fixture.store().join(JANE)).unwrap();
         let (code, stdout, stderr) = fixture.save(&[&[JANE], options].concat());
         assert_eq!(code, Some(expected), "{options:?} {page}\n{stdout}{stderr}");
+    }
+
+    // Another item of the same title is no copy of the proposal when it is a fact already, or waits.
+    let other = "people/jane-d.md";
+    for (before, after) in [(Some("current"), "current"), (None, "proposed")] {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &item_waits);
+        if let Some(status) = before {
+            fixture.write(other, &jane(&[], status));
+            assert_eq!(fixture.save(&[other]).0, Some(0));
+        }
+        assert_eq!(fixture.save(&[JANE]).0, Some(0));
+        fs::remove_file(fixture.store().join(JANE)).unwrap();
+        fixture.write(other, &jane(&[TEA], after));
+        let (code, stdout, stderr) = fixture.save(&[JANE, other, "--withdraw", JANE]);
+        assert_eq!(code, Some(0), "{before:?} -> {after}\n{stdout}{stderr}");
     }
 
     // The same deletions need no option in a "forget this".
@@ -1731,6 +1759,14 @@ fn a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
             &inferred.replace("status: current", "status: proposed"),
             false,
         ),
+        (
+            &inferred.replace("status: current", "status: rejected"),
+            false,
+        ),
+        (
+            &inferred.replace("status: current", "status: replaced"),
+            false,
+        ),
         (&jane(&[SHED], "current"), false),
         (&waits, false),
         (&jane(&[&from("owner")], "current"), false),
@@ -1765,6 +1801,17 @@ fn a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
             "{stdout}"
         );
     }
+
+    // A hidden file and a kind file are no items, so their lines state nothing.
+    let fixture = Fixture::new();
+    fixture.write(
+        ".notes.md",
+        &format!("---\ntitle: Notes\n---\n\n{SHED_YES}\n"),
+    );
+    let kind = "kinds/person.md";
+    fixture.write(kind, &format!("{}\n{SHED_YES}\n", fixture.read(kind)));
+    let (code, stdout, stderr) = fixture.save(&[".notes.md", kind]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
 }
 
 #[test]
@@ -1842,6 +1889,8 @@ fn the_log_shows_an_answer_only_when_the_diff_agrees() {
     let yes = jane(&[SHED_YES], "current");
     let none = jane(&[], "current");
     let waits = jane(&[], "proposed");
+    let rejected = jane(&[], "rejected");
+    let replaced = jane(&[], "replaced");
     // The version that an older kuma accepted as a no: the text stays in another section.
     let moved = none.replace("## Entries\n", &format!("## Entries\n\n{SHED_YES}\n"));
     let cases = [
@@ -1858,6 +1907,11 @@ fn the_log_shows_an_answer_only_when_the_diff_agrees() {
         (&waits, Some(&none), "Yes", "confirmed"),
         (&waits, Some(&none), "No", ""),
         (&waits, None, "Withdraw", "withdrawn"),
+        (&waits, Some(&rejected), "Yes", ""),
+        (&waits, Some(&rejected), "No", "rejected"),
+        (&waits, Some(&rejected), "Withdraw", ""),
+        (&waits, Some(&replaced), "Yes", ""),
+        (&waits, Some(&replaced), "Withdraw", "withdrawn"),
     ];
     for (before, after, trailer, expected) in cases {
         let fixture = Fixture::without_remote();
@@ -1866,6 +1920,17 @@ fn the_log_shows_an_answer_only_when_the_diff_agrees() {
         let shown = commit(&fixture, after.map(String::as_str), trailer);
         assert_eq!(shown, expected, "{trailer} on {after:?}");
     }
+
+    // The answer is about the file that it names, and a proposal that moves waits on.
+    let fixture = with_jane(&[SHED]);
+    fixture.write(HISTORY, &history(&[SHED]));
+    assert_eq!(commit(&fixture, Some(&none), "No"), "");
+    let fixture = with_jane(&[]);
+    let ann = "people/ann-bee.md";
+    fixture.write(ann, &waits.replace("Jane Doe", "Ann Bee"));
+    assert_eq!(fixture.save(&[ann]).0, Some(0));
+    fixture.write(ann, &none.replace("Jane Doe", "Ann Bee"));
+    assert_eq!(commit(&fixture, Some(&none), "Yes"), "");
 
     // A path that is none of the store does not stop the log.
     let fixture = with_jane(&[]);

@@ -934,6 +934,7 @@ Cost: a note of Claude on its own work needs a yes or stays a proposal, a propos
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
 
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
+- A new state of a commitment needs no answer, so Claude can set one that the owner stated to `done` or `dropped`, with the source `claude`. An answer for each settled commitment would stop ordinary work.
 - A line that keeps the source of a removed line counts as its edit. All lines that Claude inferred have the source `claude`, so a guess passes as an edit when the same save removes another line of that source from the page.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
 - The miss signal depends on the owner or Claude noticing a repeat.

@@ -1432,7 +1432,7 @@ fn the_log_shows_an_answer_of_a_merge_commit_to_a_proposal_of_either_machine() {
     m.save("two", &[(JOHN, &john)], &[]).is(0);
     m.save("one", &[(ANN, &ann)], &[]).is(0);
     for (path, text) in [(JOHN, &john), (ANN, &ann)] {
-        m.write("one", path, &text.replace(" | proposed", ""));
+        m.write("one", path, &text.replace("claude | proposed", "owner"));
         m.git("one", &["add", path]);
     }
     let message = format!("Settle\n\nYes: {JOHN}\nYes: {ANN}");
