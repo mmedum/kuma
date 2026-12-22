@@ -606,17 +606,11 @@ fn no_upstream(store: &Path) -> Sync {
     let Some(remote) = remotes.lines().next() else {
         return Sync::NoRemote;
     };
-    Sync::Failed(
-        match git_ok(store, ["symbolic-ref", "--quiet", "--short", "HEAD"]) {
-            Ok(branch) => {
-                let branch = branch.trim();
-                format!(
-                    "the branch {branch} has no upstream; run git push --set-upstream {remote} {branch} once"
-                )
-            }
-            Err(_) => "the store has no branch checked out".to_owned(),
-        },
-    )
+    let branch = git_ok(store, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map_or_else(|_| String::new(), |name| name.trim().to_owned());
+    Sync::Failed(format!(
+        "the branch {branch} has no upstream; run git push --set-upstream {remote} {branch} once"
+    ))
 }
 
 /// The files whose content the last commit lacks, deleted ones included.
@@ -646,6 +640,14 @@ pub fn unsaved(store: &Path) -> Result<Vec<PathBuf>, Error> {
 
 /// Why commits of the store are not on its remote, as far as the last fetch tells, if any are not.
 pub fn unpushed(store: &Path) -> Result<Option<String>, Error> {
+    if !git(store, ["symbolic-ref", "--quiet", "HEAD"])?
+        .status
+        .success()
+    {
+        return Ok(Some(
+            "The store is on no branch, so nothing can be saved. Tell the owner; it must switch to its branch, such as main.".to_owned(),
+        ));
+    }
     if !has_upstream(store) {
         return Ok(match no_upstream(store) {
             Sync::Failed(message) => Some(format!("No save is pushed, because {message}.")),

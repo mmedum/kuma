@@ -1254,6 +1254,8 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
         )
     );
 
+    // A hidden file in `kinds/` is no kind.
+    fs::write(root.join("kinds/.x.toml"), "no kind\n").unwrap();
     commit_all(&store);
     let rest = "\n## Forgotten topics\n\nThe owner asked to forget these. Do not bring them up or propose to remember them again.\n\n- 2026-12-20 | The boat | owner\n\n## Core\n\nThe owner builds a shed.\n";
     let proposals = "- 2 proposals wait for the owner's yes or no, in people/shed.md, projects/shed.md. Ask at a pause, at most 7 at a time. None is a fact until the owner says yes.\n";
@@ -1291,12 +1293,13 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
         format!("{head}\n{proposals}- 1 save is not pushed. The next save tries again.\n{rest}")
     );
     git(&root, &["checkout", "--quiet", "--detach"]);
+    let no_branch = "The store is on no branch, so nothing can be saved. Tell the owner; it must switch to its branch, such as main.";
     assert_eq!(
         start(&store, "core"),
-        format!(
-            "{head}\n{proposals}- No save is pushed, because the store has no branch checked out.\n{rest}"
-        )
+        format!("{head}\n{proposals}- {no_branch}\n{rest}")
     );
+    git(&root, &["remote", "remove", "origin"]);
+    assert!(start(&store, "core").contains(no_branch));
 }
 
 #[test]
@@ -1318,6 +1321,7 @@ fn start_names_the_kinds_and_the_pages() {
     new("person", "Nora", "owner");
     new("project", "Old shed", "owner");
     new("project", "Job search", "owner");
+    new("project", "Boat trip", "claude");
     new("fact", "Shoe size", "owner");
     new("fact", "Coat size", "owner");
     store.edit("people/jane-doe.md", "aliases: []", "aliases: [Janey, JD]");
@@ -1333,10 +1337,17 @@ fn start_names_the_kinds_and_the_pages() {
         "status: set-aside",
     );
     store.edit(
-        "projects/old-shed.md",
-        "## Current state\n",
-        "## Current state\n\n- 2026-12-20 | Started | claude | proposed\n",
+        "projects/boat-trip.md",
+        "status: proposed",
+        "status: rejected",
     );
+    for page in ["old-shed", "boat-trip", "job-search"] {
+        store.edit(
+            &format!("projects/{page}.md"),
+            "## Current state\n",
+            "## Current state\n\n- 2026-12-20 | Started | claude | proposed\n",
+        );
+    }
     assert!(!start(&store, "index").contains("Jane"));
     commit_all(&store);
     let index = start(&store, "index");
@@ -1361,7 +1372,9 @@ fn start_names_the_kinds_and_the_pages() {
     // Without a part, both print. A proposal on a page that is out of use waits for nobody.
     let first = start(&store, "core");
     assert!(
-        first.contains("\n- 1 proposal waits for the owner's yes or no, in people/max.md. "),
+        first.contains(
+            "\n- 2 proposals wait for the owner's yes or no, in people/max.md, projects/job-search.md. "
+        ),
         "{first}"
     );
     let (code, both, _) = store.kuma(&["start"]);
@@ -1453,7 +1466,9 @@ fn start_tells_a_problem_in_its_text_and_never_fails() {
     fs::write(store.root().join("sources/raw.md"), "no fields\n").unwrap();
     // A hidden file is no item.
     fs::create_dir(store.root().join(".tool")).unwrap();
-    fs::write(store.root().join(".tool/x.md"), "no fields\n").unwrap();
+    for hidden in [".tool/x.md", "people/.x.md"] {
+        fs::write(store.root().join(hidden), "no fields\n").unwrap();
+    }
     store.edit(".kuma.toml", "secrets = \"block\"", "secrets = 5");
     fs::write(
         store.root().join("people/latin.md"),
