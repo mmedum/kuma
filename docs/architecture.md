@@ -52,7 +52,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma init [path]` | Creates a store with the default kinds, and installs the pre-commit hook. It writes a path given as `[path]` into the settings file when `kuma` would not find that store otherwise. A store chosen by `--store` or `KUMA_STORE` is not written. It refuses an existing store and points to `kuma use`, and it refuses a folder that is not empty. |
 | `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the pre-commit hook. It refuses a folder that is not a store, and a shallow clone. |
 | `kuma path` | Prints the path of the store. |
-| `kuma edit` | Pulls, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull fails, it says so and opens the store anyway. |
+| `kuma edit` | Pulls and pushes, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull or the push fails, it says why and opens the store as it is. |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
@@ -268,7 +268,7 @@ The running record lists the events of the store, one line per event:
 - YYYY-MM-DD | event | path
 ```
 
-No file holds it: `kuma log` derives it from the git history of the store, with the author date of each commit, which a rebase keeps (D-24).
+No file holds it: `kuma log` derives it from the git history of the store, with the author date of each commit (D-24).
 
 | Event | Comes from | Meaning |
 |---|---|---|
@@ -290,8 +290,9 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
 - A save with only `--used` and `--missed` makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask rule `Bash(kuma *--confirm*)` matches no other option.
-- The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file differs from the last commit after the formatting, followed by the trailers.
-- `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. The rebase of the pull keeps a commit that it empties (`git rebase --empty=keep`), so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
+- The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file differs from the last commit after the formatting, followed by the trailers. The commit that joins two machines is `Merge the saves of another machine`.
+- `kuma log` shows the trailers of a merge commit and no other event of it, because the commits that it joins hold the others.
+- `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. A merge keeps the commits of both machines, so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
 - `kuma save` checks the answers, and the pre-commit hook does not. A plain `git commit` by the owner is the owner's own answer and carries no trailer.
 - `kuma use` refuses a shallow clone, because the record needs the whole history.
 
@@ -374,7 +375,7 @@ The rest of replacement is planned; see [Status and replacement](plans/2026-12-2
 ## Forgetting and removing
 
 - A "forget this" commit adds a line to `erased.md`, so the running record shows one `erased` event, which names `erased.md` and not what was forgotten.
-- `kuma log` hides every path that a commit with an `erased` event deleted, in every event and trailer that names it, up to and including that commit. A file created later at the same path shows again. The record keeps those paths in the history, as it keeps the deleted text (D-14).
+- `kuma log` hides every path that a commit with an `erased` event deleted, in every event and trailer that names it. It hides them in every commit that does not descend from the "forget this", so a machine that did not know of it shows nothing either. A file that a later commit creates at the same path shows again. The record keeps those paths in the history, as it keeps the deleted text (D-14).
 - The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner. After it, every other clone must be made again, because a clone with the old history brings the text back with its next push.
 - Deleting does not reach what a session already sent to the model's provider.
 
@@ -390,20 +391,68 @@ Claude commits and pushes in the store by itself.
 
 | Moment | What happens |
 |---|---|
-| A change | `kuma save`: format, check, commit, pull with a rebase, push |
-| `kuma edit` | Pull before opening |
+| A change | `kuma save`: format, check, commit, then pull and push |
+| `kuma edit` | Pull and push before opening |
 
-- When the pull or the push of a save fails, such as without a network or on a conflict, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
+- When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
+- A save with nothing to do pulls only when the last fetch or push left the store and its remote apart, so it needs no network otherwise.
 - Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs.
-- A session saves only the files that it changed itself, and a lock lets one save run at a time.
-  The pull stashes the edits that no save took and puts them back, so another session's unsaved work survives it.
-- When the remote changed a file that holds edits that no save took, the save does not pull: the commit stays local, and kuma names the file to save first.
-- A failed rebase is aborted, so the store stays as it was before the pull.
+- A session saves only the files that it changed itself, and a lock lets one save or pull run at a time.
 - A store on no branch is refused, and a branch with a remote but no upstream counts as a failed push.
 - The checks read a copy of what the commit stores, so edits that the commit leaves out change no result.
 - A save takes whole files. When two sessions edit the same item, the first save carries both edits; see [Known weak points](#known-weak-points).
 
-A pull that merges in memory instead of a rebase, and a way to settle a conflict, are planned; see [Joining the changes of two machines](plans/2026-12-22-merge-two-machines.md) (D-36).
+### Joining two machines
+
+A pull joins the saves of two machines in memory and checks the result before anything changes (D-36).
+**This side** is the last commit of this machine, **the other side** is the last commit of the remote after a fetch, and **the ancestor** is the last commit that both share.
+
+1. `kuma` undoes a move that stopped halfway; see [A crash](#a-crash). A save does this before it commits.
+2. It fetches. When only this side has new commits, it pushes them.
+3. It stops when the other side changed a file that holds an edit that no save took, or added a file where one lies that git ignores, and names the file.
+4. When only the other side has new commits, it moves the store folder and the branch there. Then it runs the never rules on the files that changed and prints what they find.
+5. When both sides have new commits, it stops when their `store_format` differs. Otherwise it merges them in memory.
+6. It checks every file that differs from either side with the checks of a save, and [the proposals and answers](#proposals-in-a-merge). It formats nothing.
+7. It makes a merge commit with this side as the first parent, and pushes it.
+8. It repeats step 3 for the files that change, and moves the store folder and the branch to the merge.
+
+- A conflict in step 5 or an error in step 6 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until somebody joins the two sides with git. A command that settles a conflict is planned; see [Joining the changes of two machines](plans/2026-12-22-merge-two-machines.md).
+- A rejected push stops the pull, and `kuma` does not try again by itself.
+- After the push, this machine can stay behind: when a file is edited during the push, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
+- Edits outside the files that change stay as they are, staged or not. Nothing is stashed.
+- The store and its remote must share exactly one last commit, because the checks compare both sides with it.
+
+Git decides nothing that its settings can change:
+
+- The merge runs `git merge-tree` in an empty git folder that reads the objects of the store, without the owner's settings, attributes and `GIT_` variables. A `merge=union` in any of them would join a yes and a no.
+- The merge detects no renames, because an edit of a forgotten item could land in another item.
+- The move is `git merge --ff-only` with `--no-overwrite-ignore`, because git otherwise overwrites an ignored file without a word. Other options undo settings that stop the move or leave the branch behind, and `kuma` compares the branch with the target afterward.
+
+### Proposals in a merge
+
+This check runs on every merge, because git can join two changes cleanly and still lose an answer.
+A line or an item waits when its mark or its `status` is `proposed` or `set-aside`.
+A line is known by its file and its whole text without the mark, with the date and the source. Equal lines in one file count once.
+
+The merge stops when one of these is true:
+
+- **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
+- **A yes meets a no.** The commits of one side since the ancestor carry `Yes:` for an item, and those of the other carry `No:` for it. The trailer names the item and not the line, so the two can be about different lines.
+- **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too. The same holds for a file of the result with a line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
+
+### A crash
+
+A crash before the push leaves objects that no branch names, and a crash after it leaves a machine that is behind its remote.
+For a crash inside the move, `kuma` writes this side and the target to `kuma-move` in the git folder before it moves, and deletes the file afterward.
+Every command that saves or pulls first undoes such a move, and `kuma` also undoes it at once when git fails:
+
+- When the target is in the branch, the move is done, and nothing changes.
+- A file with neither the version of the branch nor that of the target is half-written, or somebody edited it. `kuma` first copies it to `kuma/aside/` in the git folder.
+- Then every file that the move touched goes back to the version of the branch, in the index and in the folder.
+- A save that names a file that its own undo set aside stops, because the file holds the last commit again and not what Claude wanted to save.
+- Every save and `kuma edit` name the files in `kuma/aside/` until Claude has removed them.
+
+A killed command also leaves the lock. The next command names the lock file, and Claude deletes it when no other command runs.
 
 ## Checks
 
@@ -831,4 +880,10 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.
 - No study compares these choices for a store that an agent maintains for one person.
-- The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. The planned merge (D-36) joins the commits of two machines, not two edits in one working folder. This is accepted for the first version.
+- The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. The merge (D-36) joins the commits of two machines, not two edits in one working folder. This is accepted for the first version.
+- The other machine does not see that a conflict waits, and can contradict an answer that waits.
+- A clean merge can hold an unmarked line twice, and `kuma` does not notice.
+- An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.
+- `kuma` cannot tell that a line says something forgotten in other words.
+- The undo of a move can disturb another git command that holds `index.lock` at that moment.
+- The oldest git version that has every option of the merge is not known.
