@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -13,6 +13,7 @@ use crate::check::hex;
 use crate::finding::{Finding, Rule, Severity};
 use crate::location::STORE_FILE;
 use crate::secrets;
+use crate::store;
 
 /// What a finding of one category does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -33,6 +34,16 @@ pub struct Settings {
     pub secrets: Level,
     /// The SHA-256 of each matched text that the owner allowed as a false alarm.
     pub allowed: BTreeSet<String>,
+}
+
+impl Settings {
+    /// The rules that no other rules are stricter than: secrets block, and nothing is allowed.
+    pub fn strictest() -> Settings {
+        Settings {
+            secrets: Level::Block,
+            allowed: BTreeSet::new(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -136,15 +147,26 @@ pub const LEFT_OUT: &str = "the text is left out, because it can repeat a secret
 
 /// The values that the never rules found, so that no message repeats one.
 #[derive(Debug, Default)]
-pub struct Values(Vec<String>);
+pub struct Values {
+    values: BTreeSet<String>,
+    /// The kind files with a value, without their extension.
+    kinds: BTreeSet<PathBuf>,
+}
 
 impl Values {
+    /// Whether the message of `finding` must leave its text out: it holds one of the values, or
+    /// it is about a kind whose files hold one. A parser can print such a value in another form,
+    /// without the cue that the never rules need.
+    pub fn hide(&self, finding: &Finding) -> bool {
+        self.kinds.contains(&finding.path.with_extension("")) || self.are_in(&finding.message)
+    }
+
     /// Whether `message` holds one of the values. A value of at least 8 letters and digits also
     /// counts when its spaces, its punctuation or its case differ. An error can
     /// print a value escaped.
     pub fn are_in(&self, message: &str) -> bool {
         let plain = plain(message);
-        self.0.iter().any(|value| {
+        self.values.iter().any(|value| {
             let short = self::plain(value);
             message.contains(value.as_str())
                 || message.contains(&value.escape_debug().to_string())
@@ -170,15 +192,23 @@ struct Candidate {
 /// K010 in each text, as paths from the store root with their text, and the values that
 /// they are about.
 ///
+/// The values in `messages`, the messages of the other findings, are added without a finding. A
+/// message can print a value decoded, in a form that no file holds.
+///
 /// Betterleaks runs only when `secrets` is not off, so a store with secrets off needs no
 /// betterleaks.
 pub fn findings(
     texts: &[(&Path, &str)],
+    messages: &[&str],
     settings: &Settings,
 ) -> Result<(Vec<Finding>, Values), betterleaks::Error> {
+    let bodies: Vec<&str> = texts
+        .iter()
+        .map(|(_, text)| *text)
+        .chain(messages.iter().copied())
+        .collect();
     let mut candidates = Vec::new();
     if settings.secrets != Level::Off {
-        let bodies: Vec<&str> = texts.iter().map(|(_, text)| *text).collect();
         for hit in betterleaks::scan(&bodies)? {
             candidates.push(Candidate {
                 text: hit.text,
@@ -188,7 +218,7 @@ pub fn findings(
             });
         }
     }
-    for (index, (_, text)) in texts.iter().enumerate() {
+    for (index, text) in bodies.iter().enumerate() {
         for (number, line) in text.lines().enumerate() {
             if settings.secrets != Level::Off {
                 for value in secrets::passwords(line) {
@@ -202,7 +232,7 @@ pub fn findings(
             }
         }
     }
-    let mut values = Vec::new();
+    let mut values = Values::default();
     let findings = candidates
         .into_iter()
         .filter_map(|candidate| {
@@ -210,9 +240,13 @@ pub fn findings(
             if settings.allowed.contains(&hash) {
                 return None;
             }
-            values.push(candidate.value);
+            values.values.insert(candidate.value);
+            let (path, _) = texts.get(candidate.text)?;
+            if store::is_kind_file(path) {
+                values.kinds.insert(path.with_extension(""));
+            }
             Some(Finding {
-                path: texts[candidate.text].0.to_path_buf(),
+                path: path.to_path_buf(),
                 line: candidate.line,
                 rule: Rule::Secret,
                 severity: if settings.secrets == Level::Block {
@@ -227,5 +261,5 @@ pub fn findings(
             })
         })
         .collect();
-    Ok((findings, Values(values)))
+    Ok((findings, values))
 }

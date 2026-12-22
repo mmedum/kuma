@@ -305,7 +305,11 @@ fn check_tree(
     let store_file = tree.join(STORE_FILE);
     let new_never = fs::read_to_string(&store_file).ok();
     let old = git(store, ["show", "HEAD:.kuma.toml"])?;
-    let old_never = old.status.success().then(|| text(&old.stdout));
+    let old_never = old
+        .status
+        .success()
+        .then(|| String::from_utf8(old.stdout).ok())
+        .flatten();
     // A change to the never rules can make them stricter, so the whole store is checked.
     let whole = new_never != old_never;
     // A deleted file stays in the list, because the items of a deleted kind need a check.
@@ -322,13 +326,18 @@ fn check_tree(
     } else {
         rumdl_findings(tree, &markdown, &report)?
     };
-    let loosened = match (&new_never, &old_never) {
-        (Some(new), Some(old)) if !confirm && whole => {
+    let loosened = match &new_never {
+        Some(new) if !confirm && whole => {
             let new = never::parse(new).map_err(Error::Never)?;
-            // A store file that HEAD cannot read guards nothing, so any change fixes it.
-            match never::parse(old) {
-                Ok(old) => never::loosened(&old, &new),
-                Err(_) => Vec::new(),
+            match old_never.map(|old| never::parse(&old)) {
+                Some(Ok(old)) => never::loosened(&old, &new),
+                // The rules of the last commit are unknown, so the strictest ones stand in for them.
+                _ => never::loosened(&never::Settings::strictest(), &new)
+                    .into_iter()
+                    .map(|change| {
+                        format!("kuma cannot read the rules of the last commit; against the strictest rules, {change}")
+                    })
+                    .collect(),
             }
         }
         _ => Vec::new(),
