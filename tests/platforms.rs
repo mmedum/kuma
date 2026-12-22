@@ -97,6 +97,12 @@ fn a_store_works_from_init_to_the_record() {
         "decisions/2026-12-20-use-larch.md\tdecision\tcurrent\tUse larch\n\
          projects/shed.md\tproject\tcurrent\tShed\n"
     );
+    let (start, _) = kuma(home, &["start"]);
+    assert!(
+        start.ends_with("## Pages\n\n- Shed (project, projects/shed.md)\n"),
+        "{start}"
+    );
+    assert!(!start.contains("not saved"), "{start}");
     let (log, _) = kuma(home, &["log"]);
     assert!(log.contains("| confirmed | projects/shed.md\n"), "{log}");
     let message = Command::new("git")

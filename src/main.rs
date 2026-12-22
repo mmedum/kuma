@@ -16,6 +16,7 @@ use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::record;
 use kuma::save::{self, Checked, Outcome, Sync};
+use kuma::start::{self, Start};
 use kuma::store;
 
 // These take the place of the macros of the standard library, which panic when the reader of the
@@ -165,6 +166,16 @@ enum Command {
         /// The file, as a path from the store root, such as `projects/kitchen-renovation.md`.
         path: PathBuf,
     },
+    /// Print what Claude reads when a session starts: the core, what needs attention, and the pages.
+    ///
+    /// A hook of Claude Code runs it. It changes nothing, and it exits 0 also when the store
+    /// cannot be read, because Claude sees the text of a hook only then.
+    Start {
+        /// Only `core`, the core page and what needs attention, or only `index`, the kinds and
+        /// the pages. Each part is at most 10,000 characters, the limit of one hook.
+        #[arg(value_parser = ["core", "index"])]
+        part: Option<String>,
+    },
     /// Print every item, one per line: path, kind, status and title, separated by tabs.
     List {
         /// Only items of this kind.
@@ -180,7 +191,13 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let env = match Env::from_process() {
         Ok(env) => env,
-        Err(error) => return fail("kuma", &format!("cannot read the current folder: {error}")),
+        Err(error) => {
+            let message = format!("cannot read the current folder: {error}");
+            if let Command::Start { part } = cli.command {
+                return start_without_store(part.as_deref(), &message);
+            }
+            return fail("kuma", &message);
+        }
     };
     let flag = cli.store.as_deref();
     match cli.command {
@@ -249,6 +266,7 @@ fn main() -> ExitCode {
             };
             run_save(flag, &env, &paths, confirm, notes)
         }
+        Command::Start { part } => run_start(flag, &env, part.as_deref()),
         Command::Log { days } => run_log(flag, &env, days),
         Command::Hook { name: _ } => run_hook(&env),
     }
@@ -628,6 +646,35 @@ fn sync_code(sync: &Sync) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn run_start(flag: Option<&Path>, env: &Env, part: Option<&str>) -> ExitCode {
+    let store = match location::open(flag, env) {
+        Ok(store) => store,
+        Err(error) => return start_without_store(part, &error.to_string()),
+    };
+    let start = match Start::read(&store) {
+        Ok(start) => start,
+        Err(error) => return start_without_store(part, &error.to_string()),
+    };
+    if part != Some("index") {
+        print!("{}", start.core());
+    }
+    if part.is_none() {
+        println!();
+    }
+    if part != Some("core") {
+        print!("{}", start.index());
+    }
+    ExitCode::SUCCESS
+}
+
+/// Each hook would print the same problem, so the one for the index prints nothing.
+fn start_without_store(part: Option<&str>, error: &str) -> ExitCode {
+    if part != Some("index") {
+        print!("{}", start::unavailable(error));
+    }
+    ExitCode::SUCCESS
 }
 
 fn run_links(flag: Option<&Path>, env: &Env, path: &Path) -> ExitCode {

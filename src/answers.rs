@@ -177,6 +177,15 @@ impl Version {
         }
     }
 
+    /// How many proposals wait for the owner: a `status` of `proposed`, and each line with that mark.
+    pub fn proposals(&self) -> usize {
+        let lines = self
+            .lines
+            .iter()
+            .filter(|line| line.mark && line.parts.last().is_some_and(|mark| mark == "proposed"));
+        lines.count() + usize::from(self.status.as_deref() == Some("proposed"))
+    }
+
     /// The lines of this version that `before` lacks, as their parts, mark included.
     pub fn added_since(&self, before: &Version) -> Vec<Vec<String>> {
         minus(&self.lines, &before.lines)
