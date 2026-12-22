@@ -595,6 +595,20 @@ fn k009_rejects_a_dated_line_without_a_source() {
 }
 
 #[test]
+fn k009_names_the_form_of_an_address() {
+    let store = Store::valid();
+    let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    store.edit(PERSON, line, &line.replace("owner", "www.example.com/b"));
+    let report = store.check();
+    assert_findings(&report, &[("people/jane-doe.md", 20, "K009")]);
+    let message = &report.findings[0].message;
+    assert!(
+        message.contains("`<https://example.com/page>`"),
+        "{message}"
+    );
+}
+
+#[test]
 fn k009_accepts_the_proposed_mark() {
     let store = Store::valid();
     store.edit(
