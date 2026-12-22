@@ -1,0 +1,737 @@
+//! The pull and the push of a store: a merge in memory, the push of its result, and the move of the
+//! store folder to it (D-36).
+
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use tempfile::TempDir;
+
+use crate::check;
+use crate::finding::Rule;
+use crate::location::{self, STORE_FILE};
+use crate::save::{
+    self, Checked, Error, Snapshot, git, git_bytes, git_command, git_ok, git_ok_with_index,
+    one_line, path_of, with_input,
+};
+use crate::store;
+
+/// The file in the git folder that names the move of the store folder that runs: the commit
+/// before it and the commit after it.
+const MOVE: &str = "kuma-move";
+
+/// The folder in the git folder for the files that an undone move found with unknown text.
+const ASIDE: &str = "kuma/aside";
+
+/// The message of the commit that joins two machines.
+const MESSAGE: &str = "Merge the saves of another machine";
+
+/// What happened between the store and its remote.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Sync {
+    /// Every commit of this machine is on the remote, joined with those of other machines.
+    Pushed,
+    /// This machine moved to the commits of another one. The text tells what the never rules say
+    /// about them, or is empty.
+    Pulled(String),
+    /// Neither side had a new commit.
+    UpToDate,
+    /// The store has no remote, so nothing was pulled or pushed.
+    NoRemote,
+    /// The pull or the push failed; the commits stay local, and the next command tries again.
+    Failed(String),
+    /// The commits are on the remote, but this machine did not move to the newest ones.
+    Behind(String),
+    /// The changes of two machines need a decision. Nothing was pushed, and the store folder did
+    /// not change.
+    Unsettled(String),
+}
+
+/// A pull with its push.
+#[derive(Debug)]
+pub struct Pull {
+    /// How it ended.
+    pub sync: Sync,
+    /// What the checks found in the files of another machine or in the joined files.
+    pub found: Checked,
+}
+
+impl From<Sync> for Pull {
+    fn from(sync: Sync) -> Pull {
+        Pull {
+            sync,
+            found: Checked::default(),
+        }
+    }
+}
+
+/// Why a pull stopped.
+enum Stop {
+    /// Something that a later try can get past.
+    Retry(String),
+    /// A conflict, or an error in the joined files.
+    Unsettled(String),
+}
+
+impl From<Error> for Stop {
+    fn from(error: Error) -> Stop {
+        Stop::Retry(error.to_string())
+    }
+}
+
+/// The commits that a merge joins, as full ids.
+pub(crate) struct Sides {
+    /// The last commit that both sides share.
+    pub(crate) ancestor: String,
+    /// The last commit of this machine.
+    pub(crate) this: String,
+    /// The last commit of the remote.
+    pub(crate) other: String,
+}
+
+/// Pulls and pushes, for a command that commits nothing itself.
+pub fn pull(store: &Path) -> Result<Pull, Error> {
+    let begun = save::begin(store)?;
+    Ok(sync(store, &begun.git_dir))
+}
+
+/// Pulls and pushes when the last fetch or push left the two sides apart, so that a save with
+/// nothing to do needs no network.
+pub(crate) fn catch_up(store: &Path, git_dir: &Path) -> Pull {
+    match (commit_id(store, "HEAD"), commit_id(store, "@{upstream}")) {
+        (Ok(this), Ok(other)) if this == other => Sync::UpToDate.into(),
+        _ => sync(store, git_dir),
+    }
+}
+
+/// Pulls and pushes. The caller holds the lock.
+pub(crate) fn sync(store: &Path, git_dir: &Path) -> Pull {
+    if !has_upstream(store) {
+        return no_upstream(store).into();
+    }
+    let mut found = Checked::default();
+    let sync = match join(store, git_dir, &mut found) {
+        Ok(sync) => sync,
+        Err(Stop::Unsettled(message)) => Sync::Unsettled(message),
+        Err(Stop::Retry(message)) => {
+            let waiting = git_ok(store, ["rev-list", "--count", "@{upstream}..HEAD"]);
+            if waiting.is_ok_and(|count| count.trim() == "0") {
+                Sync::Behind(message)
+            } else {
+                Sync::Failed(message)
+            }
+        }
+    };
+    Pull { sync, found }
+}
+
+fn join(store: &Path, git_dir: &Path, found: &mut Checked) -> Result<Sync, Stop> {
+    git_ok(store, ["fetch", "--quiet"])
+        .map_err(|error| Stop::Retry(format!("the pull failed: {error}")))?;
+    let branch = branch(store)?;
+    let this = commit_id(store, "HEAD")?;
+    let other = commit_id(store, "@{upstream}")?;
+    if this == other {
+        return Ok(Sync::UpToDate);
+    }
+    let ancestor = ancestor(store, &this, &other)?;
+    if ancestor == other {
+        push(store, &branch, &this)?;
+        return Ok(Sync::Pushed);
+    }
+    if ancestor == this {
+        move_to(store, git_dir, &branch, &this, &other)?;
+        return Ok(Sync::Pulled(never_rules(store, &this, &other, found)));
+    }
+    let sides = Sides {
+        ancestor,
+        this,
+        other,
+    };
+    refuse_clashes(store, &changed(store, &sides.ancestor, &sides.other)?)?;
+    refuse_other_format(store, &sides)?;
+    let tree = merge(store, &sides)?;
+    check_merged(store, &sides, &tree, found)?;
+    let commit = git_ok(
+        store,
+        [
+            "commit-tree",
+            &tree,
+            "-p",
+            &sides.this,
+            "-p",
+            &sides.other,
+            "-m",
+            MESSAGE,
+        ],
+    )?;
+    let commit = commit.trim();
+    // The push comes first, so that a crash leaves this machine behind its remote and no more.
+    push(store, &branch, commit)?;
+    move_to(store, git_dir, &branch, &sides.this, commit)?;
+    Ok(Sync::Pushed)
+}
+
+fn commit_id(store: &Path, name: &str) -> Result<String, Error> {
+    let name = format!("{name}^{{commit}}");
+    Ok(git_ok(store, ["rev-parse", "--verify", &name])?
+        .trim()
+        .to_owned())
+}
+
+/// The full name of the branch that the store is on.
+fn branch(store: &Path) -> Result<String, Error> {
+    Ok(git_ok(store, ["symbolic-ref", "HEAD"])?.trim().to_owned())
+}
+
+/// The last commit that both sides share.
+fn ancestor(store: &Path, this: &str, other: &str) -> Result<String, Stop> {
+    let output = git(store, ["merge-base", "--all", this, other])?;
+    // Exit 1 means that the two share none.
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(Stop::Retry(format!(
+            "git merge-base failed: {}",
+            one_line(&output.stderr)
+        )));
+    }
+    let shared = save::text(&output.stdout);
+    match shared.lines().collect::<Vec<_>>()[..] {
+        [ancestor] => Ok(ancestor.to_owned()),
+        // The checks of a merge compare both sides with one ancestor.
+        _ => Err(Stop::Retry(
+            "the store and its remote do not share exactly one last commit, so they must be joined by hand with git".to_owned(),
+        )),
+    }
+}
+
+/// The files that differ between two commits or trees. A renamed file counts under both names.
+pub(crate) fn changed(store: &Path, from: &str, to: &str) -> Result<BTreeSet<PathBuf>, Error> {
+    let names = git_bytes(
+        store,
+        [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            from,
+            to,
+        ],
+    )?;
+    Ok(paths_of(&names).collect())
+}
+
+/// The paths in an output of git that ends each one with a zero byte.
+fn paths_of(names: &[u8]) -> impl Iterator<Item = PathBuf> {
+    names
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(path_of)
+}
+
+/// The paths as git reads them on stdin with `-z`.
+fn listed<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<u8> {
+    let mut list = Vec::new();
+    for path in paths {
+        list.extend_from_slice(path.as_os_str().as_encoded_bytes());
+        list.push(0);
+    }
+    list
+}
+
+fn names<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> String {
+    let names: Vec<String> = paths
+        .into_iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    names.join(", ")
+}
+
+/// Pushes `commit` to the branch that the store pulls from. Git refuses when the remote holds a
+/// commit that this one does not.
+fn push(store: &Path, branch: &str, commit: &str) -> Result<(), Stop> {
+    let upstream = git_ok(
+        store,
+        [
+            "for-each-ref",
+            "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+            branch,
+        ],
+    )?;
+    let (remote, name) = upstream.trim_end().split_once('\0').unwrap_or_default();
+    git_ok(
+        store,
+        ["push", "--quiet", remote, &format!("{commit}:{name}")],
+    )
+    .map(|_| ())
+    .map_err(|error| Stop::Retry(format!("the push failed: {error}")))
+}
+
+/// Stops when another version of the store format is on one side, because one program cannot check
+/// the joined files of both.
+fn refuse_other_format(store: &Path, sides: &Sides) -> Result<(), Stop> {
+    let format = |commit: &str| -> Result<Option<i64>, Error> {
+        let files = save::files_at(store, commit, |path| path == Path::new(STORE_FILE))?;
+        let text = files.first().map(|(_, bytes)| save::text(bytes));
+        Ok(text.and_then(|text| location::format_of(&text)))
+    };
+    if format(&sides.this)? == format(&sides.other)? {
+        Ok(())
+    } else {
+        Err(Stop::Retry(format!(
+            "`store_format` in {STORE_FILE} differs between this machine and the remote"
+        )))
+    }
+}
+
+/// Joins the two sides in memory and returns the id of the tree. It writes objects and changes
+/// neither a branch nor the store folder.
+fn merge(store: &Path, sides: &Sides) -> Result<String, Stop> {
+    // The settings and attributes of the owner or the store, such as `merge=union`, could join a
+    // yes and a no, so git runs in an empty git folder and reads none of them.
+    let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+    let format = git_ok(store, ["rev-parse", "--show-object-format"])?;
+    let objects = git_ok(
+        store,
+        [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ],
+    )?;
+    let isolated = || {
+        let mut command = std::process::Command::new("git");
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().to_uppercase().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1");
+        command
+    };
+    let run = |command: &mut std::process::Command| {
+        command
+            .output()
+            .map_err(|error| Error::Git(format!("cannot run git: {error}")))
+    };
+    let created = run(isolated()
+        .args(["init", "--quiet", "--bare", "--template="])
+        .arg(format!("--object-format={}", format.trim()))
+        .arg(dir.path()))?;
+    if !created.status.success() {
+        return Err(Stop::Retry(format!(
+            "git init failed: {}",
+            one_line(&created.stderr)
+        )));
+    }
+    let mut git_dir = OsString::from("--git-dir=");
+    git_dir.push(dir.path());
+    let output = run(isolated()
+        .env("GIT_OBJECT_DIRECTORY", objects.trim_end())
+        .arg(git_dir)
+        .args(["-c", "core.attributesFile=/dev/null"])
+        .args(["merge-tree", "--write-tree", "-z"])
+        .args(["--name-only", "--no-messages"])
+        // With rename detection, an edit of a forgotten item can land in another item.
+        .arg("-Xno-renames")
+        .args([&sides.this, &sides.other]))?;
+    let mut parts = output.stdout.splitn(2, |byte| *byte == 0);
+    let tree = save::text(parts.next().unwrap_or_default());
+    // Git also exits 1 when it cannot read a commit, and then prints no tree.
+    let is_tree =
+        tree.len() == sides.this.len() && tree.bytes().all(|byte| byte.is_ascii_hexdigit());
+    match output.status.code() {
+        Some(0) if is_tree => Ok(tree),
+        Some(1) if is_tree => {
+            let files: BTreeSet<PathBuf> = paths_of(parts.next().unwrap_or_default()).collect();
+            Err(Stop::Unsettled(format!(
+                "the changes of both machines to {} do not fit together",
+                names(&files)
+            )))
+        }
+        _ => Err(Stop::Retry(format!(
+            "the merge failed: {}",
+            one_line(&output.stderr)
+        ))),
+    }
+}
+
+/// Checks the joined files as a save checks its files.
+fn check_merged(store: &Path, sides: &Sides, tree: &str, found: &mut Checked) -> Result<(), Stop> {
+    let mut files = changed(store, &sides.this, tree)?;
+    files.extend(changed(store, &sides.other, tree)?);
+    let list: Vec<PathBuf> = files.iter().cloned().collect();
+    let snapshot = Snapshot::of_tree(store, tree)?;
+    let whole = files.contains(Path::new(STORE_FILE));
+    *found = match save::check_files(store, snapshot.tree(), &list, whole) {
+        Ok(checked) => checked,
+        // These come from the joined files, and the others from the machine.
+        Err(error @ (Error::Check(_) | Error::Rumdl(_))) => {
+            return Err(Stop::Unsettled(format!(
+                "the joined files cannot be checked: {error}"
+            )));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if found.refuses() {
+        return Err(Stop::Unsettled(
+            "the joined files need the changes that the lines above name".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Runs the never rules on the files that another machine changed, puts what they find into
+/// `found`, and says so. The store already holds the files.
+fn never_rules(store: &Path, from: &str, to: &str, found: &mut Checked) -> String {
+    let report = changed(store, from, to).and_then(|files| {
+        let files: Vec<PathBuf> = files.into_iter().collect();
+        let snapshot = Snapshot::of_tree(store, to)?;
+        check::run(snapshot.tree(), Some(&files))
+            .map_err(|error| save::check_failed(store, snapshot.tree(), &error))
+    });
+    match report {
+        Ok(report) => {
+            found.findings = report.findings;
+            found
+                .findings
+                .retain(|finding| finding.rule == Rule::Secret);
+            if found.findings.is_empty() {
+                String::new()
+            } else {
+                "the never rules find what the lines above name in the pulled files".to_owned()
+            }
+        }
+        Err(error) => format!("the never rules did not run on the pulled files: {error}"),
+    }
+}
+
+/// The files that the store folder holds in another version than `commit`. An ignored file counts,
+/// and so does an edit that a flag in the index hides from `git status`.
+fn unlike(
+    store: &Path,
+    files: &BTreeSet<PathBuf>,
+    commit: &str,
+) -> Result<BTreeSet<PathBuf>, Error> {
+    let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+    let index = dir.path().join("index");
+    git_ok_with_index(store, &index, ["read-tree", commit])?;
+    // Git refuses to read a folder as a file, so a folder counts as a missing file.
+    let (folders, others): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        files.iter().partition(|file| store.join(file).is_dir());
+    for (option, files) in [("--force-remove", folders), ("--remove", others)] {
+        let output = with_input(
+            git_command(store)
+                .env("GIT_INDEX_FILE", &index)
+                // Without --info-only, git would store the text of every unsaved edit.
+                .args(["update-index", "--info-only", "--add", option])
+                .args(["-z", "--stdin"]),
+            &listed(files),
+        )?;
+        succeed("git update-index", &output)?;
+    }
+    staged(store, files, commit, Some(&index))
+}
+
+/// The files that an index holds in another version than `commit`: `index`, or the one of the store.
+fn staged(
+    store: &Path,
+    files: &BTreeSet<PathBuf>,
+    commit: &str,
+    index: Option<&Path>,
+) -> Result<BTreeSet<PathBuf>, Error> {
+    let mut command = git_command(store);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let output = command
+        .args(["diff-index", "--cached", "--name-only", "--no-renames"])
+        .args(["-z", commit, "--"])
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    succeed("git diff-index", &output)?;
+    Ok(paths_of(&output.stdout)
+        .filter(|path| files.contains(path))
+        .collect())
+}
+
+fn succeed(command: &str, output: &std::process::Output) -> Result<(), Error> {
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(Error::Git(format!(
+            "{command} failed: {}",
+            one_line(&output.stderr)
+        )))
+    }
+}
+
+/// The files that hold something which the last commit does not, in the folder or in the index.
+fn edited(store: &Path, files: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>, Error> {
+    let mut edited = unlike(store, files, "HEAD")?;
+    edited.extend(staged(store, files, "HEAD", None)?);
+    Ok(edited)
+}
+
+/// Stops when one of `incoming`, the files that the remote changed, holds an edit that no save took.
+fn refuse_clashes(store: &Path, incoming: &BTreeSet<PathBuf>) -> Result<(), Stop> {
+    let mut edits = edited(store, incoming)?;
+    // Git exits 1 when it ignores none of the files.
+    let ignored = with_input(
+        git_command(store).args(["check-ignore", "-z", "--stdin"]),
+        &listed(&edits),
+    )?;
+    let ignored: BTreeSet<PathBuf> = paths_of(&ignored.stdout).collect();
+    edits.retain(|file| !ignored.contains(file));
+    let mut reasons = Vec::new();
+    if !edits.is_empty() {
+        let (holds, them) = if edits.len() == 1 {
+            ("holds", "it")
+        } else {
+            ("hold", "them")
+        };
+        reasons.push(format!(
+            "the remote changed {}, which {holds} edits that no save took; save {them} first",
+            names(&edits)
+        ));
+    }
+    if !ignored.is_empty() {
+        reasons.push(format!(
+            "the remote added {}, where this machine holds a file that git ignores; move it out of the store first",
+            names(&ignored)
+        ));
+    }
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(Stop::Retry(reasons.join("; ")))
+    }
+}
+
+/// Brings the store folder and its branch from `this` to `target`, which descends from it.
+fn move_to(store: &Path, git_dir: &Path, on: &str, this: &str, target: &str) -> Result<(), Stop> {
+    refuse_clashes(store, &changed(store, this, target)?)?;
+    if branch(store)? != on || commit_id(store, "HEAD")? != this {
+        return Err(Stop::Retry(
+            "another git command changed the branch meanwhile".to_owned(),
+        ));
+    }
+    // The undo deletes this file, so one of another command must stop the move before it starts.
+    let lock = git_dir.join("index.lock");
+    if lock.exists() {
+        return Err(Stop::Retry(format!(
+            "another git command is running in the store; when none is, delete {}",
+            lock.display()
+        )));
+    }
+    let note = git_dir.join(MOVE);
+    let draft = git_dir.join(format!("{MOVE}.tmp"));
+    // The rename makes sure that a crash leaves no half-written note.
+    fs::write(&draft, format!("{this}\n{target}\n"))
+        .and_then(|()| fs::rename(&draft, &note))
+        .map_err(|error| Error::Io(note.clone(), error))?;
+    let output = git(
+        store,
+        [
+            "merge",
+            "--quiet",
+            "--ff-only",
+            // Without this one, git overwrites an ignored file without a word. The others undo
+            // settings of the owner that stop the move or leave the branch behind.
+            "--no-overwrite-ignore",
+            "--no-verify-signatures",
+            "--no-squash",
+            "--no-autostash",
+            target,
+        ],
+    )?;
+    if commit_id(store, "HEAD")? == target {
+        fs::remove_file(&note).map_err(|error| Error::Io(note, error))?;
+        return Ok(());
+    }
+    let mut message = format!("the move failed: {}", one_line(&output.stderr));
+    if let Err(error) = undo(store, git_dir) {
+        message = format!("{message}; {error}");
+    }
+    Err(Stop::Retry(message))
+}
+
+/// Undoes a move that stopped halfway, and returns the files that it set aside, as paths from the
+/// store root. Without such a move it does nothing.
+pub(crate) fn undo(store: &Path, git_dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    let note = git_dir.join(MOVE);
+    let text = match fs::read_to_string(&note) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(Error::Io(note, error)),
+    };
+    let aside = put_back(store, git_dir, &text).map_err(|error| {
+        Error::Git(format!(
+            "cannot undo the pull that stopped halfway, which {} names: {error}",
+            note.display()
+        ))
+    })?;
+    fs::remove_file(&note).map_err(|error| Error::Io(note, error))?;
+    Ok(aside)
+}
+
+/// Puts every file that the move named in `note` touched back to the version of the branch.
+fn put_back(store: &Path, git_dir: &Path, note: &str) -> Result<Vec<PathBuf>, Error> {
+    let [this, target] = note.lines().collect::<Vec<_>>()[..] else {
+        return Err(Error::Git("the file does not hold two commits".to_owned()));
+    };
+    // The move can have left it. Every command of kuma that moves the store holds the lock.
+    remove(&git_dir.join("index.lock"))?;
+    let done = git(store, ["merge-base", "--is-ancestor", target, "HEAD"])?;
+    if done.status.success() {
+        return Ok(Vec::new());
+    }
+    if done.status.code() != Some(1) {
+        succeed("git merge-base", &done)?;
+    }
+    let files = edited(store, &changed(store, this, target)?)?;
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    // A file with neither version is half-written, or somebody edited it after the crash. The copy
+    // comes first, so that a crash in the undo loses nothing.
+    let neither: Vec<PathBuf> = unlike(store, &files, target)?
+        .intersection(&unlike(store, &files, "HEAD")?)
+        .filter(|file| fs::symlink_metadata(store.join(file)).is_ok_and(|meta| !meta.is_dir()))
+        .cloned()
+        .collect();
+    for file in &neither {
+        set_aside(store, git_dir, file)?;
+    }
+
+    // Each entry is `<mode> <type> <object>`, a tab and the name, which git also reads.
+    let tree = git_bytes(store, ["ls-tree", "-r", "-z", "HEAD"])?;
+    let mut entries = Vec::new();
+    let mut kept = BTreeSet::new();
+    for entry in tree.split(|byte| *byte == 0) {
+        let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
+            continue;
+        };
+        let path = path_of(&entry[tab + 1..]);
+        if files.contains(&path) {
+            entries.extend_from_slice(entry);
+            entries.push(0);
+            kept.insert(path);
+        }
+    }
+    let gone: BTreeSet<PathBuf> = files.difference(&kept).cloned().collect();
+    for file in &gone {
+        let full = store.join(file);
+        if !full.is_dir() {
+            remove(&full)?;
+        }
+        // A folder that holds something else stays.
+        for folder in file.ancestors().skip(1) {
+            if folder.as_os_str().is_empty() || fs::remove_dir(store.join(folder)).is_err() {
+                break;
+            }
+        }
+    }
+    // Git would delete a folder in the place of a file with all that it holds.
+    if let Some(folder) = kept.iter().find(|file| store.join(file).is_dir()) {
+        return Err(Error::Git(format!(
+            "{} is a folder where the last commit holds a file; move it out of the store",
+            folder.display()
+        )));
+    }
+    let run = |arguments: &[&str], input: &[u8]| {
+        let output = with_input(git_command(store).args(arguments), input)?;
+        succeed(&format!("git {}", arguments[0]), &output)
+    };
+    run(
+        &["update-index", "--force-remove", "-z", "--stdin"],
+        &listed(&gone),
+    )?;
+    run(
+        &["update-index", "--add", "--replace", "-z", "--index-info"],
+        &entries,
+    )?;
+    run(
+        &["checkout-index", "--force", "--index", "-z", "--stdin"],
+        &listed(&kept),
+    )?;
+    Ok(neither)
+}
+
+/// Copies a file of the store to the folder for files set aside, under a name that is free there.
+fn set_aside(store: &Path, git_dir: &Path, file: &Path) -> Result<(), Error> {
+    let from = store.join(file);
+    let wanted = git_dir.join(ASIDE).join(file);
+    let io_error = |error| Error::Io(from.clone(), error);
+    if let Some(folder) = wanted.parent() {
+        fs::create_dir_all(folder).map_err(io_error)?;
+    }
+    let mut to = wanted.clone();
+    let mut number = 2;
+    while fs::symlink_metadata(&to).is_ok() {
+        let mut name = wanted.file_stem().unwrap_or_default().to_owned();
+        name.push(format!("-{number}"));
+        if let Some(extension) = wanted.extension() {
+            name.push(".");
+            name.push(extension);
+        }
+        to.set_file_name(name);
+        number += 1;
+    }
+    if fs::symlink_metadata(&from).map_err(io_error)?.is_file() {
+        fs::copy(&from, &to).map(|_| ()).map_err(io_error)
+    } else {
+        // A copy of a symlink would hold the file that it points to.
+        fs::rename(&from, &to).map_err(io_error)
+    }
+}
+
+/// Deletes a file, if it exists.
+fn remove(file: &Path) -> Result<(), Error> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(Error::Io(file.to_path_buf(), error))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The files that undone moves set aside and nobody removed, as full paths.
+pub fn aside(store: &Path) -> Result<Vec<PathBuf>, Error> {
+    let folder = save::git_dir(store)?.join(ASIDE);
+    let files = store::walk(&folder, true).map_err(|error| Error::Io(folder.clone(), error))?;
+    Ok(files.iter().map(|file| folder.join(file)).collect())
+}
+
+/// What a pull without an upstream reports: nothing to push when the store has no remote, else a
+/// failure, because the commits would never reach the remote.
+pub(crate) fn no_upstream(store: &Path) -> Sync {
+    let remotes = git_ok(store, ["remote"]).unwrap_or_default();
+    let Some(remote) = remotes.lines().next() else {
+        return Sync::NoRemote;
+    };
+    let branch = git_ok(store, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map_or_else(|_| String::new(), |name| name.trim().to_owned());
+    Sync::Failed(format!(
+        "the branch {branch} has no upstream; run git push --set-upstream {remote} {branch} once"
+    ))
+}
+
+pub(crate) fn has_upstream(store: &Path) -> bool {
+    git(
+        store,
+        [
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+    )
+    .is_ok_and(|output| output.status.success())
+}

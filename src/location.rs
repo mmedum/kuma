@@ -460,6 +460,14 @@ pub fn check_store(folder: &Path) -> Result<(), Error> {
     }
 }
 
+/// The `store_format` that the text of a `.kuma.toml` names, if it can be read.
+pub(crate) fn format_of(text: &str) -> Option<i64> {
+    text.parse::<toml::Table>()
+        .ok()?
+        .get("store_format")?
+        .as_integer()
+}
+
 /// What `kuma init` or `kuma use` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {

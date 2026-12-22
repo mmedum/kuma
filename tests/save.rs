@@ -550,7 +550,7 @@ fn a_failed_push_keeps_the_commit_and_the_next_save_pushes_it() {
 }
 
 #[test]
-fn save_rebases_onto_the_remote_and_keeps_unsaved_edits() {
+fn save_joins_the_remote_and_keeps_unsaved_edits() {
     let fixture = Fixture::new();
     let clone = fixture.clone("laptop");
     fs::write(clone.join("hot.md"), format!("{CORE}\nFrom the laptop.\n")).unwrap();
@@ -560,8 +560,8 @@ fn save_rebases_onto_the_remote_and_keeps_unsaved_edits() {
     let (code, _, stderr) = fixture.save(&[&item]);
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(
-        git(&fixture.store(), &["log", "--format=%s"]),
-        format!("Save {item}\nLaptop\nCreate the Kuma store")
+        git(&fixture.store(), &["log", "--first-parent", "--format=%s"]),
+        format!("Merge the saves of another machine\nSave {item}\nCreate the Kuma store")
     );
     assert_eq!(
         fixture.read("hot.md"),
@@ -572,7 +572,7 @@ fn save_rebases_onto_the_remote_and_keeps_unsaved_edits() {
 }
 
 #[test]
-fn a_conflicting_pull_is_undone_and_the_commit_stays_local() {
+fn a_conflict_stops_the_pull_and_the_commit_stays_local() {
     let fixture = Fixture::new();
     let clone = fixture.clone("laptop");
     fs::write(clone.join("hot.md"), format!("{CORE}\nFrom the laptop.\n")).unwrap();
@@ -581,11 +581,10 @@ fn a_conflicting_pull_is_undone_and_the_commit_stays_local() {
     let (code, _, stderr) = fixture.save(&["hot.md"]);
     assert_eq!(code, Some(3), "stderr: {stderr}");
     assert!(
-        stderr.contains("not pushed, because the pull failed: "),
+        stderr.contains("; the changes of both machines to hot.md do not fit together; "),
         "{stderr}"
     );
-    assert!(!fixture.store().join(".git/rebase-merge").exists());
-    assert!(!fixture.store().join(".git/rebase-apply").exists());
+    assert!(!fixture.store().join(".git/MERGE_HEAD").exists());
     assert_eq!(
         git(&fixture.store(), &["log", "-1", "--format=%s"]),
         "Save hot.md"
@@ -1023,8 +1022,7 @@ fn save_leaves_other_staged_files_out_of_the_commit() {
     let (code, _, stderr) = fixture.save(&[&item]);
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(fixture.committed(), item);
-    // The autostash of the pull puts the change back unstaged; its content stays.
-    assert_eq!(fixture.status(), " M erased.md");
+    assert_eq!(fixture.status(), "M  erased.md");
 }
 
 #[test]
@@ -1455,8 +1453,8 @@ fn a_save_of_use_alone_commits_the_record() {
         "Save the record\n\nUsed: people/jane-doe.md\nMissed: people/jane-doe.md"
     );
     assert_eq!(fixture.committed(), "");
-    // The edit stays out of the commit; the autostash of the pull puts it back unstaged.
-    assert_eq!(fixture.status(), " M hot.md");
+    // The edit stays out of the commit.
+    assert_eq!(fixture.status(), "M  hot.md");
     assert_eq!(fixture.remote_head(), fixture.head());
 }
 
@@ -1556,7 +1554,7 @@ fn log_refuses_zero_days() {
 }
 
 #[test]
-fn a_rebase_keeps_a_save_that_another_machine_already_made() {
+fn a_merge_keeps_a_save_that_another_machine_already_made() {
     let fixture = with_jane(&[SHED]);
     let clone = fixture.clone("laptop");
     fs::write(clone.join(JANE), jane(&[SHED_YES], "current")).unwrap();
@@ -1566,7 +1564,7 @@ fn a_rebase_keeps_a_save_that_another_machine_already_made() {
     assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
     assert_eq!(fixture.remote_head(), fixture.head());
     assert_eq!(
-        last_message(&fixture.store()),
+        git(&fixture.store(), &["log", "-1", "--format=%B", "HEAD^1"]),
         "Save people/jane-doe.md\n\nYes: people/jane-doe.md"
     );
 }

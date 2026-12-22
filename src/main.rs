@@ -14,8 +14,9 @@ use kuma::items::{self, NewError, NewItem};
 use kuma::kind::is_date;
 use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
+use kuma::pull::{self, Pull, Sync};
 use kuma::record;
-use kuma::save::{self, Checked, Outcome, Sync};
+use kuma::save::{self, Checked, Outcome};
 use kuma::start::{self, Start};
 use kuma::store;
 
@@ -84,7 +85,9 @@ enum Command {
     },
     /// Print the path of the store.
     Path,
-    /// Open the store in $VISUAL, else $EDITOR.
+    /// Pull and push, then open the store in $VISUAL, else $EDITOR.
+    ///
+    /// When the pull or the push fails, it says why and opens the store as it is.
     Edit,
     /// Print the texts, fields and sections of every kind, and how each relates to the defaults.
     ///
@@ -113,11 +116,11 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Format, check and commit the named files, then pull with a rebase and push.
+    /// Format, check and commit the named files, then pull, join the saves of other machines and push.
     ///
     /// Exit 0 when saved or when nothing changed, 1 when a check refuses the change, 2 when the
-    /// save cannot run, and 3 when the commit stays local because the pull or the push failed;
-    /// the next save tries again.
+    /// save cannot run, and 3 when the pull or the push failed or the changes of two machines do
+    /// not fit together. After exit 3 the commit is kept, and the next save tries again.
     Save {
         /// The files to save, as paths from the store root, such as `people/jane-doe.md`. A
         /// deleted file is named too. Only these files go into the commit. None are needed when
@@ -341,9 +344,25 @@ fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
     else {
         return fail("kuma edit", "set VISUAL or EDITOR to the editor to open");
     };
-    if let Err(message) = save::pull_if_tracked(&store) {
-        eprintln!("kuma edit: {message}; the store opens without the newest changes");
+    let problem = match pull::pull(&store) {
+        Ok(pull) => {
+            print_checked(&pull.found);
+            match pull.sync {
+                Sync::Failed(message) | Sync::Behind(message) => Some(message),
+                Sync::Unsettled(message) => Some(format!("{message}; {UNSETTLED}")),
+                Sync::Pulled(remark) if !remark.is_empty() => {
+                    eprintln!("kuma edit: {remark}");
+                    None
+                }
+                Sync::Pulled(_) | Sync::Pushed | Sync::UpToDate | Sync::NoRemote => None,
+            }
+        }
+        Err(error) => Some(error.to_string()),
+    };
+    if let Some(problem) = problem {
+        eprintln!("kuma edit: {problem}; the store opens without the newest changes");
     }
+    name_aside("kuma edit", &store);
     match editor_command(editor).current_dir(&store).status() {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         // Exit 1 means a check found an error, so any failure of the editor is 2.
@@ -504,13 +523,23 @@ fn run_save(
         Ok(notes) => notes,
         Err(message) => return fail("kuma save", &message),
     };
-    match save::save(&store, paths, confirm, &notes) {
+    let code = match save::save(&store, paths, confirm, &notes) {
         Ok(Outcome::Refused(checked)) => {
             print_checked(&checked);
             eprintln!("kuma save: refused, so nothing was committed");
             ExitCode::from(1)
         }
-        Ok(Outcome::Nothing(sync)) => {
+        Ok(Outcome::SetAside(files)) => {
+            for file in files {
+                eprintln!(
+                    "kuma save: {} is back at the last commit, because a pull stopped halfway, and its other text was set aside; nothing was committed",
+                    file.display()
+                );
+            }
+            ExitCode::from(1)
+        }
+        Ok(Outcome::Nothing(Pull { sync, found })) => {
+            print_checked(&found);
             eprintln!("kuma save: nothing to do{}", sync_note(&sync));
             sync_code(&sync)
         }
@@ -518,9 +547,10 @@ fn run_save(
             commit,
             files,
             checked,
-            sync,
+            pull: Pull { sync, found },
         }) => {
             print_checked(&checked);
+            print_checked(&found);
             let what = match files.len() {
                 0 => "the record".to_owned(),
                 1 => "1 file".to_owned(),
@@ -530,6 +560,23 @@ fn run_save(
             sync_code(&sync)
         }
         Err(error) => fail("kuma save", &error.to_string()),
+    };
+    name_aside("kuma save", &store);
+    code
+}
+
+/// Names each file that the undo of a stopped pull set aside, until somebody removes it.
+fn name_aside(command: &str, store: &Path) {
+    match pull::aside(store) {
+        Ok(files) => {
+            for file in files {
+                eprintln!(
+                    "{command}: a pull that stopped halfway left {}; take over what the store lacks, then delete this file",
+                    file.display()
+                );
+            }
+        }
+        Err(error) => eprintln!("{command}: cannot list the files that were set aside: {error}"),
     }
 }
 
@@ -629,22 +676,30 @@ fn print_checked(checked: &Checked) {
     }
 }
 
+/// What becomes of changes that need a decision.
+const UNSETTLED: &str = "this version of kuma cannot settle that, so nothing was pushed, the commits stay local and the store folder did not change";
+
 fn sync_note(sync: &Sync) -> String {
     match sync {
         Sync::Pushed => ", and pushed".to_owned(),
+        Sync::Pulled(remark) if remark.is_empty() => ", and pulled".to_owned(),
+        Sync::Pulled(remark) => format!(", and pulled; {remark}"),
         Sync::UpToDate => String::new(),
         Sync::NoRemote => "; the store has no remote, so nothing was pushed".to_owned(),
         Sync::Failed(message) => format!(
             "; not pushed, because {message}; the commit stays local, and the next save tries again"
         ),
+        Sync::Behind(message) => format!(
+            "; every commit is pushed, but this machine lacks the newest changes, because {message}; the next save tries again"
+        ),
+        Sync::Unsettled(message) => format!("; {message}; {UNSETTLED}"),
     }
 }
 
 fn sync_code(sync: &Sync) -> ExitCode {
-    if matches!(sync, Sync::Failed(_)) {
-        ExitCode::from(3)
-    } else {
-        ExitCode::SUCCESS
+    match sync {
+        Sync::Failed(_) | Sync::Behind(_) | Sync::Unsettled(_) => ExitCode::from(3),
+        Sync::Pushed | Sync::Pulled(_) | Sync::UpToDate | Sync::NoRemote => ExitCode::SUCCESS,
     }
 }
 
