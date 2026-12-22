@@ -12,9 +12,12 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
 curl --silent --show-error --fail --location --output "$dir/archive" "$url"
-# macOS has shasum and not always sha256sum.
-if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
-echo "$sha256  $dir/archive" | $sum --check >&2
+# The options that check a list differ between systems, so the script compares the sum itself.
+found=$(sha256sum "$dir/archive" | cut -d ' ' -f 1)
+if [ "$found" != "$sha256" ]; then
+    echo "install-pinned: $url has the checksum $found, not $sha256" >&2
+    exit 1
+fi
 mkdir "$dir/out"
 case $url in
 *.zip)

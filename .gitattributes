@@ -1,0 +1,2 @@
+# The scripts and the default kinds need the same line ends on every system.
+* text=auto eol=lf
