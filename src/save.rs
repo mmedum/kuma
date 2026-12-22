@@ -182,11 +182,9 @@ pub fn save(
     if status.is_empty() && notes.is_empty() {
         return Ok(Outcome::Nothing(pull::catch_up(store, git_dir)));
     }
-    let markdown = if status.is_empty() {
-        Vec::new()
-    } else {
-        linted(store, &files)
-    };
+    // Git can skip the changes of a file, and the commit then stores the text of the last one.
+    let files = if status.is_empty() { Vec::new() } else { files };
+    let markdown = linted(store, &files);
     if !markdown.is_empty() {
         let output = rumdl(store, "fmt", &markdown)?;
         if !output.status.success() {

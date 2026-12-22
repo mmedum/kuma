@@ -375,7 +375,7 @@ fn a_refused_save_without_a_change_keeps_what_is_staged() {
 fn a_file_whose_changes_git_skips_does_not_stop_the_notes() {
     let fixture = with_jane(&[]);
     git(&fixture.store(), &["update-index", "--skip-worktree", JANE]);
-    for text in [jane(&[], "current"), jane(&[SHED], "current")] {
+    for text in [jane(&[], "current"), jane(&[SHED_YES], "current")] {
         fixture.write(JANE, &text);
         let (code, stdout, stderr) = fixture.kuma(&["save", JANE, "--used", JANE]);
         assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
