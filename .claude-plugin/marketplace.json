@@ -1,0 +1,14 @@
+{
+  "name": "kuma",
+  "description": "The Claude Code plugin of Kuma, a persistent memory that Claude keeps for one person.",
+  "owner": {
+    "name": "mmedum"
+  },
+  "plugins": [
+    {
+      "name": "kuma",
+      "source": "./plugin",
+      "description": "Gives every session the owner's memory, and tells Claude how to look things up and save them."
+    }
+  ]
+}

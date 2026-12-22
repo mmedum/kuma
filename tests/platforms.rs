@@ -291,3 +291,38 @@ fn the_home_folder_has_its_own_variable_on_windows_only() {
     );
     assert_eq!(output.status.success(), cfg!(windows), "{output:?}");
 }
+
+#[test]
+fn the_plugin_runs_commands_that_exist() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    kuma(home, &["init"]);
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin");
+    let hooks = fs::read_to_string(plugin.join("hooks/hooks.json")).unwrap();
+    let hooks: serde_json::Value = serde_json::from_str(&hooks).unwrap();
+    let hooks = hooks["hooks"]["SessionStart"][0]["hooks"]
+        .as_array()
+        .unwrap();
+    let mut titles = Vec::new();
+    for hook in hooks {
+        assert_eq!(hook["command"], "kuma");
+        let args = hook["args"].as_array().unwrap();
+        let args: Vec<&str> = args.iter().map(|arg| arg.as_str().unwrap()).collect();
+        let (text, _) = kuma(home, &args);
+        titles.push(text.lines().next().unwrap().to_owned());
+    }
+    assert_eq!(titles, ["# Kuma, the owner's memory", "# What Kuma holds"]);
+
+    let skill = fs::read_to_string(plugin.join("skills/memory/SKILL.md")).unwrap();
+    let command = regex::Regex::new("`kuma ([a-z]+)").unwrap();
+    let mut commands: Vec<&str> = command
+        .captures_iter(&skill)
+        .map(|found| found.get(1).unwrap().as_str())
+        .collect();
+    commands.sort_unstable();
+    commands.dedup();
+    assert_eq!(commands, ["links", "list", "new", "save", "start"]);
+    for command in commands {
+        kuma(home, &[command, "--help"]);
+    }
+}

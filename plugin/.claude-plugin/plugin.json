@@ -1,0 +1,10 @@
+{
+  "name": "kuma",
+  "displayName": "Kuma",
+  "description": "Gives every session the owner's memory, and tells Claude how to look things up and save them.",
+  "author": {
+    "name": "mmedum"
+  },
+  "repository": "https://github.com/mmedum/kuma",
+  "license": "Apache-2.0"
+}

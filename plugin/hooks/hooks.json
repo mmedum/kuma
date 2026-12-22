@@ -1,0 +1,23 @@
+{
+  "description": "Prints what the owner's memory holds when a session starts, resumes or is compacted.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "kuma",
+            "args": ["start", "core"],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "kuma",
+            "args": ["start", "index"],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
