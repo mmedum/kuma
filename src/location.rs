@@ -7,7 +7,6 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use crate::{defaults, kinds, save};
 
@@ -628,7 +627,7 @@ fn undo_init(store: &Path, created: Option<&Path>) {
 
 /// Runs git with `args`, and turns a failure into an error that names `store`.
 fn git(store: &Path, args: &[&std::ffi::OsStr]) -> Result<(), Error> {
-    let output = Command::new("git")
+    let output = save::plain_git()
         .args(args)
         .output()
         .map_err(|error| Error::Git(store.to_path_buf(), error.to_string()))?;
@@ -656,7 +655,7 @@ pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
     }
     check_store(&store)?;
     // The running record is derived from the history, so part of it would be missing (D-24).
-    let shallow = Command::new("git")
+    let shallow = save::plain_git()
         .arg("-C")
         .arg(&store)
         .args(["rev-parse", "--is-shallow-repository"])

@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::LazyLock;
 
 use tempfile::TempDir;
 
@@ -315,16 +316,29 @@ fn stage(store: &Path, files: &[PathBuf]) -> Result<(), Error> {
 /// The checks of the pre-commit hook: what the commit stores, as the index holds it, against
 /// Kuma's rules, rumdl and the guard on the never rules.
 pub fn pre_commit(store: &Path, confirm: bool) -> Result<Checked, Error> {
-    let staged = git_bytes(
-        store,
-        ["diff", "--cached", "--name-only", "-z", "--no-renames"],
-    )?;
+    // For a commit of named files, git writes an index of its own and names it here.
+    let index = std::env::var_os("GIT_INDEX_FILE").map(PathBuf::from);
+    let mut diff = git_command(store);
+    if let Some(index) = &index {
+        diff.env("GIT_INDEX_FILE", index);
+    }
+    let staged = diff
+        .args(["diff", "--cached", "--name-only", "-z", "--no-renames"])
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    if !staged.status.success() {
+        return Err(Error::Git(format!(
+            "git diff failed: {}",
+            one_line(&staged.stderr)
+        )));
+    }
     let changed: Vec<PathBuf> = staged
+        .stdout
         .split(|byte| *byte == 0)
         .filter(|name| !name.is_empty())
         .map(path_of)
         .collect();
-    let snapshot = Snapshot::of_index(store, None)?;
+    let snapshot = Snapshot::of_index(store, index.as_deref())?;
     check_tree(store, snapshot.tree(), &changed, confirm)
 }
 
@@ -964,8 +978,41 @@ fn args(first: &[&str], files: &[PathBuf]) -> Vec<OsString> {
         .collect()
 }
 
-pub(crate) fn git_command(store: &Path) -> Command {
+/// A git command without any `GIT_` variable.
+pub(crate) fn bare_git() -> Command {
     let mut command = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().to_uppercase().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// A git command that finds its repository by the folder alone. In a hook of another repository,
+/// variables such as `GIT_DIR` name that one.
+pub(crate) fn plain_git() -> Command {
+    static LOCAL: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let output = bare_git().args(["rev-parse", "--local-env-vars"]).output();
+        // When this one cannot run, no other git command can.
+        output.map_or_else(
+            |_| Vec::new(),
+            |output| text(&output.stdout).lines().map(str::to_owned).collect(),
+        )
+    });
+    let mut command = Command::new("git");
+    for name in LOCAL.iter() {
+        // A person sets this one for every repository, such as an identity in a container. The
+        // settings of one `git -c` come in GIT_CONFIG_PARAMETERS instead.
+        if name != "GIT_CONFIG_COUNT" {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+pub(crate) fn git_command(store: &Path) -> Command {
+    let mut command = plain_git();
     // A save runs without a person at the terminal, so git must fail rather than ask.
     command.arg("-C").arg(store).env("GIT_TERMINAL_PROMPT", "0");
     command

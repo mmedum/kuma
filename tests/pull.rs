@@ -505,6 +505,78 @@ fn the_owners_merge_settings_do_not_change_the_move() {
     }
 }
 
+#[test]
+fn a_git_variable_of_another_repository_changes_nothing() {
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        let m = Machines::with(&[]);
+        m.git(".", &["init", "--bare", "-q", "-b", "main", "other.git"]);
+        m.git(".", &["clone", "-q", "other.git", "other"]);
+        m.commit("other", &[("a.txt", "Pushed.\n")], "Pushed");
+        m.git("other", &["push", "-q"]);
+        let pushed = m.head("other");
+        m.commit("other", &[("a.txt", "Private.\n")], "Private");
+        m.write("other", "a.txt", "Not saved.\n");
+        let folder = match name {
+            "GIT_WORK_TREE" => m.path("other"),
+            "GIT_INDEX_FILE" => m.path("other/.git/index"),
+            "GIT_OBJECT_DIRECTORY" => m.path("other/.git/objects"),
+            _ => m.path("other/.git"),
+        };
+        let vars = [(name, folder.to_str().unwrap()), ("EDITOR", "true")];
+        let index = fs::read(m.path("other/.git/index")).unwrap();
+
+        m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+        let run = m.kuma_with("one", &vars, &["edit"]).is(0);
+        assert_eq!(run.err, "", "{name}");
+        assert_eq!(m.read("one", "hot.md"), m.core("Two."), "{name}");
+        m.write("one", JANE, &page("Jane Doe", &[], &[]));
+        m.kuma_with("one", &vars, &["save", JANE]).is(0);
+        assert_eq!(m.head("one"), m.remote(), "{name}");
+        assert_eq!(m.status("one"), "", "{name}");
+        // The first store of another folder is made there.
+        m.kuma_with("three", &vars, &["init"]).is(0);
+        assert!(m.path("three/.git/HEAD").exists(), "{name}");
+
+        assert_eq!(m.git("other.git", &["rev-parse", "main"]), pushed, "{name}");
+        assert_eq!(
+            m.git("other", &["log", "-1", "--format=%s"]),
+            "Private",
+            "{name}"
+        );
+        assert_eq!(m.read("other", "a.txt"), "Not saved.\n", "{name}");
+        assert_eq!(
+            fs::read(m.path("other/.git/index")).unwrap(),
+            index,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_setting_for_every_repository_in_the_environment_counts_and_one_of_another_command_does_not() {
+    let m = Machines::with(&[]);
+    m.write("one", JANE, &page("Jane Doe", &[], &[]));
+    let vars = [
+        ("GIT_CONFIG_COUNT", "2"),
+        ("GIT_CONFIG_KEY_0", "commit.gpgSign"),
+        ("GIT_CONFIG_VALUE_0", "true"),
+        ("GIT_CONFIG_KEY_1", "gpg.program"),
+        ("GIT_CONFIG_VALUE_1", "false"),
+    ];
+    m.kuma_with("one", &vars, &["save", JANE]).is(2);
+    let vars = [(
+        "GIT_CONFIG_PARAMETERS",
+        "'commit.gpgSign'='true' 'gpg.program'='false'",
+    )];
+    m.kuma_with("one", &vars, &["save", JANE]).is(0);
+}
+
 // The checks of the joined files.
 
 #[test]

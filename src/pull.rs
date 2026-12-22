@@ -308,12 +308,7 @@ fn merge(store: &Path, sides: &Sides) -> Result<String, Stop> {
         ],
     )?;
     let isolated = || {
-        let mut command = std::process::Command::new("git");
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().to_uppercase().starts_with("GIT_") {
-                command.env_remove(name);
-            }
-        }
+        let mut command = save::bare_git();
         command
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")

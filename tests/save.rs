@@ -927,6 +927,30 @@ fn the_hook_checks_what_the_commit_stores() {
 }
 
 #[test]
+fn the_hook_checks_the_index_of_a_commit_of_named_files() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let bad = format!("{CORE}\n* a list item\n");
+    let commit =
+        |file: &str| git_output(&store, &["commit", "--quiet", "-m", "By hand", "--", file]);
+
+    // The index of the store does not hold the text, and the one of the commit does.
+    fixture.write("hot.md", &bad);
+    let head = fixture.head();
+    let output = commit("hot.md");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("hot.md:5:1: [MD004]"), "{stderr}");
+    assert_eq!(fixture.head(), head);
+
+    // A staged file that the commit leaves out does not count.
+    git(&store, &["add", "hot.md"]);
+    fixture.write(".rumdl.toml", "# By hand.\n");
+    let output = commit(".rumdl.toml");
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
 fn the_save_checks_the_named_files_against_the_last_commit() {
     let fixture = Fixture::new();
     let project = fixture.new_item("project", "Garden", &[]);
