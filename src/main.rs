@@ -362,7 +362,7 @@ fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
     if let Some(problem) = problem {
         eprintln!("kuma edit: {problem}; the store opens without the newest changes");
     }
-    name_aside("kuma edit", &store);
+    name_undone("kuma edit", &store);
     match editor_command(editor).current_dir(&store).status() {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         // Exit 1 means a check found an error, so any failure of the editor is 2.
@@ -529,8 +529,19 @@ fn run_save(
             eprintln!("kuma save: refused, so nothing was committed");
             ExitCode::from(1)
         }
-        Ok(Outcome::SetAside(files)) => {
-            for file in files {
+        Ok(Outcome::PutBack { aside, missing }) => {
+            for file in &missing {
+                let next = if store.join(file).exists() {
+                    "it is back at the last commit; if it should go, delete it again and save"
+                } else {
+                    "the next pull brings it; if it should go, delete it after that and save"
+                };
+                eprintln!(
+                    "kuma save: {} was missing after a pull that stopped halfway, and kuma cannot tell who deleted it, so nothing was committed; {next}",
+                    file.display()
+                );
+            }
+            for file in aside {
                 eprintln!(
                     "kuma save: {} is back at the last commit, because a pull stopped halfway, and its other text was set aside; nothing was committed",
                     file.display()
@@ -561,12 +572,27 @@ fn run_save(
         }
         Err(error) => fail("kuma save", &error.to_string()),
     };
-    name_aside("kuma save", &store);
+    name_undone("kuma save", &store);
     code
 }
 
-/// Names each file that the undo of a stopped pull set aside, until somebody removes it.
-fn name_aside(command: &str, store: &Path) {
+/// Names once the files that were missing when a stopped pull was undone, and each file that the
+/// undo set aside, until somebody removes it.
+fn name_undone(command: &str, store: &Path) {
+    match pull::take_missing(store) {
+        Ok(files) if files.is_empty() => {}
+        Ok(files) => {
+            let files: Vec<String> = files
+                .iter()
+                .map(|file| file.display().to_string())
+                .collect();
+            eprintln!(
+                "{command}: a pull that stopped halfway was undone, and these files were missing: {}; if you deleted one, look whether it is back, and delete it again",
+                files.join(", ")
+            );
+        }
+        Err(error) => eprintln!("{command}: cannot list the files that were missing: {error}"),
+    }
     match pull::aside(store) {
         Ok(files) => {
             for file in files {

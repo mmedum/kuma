@@ -26,6 +26,10 @@ const MOVE: &str = "kuma-move";
 /// The folder in the git folder for the files that an undone move found with unknown text.
 const ASIDE: &str = "kuma/aside";
 
+/// The file in the git folder that lists what [`take_missing`] returns, each path with a zero byte
+/// behind it.
+const MISSING: &str = "kuma/missing";
+
 /// The message of the commit that joins two machines.
 const MESSAGE: &str = "Merge the saves of another machine";
 
@@ -538,21 +542,22 @@ fn move_to(store: &Path, git_dir: &Path, on: &str, this: &str, target: &str) -> 
     fs::write(&draft, format!("{this}\n{target}\n"))
         .and_then(|()| fs::rename(&draft, &note))
         .map_err(|error| Error::Io(note.clone(), error))?;
-    let output = git(
-        store,
-        [
-            "merge",
-            "--quiet",
-            "--ff-only",
-            // Without this one, git overwrites an ignored file without a word. The others undo
-            // settings of the owner that stop the move or leave the branch behind.
-            "--no-overwrite-ignore",
-            "--no-verify-signatures",
-            "--no-squash",
-            "--no-autostash",
-            target,
-        ],
-    )?;
+    let name = on.strip_prefix("refs/heads/").unwrap_or(on);
+    let output = git_command(store)
+        // A strategy in this setting makes git ignore --ff-only, and `ours` drops the changes of the
+        // other machine. With `-c`, git would split the name of a branch at an `=`.
+        .arg(format!(
+            "--config-env=branch.{name}.mergeOptions=KUMA_NO_OPTIONS"
+        ))
+        .env("KUMA_NO_OPTIONS", "")
+        .args(["merge", "--quiet", "--ff-only"])
+        // Without this one, git overwrites an ignored file without a word. The others undo
+        // settings of the owner that stop the move or leave the branch behind.
+        .arg("--no-overwrite-ignore")
+        .args(["--no-verify-signatures", "--no-squash", "--no-autostash"])
+        .arg(target)
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
     if commit_id(store, "HEAD")? == target {
         fs::remove_file(&note).map_err(|error| Error::Io(note, error))?;
         return Ok(());
@@ -588,16 +593,36 @@ fn put_back(store: &Path, git_dir: &Path, note: &str) -> Result<Vec<PathBuf>, Er
     let [this, target] = note.lines().collect::<Vec<_>>()[..] else {
         return Err(Error::Git("the file does not hold two commits".to_owned()));
     };
+    // A move that reached its end leaves the target on the branch itself, also below later commits.
+    let own = git_ok(
+        store,
+        ["rev-list", "--first-parent", &format!("{this}..HEAD")],
+    )?;
+    let done = own.lines().any(|commit| commit == target);
+    if !done {
+        let held = git(store, ["merge-base", "--is-ancestor", target, "HEAD"])?;
+        if held.status.success() {
+            return Err(Error::Git(format!(
+                "a merge that is not kuma's joined {target} to the branch and can lack changes of the other machine; compare the two, then delete the file"
+            )));
+        }
+        if held.status.code() != Some(1) {
+            succeed("git merge-base", &held)?;
+        }
+    }
     // The move can have left it. Every command of kuma that moves the store holds the lock.
     remove(&git_dir.join("index.lock"))?;
-    let done = git(store, ["merge-base", "--is-ancestor", target, "HEAD"])?;
-    if done.status.success() {
+    if done {
         return Ok(Vec::new());
     }
-    if done.status.code() != Some(1) {
-        succeed("git merge-base", &done)?;
-    }
-    let files = edited(store, &changed(store, this, target)?)?;
+    let touched = changed(store, this, target)?;
+    // The move deletes files too, and git deletes a file before it writes the other version, so
+    // nothing on disk tells such a file from one that somebody deleted.
+    let missing = touched
+        .iter()
+        .filter(|file| fs::symlink_metadata(store.join(file)).is_err());
+    note_missing(git_dir, missing.cloned().collect())?;
+    let files = edited(store, &touched)?;
     if files.is_empty() {
         return Ok(Vec::new());
     }
@@ -666,7 +691,8 @@ fn put_back(store: &Path, git_dir: &Path, note: &str) -> Result<Vec<PathBuf>, Er
     Ok(neither)
 }
 
-/// Copies a file of the store to the folder for files set aside, under a name that is free there.
+/// Copies a file of the store to the folder for files set aside, under a name that is free there,
+/// unless an equal copy is there.
 fn set_aside(store: &Path, git_dir: &Path, file: &Path) -> Result<(), Error> {
     let from = store.join(file);
     let wanted = git_dir.join(ASIDE).join(file);
@@ -674,9 +700,19 @@ fn set_aside(store: &Path, git_dir: &Path, file: &Path) -> Result<(), Error> {
     if let Some(folder) = wanted.parent() {
         fs::create_dir_all(folder).map_err(io_error)?;
     }
+    let is_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file());
+    let text = if is_file(&from) {
+        Some(fs::read(&from).map_err(io_error)?)
+    } else {
+        None
+    };
     let mut to = wanted.clone();
     let mut number = 2;
     while fs::symlink_metadata(&to).is_ok() {
+        // An undo that cannot finish runs again in the next command.
+        if text.is_some() && is_file(&to) && fs::read(&to).ok() == text {
+            return Ok(());
+        }
         let mut name = wanted.file_stem().unwrap_or_default().to_owned();
         name.push(format!("-{number}"));
         if let Some(extension) = wanted.extension() {
@@ -686,12 +722,56 @@ fn set_aside(store: &Path, git_dir: &Path, file: &Path) -> Result<(), Error> {
         to.set_file_name(name);
         number += 1;
     }
-    if fs::symlink_metadata(&from).map_err(io_error)?.is_file() {
-        fs::copy(&from, &to).map(|_| ()).map_err(io_error)
-    } else {
+    if text.is_none() {
         // A copy of a symlink would hold the file that it points to.
-        fs::rename(&from, &to).map_err(io_error)
+        return fs::rename(&from, &to).map_err(io_error);
     }
+    // The rename makes sure that a full disk leaves no half-written copy under the name.
+    let draft = git_dir.join(format!("{ASIDE}.tmp"));
+    remove(&draft)?;
+    let copied = fs::copy(&from, &draft).and_then(|_| fs::rename(&draft, &to));
+    if copied.is_err() {
+        remove(&draft)?;
+    }
+    copied.map_err(io_error)
+}
+
+/// Adds files to the list of [`take_missing`]. The undo does so before it changes a file, because
+/// afterward nothing shows that the file was missing.
+fn note_missing(git_dir: &Path, mut files: BTreeSet<PathBuf>) -> Result<(), Error> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    files.extend(missing(git_dir)?);
+    let list = git_dir.join(MISSING);
+    let draft = git_dir.join(format!("{MISSING}.tmp"));
+    fs::create_dir_all(git_dir.join("kuma"))
+        .and_then(|()| fs::write(&draft, listed(&files)))
+        .and_then(|()| fs::rename(&draft, &list))
+        .map_err(|error| Error::Io(list, error))
+}
+
+/// The files that an undo found missing and that [`take_missing`] did not return yet.
+pub(crate) fn missing(git_dir: &Path) -> Result<BTreeSet<PathBuf>, Error> {
+    let list = git_dir.join(MISSING);
+    match fs::read(&list) {
+        Ok(names) => Ok(paths_of(&names).collect()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Err(error) => Err(Error::Io(list, error)),
+    }
+}
+
+/// The files of a stopped move that were missing when it was undone, as paths from the store root.
+/// Somebody deleted them, or the move did. Each is returned once, for the caller to name.
+pub fn take_missing(store: &Path) -> Result<BTreeSet<PathBuf>, Error> {
+    let git_dir = save::git_dir(store)?;
+    // An undo that did not finish runs again, and still needs the list.
+    if git_dir.join(MOVE).exists() {
+        return Ok(BTreeSet::new());
+    }
+    let files = missing(&git_dir)?;
+    remove(&git_dir.join(MISSING))?;
+    Ok(files)
 }
 
 /// Deletes a file, if it exists.

@@ -426,7 +426,7 @@ Git decides nothing that its settings can change:
 
 - The merge runs `git merge-tree` in an empty git folder that reads the objects of the store, without the owner's settings, attributes and `GIT_` variables. A `merge=union` in any of them would join a yes and a no.
 - The merge detects no renames, because an edit of a forgotten item could land in another item.
-- The move is `git merge --ff-only` with `--no-overwrite-ignore`, because git otherwise overwrites an ignored file without a word. Other options undo settings that stop the move or leave the branch behind, and `kuma` compares the branch with the target afterward.
+- The move is `git merge --ff-only` with `--no-overwrite-ignore`, because git otherwise overwrites an ignored file without a word. Other options undo settings that stop the move or leave the branch behind, and `kuma` compares the branch with the target afterward. It empties `branch.<name>.mergeOptions`, because a strategy there, such as `-s ours`, makes a merge that drops the changes of the other machine.
 
 ### Proposals in a merge
 
@@ -446,10 +446,12 @@ A crash before the push leaves objects that no branch names, and a crash after i
 For a crash inside the move, `kuma` writes this side and the target to `kuma-move` in the git folder before it moves, and deletes the file afterward.
 Every command that saves or pulls first undoes such a move, and `kuma` also undoes it at once when git fails:
 
-- When the target is in the branch, the move is done, and nothing changes.
-- A file with neither the version of the branch nor that of the target is half-written, or somebody edited it. `kuma` first copies it to `kuma/aside/` in the git folder.
+- When the branch is at the target, or holds later commits on top of it, the move is done, and nothing changes. When another merge joined the target to the branch, `kuma` stops and changes and pushes nothing, because that merge can lack changes of the other machine.
+- A file with neither the version of the branch nor that of the target is half-written, or somebody edited it. `kuma` first copies it to `kuma/aside/` in the git folder, unless an equal copy is there.
+- A file of the move that is missing was deleted by somebody or by the move, or the move had not written it yet. These look the same on disk, so `kuma` lists every such file in `kuma/missing` in the git folder before it puts one back.
 - Then every file that the move touched goes back to the version of the branch, in the index and in the folder.
-- A save that names a file that its own undo set aside stops, because the file holds the last commit again and not what Claude wanted to save.
+- A save that names a file that its own undo set aside or found missing stops, because the file holds the last commit again and not what Claude wanted to save. When somebody deleted the file, Claude deletes it again and repeats the save.
+- A save of other files goes through. It and `kuma edit` name the missing files once.
 - Every save and `kuma edit` name the files in `kuma/aside/` until Claude has removed them.
 
 A killed command also leaves the lock. The next command names the lock file, and Claude deletes it when no other command runs.

@@ -487,6 +487,9 @@ fn the_owners_merge_settings_do_not_change_the_move() {
     for config in [
         "[merge]\n\tverifySignatures = true\n",
         "[branch \"main\"]\n\tmergeOptions = --squash\n",
+        "[branch \"main\"]\n\tmergeOptions = --no-ff --no-commit\n",
+        "[branch \"main\"]\n\tmergeOptions = -s ours\n",
+        "[branch \"main\"]\n\tmergeOptions = -s subtree\n",
         "[merge]\n\tff = false\n\tautoStash = true\n[commit]\n\tgpgSign = true\n",
     ] {
         let m = Machines::with(&[]);
@@ -851,9 +854,145 @@ fn a_move_that_stopped_halfway_is_undone_and_made_again() {
     m.write("one", "hot.md", &m.core("Two."));
     m.write("one", ".git/index.lock", "");
     let run = m.kuma("one", &["save", "erased.md"]).is(0);
-    assert_eq!(run.err, "kuma save: nothing to do, and pulled\n");
+    assert_eq!(
+        run.err,
+        "kuma save: nothing to do, and pulled\nkuma save: a pull that stopped halfway was undone, and these files were missing: people/john-roe.md; if you deleted one, look whether it is back, and delete it again\n"
+    );
     assert_eq!(m.head("one"), target);
     assert_eq!(m.status("one"), "");
+    assert!(!m.path("one/.git/kuma-move").exists());
+}
+
+const ANN: &str = "people/ann-poe.md";
+
+/// A first machine whose move to the second one stopped: that one changed Jane's page, deleted
+/// Ann's and added John's. All three are missing here.
+fn stopped_and_missing() -> Machines {
+    let jane = page("Jane Doe", &[], &[]);
+    let m = Machines::with(&[(JANE, &jane), (ANN, &page("Ann Poe", &[], &[]))]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    let john = page("John Roe", &[], &[]);
+    m.save("two", &[(JANE, &called), (ANN, ""), (JOHN, &john)], &[])
+        .is(0);
+    m.git("one", &["fetch", "-q"]);
+    let note = format!("{}\n{}\n", m.head("one"), m.remote());
+    m.write("one", ".git/kuma-move", &note);
+    fs::remove_file(m.path("one").join(JANE)).unwrap();
+    fs::remove_file(m.path("one").join(ANN)).unwrap();
+    m
+}
+
+#[test]
+fn a_save_of_a_file_that_was_missing_after_a_stopped_move_stops() {
+    for file in [JANE, ANN, JOHN] {
+        let m = stopped_and_missing();
+        let (head, remote) = (m.head("one"), m.remote());
+        m.write("one", "erased.md", &m.erased("one"));
+        let next = if file == JOHN {
+            "the next pull brings it"
+        } else {
+            "it is back at the last commit"
+        };
+        m.kuma("one", &["save", file, "erased.md"]).is(1).says(&format!(
+            "kuma save: {file} was missing after a pull that stopped halfway, and kuma cannot tell who deleted it, so nothing was committed; {next}; "
+        ));
+        assert_eq!((m.head("one"), m.remote()), (head, remote));
+        assert_eq!(m.status("one"), "M erased.md");
+        assert_eq!(m.path("one").join(file).exists(), file != JOHN);
+
+        if file == JANE {
+            // Named again, the deletion is saved, and it meets the change of the other machine.
+            let run = m.save("one", &[(JANE, "")], &[]).is(3);
+            let run = run
+                .says("saved 1 file")
+                .says("people/jane-doe.md do not fit");
+            assert!(!run.err.contains("missing"), "{}", run.err);
+        }
+    }
+}
+
+#[test]
+fn a_file_that_was_missing_after_a_stopped_move_is_named_once() {
+    let missing =
+        "these files were missing: people/ann-poe.md, people/jane-doe.md, people/john-roe.md; ";
+    let editor = [("EDITOR", "true")];
+    for args in [&["edit"][..], &["save", "erased.md"]] {
+        let m = stopped_and_missing();
+        m.write("one", "erased.md", &m.erased("one"));
+        m.kuma_with("one", &editor, args).is(0).says(missing);
+        assert_eq!(
+            [JANE, ANN, JOHN].map(|file| m.path("one").join(file).exists()),
+            [true, false, true]
+        );
+        let run = m.kuma_with("one", &editor, args).is(0);
+        assert!(!run.err.contains("missing"), "{}", run.err);
+    }
+
+    // An undo that puts one file back and then fails still knows it the next time.
+    let m = stopped_and_missing();
+    let lock = m.path("one/.git/index.lock");
+    m.write("one", "people/jane-doe.md/kept.txt", "Kept.\n");
+    m.kuma("one", &["save", "erased.md"]).is(2);
+    fs::remove_dir_all(m.path("one").join(JANE)).unwrap();
+    m.git("one", &["checkout", "-q", "--", ANN]);
+    assert!(!lock.exists());
+    m.kuma("one", &["save", ANN]).is(1).says(ANN);
+}
+
+#[test]
+fn an_undo_that_cannot_finish_copies_a_file_once() {
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    m.save("two", &[("hot.md", &m.core("Two.")), (JANE, &called)], &[])
+        .is(0);
+    m.git("one", &["fetch", "-q"]);
+    let note = format!("{}\n{}\n", m.head("one"), m.remote());
+    m.write("one", ".git/kuma-move", &note);
+    m.write("one", "hot.md", "---\ntitle: Co");
+    // Half a copy counts as another text.
+    m.write("one", ".git/kuma/aside/hot.md", "---\ntit");
+    // The folder keeps the undo from its end.
+    fs::remove_file(m.path("one").join(JANE)).unwrap();
+    m.write("one", "people/jane-doe.md/kept.txt", "Kept.\n");
+    for _ in 0..3 {
+        m.kuma("one", &["save", "erased.md"]).is(2);
+        let mut copies: Vec<(String, String)> = fs::read_dir(m.path("one/.git/kuma/aside"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+                (name, fs::read_to_string(path).unwrap())
+            })
+            .collect();
+        copies.sort();
+        let expected = [("hot-2.md", "---\ntitle: Co"), ("hot.md", "---\ntit")];
+        assert_eq!(copies, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
+    }
+}
+
+#[test]
+fn a_merge_that_is_not_kumas_is_no_finished_move() {
+    // It keeps nothing of the other machine.
+    let (m, _, target) = stopped();
+    m.git("one", &["merge", "-q", "-s", "ours", "-m", "Ours", &target]);
+    let head = m.head("one");
+    let editor = [("EDITOR", "true")];
+    m.kuma("one", &["save", "erased.md"])
+        .is(2)
+        .says("kuma-move names: a merge that is not kuma's joined ");
+    m.kuma_with("one", &editor, &["edit"])
+        .is(0)
+        .says("a merge that is not kuma's joined ");
+    assert_eq!((m.head("one"), m.remote()), (head, target));
+    assert!(m.path("one/.git/kuma-move").exists());
+
+    // A commit on top of a finished move is an ordinary one.
+    let (m, _, target) = stopped();
+    m.git("one", &["merge", "-q", "--ff-only", &target]);
+    m.commit("one", &[("hot.md", &m.core("By hand."))], "By hand");
+    m.kuma("one", &["save", "erased.md"]).is(0);
+    assert_eq!(m.head("one"), m.remote());
+    assert_eq!(m.read("one", "hot.md"), m.core("By hand."));
     assert!(!m.path("one/.git/kuma-move").exists());
 }
 

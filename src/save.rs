@@ -126,8 +126,13 @@ pub enum Outcome {
     },
     /// A check refused the change, and nothing was committed.
     Refused(Checked),
-    /// The save names these files, whose text an undone pull set aside, and nothing was committed.
-    SetAside(Vec<PathBuf>),
+    /// The save names files that the undo of a stopped pull put back, and nothing was committed.
+    PutBack {
+        /// The ones whose other text was set aside.
+        aside: Vec<PathBuf>,
+        /// The ones that were missing.
+        missing: Vec<PathBuf>,
+    },
 }
 
 /// Formats, checks and commits the named files with the notes as trailers, then pulls and pushes.
@@ -145,13 +150,16 @@ pub fn save(
     let begun = begin(store)?;
     let git_dir = &begun.git_dir;
     let root = normalize(store);
-    let named: Vec<PathBuf> = paths
+    let named: BTreeSet<PathBuf> = paths
         .iter()
         .filter_map(|path| relative(&root, path).ok())
-        .filter(|path| begun.aside.contains(path))
         .collect();
-    if !named.is_empty() {
-        return Ok(Outcome::SetAside(named));
+    let of = |files: &BTreeSet<PathBuf>| -> Vec<PathBuf> {
+        named.intersection(files).cloned().collect()
+    };
+    let (aside, missing) = (of(&begun.aside), of(&begun.missing));
+    if !aside.is_empty() || !missing.is_empty() {
+        return Ok(Outcome::PutBack { aside, missing });
     }
     let files = resolve(store, paths)?;
     let status = if files.is_empty() {
@@ -241,7 +249,9 @@ pub fn save(
 pub(crate) struct Begun {
     pub(crate) git_dir: PathBuf,
     /// The files that the undo of a stopped pull set aside, as paths from the store root.
-    aside: Vec<PathBuf>,
+    aside: BTreeSet<PathBuf>,
+    /// The files that were missing before that undo.
+    missing: BTreeSet<PathBuf>,
     // Held so that no other command of kuma changes the store meanwhile.
     _lock: Lock,
 }
@@ -256,10 +266,12 @@ pub(crate) fn begin(store: &Path) -> Result<Begun, Error> {
         return Err(Error::Detached);
     }
     let lock = Lock::take(&git_dir)?;
-    let aside = pull::undo(store, &git_dir)?;
+    let aside = pull::undo(store, &git_dir)?.into_iter().collect();
+    let missing = pull::missing(&git_dir)?;
     Ok(Begun {
         git_dir,
         aside,
+        missing,
         _lock: lock,
     })
 }
