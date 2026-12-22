@@ -130,13 +130,14 @@ enum Command {
         /// Let the change loosen the never rules in `.kuma.toml`; only with the owner's yes.
         #[arg(long)]
         confirm: bool,
-        /// An item in which the owner said yes to a proposal. May repeat.
+        /// An item in which the owner said yes to a proposal, or to a new fact from outside. May repeat.
         #[arg(long = "yes", value_name = "ITEM")]
         yes: Vec<PathBuf>,
-        /// An item in which the owner said no to a proposal. May repeat.
+        /// An item in which the owner said no to a proposal, a deleted one included. May repeat.
         #[arg(long = "no", value_name = "ITEM")]
         no: Vec<PathBuf>,
-        /// An item from which Claude takes back its own proposal that repeats another. May repeat.
+        /// An item from which Claude takes back its own proposal, by deleting it or with the status
+        /// `replaced`. May repeat.
         #[arg(long = "withdraw", value_name = "ITEM")]
         withdraw: Vec<PathBuf>,
         /// An item that an answer relied on. May repeat.

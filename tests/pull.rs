@@ -1394,6 +1394,35 @@ fn a_move_that_git_cannot_finish_is_undone_at_once() {
     assert_eq!(m.head("one"), target);
 }
 
+#[test]
+fn a_line_that_names_a_source_that_the_other_machine_deleted_stops_the_merge() {
+    let bill = "sources/2030-01-02-bill.md";
+    let source = "---\ntype: source\ntitle: Bill\nsummary: A bill.\ncreated: 2030-01-02\nupdated: 2030-01-02\norigin: external\n---\n\nTen euro.\n";
+    let john = page(
+        "John Roe",
+        &[&format!("- 2030-01-03 | Sent a bill. | {bill}")],
+        &[],
+    );
+    for deletes in [false, true] {
+        let m = Machines::with(&[(bill, source)]);
+        if deletes {
+            m.save("two", &[(bill, "")], &[]).is(0);
+        } else {
+            m.save("two", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+                .is(0);
+        }
+        let remote = m.remote();
+        let last = m.save("one", &[(JOHN, &john)], &["--yes", JOHN]);
+        if deletes {
+            last.is(3).prints("people/john-roe.md:").prints(" [K025] ");
+            m.only_saved(&remote);
+        } else {
+            last.is(0);
+            assert_eq!(m.remote(), m.head("one"));
+        }
+    }
+}
+
 // The running record.
 
 #[test]

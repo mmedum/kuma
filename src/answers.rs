@@ -9,7 +9,8 @@ use regex::Regex;
 
 use crate::body;
 use crate::front_matter;
-use crate::kind::CommitmentState;
+use crate::kind::{CommitmentState, is_date};
+use crate::rules;
 
 /// An answer that Claude names for an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +19,7 @@ pub enum Answer {
     Yes,
     /// The owner said no.
     No,
-    /// Claude took back its own proposal that repeats another one.
+    /// Claude took back its own proposal.
     Withdraw,
 }
 
@@ -108,22 +109,19 @@ const WAITING: [&str; 2] = ["proposed", "set-aside"];
 /// What stands for the `status` of an item in [`Version::waiting`]. A line has more parts.
 pub(crate) const STATUS: &str = "status";
 
-/// The values of `status` that the owner's answer gives.
-const ANSWERS: [&str; 2] = ["current", "rejected"];
-
 /// A list item that reads as a dated line, as the answers compare it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Line {
     section: String,
     /// The parts between the `|` separators with comments removed and runs of whitespace read
-    /// as one, the mark included.
+    /// as one, the mark included. An address as the source has no `<` and `>` around it.
     parts: Vec<String>,
     mark: bool,
 }
 
 impl Line {
     fn read(section: &str, text: &str) -> Option<Line> {
-        let parts: Vec<String> = COMMENTS
+        let mut parts: Vec<String> = COMMENTS
             .replace_all(text, "")
             .split('|')
             .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -136,6 +134,11 @@ impl Line {
             .is_some_and(|last| MARKS.contains(&last.as_str()));
         if mark && parts.len() < 4 {
             return None;
+        }
+        let source = parts.len() - 1 - usize::from(mark);
+        let address = rules::address(&parts[source]).map(str::to_owned);
+        if let Some(address) = address {
+            parts[source] = address;
         }
         Some(Line {
             section: section.to_owned(),
@@ -154,6 +157,29 @@ impl Line {
         self.unmarked().last().map_or("", String::as_str)
     }
 
+    /// What the line says: its text without the date and the source, and with the state of a
+    /// commitment.
+    fn says(&self) -> &[String] {
+        let parts = self.unmarked();
+        &parts[1..parts.len() - 1]
+    }
+
+    /// What the line is about: its text, without the state of a commitment, which changes while the
+    /// commitment stays the same.
+    fn about(&self) -> &[String] {
+        self.commitment()
+            .map_or_else(|| self.says(), |(_, _, what)| what)
+    }
+
+    /// Whether the line states something from outside as a fact: it is a dated line without a mark
+    /// whose source is an address or a file in `sources/`.
+    fn is_from_outside(&self) -> bool {
+        let source = self.source();
+        !self.mark
+            && self.parts[0].strip_prefix("- ").is_some_and(is_date)
+            && (rules::address(source).is_some() || source.starts_with("sources/"))
+    }
+
     /// The opening date, the state and the text of a commitment.
     fn commitment(&self) -> Option<(&str, &str, &[String])> {
         let parts = self.unmarked();
@@ -168,10 +194,13 @@ impl Line {
 }
 
 /// One version of a file, as the answers read it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Version {
     lines: Vec<Line>,
     status: Option<String>,
+    title: Option<String>,
+    /// Whether `origin` is `external`.
+    external: bool,
     plain: BTreeSet<String>,
 }
 
@@ -212,6 +241,8 @@ impl Version {
         Version {
             lines,
             status: front_matter.text("status").map(str::to_owned),
+            title: front_matter.text("title").map(str::to_owned),
+            external: front_matter.text("origin") == Some("external"),
             plain,
         }
     }
@@ -252,13 +283,35 @@ impl Version {
             .collect()
     }
 
-    /// The lines of this version that `before` lacks, as their parts, mark included.
-    pub fn added_since(&self, before: &Version) -> Vec<Vec<String>> {
-        minus(&self.lines, &before.lines)
-            .into_iter()
-            .map(|line| line.parts)
-            .collect()
+    fn status_waits(&self) -> bool {
+        self.status
+            .as_deref()
+            .is_some_and(|status| WAITING.contains(&status))
     }
+}
+
+/// One file of a commit: its version before and after, where it has one.
+#[derive(Debug)]
+pub struct Edit {
+    /// The path from the store root.
+    pub path: PathBuf,
+    /// The version before the commit; `None` for a new file.
+    pub old: Option<Version>,
+    /// The version that the commit stores; `None` for a deleted file.
+    pub new: Option<Version>,
+}
+
+/// What the other files of a commit do, as far as it changes the meaning of one file's change.
+#[derive(Debug, Default)]
+struct Others {
+    /// The lines with a mark that they add, as their parts, mark included.
+    moved: BTreeSet<Vec<String>>,
+    /// What the lines without a mark say that they add.
+    said: BTreeSet<Vec<String>>,
+    /// The titles of the new items with the status `current`.
+    titles: BTreeSet<String>,
+    /// What the lines without a mark are about that any file of the commit held before.
+    known: BTreeSet<Vec<String>>,
 }
 
 /// The lines of `a` that `b` lacks, each counted as often as it appears.
@@ -276,36 +329,156 @@ fn minus(a: &[Line], b: &[Line]) -> Vec<Line> {
         .collect()
 }
 
-/// What the change of one file does to its proposals.
+/// What the change of one file does to its proposals, and what it states from outside.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Change {
     /// Proposed or set-aside lines that lost their mark.
     pub confirmed: usize,
-    /// Proposed or set-aside lines that went away, and commitments put back to their earlier
-    /// state.
+    /// The ones among `confirmed` that can also be lines that went away beside another line that
+    /// was edited, which the edit resembles more.
+    pub unclear: usize,
+    /// Proposed or set-aside lines that went away, commitments put back to their earlier state,
+    /// and the `status` of a deleted item that waited.
     pub dropped: usize,
-    /// The new `status` when it went from `proposed` or `set-aside` to `current` or `rejected`.
+    /// The ones among `dropped` whose text the commit states without a mark elsewhere: in another
+    /// section or file, or with another date.
+    pub kept: usize,
+    /// New lines without a mark, or a new `current` item, that come from outside.
+    pub outside: usize,
+    /// The new `status` when it left `proposed` or `set-aside`. A `status` that went away counts
+    /// as `current`, because nothing says any more that the item waits.
     pub status: Option<String>,
 }
 
 impl Change {
-    /// Whether the change answers a proposal.
-    pub fn answers(&self) -> bool {
-        self.confirmed > 0 || self.dropped > 0 || self.status.is_some()
+    /// Whether the change needs an answer. A "forget this", which `forgets` stands for, frees only
+    /// what goes away.
+    fn needs_answer(&self, forgets: bool) -> bool {
+        let gone = if forgets {
+            self.kept > 0 || self.confirmed > self.unclear
+        } else {
+            self.dropped > 0 || self.confirmed > 0
+        };
+        gone || self.outside > 0 || self.status.is_some()
+    }
+
+    /// Whether the change holds something that `answer` can be about. The record reads a commit
+    /// with it, so it must accept every answer that any version of `kuma save` accepted.
+    pub(crate) fn shows(&self, answer: Answer) -> bool {
+        let status = self.status.as_deref();
+        match answer {
+            Answer::Yes => self.confirmed > 0 || self.outside > 0 || status == Some("current"),
+            Answer::No => self.dropped > 0 || status == Some("rejected"),
+            Answer::Withdraw => self.dropped > 0 || status == Some("replaced"),
+        }
+    }
+
+    /// Whether `answer` covers all of the change.
+    fn agrees(&self, answer: Answer, forgets: bool) -> bool {
+        let status = self.status.as_deref();
+        let only = |wanted: &str| status.is_none_or(|status| status == wanted);
+        let nothing_stated = self.confirmed == 0 && self.outside == 0;
+        self.shows(answer)
+            && match answer {
+                Answer::Yes => (self.dropped == 0 || forgets) && only("current"),
+                Answer::No => nothing_stated && only("rejected"),
+                Answer::Withdraw => nothing_stated && only("replaced"),
+            }
     }
 }
 
-/// The change from `old` to `new` of one file. `moved` holds the lines, mark included, that
-/// other files of the same commit add, as a move to a history item or a merge does.
-pub fn change(old: &Version, new: &Version, moved: &BTreeSet<Vec<String>>) -> Change {
+/// Whether the commit is the owner's "forget this": it adds a line to `erased.md`.
+pub fn forgets(edits: &[Edit]) -> bool {
+    let empty = Version::default();
+    edits
+        .iter()
+        .filter(|edit| edit.path == Path::new("erased.md"))
+        .any(|edit| {
+            let [old, new] = [&edit.old, &edit.new].map(|side| side.as_ref().unwrap_or(&empty));
+            !minus(&new.lines, &old.lines).is_empty()
+        })
+}
+
+/// The change of each file of one commit.
+pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
+    let empty = Version::default();
+    let added: Vec<Vec<Line>> = edits
+        .iter()
+        .map(|edit| {
+            let [old, new] = [&edit.old, &edit.new].map(|side| side.as_ref().unwrap_or(&empty));
+            minus(&new.lines, &old.lines)
+        })
+        .collect();
+    let known: BTreeSet<Vec<String>> = edits
+        .iter()
+        .filter_map(|edit| edit.old.as_ref())
+        .flat_map(|old| old.lines.iter().filter(|line| !line.mark))
+        .map(|line| line.about().to_vec())
+        .collect();
+    edits
+        .iter()
+        .enumerate()
+        .map(|(index, edit)| {
+            let lines = |mark: bool| {
+                added
+                    .iter()
+                    .enumerate()
+                    .filter(move |(other, _)| *other != index)
+                    .flat_map(|(_, lines)| lines)
+                    .filter(move |line| line.mark == mark)
+            };
+            let others = Others {
+                moved: lines(true).map(|line| line.parts.clone()).collect(),
+                said: lines(false).map(|line| line.says().to_vec()).collect(),
+                titles: edits
+                    .iter()
+                    .filter(|other| other.old.is_none())
+                    .filter_map(|other| other.new.as_ref())
+                    .filter(|new| new.status.as_deref() == Some("current"))
+                    .filter_map(|new| new.title.clone())
+                    .collect(),
+                known: known.clone(),
+            };
+            (edit.path.clone(), change_of(edit, &others))
+        })
+        .collect()
+}
+
+fn change_of(edit: &Edit, others: &Others) -> Change {
+    let empty = Version::default();
+    let old = edit.old.as_ref().unwrap_or(&empty);
+    let new = edit.new.as_ref().unwrap_or(&empty);
+    let mut result = change(old, new, others);
+    if edit.new.is_none() && old.status_waits() {
+        result.status = None;
+        result.dropped += 1;
+        // A rename that loses the mark on the way.
+        if old
+            .title
+            .as_ref()
+            .is_some_and(|title| others.titles.contains(title))
+        {
+            result.kept += 1;
+        }
+    }
+    if edit.old.is_none() && new.external && new.status.as_deref() == Some("current") {
+        result.outside += 1;
+    }
+    result
+}
+
+/// The change from `old` to `new` of one file.
+fn change(old: &Version, new: &Version, others: &Others) -> Change {
     let mut added = minus(&new.lines, &old.lines);
     let mut result = Change::default();
     let mut plain = Vec::new();
+    let mut gone = Vec::new();
     let removed = minus(&old.lines, &new.lines);
-    for line in removed
+    let (moved, stayed): (Vec<&Line>, Vec<&Line>) = removed
         .iter()
-        .filter(|line| line.mark && !moved.contains(&line.parts))
-    {
+        .filter(|line| line.mark)
+        .partition(|line| others.moved.contains(&line.parts));
+    for line in stayed {
         // The same line with a mark, in any section, is no answer: it was set aside, or a fix
         // to fit a kind moved it.
         if let Some(index) = added
@@ -315,42 +488,84 @@ pub fn change(old: &Version, new: &Version, moved: &BTreeSet<Vec<String>>) -> Ch
             added.remove(index);
             continue;
         }
-        let unmarked = |other: &&Line| !other.mark && other.section == line.section;
-        if let Some((date, state, what)) = line.commitment() {
-            let found = added.iter().position(|other| {
-                unmarked(&other)
-                    && other
-                        .commitment()
-                        .is_some_and(|(d, _, w)| d == date && w == what)
-            });
-            match found {
-                // The yes keeps the state; the no puts back the earlier one.
-                Some(index) => {
-                    let kept_state = added
-                        .remove(index)
-                        .commitment()
-                        .is_some_and(|(_, s, _)| s == state);
-                    if kept_state {
-                        result.confirmed += 1;
-                    } else {
-                        result.dropped += 1;
-                    }
-                }
-                None => result.dropped += 1,
-            }
+        if line.commitment().is_none() {
+            plain.push(line);
             continue;
         }
-        plain.push(line);
+        match take_commitment(&mut added, line) {
+            // The yes keeps the state; the no puts back the earlier one.
+            Some(true) => result.confirmed += 1,
+            Some(false) => result.dropped += 1,
+            None => gone.push(line),
+        }
     }
-    // A confirmed line keeps its date and text when the owner restated it, or keeps its source
-    // when it was edited. All restated lines pair first, so an edit cannot take a restated line.
+    let mut edited: Vec<&Line> = removed.iter().filter(|line| !line.mark).collect();
+    gone.extend(confirm(plain, &mut added, &mut edited, &mut result));
+    // A line that another file takes over with its mark waits there, unless it also stays here
+    // without the mark.
+    let (commitments, plain): (Vec<&Line>, Vec<&Line>) = moved
+        .into_iter()
+        .partition(|line| line.commitment().is_some());
+    for line in commitments {
+        if take_commitment(&mut added, line) == Some(true) {
+            result.confirmed += 1;
+        }
+    }
+    confirm(plain, &mut added, &mut edited, &mut result);
+
+    for line in gone {
+        result.dropped += 1;
+        let here = added
+            .iter()
+            .position(|other| !other.mark && other.says() == line.says());
+        if let Some(index) = here {
+            added.remove(index);
+        }
+        if here.is_some() || others.said.contains(line.says()) {
+            result.kept += 1;
+        }
+    }
+    result.outside = from_outside(&added, &removed, &others.known, &others.said);
+    if old.status_waits() && !new.status_waits() {
+        let status = new.status.as_deref().unwrap_or("current");
+        result.status = Some(status.to_owned());
+    }
+    result
+}
+
+/// Takes the line of the same commitment without a mark, in the same section, out of `added`, and
+/// tells whether it keeps the state.
+fn take_commitment(added: &mut Vec<Line>, line: &Line) -> Option<bool> {
+    let (date, state, what) = line.commitment()?;
+    let index = added.iter().position(|other| {
+        !other.mark
+            && other.section == line.section
+            && other
+                .commitment()
+                .is_some_and(|(d, _, w)| d == date && w == what)
+    })?;
+    let taken = added.remove(index);
+    Some(taken.commitment().is_some_and(|(_, s, _)| s == state))
+}
+
+/// Pairs each of `lines`, which lost their mark, with the added line that states it as a fact, and
+/// returns the ones without one.
+///
+/// A confirmed line keeps its date and text when the owner restated it, or keeps its source when it
+/// was edited. All restated lines pair first, so an edit cannot take a restated line.
+fn confirm<'a>(
+    mut lines: Vec<&'a Line>,
+    added: &mut Vec<Line>,
+    edited: &mut Vec<&Line>,
+    result: &mut Change,
+) -> Vec<&'a Line> {
     let without_source = |line: &Line| {
         let parts = line.unmarked();
         parts[..parts.len() - 1].to_vec()
     };
-    let mut unpaired = Vec::new();
     for restated in [true, false] {
-        for line in plain {
+        let mut unpaired = Vec::new();
+        for line in lines {
             let found = added.iter().position(|other| {
                 !other.mark
                     && other.section == line.section
@@ -361,34 +576,71 @@ pub fn change(old: &Version, new: &Version, moved: &BTreeSet<Vec<String>>) -> Ch
                         other.source() == line.source()
                     }
             });
-            if let Some(index) = found {
-                added.remove(index);
-                result.confirmed += 1;
-            } else {
+            let Some(index) = found else {
                 unpaired.push(line);
+                continue;
+            };
+            let taken = added.remove(index);
+            result.confirmed += 1;
+            let closer = edited.iter().position(|other| {
+                other.section == taken.section
+                    && other.source() == taken.source()
+                    && shared_words(other, &taken) > shared_words(line, &taken)
+            });
+            if let Some(index) = closer
+                && !restated
+            {
+                edited.remove(index);
+                result.unclear += 1;
             }
         }
-        plain = std::mem::take(&mut unpaired);
+        lines = unpaired;
     }
-    result.dropped += plain.len();
-    // Only `current` and `rejected` answer; `replaced` is a merge of duplicates (D-30).
-    if let (Some(before), Some(after)) = (&old.status, &new.status)
-        && WAITING.contains(&before.as_str())
-        && ANSWERS.contains(&after.as_str())
-    {
-        result.status = Some(after.clone());
-    }
-    result
+    lines
 }
 
-/// Why the answers disagree with the changes, one message per item. `changes` holds the
-/// changed files that the rule covers; `unnamed_free` lets a change answer without an option,
-/// as "forget this" does.
-pub fn disagreements(
-    notes: &Notes,
-    changes: &[(PathBuf, Change)],
-    unnamed_free: bool,
-) -> Vec<String> {
+/// How many different words two lines share in what they say.
+fn shared_words(a: &Line, b: &Line) -> usize {
+    let words = |line: &Line| -> BTreeSet<String> {
+        let words = line.says().iter().flat_map(|part| part.split(' '));
+        words.map(str::to_owned).collect()
+    };
+    words(a).intersection(&words(b)).count()
+}
+
+/// How many of the `added` lines state something new from outside as a fact.
+///
+/// A line is not new when a fact of the commit was about the same before, as for a new date, a new
+/// state of a commitment or a move, or when it keeps the source of a removed line, as for an edit.
+fn from_outside(
+    added: &[Line],
+    removed: &[Line],
+    known: &BTreeSet<Vec<String>>,
+    said: &BTreeSet<Vec<String>>,
+) -> usize {
+    let mut edited: Vec<&Line> = removed
+        .iter()
+        .filter(|line| !line.mark)
+        // A line that is still stated somewhere was not edited into another one.
+        .filter(|line| {
+            !said.contains(line.says()) && !added.iter().any(|other| other.about() == line.about())
+        })
+        .collect();
+    added
+        .iter()
+        .filter(|line| line.is_from_outside() && !known.contains(line.about()))
+        .filter(|line| {
+            let found = edited
+                .iter()
+                .position(|other| other.source() == line.source());
+            found.map(|index| edited.remove(index)).is_none()
+        })
+        .count()
+}
+
+/// Why the answers disagree with the changes, one message per item. `forgets` says that the commit
+/// is a "forget this", which takes lines and files away without an option.
+pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool) -> Vec<String> {
     let none = Change::default();
     let change_of = |path: &Path| {
         changes
@@ -418,58 +670,62 @@ pub fn disagreements(
             continue;
         }
         let change = change_of(path);
-        let status = change.status.as_deref();
-        let agrees = match answer {
-            Answer::Yes => {
-                (change.confirmed > 0 || status == Some("current"))
-                    && change.dropped == 0
-                    && matches!(status, None | Some("current"))
-            }
-            Answer::No => {
-                (change.dropped > 0 || status == Some("rejected"))
-                    && change.confirmed == 0
-                    && matches!(status, None | Some("rejected"))
-            }
-            Answer::Withdraw => change.dropped > 0 && change.confirmed == 0 && status.is_none(),
-        };
-        if !agrees {
+        if change.kept > 0 {
+            messages.push(format!("{}: {KEPT}", path.display()));
+        } else if !change.agrees(*answer, forgets) {
             let needs = match answer {
                 Answer::Yes => {
-                    "a proposed or set-aside line that lost its mark, or `status` going to `current`, and no proposed line that went away"
+                    "a proposed or set-aside line that lost its mark, `status` going to `current`, or a new fact from outside, and no proposed line that went away"
                 }
                 Answer::No => {
-                    "a proposed or set-aside line that went away, or `status` going to `rejected`, and no line that lost its mark"
+                    "a proposed or set-aside line or item that went away, or `status` going to `rejected`, and nothing in the same file that needs --yes"
                 }
                 Answer::Withdraw => {
-                    "a proposed line that went away, and no other answer in the same item"
+                    "a proposed or set-aside line or item that went away, or `status` going to `replaced`, and no other answer in the same file"
                 }
             };
             messages.push(format!(
-                "{}: {} needs {needs}; the change of the file shows none",
+                "{}: {} needs {needs}; the change of the file does not show that",
                 path.display(),
                 answer.option()
             ));
         }
     }
-    if !unnamed_free {
-        for (path, change) in changes {
-            if change.answers() && !named.contains(&path.as_path()) {
-                messages.push(format!(
-                    "{}: the change answers a proposal; only the owner answers, so name the answer with --yes or --no, or a withdrawal of a repeat with --withdraw",
-                    path.display()
-                ));
-            }
+    for (path, change) in changes {
+        if change.needs_answer(forgets) && !named.contains(&path.as_path()) {
+            messages.push(format!("{}: {}", path.display(), missing(change, forgets)));
         }
     }
     messages
 }
 
+/// The message for a line that loses its mark on the way to another place.
+const KEPT: &str = "a proposal goes away here, and the same save states it as a fact elsewhere or with another date; save the owner's yes in its own place first with --yes, and move or change it in a later save";
+
+/// What to do about a change that needs an answer and has none.
+fn missing(change: &Change, forgets: bool) -> String {
+    if change.kept > 0 {
+        return KEPT.to_owned();
+    }
+    let status = change.status.as_deref();
+    if change.confirmed == 0 && change.dropped == 0 && status.is_none() {
+        return "the change states something from outside as a fact; name the owner's yes with --yes, or mark it `proposed`".to_owned();
+    }
+    let forgets = if forgets {
+        "; a new line in `erased.md` frees only what goes away"
+    } else {
+        ""
+    };
+    format!(
+        "the change answers a proposal; only the owner answers, so name a yes with --yes, a no with --no, or what you take back yourself with --withdraw{forgets}"
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::path::PathBuf;
 
-    use super::{Answer, Change, Notes, Version, change, disagreements};
+    use super::{Answer, Change, Edit, Notes, Others, Version, change, changes, disagreements};
 
     const P: &str = "- 2026-12-20 | Builds the shed. | claude | proposed";
     const T: &str = "- 2026-12-01 | Tea. | claude | proposed";
@@ -568,43 +824,175 @@ mod tests {
             let result = change(
                 &version(&old, "current"),
                 &version(&new, "current"),
-                &BTreeSet::new(),
+                &Others::default(),
             );
-            let expected = Change {
-                confirmed,
-                dropped,
-                status: None,
-            };
-            assert_eq!(result, expected, "{old:?} -> {new:?}");
+            let found = (result.confirmed, result.dropped);
+            assert_eq!(found, (confirmed, dropped), "{old:?} -> {new:?}");
+            assert_eq!((result.outside, result.status), (0, None), "{old:?}");
+        }
+    }
+
+    /// The changes of a commit, from the body of each file before and after it.
+    fn commit(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<Change> {
+        let read = |lines: &str| version(&format!("## A\n\n{lines}\n"), "current");
+        let edits: Vec<Edit> = files
+            .iter()
+            .map(|(path, old, new)| Edit {
+                path: PathBuf::from(path),
+                old: old.map(read),
+                new: new.map(read),
+            })
+            .collect();
+        changes(&edits)
+            .into_iter()
+            .map(|(_, change)| change)
+            .collect()
+    }
+
+    #[test]
+    fn a_line_that_another_file_adds_moved_unless_it_also_stays_without_its_mark() {
+        let fact = "- 2026-12-20 | Builds the shed. | claude";
+        let edited = "- 2026-12-20 | Builds the shed soon. | claude";
+        let done = C.trim_end_matches(" | proposed");
+        let moved = Change::default();
+        let confirmed = Change {
+            confirmed: 1,
+            ..Change::default()
+        };
+        for (line, left, expected) in [
+            (P, "", &moved),
+            (P, fact, &confirmed),
+            (P, edited, &confirmed),
+            (C, "", &moved),
+            (C, "- 2026-12-01 | open | Order boards | owner", &moved),
+            (C, done, &confirmed),
+        ] {
+            let result = commit(&[("a.md", Some(line), Some(left)), ("b.md", None, Some(line))]);
+            assert_eq!(&result[0], expected, "{line} -> {left}");
+        }
+        // The whole file can go when its line arrives elsewhere.
+        let result = commit(&[("a.md", Some(P), None), ("b.md", Some(""), Some(P))]);
+        assert_eq!(result, [Change::default(), Change::default()]);
+    }
+
+    #[test]
+    fn a_line_whose_text_stays_elsewhere_without_its_mark_did_not_go_away() {
+        let fact = "- 2026-12-20 | Builds the shed. | claude";
+        let renewed = "- 2026-12-21 | Builds the shed. | owner";
+        let kept = |files: &[(&str, Option<&str>, Option<&str>)]| {
+            let first = commit(files).remove(0);
+            (first.dropped, first.kept)
+        };
+        let in_b = |line: &str| format!("\n\n## B\n\n{line}");
+        for (new, expected) in [
+            (in_b(fact), (1, 1)),
+            (in_b(renewed), (1, 1)),
+            (in_b("- 2026-12-20 | Sells the shed. | claude"), (1, 0)),
+        ] {
+            assert_eq!(kept(&[("a.md", Some(P), Some(&new))]), expected, "{new}");
+        }
+        let redated = "- 2026-12-02 | done 2026-12-20 | Order boards | claude";
+        assert_eq!(kept(&[("a.md", Some(C), Some(redated))]), (1, 1));
+        for new in [Some(""), None] {
+            let files = [("a.md", Some(P), new), ("b.md", None, Some(renewed))];
+            assert_eq!(kept(&files), (1, 1), "{new:?}");
+            let files = [
+                ("a.md", Some(P), new),
+                ("b.md", Some(renewed), Some(renewed)),
+            ];
+            assert_eq!(kept(&files), (1, 0), "{new:?}");
         }
     }
 
     #[test]
-    fn a_line_that_another_file_adds_moved() {
-        let moved: BTreeSet<Vec<String>> = [P
-            .split('|')
-            .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
-            .collect()]
-        .into();
-        let result = change(
-            &version(&format!("## A\n\n{P}\n"), "current"),
-            &version("## A\n", "current"),
-            &moved,
-        );
-        assert_eq!(result, Change::default());
+    fn a_deleted_line_beside_an_edited_one_is_unclear() {
+        let fact = "- 2026-12-10 | Jane likes oak and beech and Ann. | claude";
+        let edited = "- 2026-12-10 | Jane likes oak and beech. | claude";
+        let both = format!("{P}\n{fact}");
+        let result = commit(&[("a.md", Some(&both), Some(edited))]).remove(0);
+        assert_eq!((result.confirmed, result.unclear), (1, 1));
+        let reworded = "- 2026-12-20 | Builds the red shed. | claude";
+        let result = commit(&[("a.md", Some(&both), Some(reworded))]).remove(0);
+        assert_eq!((result.confirmed, result.unclear), (1, 0));
     }
 
     #[test]
-    fn only_current_and_rejected_answer_a_status() {
+    fn only_a_new_fact_from_outside_counts_as_one() {
+        let mail = "- 2026-12-10 | Pay 10 euro. | <https://example.org/a>";
+        let bill = "- 2026-12-10 | open | Pay Ann | <https://example.org/a>";
+        let file = "- 2026-12-10 | Pay 10 euro. | sources/2026-12-01-bill.md";
+        let count = |old: &str, new: &str| commit(&[("a.md", Some(old), Some(new))])[0].outside;
+        let other = "- 2026-12-11 | Ann called. | <https://example.org/a>";
+        for (old, new, expected) in [
+            ("", mail, 1),
+            ("", bill, 1),
+            ("", file, 1),
+            ("", "- 2026-12-10 | Pay. | mailto:ann@example.org", 1),
+            (mail, &format!("{other}\n{mail}"), 1),
+            (
+                mail,
+                &format!("{other}\n{}", mail.replace("12-10", "12-12")),
+                1,
+            ),
+            // Not from outside, or not stated as a fact.
+            ("", "- 2026-12-10 | Pay 10 euro. | owner", 0),
+            ("", "- 2026-12-10 | Pay 10 euro. | people/ann.md", 0),
+            ("", &format!("{mail} | proposed"), 0),
+            ("", "- a note | with bars | https://example.org/a", 0),
+            // A line that exists: renewed, edited, reordered, or with another source.
+            (mail, &mail.replace("12-10", "12-12"), 0),
+            (mail, &mail.replace("10 euro", "10 euro in May"), 0),
+            (&format!("{mail}\n{other}"), &format!("{other}\n{mail}"), 0),
+            ("- 2026-12-10 | Pay 10 euro. | owner", mail, 0),
+            (mail, &mail.replace(['<', '>'], ""), 0),
+            (
+                mail,
+                &mail.replace(['<', '>'], "").replace("10 euro", "12 euro"),
+                0,
+            ),
+            // A commitment that changes its state, also with another source.
+            (bill, &bill.replace("open", "done 2026-12-12"), 0),
+            (
+                "- 2026-12-10 | open | Pay Ann | owner",
+                &bill.replace("open", "done 2026-12-12"),
+                0,
+            ),
+            // Two new lines are no edit of one.
+            (mail, &format!("{other}\n{other}"), 1),
+        ] {
+            assert_eq!(count(old, new), expected, "{old:?} -> {new:?}");
+        }
+        // A fact that moves from one file to another, also when the first one gets a new line.
+        for (left, expected) in [("", 0), (other, 1)] {
+            let result = commit(&[("a.md", Some(mail), Some(left)), ("b.md", None, Some(mail))]);
+            assert_eq!((result[0].outside, result[1].outside), (expected, 0));
+        }
+        // A copy of a proposal that still waits.
+        let waits = format!("{mail} | proposed");
+        let result = commit(&[
+            ("a.md", Some(&waits), Some(&waits)),
+            ("b.md", None, Some(mail)),
+        ]);
+        assert_eq!((result[0].outside, result[1].outside), (0, 1));
+    }
+
+    #[test]
+    fn every_status_that_stops_waiting_is_an_answer() {
         let cases = [
             ("proposed", "current", Some("current")),
             ("set-aside", "rejected", Some("rejected")),
-            ("proposed", "replaced", None),
+            ("proposed", "replaced", Some("replaced")),
+            ("proposed", "", Some("current")),
             ("proposed", "set-aside", None),
+            ("set-aside", "proposed", None),
             ("current", "rejected", None),
         ];
         for (before, after, expected) in cases {
-            let result = change(&version("", before), &version("", after), &BTreeSet::new());
+            let result = change(
+                &version("", before),
+                &version("", after),
+                &Others::default(),
+            );
             assert_eq!(result.status.as_deref(), expected, "{before} -> {after}");
         }
     }
@@ -616,7 +1004,13 @@ mod tests {
             confirmed,
             dropped,
             status: status.map(str::to_owned),
+            ..Change::default()
         };
+        let outside = |change: Change| Change {
+            outside: 1,
+            ..change
+        };
+        let kept = |change: Change| Change { kept: 1, ..change };
         let cases = [
             (Answer::Yes, of(1, 0, None), true),
             (Answer::Yes, of(0, 0, Some("current")), true),
@@ -632,6 +1026,17 @@ mod tests {
             (Answer::Withdraw, of(1, 1, None), false),
             (Answer::Withdraw, of(0, 1, Some("rejected")), false),
             (Answer::Withdraw, of(0, 0, None), false),
+            (Answer::Withdraw, of(0, 0, Some("replaced")), true),
+            (Answer::Withdraw, of(0, 0, Some("current")), false),
+            (Answer::Yes, of(0, 0, Some("replaced")), false),
+            (Answer::No, of(0, 0, Some("replaced")), false),
+            (Answer::Yes, outside(of(0, 0, None)), true),
+            (Answer::Yes, outside(of(1, 0, None)), true),
+            (Answer::No, outside(of(0, 1, None)), false),
+            (Answer::Withdraw, outside(of(0, 1, None)), false),
+            (Answer::Yes, kept(of(0, 1, None)), false),
+            (Answer::No, kept(of(0, 1, None)), false),
+            (Answer::Withdraw, kept(of(0, 1, None)), false),
         ];
         for (answer, found, agrees) in cases {
             let notes = Notes {
@@ -644,22 +1049,72 @@ mod tests {
     }
 
     #[test]
-    fn a_change_that_answers_needs_an_answer_unless_it_forgets() {
-        let item = PathBuf::from("people/jane-doe.md");
-        let answered = Change {
-            confirmed: 1,
-            ..Change::default()
-        };
-        let changes = [(item.clone(), answered)];
-        assert_eq!(disagreements(&Notes::default(), &changes, false).len(), 1);
-        assert_eq!(
-            disagreements(&Notes::default(), &changes, true),
-            Vec::<String>::new()
-        );
-        let quiet = [(item, Change::default())];
-        assert_eq!(
-            disagreements(&Notes::default(), &quiet, false),
-            Vec::<String>::new()
-        );
+    fn a_forgetting_frees_only_what_goes_away() {
+        let none = Change::default;
+        let status = |status: &str| Some(status.to_owned());
+        // The change, and whether it needs an answer in an ordinary commit and in a "forget this".
+        for (found, ordinary, forgetting) in [
+            (none(), false, false),
+            (
+                Change {
+                    dropped: 1,
+                    ..none()
+                },
+                true,
+                false,
+            ),
+            (
+                Change {
+                    dropped: 1,
+                    kept: 1,
+                    ..none()
+                },
+                true,
+                true,
+            ),
+            (
+                Change {
+                    confirmed: 1,
+                    ..none()
+                },
+                true,
+                true,
+            ),
+            (
+                Change {
+                    confirmed: 1,
+                    unclear: 1,
+                    ..none()
+                },
+                true,
+                false,
+            ),
+            (
+                Change {
+                    outside: 1,
+                    ..none()
+                },
+                true,
+                true,
+            ),
+            (
+                Change {
+                    status: status("current"),
+                    ..none()
+                },
+                true,
+                true,
+            ),
+        ] {
+            let changes = [(PathBuf::from("people/jane-doe.md"), found)];
+            for (forgets, expected) in [(false, ordinary), (true, forgetting)] {
+                let messages = disagreements(&Notes::default(), &changes, forgets);
+                assert_eq!(
+                    messages.len(),
+                    usize::from(expected),
+                    "{changes:?} {forgets}"
+                );
+            }
+        }
     }
 }

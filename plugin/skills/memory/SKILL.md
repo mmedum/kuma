@@ -61,7 +61,7 @@ A later session has only the page, not this conversation. Write so that it can g
 - A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, the path of a file in the store, or an address in angle brackets, such as `<https://example.com/page>`.
 - A commitment has a state after the date, and only a section of commitments takes it, such as "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date.
 - Put a promise that belongs to a project on the page of that project, also when a person made it. Any other promise is a line without a state under "Agreed" of the person. When the owner says that it is settled, rewrite that line so that it says so, with the date.
-- What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. A general rule that you draw from single remarks is inferred too.
+- What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. When the owner already said yes to something from outside, leave the mark out and save with `--yes <path>`. A general rule that you draw from single remarks is inferred too.
 - A guess never changes what is on the page. Add it as a new line under "Entries" of the page, such as `- YYYY-MM-DD | The boards seem to be ordered | claude | proposed`, also when it is about a field, a commitment or a section without dates. Make the change itself after the yes. A guess about a decision or a fact is a new item; see [Correct and forget](#correct-and-forget).
 - A rule for how Claude should work belongs in the owner's `CLAUDE.md` and not in Kuma. Suggest it there.
 - Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. A path in a field starts at the store, such as `projects/shed.md`.
@@ -82,8 +82,9 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 | No | Set `status: rejected`. | Delete the line. | `--no <path>` |
 
 - An answer goes in the same command as the file: `kuma save facts/shoe-size.md --yes facts/shoe-size.md`.
-- To reword or take back your own open proposal, save with `--withdraw <path>`. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
-- When a yes corrects the date of a decision, make a new item with the right date and `--origin owner`, because the date is in the file name. Set the proposed one to `status: replaced` with `replaced_by`, and save both without an answer.
+- To reword, take back or delete your own open proposal, save with `--withdraw <path>`. A deleted file that holds one needs `--withdraw`, or `--no` when the owner refused it. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
+- When a yes corrects the date of a decision, make a new item with the right date and `--origin owner`, because the date is in the file name. Set the proposed one to `status: replaced` with `replaced_by`, and save both with `--withdraw <path of the proposed one>`.
+- Confirm a line in its place. To move it to another section or file as well, do that in a later save.
 - One save takes one kind of answer per file. For a yes and a no on the same page, save the first answer before you edit the second.
 
 ## Correct and forget

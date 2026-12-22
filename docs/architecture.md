@@ -274,19 +274,19 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 |---|---|---|
 | `added`, `changed`, `removed` | The diff | A file of the store, such as an item, a kind, `hot.md` or `.kuma.toml`, was added, changed or removed. |
 | `proposed` | The diff | An item or a line was added with `proposed`. |
-| `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item. |
-| `withdrawn` | The diff, for the item that Claude names | Claude removed its own proposed line that repeats another proposal in other words. |
+| `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item, or said yes to a new fact from outside. |
+| `withdrawn` | The diff, for the item that Claude names | Claude took back its own proposal, such as one that repeats another in other words. |
 | `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
 | `used` | Claude | An answer relied on the item. |
 | `missed` | Claude | The owner pointed out something that Claude should have known. The line names the item that Claude creates after it. |
 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
-- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for its own duplicate proposal, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
-- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`. `--no` and `--withdraw` need removed lines with a mark that have no such added line, or for `--no`, `status` going to `rejected`.
+- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
+- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact from outside. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
 - On a commitment, `--yes` keeps the state and `--no` puts back the earlier state, so `kuma save` tells them apart by the state of the added line with the same opening date and text.
-- A save that removes a line with a mark from an item, or moves `status` from `proposed` or `set-aside` to `current` or `rejected`, is refused unless `--yes`, `--no` or `--withdraw` names the item, because only the owner answers a proposal. These cases need no option: the same commit adds the line, mark included, to another file, as a move to a history item or a merge does; the line stays with its mark, as in a fix to fit a kind; the item is deleted, which is a `removed` event; and the commit adds a line to `erased.md`, because "forget this" is the owner's own decision.
-- `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves only for a proposal that repeats another in other words, or with another date or source. A withdrawal counts as neither a yes nor a no.
+- `kuma save` refuses a change that needs an answer and has none; see [What needs the owner's answer](#what-needs-the-owners-answer).
+- `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves for a proposal that repeats another in other words, or with another date or source, and for one that Claude rewords or finds wrong. A withdrawal counts as neither a yes nor a no.
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
 - A save with only `--used` and `--missed` makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask rule `Bash(kuma *--confirm*)` matches no other option.
@@ -295,6 +295,24 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. A merge keeps the commits of both machines, so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
 - `kuma save` checks the answers, and the pre-commit hook does not. A plain `git commit` by the owner is the owner's own answer and carries no trailer.
 - `kuma use` refuses a shallow clone, because the record needs the whole history.
+
+### What needs the owner's answer
+
+`kuma save` refuses each of these changes unless an option names the item, because only the owner's answer makes a fact (D-37):
+
+| Change | Option |
+|---|---|
+| `status` leaves `proposed` or `set-aside` | `current` needs `--yes`, `rejected` needs `--no`, and `replaced` needs `--withdraw` |
+| A line loses its mark and stays | `--yes` |
+| A line with a mark goes away, or a file with such a line or a waiting `status` is deleted | `--no` or `--withdraw` |
+| A new item has `origin: external` and `status: current` | `--yes` |
+| A new dated line without a mark has an address or a file in `sources/` as its source | `--yes` |
+
+- A line with a mark needs no option when it keeps its mark in its file, as in a fix to fit a kind. The same holds when it leaves its file and another file of the commit adds it with the mark, as in a move to a history item or a merge of duplicates.
+- A line from outside is not new when a line without a mark of the same commit held its text before, as for a new date, a new state of a commitment or a move. It is not new either when it keeps the source of a line that the commit removes from the same file, because that is an edit. The raw text of a source item states nothing.
+- A commit that adds a line to `erased.md` is the owner's "forget this". It needs no option for what goes away, lines and files. Every other change in the table needs its option there too.
+- No option covers a line that loses its mark while the commit states its text in another section or file, or with another date. The same holds for a deleted item that waits, when the commit adds a `current` item of the same title. Claude first saves the yes in place, and moves the text in a later save.
+- The check compares lines by their words, so it cannot tell every edit from a removal. When a "forget this" deletes a waiting line beside an edited one, the edit belongs to the line that shares more words with it.
 
 ### File names
 
@@ -369,6 +387,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - A new item starts as `proposed`, unless the owner stated it. Then it starts as `current`.
 - The review queue is the set of `proposed` items.
 - `rejected` means that the owner said no to a proposed item.
+- A proposed item that a corrected one takes the place of goes to `replaced`, with `--withdraw`.
 
 The check does not verify that `replaces`, `replaced_by` and `status` agree ([#9](https://github.com/mmedum/kuma/issues/9)).
 The rest of replacement is planned; see [Status and replacement](plans/2026-12-21-first-build.md#status-and-replacement) in the plan.
@@ -437,10 +456,12 @@ A line is known by its file and its whole text without the mark, with the date a
 
 The merge stops when one of these is true:
 
-- **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
+- **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing here, also with a `--no`, so a line of it that the other side moved away waits again. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
 - **A yes meets a no.** The commits of one side since the ancestor carry `Yes:` for an item, and those of the other carry `No:` for it. The trailer names the item and not the line, so a yes and a no for two different proposals of one item stop the merge too.
 - **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
 - **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and the marker of a list item, a task or a quote does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
+
+The merge does not ask again for an answer that a save of either machine needed. A commit that skipped `kuma save`, or that an earlier version made, can therefore bring a fact without an answer.
 
 ### A crash
 
@@ -518,6 +539,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-34 | [One review a week, and no warnings at a save](#d-34-one-review-a-week-and-no-warnings-at-a-save) | accepted |
 | D-35 | [Kuma does not look for personal numbers](#d-35-kuma-does-not-look-for-personal-numbers) | accepted |
 | D-36 | [Two machines are joined by a merge in memory, and Claude settles each conflict](#d-36-two-machines-are-joined-by-a-merge-in-memory-and-claude-settles-each-conflict) | accepted |
+| D-37 | [An exemption from the owner's answer covers one line or file](#d-37-an-exemption-from-the-owners-answer-covers-one-line-or-file) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -876,11 +898,39 @@ Rejected:
 
 Cost: every page that both machines changed at the same place is a conflict, which takes Claude's time. While one waits, the other machine gets no save of this one and no sign of the conflict.
 
+### D-37: An exemption from the owner's answer covers one line or file
+
+Status: accepted
+
+Adds to D-24 and D-30.
+
+The check of the answers compares the versions of an item, and every exemption from it is a way for a guess to become a fact.
+An exemption for a whole commit or a whole file also covers changes that it is not about: a "forget this" would free the yes for another item, and a deleted file could come back without its marks.
+So each exemption covers only what gave the reason for it: the line that moves with its mark, and the line or the file that a "forget this" takes away.
+A `status` that stops waiting needs an option whatever its new value is, because a later save can set the next value without one.
+
+What comes from outside is a guess about the owner's life until the owner confirms it, so a new line or item from there needs a yes even when it never carried a mark.
+Later edits of such a line need none, because an answer for each renewed date would teach the owner to say yes without reading.
+A line with the source `claude` and without a mark is not refused, because Claude also notes its own work that way, such as "Page created."
+
+Claude merges duplicates without asking (D-30), and names the item with `--withdraw` when the duplicate was a proposal.
+
+Rejected:
+
+- An answer in the pre-commit hook: a plain `git commit` is the owner's own, and the hook sees no option.
+- A question at every line from outside, edits included: ordinary work would stop at each save.
+- A refusal of a bare address in `kuma check`: rumdl refuses it at the save, and a store that switched that rule off would stop working.
+
+Cost: a proposal that is confirmed and moved at once takes two saves, and a store with a source path that names no file needs that line fixed before its next save.
+
 ## Known weak points
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
 
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
+- A dated line with the source `claude` and no mark, and an item with `origin: claude` that is `current` from its first save, need no answer. The same holds for a `status` that goes from `rejected` or `replaced` to `current`.
+- A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
+- A proposal that is deleted in one save and written as a fact in a later one leaves only the `rejected` or `withdrawn` event as a sign.
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.
 - No study compares these choices for a store that an agent maintains for one person.
