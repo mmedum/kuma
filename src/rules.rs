@@ -263,7 +263,7 @@ pub fn unknown_values(doc: &Document) -> Vec<Finding> {
                 Rule::UnknownValue,
                 format!(
                     "the list item `{item}` in `{key}` is not allowed; use {}",
-                    declared.values.join(", ")
+                    quoted(&declared.values)
                 ),
             ));
         }
@@ -295,7 +295,7 @@ pub fn unknown_values(doc: &Document) -> Vec<Finding> {
             {
                 Some("a date that exists, as YYYY-MM-DD".to_owned())
             }
-            _ if !values.is_empty() && !values.contains(value) => Some(values.join(", ")),
+            _ if !values.is_empty() && !values.contains(value) => Some(quoted(values)),
             _ => None,
         };
         if let Some(allowed) = allowed {
@@ -307,6 +307,12 @@ pub fn unknown_values(doc: &Document) -> Vec<Finding> {
         }
     }
     findings
+}
+
+/// The values of a field for a message, each in backticks, so that no comma joins a value.
+fn quoted(values: &[String]) -> String {
+    let quoted: Vec<String> = values.iter().map(|value| format!("`{value}`")).collect();
+    quoted.join(", ")
 }
 
 /// K005: the file is not where the store keeps its kind.

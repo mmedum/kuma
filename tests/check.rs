@@ -1522,6 +1522,12 @@ fn a_finding_shows_no_secret_that_a_kind_file_holds_in_a_coded_form() {
             "K020",
             "abc1",
         ),
+        (
+            "kinds/fact.toml",
+            "\n[fields]\npassword = \"hunt@@u0065r22\"\n".replace("@@", "\\"),
+            "K019",
+            "hunter22",
+        ),
     ] {
         let store = Store::valid();
         store.append(path, &text);
@@ -1542,6 +1548,36 @@ fn a_finding_shows_no_secret_that_a_kind_file_holds_in_a_coded_form() {
                 assert!(!finding.message.contains(secret), "{finding}");
             }
         }
+    }
+}
+
+#[test]
+fn a_finding_shows_a_value_of_a_kind_that_is_no_secret() {
+    for (value, allowed) in [
+        ("password: Bitwarden", vec![]),
+        ("password: ****", vec![]),
+        ("password: hunter22", vec![sha256(b"hunter22")]),
+    ] {
+        let store = Store::valid();
+        store.write(".kuma.toml", &store_file("block", &allowed));
+        store.append(
+            "kinds/fact.toml",
+            &format!("\n[fields.color]\nvalues = [\"{value}\", \"blue\"]\n[fields.sizes]\nlist = true\nvalues = [\"{value}\", \"small\"]\n"),
+        );
+        store.edit(
+            FACT,
+            "replaced_by:\n",
+            "replaced_by:\ncolor: red\nsizes: [large]\n",
+        );
+        let report = store.check();
+        let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                format!("the value of `color` is not allowed; use `{value}`, `blue`"),
+                format!("the list item `large` in `sizes` is not allowed; use `{value}`, `small`"),
+            ]
+        );
     }
 }
 

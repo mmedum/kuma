@@ -139,7 +139,7 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
     let (never_findings, values) =
         never::findings(&texts, &messages, &never_settings).map_err(Error::Scan)?;
     for finding in &mut findings {
-        if values.are_in(&finding.message) {
+        if values.hide(finding) {
             never::LEFT_OUT.clone_into(&mut finding.message);
         }
     }
@@ -303,7 +303,7 @@ pub fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
     let mut findings = kinds.findings.clone();
     for finding in &mut findings {
         match &checked {
-            Ok(report) if report.values.are_in(&finding.message) => {
+            Ok(report) if report.values.hide(finding) => {
                 never::LEFT_OUT.clone_into(&mut finding.message);
             }
             Ok(_) => {}
