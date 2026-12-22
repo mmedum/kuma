@@ -51,10 +51,15 @@ secrets = "block"
 allowed = []
 "#;
 
+/// The git attributes of a new store. Git for Windows can turn line ends into CRLF, but a raw file
+/// must keep its bytes, and every machine must read the same text.
+const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text\nsources/*.md text eol=lf\n";
+
 /// The files that `kuma init` writes into a new store, as paths from the store root.
-const STORE_FILES: [(&str, &str); 4] = [
+const STORE_FILES: [(&str, &str); 5] = [
     (STORE_FILE, STORE_FILE_TEXT),
     (".rumdl.toml", STORE_RUMDL),
+    (".gitattributes", STORE_ATTRIBUTES),
     ("hot.md", "---\ntitle: Core\n---\n"),
     ("erased.md", "---\ntitle: Erased\n---\n"),
 ];

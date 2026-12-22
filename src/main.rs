@@ -1,5 +1,6 @@
 //! The `kuma` command.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -285,6 +286,31 @@ fn report(
     }
 }
 
+/// The command that opens the current folder in the editor. The editor value may hold arguments,
+/// such as `code --wait`, so a shell splits it, as git does.
+#[cfg(not(windows))]
+fn editor_command(editor: OsString) -> Process {
+    let mut script = editor;
+    script.push(r#" "$@""#);
+    let mut command = Process::new("sh");
+    command.arg("-c").arg(script).arg("kuma").arg(".");
+    command
+}
+
+/// The command that opens the current folder in the editor, through the shell that every Windows
+/// has: `sh` is on `PATH` in Git Bash only.
+#[cfg(windows)]
+fn editor_command(editor: OsString) -> Process {
+    use std::os::windows::process::CommandExt as _;
+    let mut line = OsString::from("\"");
+    line.push(editor);
+    line.push(" .\"");
+    let mut command = Process::new("cmd");
+    // With `/s`, cmd removes the outer quotes only, so quotes in the editor value stay.
+    command.args(["/d", "/s", "/c"]).raw_arg(line);
+    command
+}
+
 fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
     let store = match location::open(flag, env) {
         Ok(store) => store,
@@ -300,17 +326,7 @@ fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
     if let Err(message) = save::pull_if_tracked(&store) {
         eprintln!("kuma edit: {message}; the store opens without the newest changes");
     }
-    // The editor value may hold arguments, such as `code --wait`, so a shell splits it, as git does.
-    let mut script = editor;
-    script.push(r#" "$@""#);
-    match Process::new("sh")
-        .arg("-c")
-        .arg(script)
-        .arg("kuma")
-        .arg(".")
-        .current_dir(&store)
-        .status()
-    {
+    match editor_command(editor).current_dir(&store).status() {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         // Exit 1 means a check found an error, so any failure of the editor is 2.
         Ok(status) => fail("kuma edit", &format!("the editor failed: {status}")),

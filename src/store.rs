@@ -143,8 +143,15 @@ pub fn place(relative: &Path, kinds: &Kinds) -> Place {
 mod tests {
     use std::path::Path;
 
-    use super::{Place, place};
+    use super::{Place, place, portable};
     use crate::{defaults, kinds};
+
+    #[test]
+    fn a_backslash_is_a_separator_on_windows_only() {
+        let expected = if cfg!(windows) { "a/b.md" } else { "a\\b.md" };
+        // The text is compared, because Windows takes both separators for one path.
+        assert_eq!(portable(Path::new("a\\b.md")).to_str(), Some(expected));
+    }
 
     #[test]
     fn places_follow_the_folders() {

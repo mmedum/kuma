@@ -20,10 +20,16 @@ struct Store {
     home: tempfile::TempDir,
 }
 
+/// A folder under its real path. The temporary folder of macOS is behind a symlink, and kuma and
+/// git print the real path.
+fn temp_folder() -> tempfile::TempDir {
+    tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
+}
+
 impl Store {
     fn new() -> Store {
         let store = Store {
-            home: tempfile::tempdir().unwrap(),
+            home: temp_folder(),
         };
         let (code, _, stderr) = store.kuma(&["init"]);
         assert_eq!(code, Some(0), "stderr: {stderr}");
@@ -284,7 +290,7 @@ fn kinds_repeats_no_secret_of_a_broken_kind_file() {
 fn kinds_without_betterleaks_leaves_the_message_of_a_broken_kind_file_out() {
     let store = Store::new();
     store.edit("kinds/fact.toml", "page = false", "odd_key = 1");
-    let empty = tempfile::tempdir().unwrap();
+    let empty = temp_folder();
     let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
         .env_clear()
         .env("PATH", empty.path())
@@ -711,7 +717,7 @@ fn list_prints_each_item_with_its_kind_status_and_title() {
 
 #[test]
 fn a_settings_file_that_is_a_symlink_stays_one() {
-    let home = tempfile::tempdir().unwrap();
+    let home = temp_folder();
     let dotfiles = home.path().join("dotfiles");
     fs::create_dir_all(&dotfiles).unwrap();
     fs::write(dotfiles.join("config.toml"), "# mine\n").unwrap();
@@ -930,7 +936,7 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
 
 #[test]
 fn kinds_names_itself_when_it_cannot_run() {
-    let home = tempfile::tempdir().unwrap();
+    let home = temp_folder();
     let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
@@ -946,7 +952,7 @@ fn kinds_names_itself_when_it_cannot_run() {
 #[test]
 fn writing_the_settings_keeps_their_mode() {
     use std::os::unix::fs::PermissionsExt;
-    let home = tempfile::tempdir().unwrap();
+    let home = temp_folder();
     let settings = home.path().join(".config/kuma/config.toml");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(&settings, "").unwrap();

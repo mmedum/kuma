@@ -3,16 +3,34 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
+
+/// The SHA-256 of `one` and `two` on a line each, with CRLF and with LF.
+const CRLF_SHA: &str = "6f4792b265fe72790b344fd3ef5294701d9d087bed9fce815c0f4bbad6d2ed87";
+const LF_SHA: &str = "c3f9c8c283a2b1f2f1896f27a01cbe3cddc0c9d93f752e4639035a0f5b36f6e8";
 
 /// Runs kuma with a home of its own, and returns stdout and stderr of a run that succeeds.
 fn kuma(home: &Path, args: &[&str]) -> (String, String) {
+    let output = run(home, &[], args);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{args:?}: {stdout}{stderr}");
+    (stdout, stderr)
+}
+
+fn run(home: &Path, vars: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kuma"));
     command.current_dir(home).args(args);
-    for name in ["KUMA_STORE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "HOME"] {
+    for name in [
+        "KUMA_STORE",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "HOME",
+        "VISUAL",
+    ] {
         command.env_remove(name);
     }
-    let output = command
+    command
         .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, home)
         .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -21,12 +39,9 @@ fn kuma(home: &Path, args: &[&str]) -> (String, String) {
         .env("GIT_COMMITTER_NAME", "Kuma Test")
         .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
         .env("KUMA_TODAY", "2026-12-20")
+        .envs(vars.iter().copied())
         .output()
-        .unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(output.status.success(), "{args:?}: {stdout}{stderr}");
-    (stdout, stderr)
+        .unwrap()
 }
 
 #[test]
@@ -106,4 +121,167 @@ fn a_store_works_from_init_to_the_record() {
     let stderr = String::from_utf8_lossy(&commit.stderr);
     assert!(!commit.status.success(), "the hook let it through");
     assert!(stderr.contains("Kuma's rules"), "{stderr}");
+}
+
+fn git(folder: &Path, home: &Path, args: &[&str]) -> Vec<u8> {
+    let output = Command::new("git")
+        .current_dir(folder)
+        .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    output.stdout
+}
+
+#[test]
+fn a_raw_file_keeps_its_bytes_between_machines_with_other_line_ends() {
+    for (saves, clones) in [("true", "false"), ("false", "true")] {
+        for raw in ["one\r\ntwo\r\n", "one\ntwo\n"] {
+            let case = format!("autocrlf {saves} to {clones}: {raw:?}");
+            let home = tempfile::tempdir().unwrap();
+            let home = home.path();
+            let settings = |value: &str| {
+                fs::write(
+                    home.join("gitconfig"),
+                    format!("[core]\n\tautocrlf = {value}\n"),
+                )
+                .unwrap();
+            };
+            settings(saves);
+            kuma(home, &["init"]);
+            let store = home.join(".local").join("share").join("kuma");
+            fs::create_dir_all(store.join("sources")).unwrap();
+            let file = "sources/2026-12-20-note.txt";
+            fs::write(store.join(file), raw).unwrap();
+            let digest = if raw.contains('\r') { CRLF_SHA } else { LF_SHA };
+            kuma(
+                home,
+                &[
+                    "new",
+                    "source",
+                    "--title",
+                    "Note",
+                    "--summary",
+                    "S.",
+                    "--origin",
+                    "owner",
+                    "--field",
+                    &format!("file={file}"),
+                    "--field",
+                    &format!("sha256={digest}"),
+                ],
+            );
+            kuma(home, &["save", file, "sources/2026-12-20-note.md"]);
+            assert_eq!(
+                git(&store, home, &["cat-file", "blob", &format!("HEAD:{file}")]),
+                raw.as_bytes(),
+                "{case}"
+            );
+            settings(clones);
+            git(
+                home,
+                home,
+                &["clone", "--quiet", store.to_str().unwrap(), "clone"],
+            );
+            let clone = home.join("clone");
+            assert_eq!(
+                fs::read(clone.join(file)).unwrap(),
+                raw.as_bytes(),
+                "{case}"
+            );
+            let item = fs::read(clone.join("hot.md")).unwrap();
+            assert!(!item.contains(&b'\r'), "{case}");
+            kuma(home, &["--store", clone.to_str().unwrap(), "check"]);
+        }
+    }
+}
+
+#[test]
+fn a_backslash_separates_no_folders_in_an_item() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    kuma(home, &["init"]);
+    let common = ["--summary", "S.", "--origin", "owner"];
+    kuma(
+        home,
+        &[&["new", "project", "--title", "Shed"][..], &common].concat(),
+    );
+    let output = run(
+        home,
+        &[],
+        &[
+            &[
+                "new",
+                "decision",
+                "--title",
+                "D",
+                "--field",
+                "decided=2026-12-20",
+            ][..],
+            &["--field", "project=projects\\shed.md"],
+            &common,
+        ]
+        .concat(),
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("[K006]"));
+}
+
+#[test]
+fn links_print_a_missing_file_with_the_same_path_on_every_system() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    kuma(home, &["init"]);
+    let folder = home.join(".local/share/kuma/decisions");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("2026-12-20-d.md"),
+        "---\ntype: decision\nproject: projects/gone.md\n---\n\n## Notes\n\n\
+         [Gone](../people/gone.md) and [Windows only](..\\hot.md)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        kuma(home, &["links", "decisions/2026-12-20-d.md"]).0,
+        "out\t## Notes\tpeople/gone.md\t-\tmissing\t\n\
+         out\tproject\tprojects/gone.md\t-\tmissing\t\n"
+    );
+}
+
+#[test]
+fn edit_starts_the_editor_in_the_store() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    kuma(home, &["init"]);
+    let output = run(home, &[("EDITOR", "echo opened>opened.txt")], &["edit"]);
+    assert!(output.status.success(), "{output:?}");
+    let store = home.join(".local").join("share").join("kuma");
+    assert!(store.join("opened.txt").is_file());
+}
+
+#[test]
+fn the_home_folder_has_its_own_variable_on_windows_only() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    kuma(home, &["init"]);
+    let other = home.join("other");
+    let other = other.to_str().unwrap();
+    // The variable that this system uses first wins over the other one.
+    let output = run(
+        home,
+        &[("HOME", other), ("USERPROFILE", home.to_str().unwrap())],
+        &["path"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("other"),
+        "{output:?}"
+    );
+    let output = run(
+        home,
+        &[("HOME", ""), ("USERPROFILE", home.to_str().unwrap())],
+        &["path"],
+    );
+    assert_eq!(output.status.success(), cfg!(windows), "{output:?}");
 }

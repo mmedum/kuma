@@ -1069,7 +1069,7 @@ pub fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
 }
 
 /// The path from the store root that a relative link in a file of `folder` names, if it names
-/// one; a URL, an absolute path or a link above the store root names none.
+/// one; a URL, an absolute path, a link above the store root or one with a `\` names none.
 pub(crate) fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
     let target = target.split(['#', '?']).next().unwrap_or_default();
     if target.is_empty() || target.starts_with('/') || target.contains(':') {
@@ -1085,6 +1085,8 @@ pub(crate) fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
             ".." => {
                 parts.pop()?;
             }
+            // Only Windows reads it as a separator, so the link would name a file there only.
+            part if part.contains('\\') => return None,
             _ => parts.push(part.into_owned()),
         }
     }
@@ -1110,13 +1112,15 @@ fn percent_decoded(text: &str) -> Cow<'_, str> {
     String::from_utf8(bytes).map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
-/// Whether `value` is written plainly: no empty part, `.` or `..`, and no `/` at either end.
+/// Whether `value` is written plainly: no empty part, `.` or `..`, no `/` at either end and no `\`,
+/// which separates folders on Windows only.
 ///
 /// It reads the text, not `Path::components`, which drops a `.` inside a path.
 fn is_plain_path(value: &str) -> bool {
-    value
-        .split('/')
-        .all(|part| !part.is_empty() && part != "." && part != "..")
+    !value.contains('\\')
+        && value
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 /// K006: a path in a field names no file, or a file of the wrong kind.
@@ -1151,7 +1155,7 @@ pub fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
             let key = &field.key;
             let message = if !plain {
                 Some(format!(
-                    "write the path in `{key}` plainly, without `.`, `..` or a `/` at either end"
+                    "write the path in `{key}` plainly, without `.`, `..`, `\\` or a `/` at either end"
                 ))
             } else if place.is_none() && !raw {
                 Some(format!("a path in `{key}` names no file in the store"))
