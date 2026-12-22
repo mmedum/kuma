@@ -1998,18 +1998,39 @@ fn a_save_of_notes_alone_ignores_the_unsaved_edits_of_another_session() {
 
 #[test]
 fn an_edit_of_erased_md_without_a_new_line_is_no_forgetting() {
-    let fixture = with_jane(&[SHED]);
-    fixture.write(JANE, &jane(&[], "current"));
-    let erased = fixture
-        .read("erased.md")
-        .replace("title: Erased", "title: Erased topics");
-    fixture.write("erased.md", &erased);
-    let (code, stdout, _) = fixture.save(&[JANE, "erased.md"]);
-    assert_eq!(code, Some(1), "{stdout}");
-    assert!(
-        stdout.starts_with("people/jane-doe.md: the change answers"),
-        "{stdout}"
-    );
+    let old = "- 2026-12-20 | A topic. | owner\n";
+    let new = "- 2026-12-20 | Another topic. | owner\n";
+    let fixed = "- 2026-12-20 | The topic. | owner\n";
+    // The text that changes in `erased.md`, and whether the change is a "forget this".
+    for (from, to, forgets) in [
+        ("title: Erased", "title: Erased topics", false),
+        (old, fixed, false),
+        (old, "", false),
+        (old, &format!("{new}{old}"), true),
+        // The owner corrects a topic and forgets something in one save.
+        (old, &format!("{new}{fixed}"), true),
+    ] {
+        let fixture = with_jane(&[SHED]);
+        fixture.write("erased.md", &with_topic(&fixture));
+        assert_eq!(fixture.save(&["erased.md"]).0, Some(0));
+        fixture.write(JANE, &jane(&[], "current"));
+        let erased = fixture.read("erased.md");
+        assert!(erased.contains(from), "{erased}");
+        fixture.write(
+            "erased.md",
+            &(erased.replace(from, to).trim_end().to_owned() + "\n"),
+        );
+        let (code, stdout, stderr) = fixture.save(&[JANE, "erased.md"]);
+        if forgets {
+            assert_eq!(code, Some(0), "{to}: {stdout}{stderr}");
+            continue;
+        }
+        assert_eq!(code, Some(1), "{to}: {stdout}");
+        assert!(
+            stdout.starts_with("people/jane-doe.md: the change answers"),
+            "{to}: {stdout}"
+        );
+    }
 }
 
 #[test]

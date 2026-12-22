@@ -396,6 +396,9 @@ impl Change {
 }
 
 /// Whether the commit is the owner's "forget this": it adds a line to `erased.md`.
+///
+/// A corrected topic is a removed line and an added one, so only more added lines than removed ones
+/// count. No comparison of words can tell a corrected topic from another one.
 pub fn forgets(edits: &[Edit]) -> bool {
     let empty = Version::default();
     edits
@@ -403,7 +406,7 @@ pub fn forgets(edits: &[Edit]) -> bool {
         .filter(|edit| edit.path == Path::new("erased.md"))
         .any(|edit| {
             let [old, new] = [&edit.old, &edit.new].map(|side| side.as_ref().unwrap_or(&empty));
-            !minus(&new.lines, &old.lines).is_empty()
+            minus(&new.lines, &old.lines).len() > minus(&old.lines, &new.lines).len()
         })
 }
 
