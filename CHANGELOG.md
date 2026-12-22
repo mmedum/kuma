@@ -15,6 +15,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save --confirm` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one.
 - `kuma save` and `kuma edit` join the saves of two machines and check the result. A conflict changes nothing, pushes nothing and names the files.
 - `kuma save` records your answers to proposals, and which items a session used or missed.
+- A dated line takes an address such as `<https://example.com/page>` as its source.
+- `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines; until then every save is refused.
 - `kuma links` prints what points to an item and what it points to.
 - `kuma log` prints the running record, derived from the git history.
 - `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages.

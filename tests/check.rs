@@ -2461,6 +2461,50 @@ fn k006_checks_every_path_in_a_list() {
 }
 
 #[test]
+fn k025_rejects_a_source_that_the_store_does_not_hold() {
+    let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    let agreed = 20;
+    for (source, found) in [
+        (SOURCE, false),
+        (PLAN_PDF, false),
+        ("kinds/person.md", false),
+        ("<https://example.com/a.md>", false),
+        ("mailto:jane@example.com", false),
+        ("sources/2026-12-01-gone.md", true),
+        ("example.com", true),
+        ("sources/2026-12-01-gone.md | proposed", true),
+    ] {
+        let store = Store::valid();
+        store.edit(PERSON, line, &line.replace("owner", source));
+        let expected: &[(&str, usize, &str)] = if found {
+            &[(PERSON, agreed, "K025")]
+        } else {
+            &[]
+        };
+        assert_findings(&store.check(), expected);
+    }
+
+    // A list item in a section of free text is no dated line, and neither is one in raw text.
+    let store = Store::valid();
+    for path in [PROJECT, SOURCE] {
+        store.append(path, "\n## Notes\n\n- 2026-12-01 | Edited | src/main.rs\n");
+    }
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k025_finds_a_deleted_source_in_a_file_that_did_not_change() {
+    let store = Store::valid();
+    let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    store.edit(PERSON, line, &line.replace("owner", FACT));
+    let hot = [PathBuf::from("hot.md")];
+    assert_findings(&check::run(store.root(), Some(&hot)).unwrap(), &[]);
+    store.remove(FACT);
+    let report = check::run(store.root(), Some(&hot)).unwrap();
+    assert_findings(&report, &[(PERSON, 20, "K025")]);
+}
+
+#[test]
 fn k009_reads_a_line_from_both_ends() {
     let accepted = [
         "- 2026-12-01 | She builds the shed | the roof in March. | owner",

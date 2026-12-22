@@ -237,7 +237,7 @@ A dated line has one form everywhere, with the date first:
 ```
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
-- The source is one of four things: `owner`, `claude`, the path of a file in the store, or a URL. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without a URL, such as a letter on paper, becomes a source item, and the line names the path of that item.
+- The source is one of four things: `owner`, `claude`, the path of a file that the store holds, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line names the path of that item.
 - The mark is `proposed` or `set-aside`. A save that removes a mark needs the owner's answer, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
 - On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23).
 
@@ -317,6 +317,7 @@ The items form one graph: an item is a node, a reference field is an edge with a
 |---|---|---|
 | A link in the body | What an item is about: a project, a person, a concept, a source | rumdl |
 | A path in a field | A dependency, a version or another typed relation, such as `rests_on`, `replaced_by` or the `project` of a decision | `kuma check` |
+| A path as the source of a dated line | Where the line comes from | `kuma check` |
 
 - A link in the body is a standard relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. The double-bracket form is not used, because no check can verify it (D-10).
 - A path in a field is written from the root of the store, such as `people/jane-doe.md`.
@@ -379,9 +380,9 @@ The rest of replacement is planned; see [Status and replacement](plans/2026-12-2
 - The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner. After it, every other clone must be made again, because a clone with the old history brings the text back with its next push.
 - Deleting does not reach what a session already sent to the model's provider.
 
-After a removal, `kuma check` reports every path in a field that still points at the removed path, in the whole store.
+After a removal, `kuma check` reports every path in a field and every source of a dated line that still points at the removed path, in the whole store.
 rumdl reports a link in a body that points at it only in the files that the save or the commit changes.
-The same commit fixes them.
+The same commit fixes them. A line that rests on a forgotten source goes too, or names `owner` when the owner confirms it.
 
 ## Storage and git
 
@@ -466,14 +467,14 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | Check | Covers |
 |---|---|
 | rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
-| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, raw files, and the size limits. |
+| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, raw files, and the size limits. |
 
 - `rumdl fmt` may rewrite spacing only. Some of its other fixes change meaning: a paragraph that starts with `#52` becomes a heading. Every other finding is fixed by hand.
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
 - `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
-- Paths in fields and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
+- Paths in fields, the sources of dated lines and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
 - A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. The move itself is planned; see [Checks](plans/2026-12-21-first-build.md#checks) in the plan.
 

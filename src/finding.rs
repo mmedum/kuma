@@ -64,6 +64,8 @@ pub enum Rule {
     UnlistedRestsOn,
     /// K024: a proposed line repeats another proposed line of the same item word for word.
     DuplicateProposal,
+    /// K025: the source of a dated line is the path of a file that the store does not hold.
+    MissingSource,
 }
 
 impl Rule {
@@ -93,6 +95,7 @@ impl Rule {
             Rule::LineOrder => "K022",
             Rule::UnlistedRestsOn => "K023",
             Rule::DuplicateProposal => "K024",
+            Rule::MissingSource => "K025",
         }
     }
 }

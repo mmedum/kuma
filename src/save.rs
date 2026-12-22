@@ -924,12 +924,20 @@ fn rumdl_findings(
             line.to_owned()
         }
     };
+    let hinted = |line: String| {
+        if line.contains(": [MD034] ") {
+            format!("{line}; write an address as `<https://…>`, also as the source of a dated line")
+        } else {
+            line
+        }
+    };
     match output.status.code() {
         Some(0) => Ok(Vec::new()),
         Some(1) => Ok(text(&output.stdout)
             .lines()
             .filter(|line| line.contains(": [MD"))
             .map(shown)
+            .map(hinted)
             .collect()),
         _ => Err(rumdl_failed(
             store,

@@ -58,7 +58,7 @@ A later session has only the page, not this conversation. Write so that it can g
 4. Set `updated` to today in an item that you change.
 5. Run `kuma save <path> <path>…` with exactly the files that you changed. It formats, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.
 
-- A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, a path in the store or a URL.
+- A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, the path of a file in the store, or an address in angle brackets, such as `<https://example.com/page>`.
 - A commitment has a state after the date, and only a section of commitments takes it, such as "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date.
 - Put a promise that belongs to a project on the page of that project, also when a person made it. Any other promise is a line without a state under "Agreed" of the person. When the owner says that it is settled, rewrite that line so that it says so, with the date.
 - What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. A general rule that you draw from single remarks is inferred too.
@@ -99,7 +99,7 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 3. Delete the files first, because that step can need the owner's permission.
 4. Delete every line, link, field and mention that is left in other items, and its hash in `allowed` of `.kuma.toml` when it was a secret.
 5. Add `- YYYY-MM-DD | topic | owner` to `erased.md`, with the topic and not the content.
-6. Save all of these files together, the deleted ones too. Tell the owner that the git history still holds the text.
+6. Save all of these files together, the deleted ones too. What goes away needs no answer. When `kuma save` names a line whose source is gone, delete that line too, or name `owner` as its source when the owner confirms it. Tell the owner that the git history still holds the text.
 
 Do not bring up a topic in `erased.md`, and do not propose to remember it.
 

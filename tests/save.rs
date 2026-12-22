@@ -1432,6 +1432,28 @@ fn a_hidden_symlink_makes_the_checks_write_nothing_outside_the_store() {
 }
 
 #[test]
+fn a_line_takes_an_address_in_angle_brackets_as_its_source() {
+    for (source, expected) in [
+        ("<https://example.org/a>", Some(0)),
+        ("<mailto:ann@example.org>", Some(0)),
+        ("mailto:ann@example.org", Some(0)),
+        ("https://example.org/a", Some(1)),
+    ] {
+        let fixture = Fixture::new();
+        let line = format!("- 2026-12-20 | She asks for 10 euro. | {source} | proposed");
+        fixture.write(JANE, &jane(&[&line], "current"));
+        let (code, stdout, stderr) = fixture.save(&[JANE]);
+        assert_eq!(code, expected, "{source}\n{stdout}{stderr}");
+        assert!(fixture.read(JANE).contains(&line), "{source}");
+        assert_eq!(
+            stdout.contains("[MD034] ") && stdout.contains("; write an address as `<https://…>`"),
+            expected == Some(1),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn a_moved_deleted_or_erased_proposal_needs_no_answer() {
     let history = "history/people-jane-doe-1.md";
     let fixture = with_jane(&[SHED, TEA]);

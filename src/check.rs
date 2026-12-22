@@ -1,5 +1,6 @@
 //! `kuma check`: runs every rule on the store.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fmt::Write;
 use std::fs;
@@ -73,8 +74,9 @@ impl std::error::Error for Error {}
 /// Checks the store at `store_dir`.
 ///
 /// `selected` names the files for the rules that read one file, as paths from the store root;
-/// `None` means every file. A hidden file is read for the never rules only. Paths in fields and the
-/// links between source items and raw files are always checked in the whole store.
+/// `None` means every file. A hidden file is read for the never rules only. Paths in fields, the
+/// sources of dated lines and the links between source items and raw files are always checked in the
+/// whole store.
 pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
     let never_settings = never::read(store_dir)
         .map_err(|message| Error::Never(store_dir.join(STORE_FILE), message))?;
@@ -87,7 +89,11 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
     let kind_names: Rc<Vec<String>> =
         Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
     let (documents, raws) = read_files(store_dir, files, &kinds, &kind_names)?;
-    let index = index(&documents, &raws, &kinds);
+    let mut index = index(&documents, &raws, &kinds);
+    for list in [store::files, store::hidden_files] {
+        let files = list(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
+        index.files.extend(files);
+    }
     let selected = selected.map(|paths| with_items_of_kinds(paths, &kinds, &documents));
     let is_selected = |path: &PathBuf| selected.as_ref().is_none_or(|paths| paths.contains(path));
     // A kind file that cannot be read stops every save, so its findings always show (D-31).
@@ -122,6 +128,7 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
             findings.extend(rules::unlisted_rests_on(doc, &index));
         }
         findings.extend(rules::missing_paths(doc, &index));
+        findings.extend(rules::missing_sources(doc, &index));
         findings.extend(rules::history_origin(doc, &index));
     }
     for raw in raws.iter().filter(|raw| is_selected(&raw.path)) {
@@ -290,6 +297,7 @@ fn index(documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
             .map(|raw| raw.path.clone())
             .collect(),
         kinds: kinds.kinds.clone(),
+        files: BTreeSet::new(),
     }
 }
 
