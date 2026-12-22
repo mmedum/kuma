@@ -180,15 +180,23 @@ struct Candidate {
 /// K010 in each text, as paths from the store root with their text, and the values that
 /// they are about.
 ///
+/// The values in `messages`, the messages of the other findings, are added without a finding. A
+/// message can print a value decoded, in a form that no file holds.
+///
 /// Betterleaks runs only when `secrets` is not off, so a store with secrets off needs no
 /// betterleaks.
 pub fn findings(
     texts: &[(&Path, &str)],
+    messages: &[&str],
     settings: &Settings,
 ) -> Result<(Vec<Finding>, Values), betterleaks::Error> {
+    let bodies: Vec<&str> = texts
+        .iter()
+        .map(|(_, text)| *text)
+        .chain(messages.iter().copied())
+        .collect();
     let mut candidates = Vec::new();
     if settings.secrets != Level::Off {
-        let bodies: Vec<&str> = texts.iter().map(|(_, text)| *text).collect();
         for hit in betterleaks::scan(&bodies)? {
             candidates.push(Candidate {
                 text: hit.text,
@@ -198,7 +206,7 @@ pub fn findings(
             });
         }
     }
-    for (index, (_, text)) in texts.iter().enumerate() {
+    for (index, text) in bodies.iter().enumerate() {
         for (number, line) in text.lines().enumerate() {
             if settings.secrets != Level::Off {
                 for value in secrets::passwords(line) {
@@ -221,8 +229,9 @@ pub fn findings(
                 return None;
             }
             values.push(candidate.value);
+            let (path, _) = texts.get(candidate.text)?;
             Some(Finding {
-                path: texts[candidate.text].0.to_path_buf(),
+                path: path.to_path_buf(),
                 line: candidate.line,
                 rule: Rule::Secret,
                 severity: if settings.secrets == Level::Block {

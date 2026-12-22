@@ -135,7 +135,9 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
     // A hidden file is no item, but git commits it like any other file.
     let hidden = hidden_texts(store_dir, is_selected)?;
     texts.extend(hidden.iter().map(|(p, t)| (p.as_path(), t.as_str())));
-    let (never_findings, values) = never::findings(&texts, &never_settings).map_err(Error::Scan)?;
+    let messages: Vec<&str> = findings.iter().map(|f| f.message.as_str()).collect();
+    let (never_findings, values) =
+        never::findings(&texts, &messages, &never_settings).map_err(Error::Scan)?;
     for finding in &mut findings {
         if values.are_in(&finding.message) {
             never::LEFT_OUT.clone_into(&mut finding.message);

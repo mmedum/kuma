@@ -1500,6 +1500,52 @@ fn an_allowed_value_hides_no_message() {
 }
 
 #[test]
+fn a_finding_shows_no_secret_that_a_kind_file_holds_in_a_coded_form() {
+    let key = [
+        "-----BEGIN ",
+        "PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7Vq3x9Lk2mPd8\\nR4tYw1Zs6NcJb0QeHf5GuXo7aIrDlKp3nTy2WvB8sEqM9zUjC1hOgF4kAiL6xPd0\\n-----END ",
+        "PRIVATE KEY-----",
+    ]
+    .concat();
+    let color = |value: &str| format!("\n[fields.color]\nvalues = [\"{value}\", \"blue\"]\n");
+    for (path, text, code, secret) in [
+        (
+            "kinds/fact.toml",
+            color("password: hunt\\u0065r22"),
+            "K004",
+            "hunter22",
+        ),
+        ("kinds/fact.toml", color(&key), "K004", "MIIEvQIBADANBgkq"),
+        (
+            "kinds/fact.md",
+            "\n## Password: a**b**c1\n".to_owned(),
+            "K020",
+            "abc1",
+        ),
+    ] {
+        let store = Store::valid();
+        store.append(path, &text);
+        store.edit(FACT, "replaced_by:\n", "replaced_by:\ncolor: red\n");
+        // A message is no file, so only the kind file gives a finding for the secret.
+        let secrets = store.check().findings;
+        let secrets: Vec<_> = secrets.iter().filter(|f| f.rule.code() == "K010").collect();
+        assert_eq!(secrets.len(), 1, "{secrets:?}");
+        assert_eq!(secrets[0].path, Path::new(path));
+        for report in [store.check(), store.check_only(&[FACT])] {
+            let finding = report.findings.iter().find(|f| f.rule.code() == code);
+            assert_eq!(
+                finding.map(|f| f.message.as_str()),
+                Some("the text is left out, because it can repeat a secret"),
+                "{text}"
+            );
+            for finding in &report.findings {
+                assert!(!finding.message.contains(secret), "{finding}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_finding_shows_no_secret_that_it_prints_escaped() {
     let store = Store::valid();
     store.edit(
