@@ -13,7 +13,7 @@ Each part moves into `docs/architecture.md` in the change that builds it.
 
 | Command | What it does |
 |---|---|
-| `kuma resolve [<folder> <path>…]` | Settles a conflict between two machines. See [Joining the changes of two machines](2026-12-22-merge-two-machines.md#a-conflict). |
+| `kuma resolve [<folder> <path>…]` | Pulls and pushes, and settles a conflict between two machines. See [Joining the changes of two machines](2026-12-22-merge-two-machines.md#a-settlement). |
 | `kuma links <item>` | Prints the items that point to an item and the items that it points to. |
 | `kuma review` | Prints the facts for the weekly review. |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
@@ -81,7 +81,7 @@ The texts of the kinds are tested with a set of example cases whenever they chan
 
 | Fixed | Rule |
 |---|---|
-| Identity | An item is never renamed or moved. |
+| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [What Claude does](2026-12-22-merge-two-machines.md#what-claude-does). |
 | Writes | Every write goes through `kuma save`. |
 
 ### Changing a kind
@@ -266,14 +266,13 @@ These rows and rules move into [Security](../security.md) in the change that bui
 
 ### The never rules
 
-The owner adds `kuma save --confirm` to Claude Code's ask list, so that a dialog shows the exact change.
-The owner puts that command on the list of commands for which Claude Code asks, so a dialog asks the owner.
+The owner adds `kuma save --confirm` and `kuma resolve --confirm` to Claude Code's ask list, so that a dialog shows the exact change.
 
 ## Storage and git
 
 | Moment | What happens |
 |---|---|
-| A session starts | Pull, and report a conflict that waits. |
+| A session starts | `kuma resolve`: pull, push, and report a conflict that waits |
 | `kuma view` | Pull before opening |
 
 - When the pull or the push of a save fails, the next start of a session also tries again (D-15).

@@ -332,7 +332,7 @@ The rest of replacement is planned; see [Status and replacement](plans/2026-12-2
 
 - A "forget this" commit adds a line to `erased.md`, so the running record shows one `erased` event, which names `erased.md` and not what was forgotten.
 - `kuma log` hides every path that a commit with an `erased` event deleted, in every event and trailer that names it, up to and including that commit. A file created later at the same path shows again. The record keeps those paths in the history, as it keeps the deleted text (D-14).
-- The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner.
+- The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner. After it, every other clone must be made again, because a clone with the old history brings the text back with its next push.
 - Deleting does not reach what a session already sent to the model's provider.
 
 After a removal, `kuma check` reports every path in a field that still points at the removed path, in the whole store.
@@ -766,14 +766,14 @@ The push comes first, so a crash before the folder changes leaves a machine that
 A merge commit keeps the commits of both machines with their dates and trailers, which the running record reads (D-24).
 
 Claude settles every conflict with `kuma resolve`, because the owner types no git command (D-21).
-Nothing is pushed while a conflict waits, so the remote never holds a state that nobody settled.
-An item that one machine forgot stays forgotten when the other machine edited it, and Claude tells the owner (D-14).
-When one machine holds the owner's yes and the other the no, Claude asks the owner, and the merge commit records the final answer.
+Nothing is pushed while a conflict or an error in the merged files waits, so the remote never holds a state that nobody settled.
+An item or a line that one machine forgot stays forgotten when the other machine edited it, and Claude tells the owner (D-14).
+When one machine holds the owner's yes and the other the no for one proposal, Claude asks the owner, and the merge commit records the final answer. `kuma` stops for this also when git merges the two cleanly, because a yes that renews a date moves the line.
 
 Rejected:
 
 - The merge driver of D-25: git skips a driver that is not configured without a word, and leaves no conflict markers when its command is missing. A driver also has to know a line again after its date or its mark changed, and a wrong guess turns a refused proposal into a fact.
-- Joining dated lines inside `kuma`, for now: it needs no setup, but the same guess about lines. The [plan](plans/2026-12-22-merge-two-machines.md#how-well-claude-settles-conflicts) states when it is added.
+- Joining dated lines inside `kuma`, for now: it needs no setup, but the same guess about lines. It is added when Claude loses a line where both machines only added lines, or when such conflicts come more than twice a week for four weeks. That number is a guess.
 - One combined commit in place of the merge: the unpushed saves lose their own dates and entries in the running record.
 - The rebase of the pull: it stops in the middle on a conflict, and git runs no check on the commits that it replays.
 - A copy of one version beside the other, as [Joplin](https://joplinapp.org/help/apps/conflict) makes: the copy waits unseen, and the record would show an answer that the item does not hold.
