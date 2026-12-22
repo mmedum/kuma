@@ -100,6 +100,10 @@ mod tests {
             ("[PIN: 4821]", vec!["4821"]),
             ("{pin: 4821}", vec!["4821"]),
             ("pinkode: 12345678", vec!["12345678"]),
+            ("passphrase: tr0ub4dor", vec!["tr0ub4dor"]),
+            ("pwd: hunter22", vec!["hunter22"]),
+            ("{\"passphrase\":\"tr0ub4dor\"}", vec!["tr0ub4dor"]),
+            ("{\"pwd\":\"hunter22\"}", vec!["hunter22"]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");
         }

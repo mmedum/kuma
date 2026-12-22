@@ -1420,6 +1420,18 @@ fn a_no_on_a_commitment_puts_back_its_earlier_state() {
 }
 
 #[test]
+fn a_hidden_symlink_makes_the_checks_write_nothing_outside_the_store() {
+    let fixture = Fixture::new();
+    let outside = fixture.home.path().join("outside.txt");
+    fs::write(&outside, "Mine.\n").unwrap();
+    std::os::unix::fs::symlink(&outside, fixture.store().join(".link")).unwrap();
+    git(&fixture.store(), &["add", ".link"]);
+    let output = git_output(&fixture.store(), &["commit", "--quiet", "-m", "By hand"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "Mine.\n");
+}
+
+#[test]
 fn a_moved_deleted_or_erased_proposal_needs_no_answer() {
     let history = "history/people-jane-doe-1.md";
     let fixture = with_jane(&[SHED, TEA]);
