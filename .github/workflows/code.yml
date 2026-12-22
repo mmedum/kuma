@@ -45,3 +45,49 @@ jobs:
           https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
       - run: just ci
+
+  # The program must run on macOS and Windows too. The other gates do not depend on the system.
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            rumdl: rumdl-v0.4.2-aarch64-apple-darwin.tar.gz
+            rumdl_sha256: 955132f6a20e44fcfb1bac4b1ae53996e463b00679ee27fb752f4f70c70531b6
+            betterleaks: betterleaks_2.0.3_darwin_arm64.tar.gz
+            betterleaks_sha256: 66b4ee570aeb0a8183503c89f39c5f619a526756ddc07ceaf67e7903754b7fce
+            # Every test.
+            tests: ""
+          - os: windows-2025
+            rumdl: rumdl-v0.4.2-x86_64-pc-windows-msvc.zip
+            rumdl_sha256: c11b9f638c954cdc8701276519f95d8eee8a753cfb243c824e108e14d3a4915c
+            betterleaks: betterleaks_2.0.3_windows_x64.zip
+            betterleaks_sha256: 16a54819cfa171e42f71ff2814ae88c4bd6d29761b53d2c62b0d0b50f059b2f6
+            # The other test files need Unix.
+            tests: --lib --test platforms
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_WARNINGS: deny
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain that rust-toolchain.toml names
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install rumdl 0.4.2
+        run: >
+          .github/scripts/install-pinned.sh rumdl
+          https://github.com/rvben/rumdl/releases/download/v0.4.2/${{ matrix.rumdl }}
+          ${{ matrix.rumdl_sha256 }}
+      - name: Install betterleaks 2.0.3
+        run: >
+          .github/scripts/install-pinned.sh betterleaks
+          https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/${{ matrix.betterleaks }}
+          ${{ matrix.betterleaks_sha256 }}
+      - run: cargo test --all-features --locked --no-fail-fast ${{ matrix.tests }}

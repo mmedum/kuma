@@ -69,6 +69,7 @@ Claude runs the others (D-21).
 |---|---|
 | `.kuma.toml` | The format of the store and the level of the never rules. See [The store file](#the-store-file). |
 | `.rumdl.toml` | The markdown rules of the items. Which other tool files a store gets is open ([#8](https://github.com/mmedum/kuma/issues/8)). |
+| `.gitattributes` | The git settings for line ends: LF for text on every system, and the files in `sources/` byte for byte, because Git for Windows can change line ends. |
 | `kinds/` | Two files per kind: `<kind>.toml`, the definition, and `<kind>.md`, the template. |
 | One folder per kind, such as `people/` | The items. One item is one file, directly in the folder of its kind. |
 | `sources/` | Source items, and the raw files beside them. |

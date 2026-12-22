@@ -37,6 +37,18 @@ pub fn is_hidden(relative: &Path) -> bool {
         .any(|name| name.as_encoded_bytes().starts_with(b"."))
 }
 
+/// A path from the store root with `/` between its parts, also on Windows. The store and its
+/// history hold such paths, so every machine must write them in one form.
+pub fn portable(relative: &Path) -> PathBuf {
+    if cfg!(windows)
+        && let Some(text) = relative.to_str()
+    {
+        PathBuf::from(text.replace('\\', "/"))
+    } else {
+        relative.to_path_buf()
+    }
+}
+
 fn walk(store: &Path, hidden: bool) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut folders = vec![store.to_path_buf()];
@@ -50,7 +62,7 @@ fn walk(store: &Path, hidden: bool) -> io::Result<Vec<PathBuf>> {
             // The type of the entry itself: a symlink to a folder is not followed.
             let is_dir = entry.file_type()?.is_dir();
             let path = entry.path();
-            let relative = path.strip_prefix(store).unwrap_or(&path).to_path_buf();
+            let relative = portable(path.strip_prefix(store).unwrap_or(&path));
             if is_hidden(&relative) && (!hidden || relative.iter().any(|name| name == ".git")) {
                 continue;
             }
@@ -131,8 +143,15 @@ pub fn place(relative: &Path, kinds: &Kinds) -> Place {
 mod tests {
     use std::path::Path;
 
-    use super::{Place, place};
+    use super::{Place, place, portable};
     use crate::{defaults, kinds};
+
+    #[test]
+    fn a_backslash_is_a_separator_on_windows_only() {
+        let expected = if cfg!(windows) { "a/b.md" } else { "a\\b.md" };
+        // The text is compared, because Windows takes both separators for one path.
+        assert_eq!(portable(Path::new("a\\b.md")).to_str(), Some(expected));
+    }
 
     #[test]
     fn places_follow_the_folders() {

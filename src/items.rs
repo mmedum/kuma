@@ -384,7 +384,7 @@ fn create_new(store_dir: &Path, folder: &str, stem: &str, text: &str) -> Result<
         } else {
             format!("{stem}-{number}.md")
         };
-        let relative = Path::new(folder).join(name);
+        let relative = PathBuf::from(format!("{folder}/{name}"));
         let full = store_dir.join(&relative);
         match fs::OpenOptions::new()
             .write(true)

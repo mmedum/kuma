@@ -8,6 +8,8 @@ The program holds nothing about the person who uses it. Each user creates a stor
 
 ## Install
 
+`kuma` runs on Linux, macOS and Windows.
+
 ```sh
 cargo install --path .
 ```
@@ -57,6 +59,7 @@ kuma refuses a store of another format, and names the version that it needs.
 | `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
 | `.kuma.toml` | The store format, and the level and the allowance list of the never rules. |
 | `.rumdl.toml` | The markdown rules of the items. |
+| `.gitattributes` | The line ends: LF for text on every system, and raw files byte for byte. |
 
 `kinds/` in this repository holds the default kinds, and `kinds/README.md` defines the keys of a kind.
 

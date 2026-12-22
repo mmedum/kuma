@@ -18,6 +18,12 @@ struct Fixture {
     home: tempfile::TempDir,
 }
 
+/// A folder under its real path. The temporary folder of macOS is behind a symlink, and kuma and
+/// git print the real path.
+fn temp_folder() -> tempfile::TempDir {
+    tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
+}
+
 impl Fixture {
     fn new() -> Fixture {
         let fixture = Fixture::without_remote();
@@ -45,7 +51,7 @@ impl Fixture {
 
     fn without_remote() -> Fixture {
         let fixture = Fixture {
-            home: tempfile::tempdir().unwrap(),
+            home: temp_folder(),
         };
         let (code, _, stderr) = fixture.kuma(&["init"]);
         assert_eq!(code, Some(0), "stderr: {stderr}");
@@ -2123,11 +2129,14 @@ fn the_hook_reads_each_hidden_file_as_git_stores_it() {
         git(&store, &["reset", "--quiet"]);
     };
 
-    let name = std::ffi::OsStr::from_bytes(b".note\xff");
-    fs::write(store.join(name), password).unwrap();
-    git(&store, &["add", "--all"]);
-    refused("a name that is not UTF-8");
-    fs::remove_file(store.join(name)).unwrap();
+    // The file system of macOS takes no such name.
+    if cfg!(not(target_os = "macos")) {
+        let name = std::ffi::OsStr::from_bytes(b".note\xff");
+        fs::write(store.join(name), password).unwrap();
+        git(&store, &["add", "--all"]);
+        refused("a name that is not UTF-8");
+        fs::remove_file(store.join(name)).unwrap();
+    }
 
     fixture.write(".env", password);
     git(&store, &["add", ".env"]);

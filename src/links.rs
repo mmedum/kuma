@@ -147,11 +147,12 @@ fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
                 Value::Text(value) => std::slice::from_ref(value),
                 Value::List(values) => values.as_slice(),
             };
-            targets.extend(
-                values
-                    .iter()
-                    .map(|value| (field.key.clone(), normalize(Path::new(value)))),
-            );
+            targets.extend(values.iter().map(|value| {
+                (
+                    field.key.clone(),
+                    store::portable(&normalize(Path::new(value))),
+                )
+            }));
         }
     }
     // The text of a source item is raw material, so a link in it is no relation.

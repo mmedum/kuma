@@ -16,5 +16,6 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` records your answers to proposals, and which items a session used or missed.
 - `kuma links` prints what points to an item and what it points to.
 - `kuma log` prints the running record, derived from the git history.
+- `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.
 
 [Unreleased]: https://github.com/mmedum/kuma/commits/main

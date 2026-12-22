@@ -11,10 +11,21 @@ sha256=$3
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
-curl --silent --show-error --fail --location --output "$dir/archive.tar.gz" "$url"
-echo "$sha256  $dir/archive.tar.gz" | sha256sum --check --quiet
+curl --silent --show-error --fail --location --output "$dir/archive" "$url"
+# The options that check a list differ between systems, so the script compares the sum itself.
+found=$(sha256sum "$dir/archive" | cut -d ' ' -f 1)
+if [ "$found" != "$sha256" ]; then
+    echo "install-pinned: $url has the checksum $found, not $sha256" >&2
+    exit 1
+fi
 mkdir "$dir/out"
-tar -xzf "$dir/archive.tar.gz" -C "$dir/out"
+case $url in
+*.zip)
+    (cd "$dir/out" && 7z x -y ../archive >/dev/null)
+    program=$program.exe
+    ;;
+*) tar -xzf "$dir/archive" -C "$dir/out" ;;
+esac
 binary=$(find "$dir/out" -type f -name "$program" | head -n 1)
 if [ -z "$binary" ]; then
     echo "install-pinned: no file named $program in $url" >&2

@@ -51,10 +51,15 @@ secrets = "block"
 allowed = []
 "#;
 
+/// The git attributes of a new store. Git for Windows can turn line ends into CRLF, but a raw file
+/// must keep its bytes, and every machine must read the same text.
+const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text\nsources/*.md text eol=lf\n";
+
 /// The files that `kuma init` writes into a new store, as paths from the store root.
-const STORE_FILES: [(&str, &str); 4] = [
+const STORE_FILES: [(&str, &str); 5] = [
     (STORE_FILE, STORE_FILE_TEXT),
     (".rumdl.toml", STORE_RUMDL),
+    (".gitattributes", STORE_ATTRIBUTES),
     ("hot.md", "---\ntitle: Core\n---\n"),
     ("erased.md", "---\ntitle: Erased\n---\n"),
 ];
@@ -64,7 +69,7 @@ const STORE_FILES: [(&str, &str); 4] = [
 pub struct Env {
     /// The current folder, against which a relative path is read.
     pub cwd: PathBuf,
-    /// `HOME`.
+    /// `HOME`, else `USERPROFILE` on Windows.
     pub home: Option<PathBuf>,
     /// `XDG_CONFIG_HOME`.
     pub xdg_config_home: Option<PathBuf>,
@@ -84,7 +89,13 @@ impl Env {
         };
         Ok(Env {
             cwd: std::env::current_dir()?,
-            home: var("HOME"),
+            home: var("HOME").or_else(|| {
+                if cfg!(windows) {
+                    var("USERPROFILE")
+                } else {
+                    None
+                }
+            }),
             xdg_config_home: var("XDG_CONFIG_HOME"),
             xdg_data_home: var("XDG_DATA_HOME"),
             kuma_store: var("KUMA_STORE"),

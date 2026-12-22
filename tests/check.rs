@@ -2096,6 +2096,10 @@ fn k019_rejects_other_files_in_the_kinds_folder() {
         "kinds/Person.toml",
     ] {
         let store = Store::valid();
+        // The file system of macOS takes `Person.toml` and `person.toml` for one file.
+        if store.file(path).exists() {
+            continue;
+        }
         store.write(path, "x");
         assert_findings(&store.check(), &[(path, 1, "K019")]);
     }

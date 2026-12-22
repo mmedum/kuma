@@ -19,11 +19,15 @@ struct Home {
     dir: tempfile::TempDir,
 }
 
+/// A folder under its real path. The temporary folder of macOS is behind a symlink, and kuma and
+/// git print the real path.
+fn temp_folder() -> tempfile::TempDir {
+    tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
+}
+
 impl Home {
     fn new() -> Home {
-        Home {
-            dir: tempfile::tempdir().unwrap(),
-        }
+        Home { dir: temp_folder() }
     }
 
     fn path(&self) -> &Path {
