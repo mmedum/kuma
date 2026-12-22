@@ -1592,6 +1592,35 @@ fn a_guess_that_was_taken_back_needs_a_yes_to_come_back_as_a_fact() {
 }
 
 #[test]
+fn a_refused_or_replaced_item_needs_a_yes_to_be_current_again() {
+    let ann = "people/ann-bee.md";
+    for (status, leave) in [("rejected", "--no"), ("replaced", "--withdraw")] {
+        let fixture = Fixture::new();
+        fixture.write(ann, &jane(&[], "current").replace("Jane Doe", "Ann Bee"));
+        fixture.write(JANE, &jane(&[], "proposed"));
+        assert_eq!(fixture.save(&[JANE, ann]).0, Some(0));
+        let left = jane(&[], status).replace("replaced_by:", &format!("replaced_by: {ann}"));
+        fixture.write(JANE, &left);
+        let (code, stdout, stderr) = fixture.save(&[JANE, leave, JANE]);
+        assert_eq!(code, Some(0), "{status}: {stdout}{stderr}");
+
+        fixture.write(JANE, &jane(&[], "current"));
+        let (code, stdout, _) = fixture.save(&[JANE]);
+        assert_eq!(code, Some(1), "{status}: {stdout}");
+        assert_eq!(stdout, format!("{JANE}{STATED}\n"));
+        let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
+        assert_eq!(code, Some(0), "{status}: {stdout}{stderr}");
+
+        // Back to waiting asks for nothing, because the yes comes later.
+        fixture.write(JANE, &left);
+        assert_eq!(fixture.save(&[JANE]).0, Some(0));
+        fixture.write(JANE, &jane(&[], "proposed"));
+        let (code, stdout, stderr) = fixture.save(&[JANE]);
+        assert_eq!(code, Some(0), "{status}: {stdout}{stderr}");
+    }
+}
+
+#[test]
 fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
     let ann = "people/ann-bee.md";
     let of_ann = |page: String| page.replace("Jane Doe", "Ann Bee");

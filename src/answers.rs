@@ -346,7 +346,8 @@ pub struct Change {
     /// section or file, or with another date.
     pub kept: usize,
     /// What the change states as a fact that no proposal held: new lines without a mark and a new
-    /// `current` item that Claude inferred or took from outside.
+    /// `current` item that Claude inferred or took from outside, and a `rejected` or `replaced`
+    /// item that is `current` again.
     pub stated: usize,
     /// The new `status` when it left `proposed` or `set-aside`. A `status` that went away counts
     /// as `current`, because nothing says any more that the item waits.
@@ -465,6 +466,11 @@ fn change_of(edit: &Edit, others: &Others) -> Change {
         }
     }
     if edit.old.is_none() && new.inferred && new.status.as_deref() == Some("current") {
+        result.stated += 1;
+    }
+    let refused = matches!(old.status.as_deref(), Some("rejected" | "replaced"));
+    // As for a proposal, a `status` that went away counts as `current`.
+    if edit.new.is_some() && refused && matches!(new.status.as_deref(), None | Some("current")) {
         result.stated += 1;
     }
     result
@@ -1013,6 +1019,33 @@ mod tests {
                 &Others::default(),
             );
             assert_eq!(result.status.as_deref(), expected, "{before} -> {after}");
+        }
+    }
+
+    #[test]
+    fn a_refused_or_replaced_item_that_is_current_again_needs_a_yes() {
+        let item = |status: &str| Some(version("", status));
+        for (before, after, expected) in [
+            ("rejected", item("current"), 1),
+            ("replaced", item("current"), 1),
+            ("rejected", item(""), 1),
+            ("replaced", item("proposed"), 0),
+            ("rejected", item("replaced"), 0),
+            ("current", item("current"), 0),
+            ("rejected", None, 0),
+        ] {
+            let case = format!("{before} -> {after:?}");
+            let edit = Edit {
+                path: PathBuf::from("people/jane-doe.md"),
+                old: item(before),
+                new: after,
+            };
+            let found = changes(&[edit]).remove(0).1;
+            let expected = Change {
+                stated: expected,
+                ..Change::default()
+            };
+            assert_eq!(found, expected, "{case}");
         }
     }
 

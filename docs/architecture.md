@@ -305,6 +305,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 | `status` leaves `proposed` or `set-aside` | `current` needs `--yes`, `rejected` needs `--no`, and `replaced` needs `--withdraw` |
 | A line loses its mark and stays | `--yes` |
 | A line with a mark goes away, or a file with such a line or a waiting `status` is deleted | `--no` or `--withdraw` |
+| `status` goes from `rejected` or `replaced` to `current` | `--yes` |
 | A new item has `status: current`, and its `origin` is `claude` or `external` | `--yes` |
 | A new dated line without a mark has `claude`, an address or a file in `sources/` as its source | `--yes` |
 
@@ -387,7 +388,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 
 - A new item starts as `proposed`, unless the owner stated it. Then it starts as `current`.
 - The review queue is the set of `proposed` items.
-- `rejected` means that the owner said no to a proposed item.
+- `rejected` means that the owner said no to a proposed item. It needs a yes to be `current` again, and so does a `replaced` item.
 - A proposed item that a corrected one takes the place of goes to `replaced`, with `--withdraw`.
 
 The check does not verify that `replaces`, `replaced_by` and `status` agree ([#9](https://github.com/mmedum/kuma/issues/9)).
@@ -913,6 +914,9 @@ A `status` that stops waiting needs an option whatever its new value is, because
 What Claude inferred, or took from outside, is a guess about the owner's life until the owner confirms it, so a new line or item of that kind needs a yes even when it never carried a mark.
 This also covers a guess that Claude took back and later writes as a fact.
 Later edits of such a line need none, because an answer for each renewed date would teach the owner to say yes without reading.
+A `rejected` or `replaced` item needs a yes to be `current` again, because the owner refused it, or because another item holds what is true.
+This includes the undoing of a mistaken replacement: `replaced` does not tell whether the item was ever a fact, because a proposal goes there too.
+When the owner asks for the undoing, that is the yes. When Claude finds the mistake, it asks, or sets the item to `proposed`, which needs no option.
 
 Claude merges duplicates without asking (D-30), and names the item with `--withdraw` when the duplicate was a proposal.
 
@@ -931,7 +935,6 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
 - A line that keeps the source of a removed line counts as its edit. All lines that Claude inferred have the source `claude`, so a guess passes as an edit when the same save removes another line of that source from the page.
-- A `status` that goes from `rejected` or `replaced` to `current` needs no answer.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.

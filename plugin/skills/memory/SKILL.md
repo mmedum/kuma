@@ -85,6 +85,7 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 - To reword, take back or delete your own open proposal, save with `--withdraw <path>`. A deleted file that holds one needs `--withdraw`, or `--no` when the owner refused it. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
 - When a yes corrects the date of a decision, make a new item with the right date and `--origin owner`, because the date is in the file name. Set the proposed one to `status: replaced` with `replaced_by`, and save both with `--withdraw <path of the proposed one>`.
 - Confirm a line in its place. To move it to another section or file, or to change the text of a commitment, do that in a later save.
+- To make a `rejected` or `replaced` item `current` again, save with `--yes <path>` when the owner asked for it. When you found the mistake yourself, ask first, or set `status: proposed`.
 - One save takes one kind of answer per file. For a yes and a no on the same page, save the first answer before you edit the second.
 
 ## Correct and forget
