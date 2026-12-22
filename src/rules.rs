@@ -4,6 +4,7 @@
 //! the links between source items and raw files read the whole store, because a change to one
 //! file breaks rules in files that did not change.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -95,7 +96,7 @@ impl Document {
         finding_at(&self.path, line, rule, message)
     }
 
-    fn kind(&self) -> Option<&Kind> {
+    pub(crate) fn kind(&self) -> Option<&Kind> {
         self.kind.as_deref()
     }
 
@@ -789,6 +790,30 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
     if valid { None } else { write }
 }
 
+/// The files of the store that the dated lines of `body` name as their source.
+///
+/// A line counts in every section and also when K009 rejects it, because a relation that is left
+/// out looks like none.
+pub(crate) fn sources(body: &Body) -> Vec<PathBuf> {
+    body.items
+        .iter()
+        .filter_map(|item| {
+            let line = COMMENT.replace_all(&item.text, "");
+            let (_, line) = line.split_once(' ')?;
+            let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
+            while parts.last().is_some_and(|last| MARKS.contains(last)) {
+                parts.pop();
+            }
+            let source = *parts.last()?;
+            (parts.len() >= 3
+                && DATE_SHAPE.is_match(parts[0])
+                && !source.contains(':')
+                && is_store_path(source))
+            .then(|| PathBuf::from(source))
+        })
+        .collect()
+}
+
 /// K012: a page over 500 lines or 40,000 characters.
 pub fn page_too_long(doc: &Document) -> Vec<Finding> {
     if !doc.kind().is_some_and(|kind| kind.page) {
@@ -1045,7 +1070,7 @@ pub fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
 
 /// The path from the store root that a relative link in a file of `folder` names, if it names
 /// one; a URL, an absolute path or a link above the store root names none.
-fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
     let target = target.split(['#', '?']).next().unwrap_or_default();
     if target.is_empty() || target.starts_with('/') || target.contains(':') {
         return None;
@@ -1054,16 +1079,35 @@ fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
         .components()
         .map(|part| part.as_os_str().to_string_lossy().into_owned())
         .collect();
-    for part in target.split('/') {
-        match part {
+    for part in target.split('/').map(percent_decoded) {
+        match part.as_ref() {
             "" | "." => {}
             ".." => {
                 parts.pop()?;
             }
-            _ => parts.push(part.to_owned()),
+            _ => parts.push(part.into_owned()),
         }
     }
     Some(parts.iter().collect())
+}
+
+/// The text with each `%2D` and the like as its character, or as written when that is no UTF-8.
+fn percent_decoded(text: &str) -> Cow<'_, str> {
+    if !text.contains('%') {
+        return Cow::Borrowed(text);
+    }
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&first, tail)) = rest.split_first() {
+        let hex = tail
+            .get(..2)
+            .filter(|hex| first == b'%' && hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(hex.unwrap_or(first));
+        rest = if hex.is_some() { &tail[2..] } else { tail };
+    }
+    String::from_utf8(bytes).map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 /// Whether `value` is written plainly: no empty part, `.` or `..`, and no `/` at either end.

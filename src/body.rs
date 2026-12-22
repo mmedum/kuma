@@ -118,6 +118,7 @@ pub fn read(text: &str, start: usize) -> Body {
     let mut result = Body::default();
     let mut section = String::new();
     let mut heading: Option<(HeadingLevel, usize, String)> = None;
+    let mut links_before_heading = 0;
     let mut items: Vec<(Range<usize>, String, usize)> = Vec::new();
     let mut list_starts: Vec<usize> = Vec::new();
     let mut lists = 0_usize;
@@ -131,6 +132,7 @@ pub fn read(text: &str, start: usize) -> Body {
                     result.blocks.push(Block::new(line, &section, "a heading"));
                 }
                 heading = Some((level, line, String::new()));
+                links_before_heading = result.links.len();
             }
             Event::End(TagEnd::Heading(_)) => {
                 if let Some((level, line, name)) = heading.take() {
@@ -138,6 +140,10 @@ pub fn read(text: &str, start: usize) -> Body {
                     let text = name.trim().to_owned();
                     if level == HeadingLevel::H2 {
                         section.clone_from(&text);
+                        // A link inside the heading belongs to the section that it opens.
+                        for link in &mut result.links[links_before_heading..] {
+                            link.section.clone_from(&text);
+                        }
                     }
                     result.headings.push(Heading { line, level, text });
                 }
@@ -247,6 +253,12 @@ fn link_of(tag: &Tag<'_>) -> (LinkForm, String) {
             ..
         } => (LinkForm::DoubleBracket, dest_url.to_string()),
         Tag::Image { dest_url, .. } => (LinkForm::Image, dest_url.to_string()),
+        // The parser gives the address of `<jane@example.com>` without its scheme.
+        Tag::Link {
+            link_type: LinkType::Email,
+            dest_url,
+            ..
+        } => (LinkForm::Markdown, format!("mailto:{dest_url}")),
         Tag::Link { dest_url, .. } => (LinkForm::Markdown, dest_url.to_string()),
         _ => (LinkForm::Markdown, String::new()),
     }

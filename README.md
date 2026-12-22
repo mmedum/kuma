@@ -26,6 +26,7 @@ kuma path              # Print the path of the store.
 kuma edit              # Pull, then open the store in $VISUAL, else $EDITOR.
 kuma check             # Check every item. Exit 0 when clean, 1 on an error, 2 when the check cannot run.
 kuma save people/jane-doe.md   # Format, check and commit the named files, then pull with a rebase and push.
+kuma links people/jane-doe.md  # Print what points to a file of the store, and what it points to.
 kuma log --days 7              # Print the running record of the last 7 days, derived from git.
 ```
 

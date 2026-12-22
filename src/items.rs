@@ -5,6 +5,7 @@ use std::fmt::{self, Write as _};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::check;
 use crate::defaults::{self, State};
@@ -419,12 +420,15 @@ pub struct Listed {
 }
 
 impl fmt::Display for Listed {
-    // The field parser rejects tabs and line breaks, so no column holds the separator.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "{}\t{}\t{}\t{}",
-            self.path.display(),
+            // The field parser rejects tabs and line breaks in a title, but a file name can hold one.
+            self.path
+                .display()
+                .to_string()
+                .replace(char::is_control, " "),
             self.kind,
             self.status,
             self.title
@@ -461,32 +465,48 @@ pub fn list(
         }
         let bytes = fs::read(&full).map_err(|error| check::Error::Io(full.clone(), error))?;
         let text = String::from_utf8_lossy(&bytes);
-        let (item_status, title) = match (front_matter::parse(&text), found) {
-            (Err(_), _) => ("unreadable".to_owned(), String::new()),
-            (Ok(fm), None) => (
-                "no kind".to_owned(),
-                fm.text("title").unwrap_or("").to_owned(),
-            ),
-            (Ok(fm), Some(found)) => (
-                if found.status {
-                    fm.text("status").unwrap_or("").to_owned()
-                } else {
-                    "-".to_owned()
-                },
-                fm.text("title").unwrap_or("").to_owned(),
-            ),
-        };
-        if status.is_some_and(|status| status != item_status) {
+        let item = listed(path, found.map(Rc::as_ref), &text);
+        if status.is_some_and(|status| status != item.status) {
             continue;
         }
-        items.push(Listed {
-            path,
-            kind: found.map_or_else(|| "-".to_owned(), |found| found.name.clone()),
-            status: item_status,
-            title,
-        });
+        items.push(item);
     }
     Ok(items)
+}
+
+/// The columns of the item at `path`, of a kind that a readable kind file declares or of none.
+pub(crate) fn listed(path: PathBuf, kind: Option<&Kind>, text: &str) -> Listed {
+    let (status, title) = match (front_matter::parse(text), kind) {
+        (Err(_), _) => ("unreadable".to_owned(), String::new()),
+        (Ok(fm), None) => (
+            "no kind".to_owned(),
+            fm.text("title").unwrap_or("").to_owned(),
+        ),
+        (Ok(fm), Some(kind)) => (
+            if kind.status {
+                fm.text("status").unwrap_or("").to_owned()
+            } else {
+                "-".to_owned()
+            },
+            fm.text("title").unwrap_or("").to_owned(),
+        ),
+    };
+    Listed {
+        path,
+        kind: kind.map_or_else(|| "-".to_owned(), |kind| kind.name.clone()),
+        status,
+        title,
+    }
+}
+
+/// The columns of a file that is no item, such as a raw file or the core.
+pub(crate) fn no_item(path: PathBuf) -> Listed {
+    Listed {
+        path,
+        kind: "-".to_owned(),
+        status: "-".to_owned(),
+        title: String::new(),
+    }
 }
 
 /// The texts, fields and sections of a kind, and how it relates to the defaults, for Claude.
