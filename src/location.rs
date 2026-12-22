@@ -64,7 +64,7 @@ const STORE_FILES: [(&str, &str); 4] = [
 pub struct Env {
     /// The current folder, against which a relative path is read.
     pub cwd: PathBuf,
-    /// `HOME`.
+    /// `HOME`, else `USERPROFILE` on Windows.
     pub home: Option<PathBuf>,
     /// `XDG_CONFIG_HOME`.
     pub xdg_config_home: Option<PathBuf>,
@@ -84,7 +84,13 @@ impl Env {
         };
         Ok(Env {
             cwd: std::env::current_dir()?,
-            home: var("HOME"),
+            home: var("HOME").or_else(|| {
+                if cfg!(windows) {
+                    var("USERPROFILE")
+                } else {
+                    None
+                }
+            }),
             xdg_config_home: var("XDG_CONFIG_HOME"),
             xdg_data_home: var("XDG_DATA_HOME"),
             kuma_store: var("KUMA_STORE"),

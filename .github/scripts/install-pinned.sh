@@ -21,7 +21,7 @@ fi
 mkdir "$dir/out"
 case $url in
 *.zip)
-    unzip -q "$dir/archive" -d "$dir/out"
+    (cd "$dir/out" && 7z x -y ../archive >/dev/null)
     program=$program.exe
     ;;
 *) tar -xzf "$dir/archive" -C "$dir/out" ;;
