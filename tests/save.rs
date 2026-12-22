@@ -684,6 +684,52 @@ fn lowering_secrets_from_warn_needs_confirm() {
 }
 
 #[test]
+fn a_change_from_rules_that_kuma_cannot_read_needs_confirm_unless_they_are_the_strictest() {
+    for broken in [Some("store_format = 1\n\n[never]\nsecrets = 1\n"), None] {
+        let fixture = Fixture::new();
+        let strict = fixture.read(".kuma.toml");
+        let break_head = || {
+            match broken {
+                Some(text) => fixture.write(".kuma.toml", text),
+                None => fs::remove_file(fixture.store().join(".kuma.toml")).unwrap(),
+            }
+            git(&fixture.store(), &["add", ".kuma.toml"]);
+            git(
+                &fixture.store(),
+                &["commit", "--quiet", "--no-verify", "-m", "Broken"],
+            );
+        };
+        let hash = "a".repeat(64);
+        for (from, to, change) in [
+            (
+                "secrets = \"block\"",
+                "secrets = \"off\"".to_owned(),
+                "secrets goes from block to off".to_owned(),
+            ),
+            (
+                "allowed = []",
+                format!("allowed = [\"{hash}\"]"),
+                format!("`allowed` gains {hash}"),
+            ),
+        ] {
+            break_head();
+            let head = fixture.head();
+            fixture.write(".kuma.toml", &strict.replace(from, &to));
+            let (code, stdout, stderr) = fixture.save(&[".kuma.toml"]);
+            assert_eq!(code, Some(1), "{broken:?}: {stdout}{stderr}");
+            assert!(stdout.contains(&change), "{broken:?}: {stdout}");
+            assert_eq!(fixture.head(), head);
+            let (code, _, stderr) = fixture.kuma(&["save", "--confirm", ".kuma.toml"]);
+            assert_eq!(code, Some(0), "{broken:?}: {stderr}");
+        }
+        break_head();
+        fixture.write(".kuma.toml", &strict);
+        let (code, stdout, stderr) = fixture.save(&[".kuma.toml"]);
+        assert_eq!(code, Some(0), "{broken:?}: {stdout}{stderr}");
+    }
+}
+
+#[test]
 fn an_allowed_hash_needs_confirm() {
     let hash = "a".repeat(64);
     let fixture = Fixture::new();

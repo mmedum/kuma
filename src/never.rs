@@ -35,6 +35,16 @@ pub struct Settings {
     pub allowed: BTreeSet<String>,
 }
 
+impl Settings {
+    /// The rules that no other rules are stricter than: secrets block, and nothing is allowed.
+    pub fn strictest() -> Settings {
+        Settings {
+            secrets: Level::Block,
+            allowed: BTreeSet::new(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct StoreFile {
     never: Option<Table>,

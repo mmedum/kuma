@@ -722,6 +722,7 @@ Status: accepted
 A yes in the conversation is not visible to `kuma`.
 A command on Claude Code's ask list is: the dialog shows the owner the exact change.
 Only loosening is guarded, because tightening cannot let a secret in.
+Rules that `kuma` cannot read count as the strictest ones, because a repair could otherwise loosen them unseen.
 A change to a kind has no such guard; it is visible in the running record and can be reverted.
 
 ### D-33: The browser view is a static copy

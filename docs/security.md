@@ -30,6 +30,7 @@ The store holds no secret, only a reference to where it is kept, such as "in the
 
 Claude changes neither the level nor the allowance list without the owner's yes, and a hook in the store enforces part of that (D-32).
 The hook refuses a commit that lowers the level in `[never]` or adds to the allowance list, unless the commit runs through `kuma save --confirm`.
+When the last commit holds no `[never]` table that `kuma` can read, the hook compares the change with the strictest rules: `block`, and an empty allowance list.
 A change that makes a rule stricter needs no guard.
 It checks the whole store again, and the same commit fixes the old findings.
 The hook guards against a mistake, not against an agent that sets out to get around it.
