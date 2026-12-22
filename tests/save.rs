@@ -1450,8 +1450,10 @@ fn a_no_on_a_commitment_puts_back_its_earlier_state() {
 
 #[test]
 fn a_proposed_commitment_that_changes_with_its_yes_takes_two_saves() {
-    let message = "projects/shed.md: a proposed commitment loses its mark and changes its state in one save; for the owner's yes, remove only the mark and save with --yes, ";
+    let message = "projects/shed.md: a proposed commitment loses its mark and changes its state or text in one save; for the owner's yes, remove only the mark and save with --yes, ";
     let open = "- 2026-12-01 | open | Order the boards | claude";
+    let reworded = "- 2026-12-01 | open | Order the long boards | claude";
+    let restated = "- 2026-12-01 | open | Order the long boards | owner";
     let every: [Lines; 4] = [
         &[],
         &["--yes", PROJECT],
@@ -1461,7 +1463,12 @@ fn a_proposed_commitment_that_changes_with_its_yes_takes_two_saves() {
     let fixture = Fixture::without_remote();
     fixture.write(PROJECT, &project("Shed", &[OPEN_WAITS]));
     assert_eq!(fixture.save(&[PROJECT]).0, Some(0));
-    let cases = [(DONE, &every[..])];
+    let cases = [
+        (DONE, &every[..]),
+        (reworded, &every[..]),
+        // The owner's own commitment can stand in for a refused one, so only the yes is refused.
+        (restated, &every[1..2]),
+    ];
     for (after, refused) in cases {
         fixture.write(PROJECT, &project("Shed", &[after]));
         for options in refused {

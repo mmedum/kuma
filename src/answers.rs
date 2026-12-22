@@ -352,6 +352,9 @@ pub struct Change {
     /// Commitments that lost their mark and stay with a state that is neither the proposed one nor
     /// the one before it. This is no yes and no no, so no answer covers it.
     pub altered: usize,
+    /// Whether a commitment went away while its section got another one without a mark, which can
+    /// be its corrected text.
+    pub reworded: bool,
     /// The ones among `dropped` whose text the commit states without a mark elsewhere: in another
     /// section or file, or with another date.
     pub kept: usize,
@@ -374,6 +377,11 @@ impl Change {
             self.dropped > 0 || self.confirmed > 0
         };
         gone || self.altered > 0 || self.stated > 0 || self.status.is_some()
+    }
+
+    /// Whether `CHANGED` says what to do about a refused change.
+    fn changes_commitment(&self) -> bool {
+        self.altered > 0 || (self.reworded && self.stated > 0)
     }
 
     /// Whether the change holds something that `answer` can be about. The record reads a commit
@@ -550,6 +558,10 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
         if here.is_some() || others.said.contains(line.says()) {
             result.kept += 1;
         }
+        result.reworded |= line.commitment().is_some()
+            && added.iter().any(|other| {
+                !other.mark && other.section == line.section && other.commitment().is_some()
+            });
     }
     result.stated = unconfirmed(&added, &removed, &others.known, &others.said);
     if old.status_waits() && !new.status_waits() {
@@ -718,7 +730,7 @@ pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool
         if change.kept == 0 && change.agrees(*answer, forgets) {
             continue;
         }
-        if change.altered > 0 {
+        if change.changes_commitment() || (change.reworded && *answer == Answer::Yes) {
             messages.push(format!("{}: {CHANGED}", path.display()));
         } else if change.kept > 0 {
             messages.push(format!("{}: {KEPT}", path.display()));
@@ -752,12 +764,12 @@ pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool
 /// The message for a line that loses its mark on the way to another place.
 const KEPT: &str = "a proposal goes away here, and the same save states it as a fact elsewhere or with another date; save the owner's yes in its own place first with --yes, and move or change it in a later save";
 
-/// The message for a commitment that loses its mark and changes its state in the same save.
-const CHANGED: &str = "a proposed commitment loses its mark and changes its state in one save; for the owner's yes, remove only the mark and save with --yes, then change the state in a later save; for a no, delete the line or put back the exact line from before the proposal, and save with --no";
+/// The message for a commitment that loses its mark and changes in the same save.
+const CHANGED: &str = "a proposed commitment loses its mark and changes its state or text in one save; for the owner's yes, remove only the mark and save with --yes, then change the state or the text in a later save; for a no, delete the line or put back the exact line from before the proposal, and save with --no";
 
 /// What to do about a change that needs an answer and has none.
 fn missing(change: &Change, forgets: bool) -> String {
-    if change.altered > 0 {
+    if change.changes_commitment() {
         return CHANGED.to_owned();
     }
     if change.kept > 0 {

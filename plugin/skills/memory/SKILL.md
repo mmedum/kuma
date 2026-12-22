@@ -78,13 +78,14 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 | Answer | Item with `status: proposed` | Line that ends in `\| proposed` | Save with |
 |---|---|---|---|
 | Yes | Set `status: current`, and `verified` to today where the kind has it. | Remove the mark, and make the change that the line proposes. | `--yes <path>` |
-| Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, remove the mark, and make the change. | `--yes <path>` |
+| Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, remove the mark, and make the change. A commitment takes two saves; see below. | `--yes <path>` |
 | No | Set `status: rejected`. | Delete the line. | `--no <path>` |
 
 - An answer goes in the same command as the file: `kuma save facts/shoe-size.md --yes facts/shoe-size.md`.
 - To reword, take back or delete your own open proposal, save with `--withdraw <path>`. A deleted file that holds one needs `--withdraw`, or `--no` when the owner refused it. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
 - When a yes corrects the date of a decision, make a new item with the right date and `--origin owner`, because the date is in the file name. Set the proposed one to `status: replaced` with `replaced_by`, and save both with `--withdraw <path of the proposed one>`.
-- Confirm a line in its place. To move it to another section or file, or to change the text of a commitment, do that in a later save.
+- Confirm a line in its place. To move it to another section or file, do that in a later save.
+- For a yes to a proposed commitment, remove only the mark and save with `--yes <path>`. Change its state or its text in a later save, also when the owner says "yes, and that is done".
 - To make a `rejected` or `replaced` item `current` again, save with `--yes <path>` when the owner asked for it. When you found the mistake yourself, ask first, or set `status: proposed`.
 - One save takes one kind of answer per file. For a yes and a no on the same page, save the first answer before you edit the second.
 
