@@ -86,7 +86,8 @@ Name your own path when the store is not in the default place.
 ```
 
 Claude asks for your yes before it forgets something. In Claude Code's default permission mode, deleting a page also opens a dialog.
-The `ask` line makes a dialog show you each change that loosens the never rules, wherever `--confirm` stands in the command.
+The `ask` line opens a dialog before Claude runs `kuma save --confirm`, wherever `--confirm` stands after `kuma`.
+It guards against a mistake and does not cover every way to write the command: `echo --confirm .kuma.toml | xargs kuma save` runs without a dialog.
 On Windows, add the same lines with `PowerShell` in the place of `Bash`, because Claude Code can use either shell there.
 
 Start a new session and talk to Claude as usual. You can say "remember this", "forget this" and "wrap up".
