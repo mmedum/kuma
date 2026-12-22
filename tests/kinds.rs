@@ -1290,6 +1290,13 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
         start(&store, "core"),
         format!("{head}\n{proposals}- 1 save is not pushed. The next save tries again.\n{rest}")
     );
+    git(&root, &["checkout", "--quiet", "--detach"]);
+    assert_eq!(
+        start(&store, "core"),
+        format!(
+            "{head}\n{proposals}- No save is pushed, because the store has no branch checked out.\n{rest}"
+        )
+    );
 }
 
 #[test]
@@ -1325,6 +1332,11 @@ fn start_names_the_kinds_and_the_pages() {
         "status: current",
         "status: set-aside",
     );
+    store.edit(
+        "projects/old-shed.md",
+        "## Current state\n",
+        "## Current state\n\n- 2026-12-20 | Started | claude | proposed\n",
+    );
     assert!(!start(&store, "index").contains("Jane"));
     commit_all(&store);
     let index = start(&store, "index");
@@ -1346,8 +1358,12 @@ fn start_names_the_kinds_and_the_pages() {
         ),
         "{index}"
     );
-    // Without a part, both print.
+    // Without a part, both print. A proposal on a page that is out of use waits for nobody.
     let first = start(&store, "core");
+    assert!(
+        first.contains("\n- 1 proposal waits for the owner's yes or no, in people/max.md. "),
+        "{first}"
+    );
     let (code, both, _) = store.kuma(&["start"]);
     assert_eq!((code, both), (Some(0), format!("{first}\n{index}")));
 }
@@ -1434,6 +1450,10 @@ fn start_tells_a_problem_in_its_text_and_never_fails() {
     let source = store.root().join("sources/2026-12-20-jane.md");
     let raw = fs::read_to_string(&source).unwrap() + "\n- 2026-12-01 | a | b | proposed\n";
     fs::write(source, raw).unwrap();
+    fs::write(store.root().join("sources/raw.md"), "no fields\n").unwrap();
+    // A hidden file is no item.
+    fs::create_dir(store.root().join(".tool")).unwrap();
+    fs::write(store.root().join(".tool/x.md"), "no fields\n").unwrap();
     store.edit(".kuma.toml", "secrets = \"block\"", "secrets = 5");
     fs::write(
         store.root().join("people/latin.md"),
@@ -1444,7 +1464,7 @@ fn start_tells_a_problem_in_its_text_and_never_fails() {
     let text = start(&store, "core");
     for expected in [
         "\n- 1 proposal waits for the owner's yes or no, in facts/jane.md. ",
-        "\n- 3 files are not readable: hot.md, people/jane.md, people/latin.md. Run `kuma check`.\n",
+        "\n- 4 files are not readable: hot.md, people/jane.md, people/latin.md, sources/raw.md. Run `kuma check`.\n",
         "\n- A file in `kinds/` breaks a rule. Run `kuma check`.\n",
         "\n- The never rules in `.kuma.toml` cannot be read, so nothing can be saved. ",
         "\n`erased.md`, the forgotten topics, cannot be read.\n",

@@ -606,11 +606,17 @@ fn no_upstream(store: &Path) -> Sync {
     let Some(remote) = remotes.lines().next() else {
         return Sync::NoRemote;
     };
-    let branch = git_ok(store, ["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map_or_else(|_| String::new(), |name| name.trim().to_owned());
-    Sync::Failed(format!(
-        "the branch {branch} has no upstream; run git push --set-upstream {remote} {branch} once"
-    ))
+    Sync::Failed(
+        match git_ok(store, ["symbolic-ref", "--quiet", "--short", "HEAD"]) {
+            Ok(branch) => {
+                let branch = branch.trim();
+                format!(
+                    "the branch {branch} has no upstream; run git push --set-upstream {remote} {branch} once"
+                )
+            }
+            Err(_) => "the store has no branch checked out".to_owned(),
+        },
+    )
 }
 
 /// The files whose content the last commit lacks, deleted ones included.
@@ -657,7 +663,7 @@ pub fn unpushed(store: &Path) -> Result<Option<String>, Error> {
 }
 
 /// The markdown files, the kind files and the store file as the last commit holds them, with
-/// their paths from the store root. A symlink is left out.
+/// their paths from the store root. A symlink and any other hidden file are left out.
 pub fn committed(store: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
     let mut paths = Vec::new();
     let mut objects = String::new();
@@ -670,9 +676,9 @@ pub fn committed(store: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
         let about = text(&entry[..tab]);
         // A mode that starts with 100 is a file, not a symlink or a submodule.
         if about.starts_with("100")
-            && (store::is_markdown(&path)
-                || store::is_kind_file(&path)
-                || path == Path::new(STORE_FILE))
+            && (path == Path::new(STORE_FILE)
+                || (!store::is_hidden(&path)
+                    && (store::is_markdown(&path) || store::is_kind_file(&path))))
             && let Some(object) = about.split(' ').nth(2)
         {
             paths.push(path);

@@ -184,25 +184,28 @@ impl Start<'_> {
         let mut proposed = Vec::new();
         let mut unreadable = Vec::new();
         for (path, bytes) in &self.files {
-            match store::place(path, &self.kinds) {
-                // The text of a source item is raw material, so a line in it proposes nothing.
-                Place::Item(position)
-                    if self
-                        .kinds
-                        .kinds
-                        .get(position)
-                        .is_some_and(|kind| kind.is_source()) => {}
-                Place::Item(_) | Place::NoKind | Place::Core => match std::str::from_utf8(bytes) {
-                    Ok(text) if front_matter::parse(text).is_ok() => {
-                        let count = Version::read(text).proposals();
-                        if count > 0 {
-                            proposals += count;
-                            proposed.push(path);
-                        }
-                    }
-                    _ => unreadable.push(path),
-                },
-                _ => {}
+            let place = store::place(path, &self.kinds);
+            if !matches!(place, Place::Item(_) | Place::NoKind | Place::Core) {
+                continue;
+            }
+            let read = std::str::from_utf8(bytes)
+                .ok()
+                .and_then(|text| Some((text, front_matter::parse(text).ok()?)));
+            let Some((text, fields)) = read else {
+                unreadable.push(path);
+                continue;
+            };
+            // The text of a source item is raw material, so a line in it proposes nothing.
+            let is_source = matches!(place, Place::Item(position)
+                if self.kinds.kinds.get(position).is_some_and(|kind| kind.is_source()));
+            // An answer about a page that is out of use changes nothing.
+            if is_source || matches!(fields.text("status"), Some("replaced" | "rejected")) {
+                continue;
+            }
+            let count = Version::read(text).proposals();
+            if count > 0 {
+                proposals += count;
+                proposed.push(path);
             }
         }
 
