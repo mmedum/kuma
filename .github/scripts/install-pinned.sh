@@ -11,10 +11,18 @@ sha256=$3
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
-curl --silent --show-error --fail --location --output "$dir/archive.tar.gz" "$url"
-echo "$sha256  $dir/archive.tar.gz" | sha256sum --check --quiet
+curl --silent --show-error --fail --location --output "$dir/archive" "$url"
+# macOS has shasum and not always sha256sum.
+if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
+echo "$sha256  $dir/archive" | $sum --check >&2
 mkdir "$dir/out"
-tar -xzf "$dir/archive.tar.gz" -C "$dir/out"
+case $url in
+*.zip)
+    unzip -q "$dir/archive" -d "$dir/out"
+    program=$program.exe
+    ;;
+*) tar -xzf "$dir/archive" -C "$dir/out" ;;
+esac
 binary=$(find "$dir/out" -type f -name "$program" | head -n 1)
 if [ -z "$binary" ]; then
     echo "install-pinned: no file named $program in $url" >&2
