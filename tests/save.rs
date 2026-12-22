@@ -375,7 +375,7 @@ fn a_refused_save_without_a_change_keeps_what_is_staged() {
 fn a_file_whose_changes_git_skips_does_not_stop_the_notes() {
     let fixture = with_jane(&[]);
     git(&fixture.store(), &["update-index", "--skip-worktree", JANE]);
-    for text in [jane(&[], "current"), jane(&[SHED_YES], "current")] {
+    for text in [jane(&[], "current"), jane(&[SHED], "current")] {
         fixture.write(JANE, &text);
         let (code, stdout, stderr) = fixture.kuma(&["save", JANE, "--used", JANE]);
         assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
@@ -1253,6 +1253,8 @@ fn a_new_file_that_is_staged_and_then_deleted_is_refused_plainly() {
 const JANE: &str = "people/jane-doe.md";
 const SHED: &str = "- 2026-12-20 | She builds the shed in March. | claude | proposed";
 const SHED_YES: &str = "- 2026-12-20 | She builds the shed in March. | claude";
+/// The same text from the owner, which needs no answer of its own.
+const SHED_OWNER: &str = "- 2026-12-20 | She builds the shed in March. | owner";
 const TEA: &str = "- 2026-12-19 | She drinks tea. | claude | proposed";
 
 /// Lines of a page, or the options of a save.
@@ -1266,7 +1268,7 @@ fn jane(lines: &[&str], status: &str) -> String {
         format!("{}\n\n", lines.join("\n"))
     };
     format!(
-        "---\ntype: person\ntitle: Jane Doe\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\nrests_on: []\nstatus: {status}\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n\n{agreed}## Topics\n\n## Entries\n"
+        "---\ntype: person\ntitle: Jane Doe\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: {status}\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n\n{agreed}## Topics\n\n## Entries\n"
     )
 }
 
@@ -1424,7 +1426,7 @@ fn a_no_on_a_commitment_puts_back_its_earlier_state() {
 /// A history item of Jane's page with `lines` under "Agreed".
 fn history(lines: &[&str]) -> String {
     format!(
-        "---\ntype: history\ntitle: Jane Doe, older lines\nsummary: Older lines of the page.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\npage: {JANE}\n---\n\n## Agreed\n\n{}\n",
+        "---\ntype: history\ntitle: Jane Doe, older lines\nsummary: Older lines of the page.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\npage: {JANE}\n---\n\n## Agreed\n\n{}\n",
         lines.join("\n")
     )
 }
@@ -1454,13 +1456,14 @@ fn a_moved_or_erased_proposal_needs_no_answer() {
 #[test]
 fn a_merge_of_two_pages_about_one_person_needs_no_answer() {
     let mail = "- 2026-12-18 | She sent an offer. | <https://example.org/m/1>";
+    let oak = "- 2026-12-17 | She likes oak. | claude";
     let double = "people/jane-d.md";
     let fixture = Fixture::new();
     fixture.write(JANE, &jane(&[TEA], "current"));
-    fixture.write(double, &jane(&[SHED, mail], "current"));
+    fixture.write(double, &jane(&[SHED, mail, oak], "current"));
     let (code, stdout, stderr) = fixture.save(&[JANE, double, "--yes", double]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
-    fixture.write(JANE, &jane(&[SHED, TEA, mail], "current"));
+    fixture.write(JANE, &jane(&[SHED, TEA, mail, oak], "current"));
     let replaced = jane(&[], "replaced").replace("replaced_by:", &format!("replaced_by: {JANE}"));
     fixture.write(double, &replaced);
     let (code, stdout, stderr) = fixture.save(&[JANE, double]);
@@ -1502,7 +1505,7 @@ fn a_proposal_that_loses_its_mark_on_the_way_is_refused_with_every_answer() {
             let ann = "people/ann-bee.md";
             fixture.write(
                 ann,
-                &jane(&[SHED_YES], "current").replace("Jane Doe", "Ann Bee"),
+                &jane(&[SHED_OWNER], "current").replace("Jane Doe", "Ann Bee"),
             );
             let (code, stdout, _) = fixture.save(&[&[JANE, ann], options].concat());
             assert_eq!(code, Some(1), "{deleted} {options:?}: {stdout}");
@@ -1520,7 +1523,7 @@ fn a_deleted_file_that_waits_needs_a_no_or_a_withdrawal() {
     let line_waits = jane(&[SHED], "current");
     let item_waits = jane(&[], "proposed");
     let set_aside = jane(&[], "set-aside");
-    let nothing_waits = jane(&[SHED_YES], "current");
+    let nothing_waits = jane(&[SHED_OWNER], "current");
     let cases: [(&str, Lines, i32); 10] = [
         (&line_waits, &[], 1),
         (&line_waits, &["--yes", JANE], 1),
@@ -1555,23 +1558,37 @@ fn a_deleted_file_that_waits_needs_a_no_or_a_withdrawal() {
 }
 
 #[test]
-fn an_edit_of_a_fact_from_outside_needs_no_answer() {
-    let page = |lines: Lines| jane(lines, "current").replace("origin: claude", "origin: external");
-    let fixture = Fixture::new();
-    fixture.write(
-        JANE,
-        &page(&["- 2026-12-18 | She asks for 10 euro. | <https://example.org/m/1>"]),
-    );
+fn an_edit_of_a_fact_that_the_owner_did_not_state_needs_no_answer() {
+    for (origin, source) in [
+        ("external", "<https://example.org/m/1>"),
+        ("claude", "claude"),
+    ] {
+        let page = |date: &str, text: &str| {
+            let line = format!("- {date} | {text} | {source}");
+            jane(&[&line], "current").replace("origin: owner", &format!("origin: {origin}"))
+        };
+        let fixture = Fixture::new();
+        fixture.write(JANE, &page("2026-12-18", "She asks for 10 euro."));
+        let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        for text in ["She asks for 10 euro.", "She asks for 12 euro."] {
+            fixture.write(JANE, &page("2026-12-20", text));
+            let (code, stdout, stderr) = fixture.save(&[JANE]);
+            assert_eq!(code, Some(0), "{source}: {text}\n{stdout}{stderr}");
+        }
+    }
+}
+
+#[test]
+fn a_guess_that_was_taken_back_needs_a_yes_to_come_back_as_a_fact() {
+    let fixture = with_jane(&[SHED]);
+    fixture.write(JANE, &jane(&[], "current"));
+    assert_eq!(fixture.save(&[JANE, "--withdraw", JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[SHED_YES], "current"));
+    let (code, stdout, _) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(1), "{stdout}");
     let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
-    for line in [
-        "- 2026-12-20 | She asks for 10 euro. | <https://example.org/m/1>",
-        "- 2026-12-20 | She asks for 12 euro. | <https://example.org/m/1>",
-    ] {
-        fixture.write(JANE, &page(&[line]));
-        let (code, stdout, stderr) = fixture.save(&[JANE]);
-        assert_eq!(code, Some(0), "{line}\n{stdout}{stderr}");
-    }
 }
 
 #[test]
@@ -1593,13 +1610,13 @@ fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
         (
             jane(&[SHED], "current"),
             jane(&[], "current"),
-            Some(of_ann(jane(&[SHED_YES], "current"))),
+            Some(of_ann(jane(&[SHED_OWNER], "current"))),
             1,
         ),
         (
             jane(&[SHED], "current"),
             String::new(),
-            Some(of_ann(jane(&[SHED_YES], "current"))),
+            Some(of_ann(jane(&[SHED_OWNER], "current"))),
             1,
         ),
         // The item under another name.
@@ -1626,7 +1643,12 @@ fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
     for (before, after, other, expected) in cases {
         let fixture = Fixture::new();
         fixture.write(JANE, &before);
-        assert_eq!(fixture.save(&[JANE]).0, Some(0));
+        let yes: Lines = if before.contains(oak) {
+            &["--yes", JANE]
+        } else {
+            &[]
+        };
+        assert_eq!(fixture.save(&[&[JANE], yes].concat()).0, Some(0));
         if after.is_empty() {
             fs::remove_file(fixture.store().join(JANE)).unwrap();
         } else {
@@ -1650,11 +1672,16 @@ fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
     assert_eq!(code, Some(0), "{stdout}{stderr}");
 }
 
+/// The refusal of a fact that the owner did not state, after the path of the file.
+const STATED: &str = ": the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`";
+
 #[test]
-fn a_new_fact_from_outside_needs_a_yes() {
+fn a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
     let bill = "sources/2026-12-20-bill.md";
     let from = |source: &str| format!("- 2026-12-20 | She asks for 10 euro. | {source}");
-    let external = jane(&[], "current").replace("origin: claude", "origin: external");
+    let external = jane(&[], "current").replace("origin: owner", "origin: external");
+    let inferred = external.replace("origin: external", "origin: claude");
+    let guess = jane(&[SHED_YES], "current");
     let mail = jane(&[&from("<https://example.org/m/1>")], "current");
     let file = jane(&[&from(bill)], "current");
     let waits = jane(
@@ -1663,12 +1690,19 @@ fn a_new_fact_from_outside_needs_a_yes() {
     );
     for (page, needs) in [
         (&external, true),
+        (&inferred, true),
+        (&guess, true),
         (&mail, true),
         (&file, true),
         (
             &external.replace("status: current", "status: proposed"),
             false,
         ),
+        (
+            &inferred.replace("status: current", "status: proposed"),
+            false,
+        ),
+        (&jane(&[SHED], "current"), false),
         (&waits, false),
         (&jane(&[&from("owner")], "current"), false),
     ] {
@@ -1688,10 +1722,7 @@ fn a_new_fact_from_outside_needs_a_yes() {
             continue;
         }
         assert_eq!(code, Some(1), "{page}\n{stdout}{stderr}");
-        assert_eq!(
-            stdout,
-            "people/jane-doe.md: the change states something from outside as a fact; name the owner's yes with --yes, or mark it `proposed`\n"
-        );
+        assert_eq!(stdout, format!("{JANE}{STATED}\n"));
         assert_eq!(fixture.save(&[JANE, "--no", JANE]).0, Some(1), "{page}");
         let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
         assert_eq!(code, Some(0), "{page}\n{stdout}{stderr}");
@@ -2109,7 +2140,7 @@ fn the_log_does_not_count_a_moved_proposal_as_proposed() {
     fixture.write(JANE, &jane(&[SHED], "current"));
     fixture.write(
         history,
-        &format!("---\ntype: history\ntitle: Jane Doe, older lines\nsummary: Older lines of the page.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: claude\npage: {JANE}\n---\n\n## Agreed\n\n{TEA}\n"),
+        &format!("---\ntype: history\ntitle: Jane Doe, older lines\nsummary: Older lines of the page.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: owner\npage: {JANE}\n---\n\n## Agreed\n\n{TEA}\n"),
     );
     let moved = kuma_on(&fixture, "2030-01-10", &["save", JANE, history]);
     assert_eq!(moved.0, Some(0), "{moved:?}");

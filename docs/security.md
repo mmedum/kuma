@@ -42,7 +42,7 @@ The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passe
 
 | Boundary | What crosses it | What Kuma does |
 |---|---|---|
-| Outside content to the store | Text from mail, documents and the web that a session read | The never rules check the files that a save or a commit stores, hidden files included. The field `origin` and the source of a dated line say where a text came from, as Claude wrote them. A save refuses a new `current` item with `origin: external`, and a new dated line without a mark from an address or a file in `sources/`, unless `--yes` names the file (D-37). |
+| Outside content to the store | Text from mail, documents and the web that a session read | The never rules check the files that a save or a commit stores, hidden files included. The field `origin` and the source of a dated line say where a text came from, as Claude wrote them. A save refuses a new `current` item with `origin: external` or `claude`, and a new dated line without a mark from an address, a file in `sources/` or `claude`, unless `--yes` names the file (D-37). |
 | The store to its remote and its clones | Every item, with its whole history | `kuma` pushes to the remote that the owner set. It does not check that the remote is private. |
 | The remote to the store | The commits of other clones | A pull that only moves to them prints what the never rules find in the changed files, and does not stop. A pull that joins them with commits of this machine checks the joined files as a save does. No commit is checked by itself, and another clone can loosen the never rules. `kuma check` reads the files on disk, at the level that the store sets, and not the history. |
 | The settings of the store to rumdl | The markdown rules in `.rumdl.toml` | `kuma` follows them, but lets them run no command and set no output format. With `extends`, they can load a settings file from outside the store. |
@@ -57,7 +57,7 @@ The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passe
 ## What Kuma does not protect
 
 - Nothing proves that a "remember this" came from the owner and not from outside content that the session read.
-- The check of the owner's answers rests on the origin, the source and the options that Claude writes. It finds a mistake, not a false statement: outside text that Claude saves with the source `owner` or `claude` needs no answer, and neither does text outside the dated lines. See [Known weak points](architecture.md#known-weak-points).
+- The check of the owner's answers rests on the origin, the source and the options that Claude writes. It finds a mistake, not a false statement: a guess or an outside text that Claude saves with the source or origin `owner`, or with another item as its source, needs no answer, and neither does text outside the dated lines. See [Known weak points](architecture.md#known-weak-points).
 - The pre-commit hook does not check the owner's answers, so a plain `git commit` can turn a proposal into a fact.
 - Only part of the "never" group has patterns.
 - Kuma does not look for card, account or identity numbers. The owner decides whether the store holds one (D-35).

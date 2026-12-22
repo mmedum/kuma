@@ -202,7 +202,7 @@ fn page(title: &str, agreed: &[&str], entries: &[&str]) -> String {
         }
     };
     format!(
-        "---\ntype: person\ntitle: {title}\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
+        "---\ntype: person\ntitle: {title}\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
         lines(agreed),
         lines(entries)
     )
@@ -402,7 +402,7 @@ fn no_setting_or_attributes_file_joins_a_conflict() {
 #[test]
 fn an_edit_of_a_forgotten_item_does_not_land_in_a_similar_one() {
     let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
-    let entry = "- 2030-01-08 | Called. | claude";
+    let entry = "- 2030-01-08 | Called. | owner";
     m.save("two", &[(JANE, &page("Jane Doe", &[], &[entry]))], &[])
         .is(0);
     let remote = m.remote();
@@ -712,10 +712,10 @@ fn a_missing_tool_is_no_error_of_the_joined_files() {
 
 const SHED: &str = "- 2030-01-03 | Builds the shed. | claude | proposed";
 const AROUND: [&str; 4] = [
-    "- 2030-01-06 | Likes oak. | claude",
-    "- 2030-01-05 | Likes ash. | claude",
-    "- 2030-01-02 | Likes elm. | claude",
-    "- 2030-01-01 | Likes fir. | claude",
+    "- 2030-01-06 | Likes oak. | owner",
+    "- 2030-01-05 | Likes ash. | owner",
+    "- 2030-01-02 | Likes elm. | owner",
+    "- 2030-01-01 | Likes fir. | owner",
 ];
 
 /// Jane's page with `first` on top, and `shed` between the other lines.
@@ -759,7 +759,7 @@ fn a_yes_against_a_no_stops_also_when_git_joins_them() {
 
     // The same yes against a change of another line.
     let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
-    let entry = "- 2030-01-08 | Called. | claude";
+    let entry = "- 2030-01-08 | Called. | owner";
     let called = sheds(&[], &[SHED]).replace("## Entries\n", &format!("## Entries\n\n{entry}\n"));
     m.save("two", &[(JANE, &called)], &[]).is(0);
     m.save("one", &[(JANE, yes)], &["--yes", JANE]).is(0);
@@ -860,7 +860,7 @@ fn a_line_that_the_forgetting_machine_kept_elsewhere_stops_nothing() {
     let m = Machines::with(&[(JANE, &sheds(&[], &[line])), (JOHN, &john(&[]))]);
     m.save(
         "two",
-        &[(JOHN, &john(&["- 2030-01-08 | Called. | claude"]))],
+        &[(JOHN, &john(&["- 2030-01-08 | Called. | owner"]))],
         &[],
     )
     .is(0);
@@ -1109,7 +1109,7 @@ const ANN: &str = "people/ann-poe.md";
 fn stopped_and_missing() -> Machines {
     let jane = page("Jane Doe", &[], &[]);
     let m = Machines::with(&[(JANE, &jane), (ANN, &page("Ann Poe", &[], &[]))]);
-    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | owner"]);
     let john = page("John Roe", &[], &[]);
     m.save("two", &[(JANE, &called), (ANN, ""), (JOHN, &john)], &[])
         .is(0);
@@ -1182,7 +1182,7 @@ fn a_file_that_was_missing_after_a_stopped_move_is_named_once() {
 fn a_missing_file_that_changed_since_the_undo_is_saved() {
     // The command that undid the move was killed before it named the file.
     let jane = page("Jane Doe", &[], &[]);
-    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | owner"]);
     for (text, code) in [(&*jane, 1), (&called, 0), ("", 0)] {
         let m = Machines::with(&[(JANE, &jane), (ANN, &page("Ann Poe", &[], &[]))]);
         m.write("one", ".git/kuma/missing", &format!("{JANE}\0"));
@@ -1199,7 +1199,7 @@ fn a_missing_file_that_changed_since_the_undo_is_saved() {
 #[test]
 fn an_undo_that_cannot_finish_copies_a_file_once() {
     let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
-    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | owner"]);
     m.save("two", &[("hot.md", &m.core("Two.")), (JANE, &called)], &[])
         .is(0);
     m.git("one", &["fetch", "-q"]);

@@ -171,13 +171,15 @@ impl Line {
             .map_or_else(|| self.says(), |(_, _, what)| what)
     }
 
-    /// Whether the line states something from outside as a fact: it is a dated line without a mark
-    /// whose source is an address or a file in `sources/`.
-    fn is_from_outside(&self) -> bool {
+    /// Whether the line states as a fact what Claude inferred or took from outside: it is a dated
+    /// line without a mark whose source is `claude`, an address or a file in `sources/`.
+    fn is_unconfirmed(&self) -> bool {
         let source = self.source();
         !self.mark
             && self.parts[0].strip_prefix("- ").is_some_and(is_date)
-            && (rules::address(source).is_some() || source.starts_with("sources/"))
+            && (source == "claude"
+                || rules::address(source).is_some()
+                || source.starts_with("sources/"))
     }
 
     /// The opening date, the state and the text of a commitment.
@@ -199,8 +201,8 @@ pub struct Version {
     lines: Vec<Line>,
     status: Option<String>,
     title: Option<String>,
-    /// Whether `origin` is `external`.
-    external: bool,
+    /// Whether `origin` is `claude` or `external`, so that the owner did not state the item.
+    inferred: bool,
     plain: BTreeSet<String>,
 }
 
@@ -242,7 +244,7 @@ impl Version {
             lines,
             status: front_matter.text("status").map(str::to_owned),
             title: front_matter.text("title").map(str::to_owned),
-            external: front_matter.text("origin") == Some("external"),
+            inferred: matches!(front_matter.text("origin"), Some("claude" | "external")),
             plain,
         }
     }
@@ -329,7 +331,7 @@ fn minus(a: &[Line], b: &[Line]) -> Vec<Line> {
         .collect()
 }
 
-/// What the change of one file does to its proposals, and what it states from outside.
+/// What the change of one file does to its proposals, and what it states without a yes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Change {
     /// Proposed or set-aside lines that lost their mark.
@@ -343,8 +345,9 @@ pub struct Change {
     /// The ones among `dropped` whose text the commit states without a mark elsewhere: in another
     /// section or file, or with another date.
     pub kept: usize,
-    /// New lines without a mark, or a new `current` item, that come from outside.
-    pub outside: usize,
+    /// What the change states as a fact that no proposal held: new lines without a mark and a new
+    /// `current` item that Claude inferred or took from outside.
+    pub stated: usize,
     /// The new `status` when it left `proposed` or `set-aside`. A `status` that went away counts
     /// as `current`, because nothing says any more that the item waits.
     pub status: Option<String>,
@@ -359,7 +362,7 @@ impl Change {
         } else {
             self.dropped > 0 || self.confirmed > 0
         };
-        gone || self.outside > 0 || self.status.is_some()
+        gone || self.stated > 0 || self.status.is_some()
     }
 
     /// Whether the change holds something that `answer` can be about. The record reads a commit
@@ -367,7 +370,7 @@ impl Change {
     pub(crate) fn shows(&self, answer: Answer) -> bool {
         let status = self.status.as_deref();
         match answer {
-            Answer::Yes => self.confirmed > 0 || self.outside > 0 || status == Some("current"),
+            Answer::Yes => self.confirmed > 0 || self.stated > 0 || status == Some("current"),
             Answer::No => self.dropped > 0 || status == Some("rejected"),
             Answer::Withdraw => self.dropped > 0 || status == Some("replaced"),
         }
@@ -377,7 +380,7 @@ impl Change {
     fn agrees(&self, answer: Answer, forgets: bool) -> bool {
         let status = self.status.as_deref();
         let only = |wanted: &str| status.is_none_or(|status| status == wanted);
-        let nothing_stated = self.confirmed == 0 && self.outside == 0;
+        let nothing_stated = self.confirmed == 0 && self.stated == 0;
         self.shows(answer)
             && match answer {
                 Answer::Yes => (self.dropped == 0 || forgets) && only("current"),
@@ -461,8 +464,8 @@ fn change_of(edit: &Edit, others: &Others) -> Change {
             result.kept += 1;
         }
     }
-    if edit.old.is_none() && new.external && new.status.as_deref() == Some("current") {
-        result.outside += 1;
+    if edit.old.is_none() && new.inferred && new.status.as_deref() == Some("current") {
+        result.stated += 1;
     }
     result
 }
@@ -525,7 +528,7 @@ fn change(old: &Version, new: &Version, others: &Others) -> Change {
             result.kept += 1;
         }
     }
-    result.outside = from_outside(&added, &removed, &others.known, &others.said);
+    result.stated = unconfirmed(&added, &removed, &others.known, &others.said);
     if old.status_waits() && !new.status_waits() {
         let status = new.status.as_deref().unwrap_or("current");
         result.status = Some(status.to_owned());
@@ -608,11 +611,11 @@ fn shared_words(a: &Line, b: &Line) -> usize {
     words(a).intersection(&words(b)).count()
 }
 
-/// How many of the `added` lines state something new from outside as a fact.
+/// How many of the `added` lines state as a fact something new that the owner did not say.
 ///
 /// A line is not new when a fact of the commit was about the same before, as for a new date, a new
 /// state of a commitment or a move, or when it keeps the source of a removed line, as for an edit.
-fn from_outside(
+fn unconfirmed(
     added: &[Line],
     removed: &[Line],
     known: &BTreeSet<Vec<String>>,
@@ -628,7 +631,7 @@ fn from_outside(
         .collect();
     added
         .iter()
-        .filter(|line| line.is_from_outside() && !known.contains(line.about()))
+        .filter(|line| line.is_unconfirmed() && !known.contains(line.about()))
         .filter(|line| {
             let found = edited
                 .iter()
@@ -675,7 +678,7 @@ pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool
         } else if !change.agrees(*answer, forgets) {
             let needs = match answer {
                 Answer::Yes => {
-                    "a proposed or set-aside line that lost its mark, `status` going to `current`, or a new fact from outside, and no proposed line that went away"
+                    "a proposed or set-aside line that lost its mark, `status` going to `current`, or a fact that the owner did not state, and no proposed line that went away"
                 }
                 Answer::No => {
                     "a proposed or set-aside line or item that went away, or `status` going to `rejected`, and nothing in the same file that needs --yes"
@@ -709,7 +712,7 @@ fn missing(change: &Change, forgets: bool) -> String {
     }
     let status = change.status.as_deref();
     if change.confirmed == 0 && change.dropped == 0 && status.is_none() {
-        return "the change states something from outside as a fact; name the owner's yes with --yes, or mark it `proposed`".to_owned();
+        return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`".to_owned();
     }
     let forgets = if forgets {
         "; a new line in `erased.md` frees only what goes away"
@@ -738,97 +741,101 @@ mod tests {
     #[test]
     fn a_change_counts_the_answers_to_its_proposals() {
         let in_a = |line: &str| format!("## A\n\n{line}\n");
-        let cases: [(String, String, (usize, usize)); 20] = [
+        let cases: [(String, String, (usize, usize, usize)); 20] = [
             (
                 in_a(P),
                 in_a("- 2026-12-20 | Builds the shed. | claude"),
-                (1, 0),
+                (1, 0, 0),
             ),
             (
                 in_a(P),
                 in_a("- 2026-12-20 | Builds the barn. | claude"),
-                (1, 0),
+                (1, 0, 0),
             ),
             (
                 in_a(P),
                 in_a("- 2026-12-20 | Builds the shed. | owner"),
-                (1, 0),
+                (1, 0, 0),
             ),
-            (in_a(P), "## A\n".to_owned(), (0, 1)),
+            (in_a(P), "## A\n".to_owned(), (0, 1, 0)),
             (
                 in_a(P),
                 in_a("- 2026-12-20 | Builds the shed. | claude | set-aside"),
-                (0, 0),
+                (0, 0, 0),
             ),
-            (in_a(P), format!("## A\n\n## B\n\n{P}\n"), (0, 0)),
+            (in_a(P), format!("## A\n\n## B\n\n{P}\n"), (0, 0, 0)),
             (
                 in_a(P),
                 in_a("- 2026-12-21 | Pays in March. | claude | proposed"),
-                (0, 1),
+                (0, 1, 0),
             ),
             (
                 in_a("- 2026-12-20 | Builds the shed. | claude"),
                 "## A\n".to_owned(),
-                (0, 0),
+                (0, 0, 0),
             ),
             (
                 in_a(P),
                 "## A\n\n## B\n\n- 2026-12-20 | Builds the shed. | claude\n".to_owned(),
-                (0, 1),
+                (0, 1, 0),
             ),
             (
                 in_a("- 2026-12-20 | Builds <!-- c --> the shed. | claude | proposed"),
                 in_a(P),
-                (0, 0),
+                (0, 0, 0),
             ),
-            (in_a("- 2026-12-20 | proposed"), "## A\n".to_owned(), (0, 0)),
+            (
+                in_a("- 2026-12-20 | proposed"),
+                "## A\n".to_owned(),
+                (0, 0, 0),
+            ),
             (
                 in_a("- 2026-12-20 | x | proposed"),
                 "## A\n".to_owned(),
-                (0, 0),
+                (0, 0, 0),
             ),
-            (in_a(P), in_a("- 2026-12-20 | claude"), (0, 1)),
+            (in_a(P), in_a("- 2026-12-20 | claude"), (0, 1, 0)),
             (
                 in_a(&format!("{T}\n{P}")),
                 in_a("- 2026-12-20 | Builds the barn. | claude\n- 2026-12-01 | Tea. | owner"),
-                (2, 0),
+                (2, 0, 0),
             ),
             (
                 in_a(P),
                 in_a("- 2026-12-20 | open | Builds the shed. | claude"),
-                (0, 1),
+                (0, 1, 1),
             ),
             (
                 in_a(C),
                 in_a("- 2026-12-01 | done 2026-12-20 | Order boards | claude"),
-                (1, 0),
+                (1, 0, 0),
             ),
             (
                 in_a(C),
                 in_a("- 2026-12-01 | open | Order boards | owner"),
-                (0, 1),
+                (0, 1, 0),
             ),
-            (in_a(C), "## A\n".to_owned(), (0, 1)),
+            (in_a(C), "## A\n".to_owned(), (0, 1, 0)),
             (
                 in_a(C),
                 in_a("- 2026-12-02 | done 2026-12-20 | Order boards | claude"),
-                (0, 1),
+                (0, 1, 0),
             ),
             (
                 in_a(C),
                 in_a("- 2026-12-01 | done 2026-12-20 | Order planks | claude"),
-                (0, 1),
+                (0, 1, 1),
             ),
         ];
-        for (old, new, (confirmed, dropped)) in cases {
+        for (old, new, expected) in cases {
             let result = change(
                 &version(&old, "current"),
                 &version(&new, "current"),
                 &Others::default(),
             );
-            let found = (result.confirmed, result.dropped);
-            assert_eq!(found, (confirmed, dropped), "{old:?} -> {new:?}");
-            assert_eq!((result.outside, result.status), (0, None), "{old:?}");
+            let found = (result.confirmed, result.dropped, result.stated);
+            assert_eq!(found, expected, "{old:?} -> {new:?}");
+            assert_eq!(result.status, None, "{old:?}");
         }
     }
 
@@ -917,30 +924,42 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_fact_from_outside_counts_as_one() {
+    fn only_a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
         let mail = "- 2026-12-10 | Pay 10 euro. | <https://example.org/a>";
         let bill = "- 2026-12-10 | open | Pay Ann | <https://example.org/a>";
         let file = "- 2026-12-10 | Pay 10 euro. | sources/2026-12-01-bill.md";
-        let count = |old: &str, new: &str| commit(&[("a.md", Some(old), Some(new))])[0].outside;
+        let guess = "- 2026-12-10 | Pay 10 euro. | claude";
+        let count = |old: &str, new: &str| commit(&[("a.md", Some(old), Some(new))])[0].stated;
         let other = "- 2026-12-11 | Ann called. | <https://example.org/a>";
         for (old, new, expected) in [
             ("", mail, 1),
             ("", bill, 1),
             ("", file, 1),
             ("", "- 2026-12-10 | Pay. | mailto:ann@example.org", 1),
+            ("", guess, 1),
+            ("", "- 2026-12-10 | open | Pay Ann | claude", 1),
+            (
+                guess,
+                &format!("{guess}\n- 2026-12-11 | Ann called. | claude"),
+                1,
+            ),
             (mail, &format!("{other}\n{mail}"), 1),
             (
                 mail,
                 &format!("{other}\n{}", mail.replace("12-10", "12-12")),
                 1,
             ),
-            // Not from outside, or not stated as a fact.
+            // From the owner, or not stated as a fact.
+            ("", &format!("{guess} | proposed"), 0),
             ("", "- 2026-12-10 | Pay 10 euro. | owner", 0),
             ("", "- 2026-12-10 | Pay 10 euro. | people/ann.md", 0),
             ("", &format!("{mail} | proposed"), 0),
             ("", "- a note | with bars | https://example.org/a", 0),
             // A line that exists: renewed, edited, reordered, or with another source.
             (mail, &mail.replace("12-10", "12-12"), 0),
+            (guess, &guess.replace("12-10", "12-12"), 0),
+            (guess, &guess.replace("10 euro", "12 euro"), 0),
+            ("- 2026-12-10 | Pay 10 euro. | owner", guess, 0),
             (mail, &mail.replace("10 euro", "10 euro in May"), 0),
             (&format!("{mail}\n{other}"), &format!("{other}\n{mail}"), 0),
             ("- 2026-12-10 | Pay 10 euro. | owner", mail, 0),
@@ -965,7 +984,7 @@ mod tests {
         // A fact that moves from one file to another, also when the first one gets a new line.
         for (left, expected) in [("", 0), (other, 1)] {
             let result = commit(&[("a.md", Some(mail), Some(left)), ("b.md", None, Some(mail))]);
-            assert_eq!((result[0].outside, result[1].outside), (expected, 0));
+            assert_eq!((result[0].stated, result[1].stated), (expected, 0));
         }
         // A copy of a proposal that still waits.
         let waits = format!("{mail} | proposed");
@@ -973,7 +992,7 @@ mod tests {
             ("a.md", Some(&waits), Some(&waits)),
             ("b.md", None, Some(mail)),
         ]);
-        assert_eq!((result[0].outside, result[1].outside), (0, 1));
+        assert_eq!((result[0].stated, result[1].stated), (0, 1));
     }
 
     #[test]
@@ -1006,8 +1025,8 @@ mod tests {
             status: status.map(str::to_owned),
             ..Change::default()
         };
-        let outside = |change: Change| Change {
-            outside: 1,
+        let stated = |change: Change| Change {
+            stated: 1,
             ..change
         };
         let kept = |change: Change| Change { kept: 1, ..change };
@@ -1030,10 +1049,10 @@ mod tests {
             (Answer::Withdraw, of(0, 0, Some("current")), false),
             (Answer::Yes, of(0, 0, Some("replaced")), false),
             (Answer::No, of(0, 0, Some("replaced")), false),
-            (Answer::Yes, outside(of(0, 0, None)), true),
-            (Answer::Yes, outside(of(1, 0, None)), true),
-            (Answer::No, outside(of(0, 1, None)), false),
-            (Answer::Withdraw, outside(of(0, 1, None)), false),
+            (Answer::Yes, stated(of(0, 0, None)), true),
+            (Answer::Yes, stated(of(1, 0, None)), true),
+            (Answer::No, stated(of(0, 1, None)), false),
+            (Answer::Withdraw, stated(of(0, 1, None)), false),
             (Answer::Yes, kept(of(0, 1, None)), false),
             (Answer::No, kept(of(0, 1, None)), false),
             (Answer::Withdraw, kept(of(0, 1, None)), false),
@@ -1091,7 +1110,7 @@ mod tests {
             ),
             (
                 Change {
-                    outside: 1,
+                    stated: 1,
                     ..none()
                 },
                 true,
