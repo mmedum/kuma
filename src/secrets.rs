@@ -13,7 +13,7 @@ use regex::Regex;
 )]
 static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)*_]*(?:\s|$)"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)\]}*_]*(?:\s|$)"#,
     )
     .expect("a valid pattern")
 });
@@ -69,6 +69,11 @@ mod tests {
             ("my_password=hunter22", vec!["hunter22"]),
             ("Min pinkode er 4821.", vec!["4821"]),
             ("PIN: 4821,", vec!["4821"]),
+            (
+                "values = [\"blue\", \"password: hunter22\"]",
+                vec!["hunter22"],
+            ),
+            ("color = {note = \"password: hunter22\"}", vec!["hunter22"]),
             ("pinkode: 12345678", vec!["12345678"]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");

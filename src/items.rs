@@ -267,7 +267,8 @@ fn render(key: &str, value: &str) -> Result<String, NewError> {
     )))
 }
 
-/// The file name without `.md`: the short name, with the date first for a dated kind.
+/// The file name without `.md`: the short name, with the date first for a dated kind. A short
+/// name that already starts with that date keeps one.
 fn file_stem(
     kind: &Kind,
     request: &NewItem<'_>,
@@ -305,7 +306,16 @@ fn file_stem(
                         kind.name
                     ))
                 })?;
-            Ok(format!("{date}-{short}"))
+            let rest = short
+                .strip_prefix(date)
+                .and_then(|rest| rest.strip_prefix('-'))
+                .unwrap_or(&short);
+            if request.name.is_some() && rest.get(..10).is_some_and(is_date) {
+                return Err(NewError::Name(format!(
+                    "the file name starts with the date in `{field}`, {date}; leave the date out of the name `{short}`"
+                )));
+            }
+            Ok(format!("{date}-{rest}"))
         }
     }
 }
