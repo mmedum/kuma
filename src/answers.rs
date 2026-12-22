@@ -305,6 +305,9 @@ pub struct Edit {
     pub old: Option<Version>,
     /// The version that the commit stores; `None` for a deleted file.
     pub new: Option<Version>,
+    /// The versions that the store held, newest first. Only a change with
+    /// [`Change::altered`] depends on them.
+    pub earlier: Vec<Version>,
 }
 
 /// What the other files of a commit do, as far as it changes the meaning of one file's change.
@@ -343,9 +346,12 @@ pub struct Change {
     /// The ones among `confirmed` that can also be lines that went away beside another line that
     /// was edited, which the edit resembles more.
     pub unclear: usize,
-    /// Proposed or set-aside lines that went away, commitments put back to their earlier state,
-    /// and the `status` of a deleted item that waited.
+    /// Proposed or set-aside lines that went away, commitments put back to the line that the store
+    /// held before the proposal, and the `status` of a deleted item that waited.
     pub dropped: usize,
+    /// Commitments that lost their mark and stay with a state that is neither the proposed one nor
+    /// the one before it. This is no yes and no no, so no answer covers it.
+    pub altered: usize,
     /// The ones among `dropped` whose text the commit states without a mark elsewhere: in another
     /// section or file, or with another date.
     pub kept: usize,
@@ -367,7 +373,7 @@ impl Change {
         } else {
             self.dropped > 0 || self.confirmed > 0
         };
-        gone || self.stated > 0 || self.status.is_some()
+        gone || self.altered > 0 || self.stated > 0 || self.status.is_some()
     }
 
     /// Whether the change holds something that `answer` can be about. The record reads a commit
@@ -376,8 +382,8 @@ impl Change {
         let status = self.status.as_deref();
         match answer {
             Answer::Yes => self.confirmed > 0 || self.stated > 0 || status == Some("current"),
-            Answer::No => self.dropped > 0 || status == Some("rejected"),
-            Answer::Withdraw => self.dropped > 0 || status == Some("replaced"),
+            Answer::No => self.dropped + self.altered > 0 || status == Some("rejected"),
+            Answer::Withdraw => self.dropped + self.altered > 0 || status == Some("replaced"),
         }
     }
 
@@ -387,6 +393,7 @@ impl Change {
         let only = |wanted: &str| status.is_none_or(|status| status == wanted);
         let nothing_stated = self.confirmed == 0 && self.stated == 0;
         self.shows(answer)
+            && self.altered == 0
             && match answer {
                 Answer::Yes => (self.dropped == 0 || forgets) && only("current"),
                 Answer::No => nothing_stated && only("rejected"),
@@ -459,7 +466,7 @@ fn change_of(edit: &Edit, others: &Others) -> Change {
     let empty = Version::default();
     let old = edit.old.as_ref().unwrap_or(&empty);
     let new = edit.new.as_ref().unwrap_or(&empty);
-    let mut result = change(old, new, others);
+    let mut result = change(old, new, &edit.earlier, others);
     if edit.new.is_none() && old.status_waits() {
         result.status = None;
         result.dropped += 1;
@@ -484,7 +491,7 @@ fn change_of(edit: &Edit, others: &Others) -> Change {
 }
 
 /// The change from `old` to `new` of one file.
-fn change(old: &Version, new: &Version, others: &Others) -> Change {
+fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) -> Change {
     let mut added = minus(&new.lines, &old.lines);
     let mut result = Change::default();
     let mut plain = Vec::new();
@@ -508,10 +515,10 @@ fn change(old: &Version, new: &Version, others: &Others) -> Change {
             plain.push(line);
             continue;
         }
-        match take_commitment(&mut added, line) {
-            // The yes keeps the state; the no puts back the earlier one.
-            Some(true) => result.confirmed += 1,
-            Some(false) => result.dropped += 1,
+        match take_commitment(&mut added, line, earlier) {
+            Some(Stays::Confirmed) => result.confirmed += 1,
+            Some(Stays::PutBack) => result.dropped += 1,
+            Some(Stays::Altered) => result.altered += 1,
             None => gone.push(line),
         }
     }
@@ -523,8 +530,11 @@ fn change(old: &Version, new: &Version, others: &Others) -> Change {
         .into_iter()
         .partition(|line| line.commitment().is_some());
     for line in commitments {
-        if take_commitment(&mut added, line) == Some(true) {
-            result.confirmed += 1;
+        match take_commitment(&mut added, line, earlier) {
+            Some(Stays::Confirmed) => result.confirmed += 1,
+            Some(Stays::Altered) => result.altered += 1,
+            // The proposal waits in the other file, and the fact is back.
+            Some(Stays::PutBack) | None => {}
         }
     }
     confirm(plain, &mut added, &mut edited, &mut result);
@@ -549,19 +559,38 @@ fn change(old: &Version, new: &Version, others: &Others) -> Change {
     result
 }
 
+/// How a commitment stays that lost its mark.
+enum Stays {
+    /// With the proposed state, which is a yes.
+    Confirmed,
+    /// As the line without a mark that the store held last, which is a no.
+    PutBack,
+    /// With any other state.
+    Altered,
+}
+
 /// Takes the line of the same commitment without a mark, in the same section, out of `added`, and
-/// tells whether it keeps the state.
-fn take_commitment(added: &mut Vec<Line>, line: &Line) -> Option<bool> {
+/// tells how it stays.
+fn take_commitment(added: &mut Vec<Line>, line: &Line, earlier: &[Version]) -> Option<Stays> {
     let (date, state, what) = line.commitment()?;
-    let index = added.iter().position(|other| {
+    let same = |other: &Line| {
         !other.mark
             && other.section == line.section
             && other
                 .commitment()
                 .is_some_and(|(d, _, w)| d == date && w == what)
-    })?;
+    };
+    let index = added.iter().position(same)?;
     let taken = added.remove(index);
-    Some(taken.commitment().is_some_and(|(_, s, _)| s == state))
+    if taken.commitment().is_some_and(|(_, s, _)| s == state) {
+        return Some(Stays::Confirmed);
+    }
+    // An older state than the last one is no way back, because a later fact replaced it.
+    let last = earlier
+        .iter()
+        .find(|version| version.lines.iter().any(same));
+    let held = last.is_some_and(|version| version.lines.contains(&taken));
+    Some(if held { Stays::PutBack } else { Stays::Altered })
 }
 
 /// Pairs each of `lines`, which lost their mark, with the added line that states it as a fact, and
@@ -686,9 +715,14 @@ pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool
             continue;
         }
         let change = change_of(path);
-        if change.kept > 0 {
+        if change.kept == 0 && change.agrees(*answer, forgets) {
+            continue;
+        }
+        if change.altered > 0 {
+            messages.push(format!("{}: {CHANGED}", path.display()));
+        } else if change.kept > 0 {
             messages.push(format!("{}: {KEPT}", path.display()));
-        } else if !change.agrees(*answer, forgets) {
+        } else {
             let needs = match answer {
                 Answer::Yes => {
                     "a proposed or set-aside line that lost its mark, `status` going to `current`, or a fact that the owner did not state, and no proposed line that went away"
@@ -718,8 +752,14 @@ pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool
 /// The message for a line that loses its mark on the way to another place.
 const KEPT: &str = "a proposal goes away here, and the same save states it as a fact elsewhere or with another date; save the owner's yes in its own place first with --yes, and move or change it in a later save";
 
+/// The message for a commitment that loses its mark and changes its state in the same save.
+const CHANGED: &str = "a proposed commitment loses its mark and changes its state in one save; for the owner's yes, remove only the mark and save with --yes, then change the state in a later save; for a no, delete the line or put back the exact line from before the proposal, and save with --no";
+
 /// What to do about a change that needs an answer and has none.
 fn missing(change: &Change, forgets: bool) -> String {
+    if change.altered > 0 {
+        return CHANGED.to_owned();
+    }
     if change.kept > 0 {
         return KEPT.to_owned();
     }
@@ -826,7 +866,7 @@ mod tests {
             (
                 in_a(C),
                 in_a("- 2026-12-01 | open | Order boards | owner"),
-                (0, 1, 0),
+                (0, 0, 0),
             ),
             (in_a(C), "## A\n".to_owned(), (0, 1, 0)),
             (
@@ -844,6 +884,7 @@ mod tests {
             let result = change(
                 &version(&old, "current"),
                 &version(&new, "current"),
+                &[],
                 &Others::default(),
             );
             let found = (result.confirmed, result.dropped, result.stated);
@@ -861,6 +902,7 @@ mod tests {
                 path: PathBuf::from(path),
                 old: old.map(read),
                 new: new.map(read),
+                earlier: Vec::new(),
             })
             .collect();
         changes(&edits)
@@ -879,12 +921,16 @@ mod tests {
             confirmed: 1,
             ..Change::default()
         };
+        let altered = Change {
+            altered: 1,
+            ..Change::default()
+        };
         for (line, left, expected) in [
             (P, "", &moved),
             (P, fact, &confirmed),
             (P, edited, &confirmed),
             (C, "", &moved),
-            (C, "- 2026-12-01 | open | Order boards | owner", &moved),
+            (C, "- 2026-12-01 | open | Order boards | owner", &altered),
             (C, done, &confirmed),
         ] {
             let result = commit(&[("a.md", Some(line), Some(left)), ("b.md", None, Some(line))]);
@@ -1044,6 +1090,7 @@ mod tests {
             let result = change(
                 &version("", before),
                 &version("", after),
+                &[],
                 &Others::default(),
             );
             assert_eq!(result.status.as_deref(), expected, "{before} -> {after}");
@@ -1067,6 +1114,7 @@ mod tests {
                 path: PathBuf::from("people/jane-doe.md"),
                 old: item(before),
                 new: after,
+                earlier: Vec::new(),
             };
             let found = changes(&[edit]).remove(0).1;
             let expected = Change {
@@ -1091,6 +1139,10 @@ mod tests {
             ..change
         };
         let kept = |change: Change| Change { kept: 1, ..change };
+        let altered = |change: Change| Change {
+            altered: 1,
+            ..change
+        };
         let cases = [
             (Answer::Yes, of(1, 0, None), true),
             (Answer::Yes, of(0, 0, Some("current")), true),
@@ -1117,6 +1169,9 @@ mod tests {
             (Answer::Yes, kept(of(0, 1, None)), false),
             (Answer::No, kept(of(0, 1, None)), false),
             (Answer::Withdraw, kept(of(0, 1, None)), false),
+            (Answer::Yes, altered(of(1, 0, None)), false),
+            (Answer::No, altered(of(0, 1, None)), false),
+            (Answer::Withdraw, altered(of(0, 1, None)), false),
         ];
         for (answer, found, agrees) in cases {
             let notes = Notes {

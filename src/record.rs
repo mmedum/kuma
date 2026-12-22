@@ -163,6 +163,7 @@ fn drop_unproven_answers(store: &Path, commits: &mut [Commit]) -> Result<(), Err
                     path: PathBuf::from(&file),
                     old,
                     new: new.clone(),
+                    earlier: Vec::new(),
                 });
             }
         }

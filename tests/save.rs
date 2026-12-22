@@ -1393,33 +1393,110 @@ fn a_status_that_leaves_proposed_needs_an_answer() {
     }
 }
 
+/// A project page with `lines` under "Commitments".
+fn project(title: &str, lines: &[&str]) -> String {
+    format!(
+        "---\ntype: project\ntitle: {title}\nsummary: A project.\naliases: []\ncreated: 2026-12-01\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nstate: active\nreplaced_by:\n---\n\n## Purpose\n\n## Current state\n\n## Commitments\n\n{}\n\n## People\n\n## Tried and dropped\n\n## Where things live\n\n## Topics\n\n## Entries\n",
+        lines.join("\n")
+    )
+}
+
+const PROJECT: &str = "projects/shed.md";
+const OPEN: &str = "- 2026-12-01 | open | Order the boards | owner";
+const DROPPED: &str = "- 2026-12-01 | dropped 2026-12-10 | Order the boards | owner";
+const DONE: &str = "- 2026-12-01 | done 2026-12-20 | Order the boards | claude";
+const DONE_WAITS: &str = "- 2026-12-01 | done 2026-12-20 | Order the boards | claude | proposed";
+const OPEN_WAITS: &str = "- 2026-12-01 | open | Order the boards | claude | proposed";
+
 #[test]
 fn a_no_on_a_commitment_puts_back_its_earlier_state() {
-    let project = |line: &str| {
-        format!(
-            "---\ntype: project\ntitle: Shed\nsummary: A shed.\naliases: []\ncreated: 2026-12-01\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nstate: active\nreplaced_by:\n---\n\n## Purpose\n\n## Current state\n\n## Commitments\n\n{line}\n\n## People\n\n## Tried and dropped\n\n## Where things live\n\n## Topics\n\n## Entries\n"
-        )
-    };
-    let inferred = "- 2026-12-01 | done 2026-12-20 | Order the boards | claude | proposed";
-    let confirmed = "- 2026-12-01 | done 2026-12-20 | Order the boards | claude";
-    let restored = "- 2026-12-01 | open | Order the boards | owner";
-    let cases = [
-        (restored, "--no", Some(0)),
-        (restored, "--yes", Some(1)),
-        (confirmed, "--yes", Some(0)),
-        (confirmed, "--no", Some(1)),
+    // The lines that the store held in turn, the edit, and the options that fit it.
+    let cases: [(&[&str], &str, Lines); 7] = [
+        (&[OPEN, DONE_WAITS], OPEN, &["--no", "--withdraw"]),
+        (&[OPEN, DONE_WAITS], DONE, &["--yes"]),
+        (&[DONE_WAITS], OPEN, &[]),
+        (&[OPEN_WAITS], DONE, &[]),
+        // The source differs from the one that the store held.
+        (
+            &[OPEN, DONE_WAITS],
+            "- 2026-12-01 | open | Order the boards | claude",
+            &[],
+        ),
+        // A later fact replaced the open state.
+        (&[OPEN, DROPPED, DONE_WAITS], OPEN, &[]),
+        (
+            &[OPEN, DROPPED, DONE_WAITS],
+            DROPPED,
+            &["--no", "--withdraw"],
+        ),
     ];
-    for (after, option, expected) in cases {
-        let fixture = Fixture::new();
-        fixture.write("projects/shed.md", &project(inferred));
-        assert_eq!(fixture.save(&["projects/shed.md"]).0, Some(0));
-        fixture.write("projects/shed.md", &project(after));
-        let (code, stdout, stderr) =
-            fixture.kuma(&["save", "projects/shed.md", option, "projects/shed.md"]);
-        assert_eq!(
-            code, expected,
-            "{after} {option}\nstdout: {stdout}\nstderr: {stderr}"
-        );
+    for (held, after, fits) in cases {
+        for option in ["--yes", "--no", "--withdraw"] {
+            let fixture = Fixture::without_remote();
+            for line in held {
+                fixture.write(PROJECT, &project("Shed", &[line]));
+                assert_eq!(fixture.save(&[PROJECT]).0, Some(0), "{line}");
+            }
+            fixture.write(PROJECT, &project("Shed", &[after]));
+            let (code, stdout, stderr) = fixture.save(&[PROJECT, option, PROJECT]);
+            assert_eq!(
+                code,
+                Some(i32::from(!fits.contains(&option))),
+                "{held:?} -> {after} {option}\nstdout: {stdout}\nstderr: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_proposed_commitment_that_changes_with_its_yes_takes_two_saves() {
+    let message = "projects/shed.md: a proposed commitment loses its mark and changes its state in one save; for the owner's yes, remove only the mark and save with --yes, ";
+    let open = "- 2026-12-01 | open | Order the boards | claude";
+    let every: [Lines; 4] = [
+        &[],
+        &["--yes", PROJECT],
+        &["--no", PROJECT],
+        &["--withdraw", PROJECT],
+    ];
+    let fixture = Fixture::without_remote();
+    fixture.write(PROJECT, &project("Shed", &[OPEN_WAITS]));
+    assert_eq!(fixture.save(&[PROJECT]).0, Some(0));
+    let cases = [(DONE, &every[..])];
+    for (after, refused) in cases {
+        fixture.write(PROJECT, &project("Shed", &[after]));
+        for options in refused {
+            let (code, stdout, _) = fixture.save(&[&[PROJECT], *options].concat());
+            assert_eq!(code, Some(1), "{after} {options:?}: {stdout}");
+            assert!(stdout.starts_with(message), "{after} {options:?}: {stdout}");
+            assert_eq!(stdout.lines().count(), 1, "{stdout}");
+        }
+    }
+    // A "forget this" frees only what goes away.
+    fixture.write(PROJECT, &project("Shed", &[DONE]));
+    fixture.write("erased.md", &with_topic(&fixture));
+    let (code, stdout, _) = fixture.save(&[PROJECT, "erased.md"]);
+    assert_eq!(code, Some(1), "{stdout}");
+
+    for (line, options) in [(open, &["--yes", PROJECT][..]), (DONE, &[])] {
+        fixture.write(PROJECT, &project("Shed", &[line]));
+        let (code, stdout, stderr) = fixture.save(&[&[PROJECT], options].concat());
+        assert_eq!(code, Some(0), "{line}: {stdout}{stderr}");
+    }
+}
+
+#[test]
+fn a_proposed_commitment_that_moves_leaves_no_other_state_behind() {
+    let barn = "projects/barn.md";
+    for (after, expected) in [(DROPPED, 1), (OPEN, 0)] {
+        let fixture = Fixture::without_remote();
+        for line in [OPEN, DONE_WAITS] {
+            fixture.write(PROJECT, &project("Shed", &[line]));
+            assert_eq!(fixture.save(&[PROJECT]).0, Some(0), "{line}");
+        }
+        fixture.write(PROJECT, &project("Shed", &[after]));
+        fixture.write(barn, &project("Barn", &[DONE_WAITS]));
+        let (code, stdout, stderr) = fixture.save(&[PROJECT, barn]);
+        assert_eq!(code, Some(expected), "{after}: {stdout}{stderr}");
     }
 }
 
@@ -1931,6 +2008,14 @@ fn the_log_shows_an_answer_only_when_the_diff_agrees() {
     assert_eq!(fixture.save(&[ann]).0, Some(0));
     fixture.write(ann, &none.replace("Jane Doe", "Ann Bee"));
     assert_eq!(commit(&fixture, Some(&none), "Yes"), "");
+
+    // An older kuma accepted a no for a commitment that got a state which the store never held.
+    for (trailer, expected) in [("No", "rejected"), ("Withdraw", "withdrawn")] {
+        let fixture = Fixture::without_remote();
+        commit(&fixture, Some(&jane(&[OPEN_WAITS], "current")), "Used");
+        let done = jane(&[DONE], "current");
+        assert_eq!(commit(&fixture, Some(&done), trailer), expected);
+    }
 
     // A path that is none of the store does not stop the log.
     let fixture = with_jane(&[]);

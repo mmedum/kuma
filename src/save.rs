@@ -448,13 +448,37 @@ fn answer_disagreements(
                 .success()
                 .then(|| Version::read(&text(&old.stdout))),
             new,
+            earlier: Vec::new(),
         });
+    }
+    let mut changes = answers::changes(&edits);
+    if changes.iter().any(|(_, change)| change.altered > 0) {
+        for (edit, (_, change)) in edits.iter_mut().zip(&changes) {
+            if change.altered > 0 {
+                edit.earlier = earlier_versions(store, &edit.path)?;
+            }
+        }
+        changes = answers::changes(&edits);
     }
     Ok(answers::disagreements(
         notes,
-        &answers::changes(&edits),
+        &changes,
         answers::forgets(&edits),
     ))
+}
+
+/// The versions of a file in the history of HEAD, newest first.
+fn earlier_versions(store: &Path, file: &Path) -> Result<Vec<Version>, Error> {
+    let mut literal = OsString::from(":(literal)");
+    literal.push(file);
+    let arguments = ["rev-list", "HEAD", "--"].map(OsStr::new);
+    let commits = git_ok(store, arguments.into_iter().chain([literal.as_os_str()]))?;
+    let objects: Vec<String> = commits
+        .lines()
+        .map(|commit| format!("{commit}:{}", file.display()))
+        .collect();
+    let versions = blobs(store, &objects)?.into_iter().flatten();
+    Ok(versions.map(|bytes| Version::read(&text(&bytes))).collect())
 }
 
 /// A copy of the files that a commit would store, in a temporary folder that is removed when
