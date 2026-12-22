@@ -13,7 +13,8 @@ use crate::body::LinkForm;
 use crate::check;
 use crate::front_matter::Value;
 use crate::items::{self, Listed};
-use crate::kinds::FieldType;
+use crate::kinds::{FieldType, Kind};
+use crate::location::normalize;
 use crate::rules::{self, Document};
 use crate::store::{self, Place};
 
@@ -75,7 +76,7 @@ pub fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, check::Erro
             continue;
         }
         let place = store::place(&file, &kinds);
-        if matches!(place, Place::KindFile | Place::Misplaced) {
+        if place == Place::KindFile || !store::is_markdown(&file) {
             files.insert(file.clone(), items::no_item(file));
             continue;
         }
@@ -93,12 +94,12 @@ pub fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, check::Erro
         let doc = Document::new(file, place, text, true, kind, Rc::clone(&kind_names));
         if doc.front_matter.is_err() {
             unread.push(format!(
-                "{} cannot be read, so its links are left out",
+                "the field block of {} cannot be read, so its links are left out",
                 doc.path.display()
             ));
-        } else if place == Place::NoKind {
+        } else if matches!(place, Place::NoKind | Place::Misplaced) {
             unread.push(format!(
-                "no readable kind declares the folder of {}, so its links are left out",
+                "no readable kind declares the folder of {}, so its fields are left out",
                 doc.path.display()
             ));
         }
@@ -149,11 +150,13 @@ fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
             targets.extend(
                 values
                     .iter()
-                    .map(|value| (field.key.clone(), PathBuf::from(value))),
+                    .map(|value| (field.key.clone(), normalize(Path::new(value)))),
             );
         }
     }
-    if let Some(body) = doc.readable_body() {
+    // The text of a source item is raw material, so a link in it is no relation.
+    let raw = doc.kind().is_some_and(Kind::is_source) || store::is_raw_place(&doc.path);
+    if let Some(body) = doc.body.as_ref().filter(|_| !raw) {
         let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
         for link in &body.links {
             if link.form == LinkForm::DoubleBracket {
@@ -163,17 +166,18 @@ fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
                 let place = if link.section.is_empty() {
                     "link".to_owned()
                 } else {
-                    // A tab in a heading would split the column.
-                    format!("## {}", link.section.replace('\t', " "))
+                    // A tab or a line break in a heading would split the line.
+                    let words: Vec<&str> = link.section.split_whitespace().collect();
+                    format!("## {}", words.join(" "))
                 };
                 targets.push((place, target));
             }
         }
+        targets.extend(
+            rules::sources(body)
+                .into_iter()
+                .map(|path| ("source".to_owned(), path)),
+        );
     }
-    targets.extend(
-        rules::sources(doc)
-            .into_iter()
-            .map(|path| ("source".to_owned(), path)),
-    );
     targets
 }

@@ -330,7 +330,8 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - Tabs separate the columns. `in` means that the other file points to this one, and `out` that this one points to it.
 - The second column is where the relation is written: a field, the section of a link, `link` for a link outside every section, or `source` for the source of a dated line.
 - The core and `erased.md` count as files that point. The text of a source item does not, because it is raw material.
-- A file that the store does not hold shows with the status `missing`. An item that cannot be read is named on stderr.
+- An image counts as a link. An HTML link and a link in double brackets do not, because a save refuses both. A link of a file to itself is left out.
+- A file that the store does not hold shows with the status `missing`. A markdown file whose fields or links cannot be read is named on stderr.
 
 ## Status and replacement
 

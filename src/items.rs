@@ -420,12 +420,15 @@ pub struct Listed {
 }
 
 impl fmt::Display for Listed {
-    // The field parser rejects tabs and line breaks, so no column holds the separator.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "{}\t{}\t{}\t{}",
-            self.path.display(),
+            // The field parser rejects tabs and line breaks in a title, but a file name can hold one.
+            self.path
+                .display()
+                .to_string()
+                .replace(char::is_control, " "),
             self.kind,
             self.status,
             self.title

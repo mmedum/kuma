@@ -4,6 +4,7 @@
 //! the links between source items and raw files read the whole store, because a change to one
 //! file breaks rules in files that did not change.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -101,7 +102,7 @@ impl Document {
 
     /// The body, for the rules that read the body: the core, the erased list and every item
     /// except sources.
-    pub(crate) fn readable_body(&self) -> Option<&Body> {
+    fn readable_body(&self) -> Option<&Body> {
         match (self.place, self.kind()) {
             (Place::Core | Place::Erased, _) => self.body.as_ref(),
             (Place::Item(_), Some(kind)) if !kind.is_source() => self.body.as_ref(),
@@ -789,22 +790,26 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
     if valid { None } else { write }
 }
 
-/// The files of the store that the dated lines of `doc` name as their source.
-pub(crate) fn sources(doc: &Document) -> Vec<PathBuf> {
-    let Some(body) = doc.readable_body() else {
-        return Vec::new();
-    };
+/// The files of the store that the dated lines of `body` name as their source.
+///
+/// A line counts in every section and also when K009 rejects it, because a relation that is left
+/// out looks like none.
+pub(crate) fn sources(body: &Body) -> Vec<PathBuf> {
     body.items
         .iter()
         .filter_map(|item| {
-            let form = line_form(doc, &item.section)?;
             let line = COMMENT.replace_all(&item.text, "");
-            if dated_line_error(&line, form).is_some() {
-                return None;
+            let (_, line) = line.split_once(' ')?;
+            let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
+            while parts.last().is_some_and(|last| MARKS.contains(last)) {
+                parts.pop();
             }
-            let mut parts = line.rsplit('|').map(str::trim);
-            let source = parts.find(|part| !MARKS.contains(part))?;
-            is_store_path(source).then(|| PathBuf::from(source))
+            let source = *parts.last()?;
+            (parts.len() >= 3
+                && DATE_SHAPE.is_match(parts[0])
+                && !source.contains(':')
+                && is_store_path(source))
+            .then(|| PathBuf::from(source))
         })
         .collect()
 }
@@ -1074,16 +1079,35 @@ pub(crate) fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
         .components()
         .map(|part| part.as_os_str().to_string_lossy().into_owned())
         .collect();
-    for part in target.split('/') {
-        match part {
+    for part in target.split('/').map(percent_decoded) {
+        match part.as_ref() {
             "" | "." => {}
             ".." => {
                 parts.pop()?;
             }
-            _ => parts.push(part.to_owned()),
+            _ => parts.push(part.into_owned()),
         }
     }
     Some(parts.iter().collect())
+}
+
+/// The text with each `%2D` and the like as its character, or as written when that is no UTF-8.
+fn percent_decoded(text: &str) -> Cow<'_, str> {
+    if !text.contains('%') {
+        return Cow::Borrowed(text);
+    }
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&first, tail)) = rest.split_first() {
+        let hex = tail
+            .get(..2)
+            .filter(|hex| first == b'%' && hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(hex.unwrap_or(first));
+        rest = if hex.is_some() { &tail[2..] } else { tail };
+    }
+    String::from_utf8(bytes).map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 /// Whether `value` is written plainly: no empty part, `.` or `..`, and no `/` at either end.

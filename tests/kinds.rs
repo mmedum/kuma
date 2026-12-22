@@ -1061,10 +1061,116 @@ fn links_names_what_it_cannot_read() {
     assert_eq!(
         stdout,
         "in\t## Work\thot.md\t-\t-\t\n\
+         in\tlink\tdecisions/2026-12-01-larch.md\t-\tno kind\tUse larch\n\
          out\t## People\tpeople/jane-doe.md\tperson\tcurrent\tJane Doe\n\
          out\tsource\tsources/plan.md\tsource\t-\tThe plan\n"
     );
     for path in ["facts/broken.md", "decisions/2026-12-01-larch.md"] {
         assert!(stderr.contains(path), "{path}: {stderr}");
     }
+}
+
+/// What `kuma links people/jane-doe.md` prints when `path` holds `text`, and the whole of stderr.
+fn links_to_jane(path: &str, text: &str) -> (String, String) {
+    let store = linked_store();
+    fs::write(
+        store.root().join("projects/shed.md"),
+        "---\ntitle: x\n---\n",
+    )
+    .unwrap();
+    let full = store.root().join(path);
+    fs::create_dir_all(full.parent().unwrap()).unwrap();
+    fs::write(full, text).unwrap();
+    let (code, stdout, stderr) = store.kuma(&["links", "people/jane-doe.md"]);
+    assert_eq!(code, Some(0), "{path}: {stderr}");
+    (stdout, stderr)
+}
+
+#[test]
+fn links_reads_every_form_in_which_a_file_points_to_another() {
+    let fact = |body: &str| {
+        format!("---\ntype: fact\ntitle: F\nstatus: current\nreplaced_by:\n---\n\n{body}\n")
+    };
+    let line = "- 2026-12-01 | Jane leads | people/jane-doe.md";
+    let core = |body: &str| format!("---\ntitle: Core\n---\n\n{body}\n");
+    for (path, text, expected) in [
+        ("hot.md", core(line), "in\tsource\thot.md\t-\t-\t\n"),
+        ("erased.md", core(line), "in\tsource\terased.md\t-\t-\t\n"),
+        (
+            "facts/f.md",
+            fact(&format!("## Topics\n\n{line} <!-- a note -->")),
+            "in\tsource\tfacts/f.md\tfact\tcurrent\tF\n",
+        ),
+        (
+            "facts/f.md",
+            fact("* 2026-13-01 | A bad date | people/jane-doe.md | proposed"),
+            "in\tsource\tfacts/f.md\tfact\tcurrent\tF\n",
+        ),
+        ("facts/f.md", fact("- one | two | people/jane-doe.md"), ""),
+        (
+            "facts/f.md",
+            fact("[J](../people/jane%2Ddoe.md)"),
+            "in\tlink\tfacts/f.md\tfact\tcurrent\tF\n",
+        ),
+        (
+            "facts/f.md",
+            fact("![J](../people/jane-doe.md)"),
+            "in\tlink\tfacts/f.md\tfact\tcurrent\tF\n",
+        ),
+        ("facts/f.md", fact("[[people/jane-doe.md]]"), ""),
+        (
+            "facts/f.md",
+            fact("## A\n\n## B\tand&#10;C [J](../people/jane-doe.md)"),
+            "in\t## B and C J\tfacts/f.md\tfact\tcurrent\tF\n",
+        ),
+        (
+            "facts/f.md",
+            fact("").replace("replaced_by:", "replaced_by: ./people/jane-doe.md"),
+            "in\treplaced_by\tfacts/f.md\tfact\tcurrent\tF\n",
+        ),
+        (
+            "people/jane-doe.md",
+            fact("[me](jane-doe.md)").replace("fact", "person"),
+            "",
+        ),
+    ] {
+        let (stdout, stderr) = links_to_jane(path, &text);
+        assert_eq!((stdout.as_str(), stderr.as_str()), (expected, ""), "{text}");
+    }
+    for (path, link) in [
+        ("README.md", "people/jane-doe.md"),
+        ("people/sub/deep.md", "../jane-doe.md"),
+        ("notes/n.md", "../people/jane-doe.md"),
+    ] {
+        let (stdout, stderr) = links_to_jane(path, &core(&format!("[J]({link})")));
+        assert_eq!(stdout, format!("in\tlink\t{path}\t-\tno kind\tCore\n"));
+        assert!(stderr.contains(path), "{path}: {stderr}");
+    }
+}
+
+#[test]
+fn links_prints_no_address_and_no_symlink_as_a_file() {
+    let store = linked_store();
+    let mut shed = store.read("projects/shed.md");
+    shed = shed.replace(
+        "- 2026-12-01 | Started | owner",
+        "- 2026-12-01 | Mail came | mailto:jane@example.com",
+    );
+    shed += "\n<jane@example.com> [gone](../people/no%0Aone.md)\n";
+    fs::write(store.root().join("projects/shed.md"), shed).unwrap();
+    let outside = store.home.path().join("outside.md");
+    fs::write(&outside, "---\ntitle: O\n---\n\n[S](../projects/shed.md)\n").unwrap();
+    fs::create_dir_all(store.root().join("facts")).unwrap();
+    std::os::unix::fs::symlink(&outside, store.root().join("facts/outside.md")).unwrap();
+    let (code, stdout, stderr) = store.kuma(&["links", "people/../projects/shed.md"]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert_eq!(
+        stdout,
+        "in\t## Work\thot.md\t-\t-\t\n\
+         in\tlink\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
+         in\tproject\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
+         out\t## People\tpeople/jane-doe.md\tperson\tcurrent\tJane Doe\n\
+         out\t## People\tpeople/no one.md\t-\tmissing\t\n\
+         out\tsource\tsources/plan.md\tsource\t-\tThe plan\n"
+    );
 }
