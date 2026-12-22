@@ -12,7 +12,8 @@ pub enum Severity {
     Warning,
 }
 
-/// The rules of Kuma's own check. Each has a code that never changes.
+/// The rules of Kuma's own check. Each has a code that never changes. K011 stays unused,
+/// because it stands for a personal number, which Kuma does not look for (D-35).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rule {
     /// K001: the field block is missing or cannot be read.
@@ -35,8 +36,6 @@ pub enum Rule {
     InvalidDatedLine,
     /// K010: a key, a token or a password.
     Secret,
-    /// K011: a number that looks like a card, an IBAN or a national identity number.
-    PersonalNumber,
     /// K012: a page over 500 lines or 40,000 characters.
     PageTooLong,
     /// K013: the core over 200 lines.
@@ -81,7 +80,6 @@ impl Rule {
             Rule::TooManyRelated => "K008",
             Rule::InvalidDatedLine => "K009",
             Rule::Secret => "K010",
-            Rule::PersonalNumber => "K011",
             Rule::PageTooLong => "K012",
             Rule::CoreTooLong => "K013",
             Rule::UnknownField => "K014",

@@ -305,17 +305,19 @@ fn run_check(flag: Option<&Path>, env: &Env, paths: &[PathBuf]) -> ExitCode {
 }
 
 fn run_kinds(flag: Option<&Path>, env: &Env) -> ExitCode {
-    let kinds = match location::open(flag, env)
+    let (store, kinds) = match location::open(flag, env)
         .map_err(|error| error.to_string())
-        .and_then(|store| check::load_kinds(&store).map_err(|error| error.to_string()))
-    {
-        Ok(kinds) => kinds,
+        .and_then(|store| match check::load_kinds(&store) {
+            Ok(kinds) => Ok((store, kinds)),
+            Err(error) => Err(error.to_string()),
+        }) {
+        Ok(opened) => opened,
         Err(message) => return fail("kuma kinds", &message),
     };
     for kind in &kinds.kinds {
         println!("{}", items::describe(kind));
     }
-    for finding in &kinds.findings {
+    for finding in check::kind_findings(&store, &kinds) {
         eprintln!("{finding}");
     }
     if kinds.findings.is_empty() {

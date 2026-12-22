@@ -66,7 +66,7 @@ Claude runs the others (D-21).
 
 | Path in the store | Content |
 |---|---|
-| `.kuma.toml` | The format of the store and the levels of the never rules. See [The store file](#the-store-file). |
+| `.kuma.toml` | The format of the store and the level of the never rules. See [The store file](#the-store-file). |
 | `.rumdl.toml` | The markdown rules of the items. Which other tool files a store gets is open ([#8](https://github.com/mmedum/kuma/issues/8)). |
 | `kinds/` | Two files per kind: `<kind>.toml`, the definition, and `<kind>.md`, the template. |
 | One folder per kind, such as `people/` | The items. One item is one file, directly in the folder of its kind. |
@@ -84,12 +84,11 @@ store_format = 1
 
 [never]
 secrets = "block"
-personal_numbers = "warn"
 allowed = []
 ```
 
 - `store_format` is a whole number. `kuma` refuses every command on a store of another format. For a newer format it asks for a newer `kuma`; for an older one it names both formats.
-- `[never]` sets a level for each category of the never rules, and `allowed` lists the false alarms that the owner allowed. See [What is too sensitive](security.md#what-is-too-sensitive).
+- `[never]` sets the level of the never rules in `secrets`, and `allowed` lists the false alarms that the owner allowed. See [What is too sensitive](security.md#what-is-too-sensitive).
 - When `kuma` cannot parse `.kuma.toml`, every command stops with exit 2 and names the file.
 - When the commit would hold a `[never]` table that `kuma` cannot read, `kuma` refuses the save and names the file and the line. It does not fall back to the defaults, and reading the store still works (D-31).
 
@@ -167,7 +166,7 @@ Each rule about a kind lives once, in the texts of the kind, and an item holds d
 | The dated line | One form everywhere. See [Dated lines](#dated-lines). |
 | Identity | The path of an item is its identity. |
 | Links | See [Links](#links). |
-| Never rules | The rules are the same in every store. A store sets only their levels. See [What is too sensitive](security.md#what-is-too-sensitive). |
+| Never rules | The rules are the same in every store. A store sets only their level. See [What is too sensitive](security.md#what-is-too-sensitive). |
 | Size limits | See [Checks](#checks). Whether a single item gets a limit is open ([#10](https://github.com/mmedum/kuma/issues/10)). |
 | `history` and `source` | They may gain fields. They cannot be deleted or have their behavior changed, because the size limit and the raw files depend on them. |
 
@@ -185,7 +184,7 @@ Claude edits the items that no longer fit, as ordinary edits.
 The change to the kind and the edits to its items land in one commit.
 `kuma` never rewrites items by itself (D-08).
 
-A change that lowers a level in `[never]` or adds to the allowance list needs `kuma save --confirm`; see [The never rules](security.md#the-never-rules).
+A change that lowers the level in `[never]` or adds to the allowance list needs `kuma save --confirm`; see [The never rules](security.md#the-never-rules).
 The owner's yes for the other changes to the rules is planned; see [Changing a kind](plans/2026-12-21-first-build.md#changing-a-kind) in the plan.
 
 `kuma save` and the store's pre-commit hook read the kind files as the commit holds them, not as they are on disk; the `kuma check` command reads the disk.
@@ -421,6 +420,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-32 | [A hook guards the changes that loosen the never rules](#d-32-a-hook-guards-the-changes-that-loosen-the-never-rules) | accepted |
 | D-33 | [The browser view is a static copy](#d-33-the-browser-view-is-a-static-copy) | accepted |
 | D-34 | [One review a week, and no warnings at a save](#d-34-one-review-a-week-and-no-warnings-at-a-save) | accepted |
+| D-35 | [Kuma does not look for personal numbers](#d-35-kuma-does-not-look-for-personal-numbers) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -580,9 +580,8 @@ Status: accepted
 
 The store belongs to the owner, who decides what it may hold.
 A key or a token is almost never wanted in a memory, so `secrets` blocks by default.
-A card or identity number looks like an ordinary number far more often than a token does, and the owner may want to keep one, so `personal_numbers` warns by default.
 
-Rejected: a check that no setting can turn off; blocking personal numbers in every store.
+Rejected: a check that no setting can turn off.
 
 ### D-19: The rules for secrets come from the betterleaks command
 
@@ -739,6 +738,17 @@ Status: accepted
 
 An item without links is not an error, so a warning at each save would be noise.
 One short review gathers what needs the owner's attention: what was set aside, what is past its limit, what nothing links to, and the counts of the week.
+
+### D-35: Kuma does not look for personal numbers
+
+Status: accepted
+
+The owner decides which numbers the store holds.
+A card, account or identity number looks like an ordinary number. The check digit of a card lets one in ten random numbers through, so rows of amounts and years give false alarms.
+Detection tools such as Amazon Macie and Microsoft Purview lower that rate with a list of words that must stand near the number.
+Such a list needs upkeep for each language and country, and it misses a number without its word.
+
+Rejected: a check of the number alone; a check that also needs a word near the number; a warning that the owner switches off.
 
 ## Known weak points
 

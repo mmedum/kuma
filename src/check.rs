@@ -20,11 +20,11 @@ use crate::store;
 /// The result of a check.
 #[derive(Debug)]
 pub struct Report {
-    /// Every finding, sorted by path, line and rule.
+    /// Every finding, each once, sorted by path, line, rule and message.
     pub findings: Vec<Finding>,
     /// How many files the rules for one file read, without the hidden files.
     pub files_checked: usize,
-    /// The secrets and personal numbers that the findings are about.
+    /// The secrets that the findings are about.
     pub values: never::Values,
 }
 
@@ -93,13 +93,16 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
     // A kind file that cannot be read stops every save, so its findings always show (D-31).
     let mut findings = kinds.findings.clone();
     let mut files_checked = 0;
-    // Every selected file is read for the never rules, kind files and raw files included.
+    // Every selected file is read for the never rules, kind files and raw files included. Every
+    // kind file is read too, because the findings of a kind and of its items quote it.
     let kind_texts: Vec<(&PathBuf, String)> = kind_files
         .iter()
-        .filter(|(path, _)| is_selected(path))
         .map(|(path, bytes)| (path, String::from_utf8_lossy(bytes).into_owned()))
         .collect();
-    files_checked += kind_texts.len();
+    files_checked += kind_files
+        .iter()
+        .filter(|(path, _)| is_selected(path))
+        .count();
     let mut texts: Vec<(&Path, &str)> = kind_texts
         .iter()
         .map(|(p, t)| (p.as_path(), t.as_str()))
@@ -138,8 +141,10 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
             never::LEFT_OUT.clone_into(&mut finding.message);
         }
     }
-    findings.extend(never_findings);
-    findings.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
+    findings.extend(never_findings.into_iter().filter(|f| is_selected(&f.path)));
+    findings.sort_by(|a, b| {
+        (&a.path, a.line, a.rule, &a.message).cmp(&(&b.path, b.line, b.rule, &b.message))
+    });
     findings.dedup();
     Ok(Report {
         findings,
@@ -284,6 +289,29 @@ fn index(documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
             .collect(),
         kinds: kinds.kinds.clone(),
     }
+}
+
+/// The findings of `kinds`, the kinds of the store at `store_dir`, without the text of a secret
+/// that a kind file holds. Without the never rules, no message shows.
+pub fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
+    if kinds.findings.is_empty() {
+        return Vec::new();
+    }
+    let checked = run(store_dir, Some(&[]));
+    let mut findings = kinds.findings.clone();
+    for finding in &mut findings {
+        match &checked {
+            Ok(report) if report.values.are_in(&finding.message) => {
+                never::LEFT_OUT.clone_into(&mut finding.message);
+            }
+            Ok(_) => {}
+            Err(_) => {
+                "its message is left out, because the never rules cannot check it for secrets; run kuma check"
+                    .clone_into(&mut finding.message);
+            }
+        }
+    }
+    findings
 }
 
 /// Reads the kinds of the store at `store_dir` from the disk.

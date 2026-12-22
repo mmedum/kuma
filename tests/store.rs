@@ -91,7 +91,7 @@ fn init_creates_a_checked_git_store_at_the_default_place() {
     );
     assert_eq!(
         text(&store.join(".kuma.toml")),
-        "store_format = 1\n\n# The never rules: each category is \"block\", \"warn\" or \"off\".\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\n# The SHA-256 of each matched text that the owner allowed as a false alarm.\nallowed = []\n"
+        "store_format = 1\n\n# The never rules: the level of secrets is \"block\", \"warn\" or \"off\".\n[never]\nsecrets = \"block\"\n# The SHA-256 of each matched text that the owner allowed as a false alarm.\nallowed = []\n"
     );
     assert!(store.join(".git").is_dir());
     assert!(store.join(".rumdl.toml").is_file());

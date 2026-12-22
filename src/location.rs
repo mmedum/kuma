@@ -41,13 +41,12 @@ style = "fenced"
 style = "backtick"
 "##;
 
-/// The store file of a new store: its format and the default levels of the never rules (D-18).
+/// The store file of a new store: its format and the default level of the never rules (D-18).
 const STORE_FILE_TEXT: &str = r#"store_format = 1
 
-# The never rules: each category is "block", "warn" or "off".
+# The never rules: the level of secrets is "block", "warn" or "off".
 [never]
 secrets = "block"
-personal_numbers = "warn"
 # The SHA-256 of each matched text that the owner allowed as a false alarm.
 allowed = []
 "#;

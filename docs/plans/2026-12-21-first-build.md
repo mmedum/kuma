@@ -267,7 +267,7 @@ These rows and rules move into [Security](../security.md) in the change that bui
 | Group | Content | Rule |
 |---|---|---|
 | Never | Full bodies of mail or documents that Claude read from the owner's services | No check finds them. A credential that reached a commit is changed at its source. |
-| Only when the owner states it | Health; amounts and balances; family and relationship matters; sensitive facts about other people | Claude never infers these and never takes them from mail or documents. |
+| Only when the owner states it | Health; amounts and balances; account, card and identity numbers; family and relationship matters; sensitive facts about other people | Claude never infers these and never takes them from mail or documents. |
 
 ### The never rules
 

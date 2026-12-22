@@ -1,5 +1,5 @@
-//! The never rules: K010 for secrets and K011 for personal numbers, at the levels and with the
-//! allowance list that `.kuma.toml` sets (D-18, D-20).
+//! The never rules: K010 for secrets, at the level and with the allowance list that `.kuma.toml`
+//! sets (D-18, D-20).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -31,8 +31,6 @@ pub enum Level {
 pub struct Settings {
     /// The level of the keys, tokens and passwords.
     pub secrets: Level,
-    /// The level of card, IBAN and national identity numbers.
-    pub personal_numbers: Level,
     /// The SHA-256 of each matched text that the owner allowed as a false alarm.
     pub allowed: BTreeSet<String>,
 }
@@ -46,7 +44,6 @@ struct StoreFile {
 #[serde(deny_unknown_fields)]
 struct Table {
     secrets: Level,
-    personal_numbers: Level,
     #[serde(default)]
     allowed: Vec<Allowed>,
 }
@@ -87,11 +84,10 @@ pub fn read(store_dir: &Path) -> Result<Settings, String> {
 pub fn parse(text: &str) -> Result<Settings, String> {
     let parsed: StoreFile = toml::from_str(text).map_err(|error| error.to_string())?;
     let table = parsed.never.ok_or_else(|| {
-        "the table `[never]` is missing; it sets `secrets` and `personal_numbers` to block, warn or off".to_owned()
+        "the table `[never]` is missing; it sets `secrets` to block, warn or off".to_owned()
     })?;
     Ok(Settings {
         secrets: table.secrets,
-        personal_numbers: table.personal_numbers,
         allowed: table
             .allowed
             .into_iter()
@@ -122,21 +118,12 @@ impl Level {
 /// `allowed`. Tightening is not listed, because it cannot let a secret in (D-32).
 pub fn loosened(old: &Settings, new: &Settings) -> Vec<String> {
     let mut changes = Vec::new();
-    for (name, before, after) in [
-        ("secrets", old.secrets, new.secrets),
-        (
-            "personal_numbers",
-            old.personal_numbers,
-            new.personal_numbers,
-        ),
-    ] {
-        if after.strength() < before.strength() {
-            changes.push(format!(
-                "{name} goes from {} to {}",
-                before.name(),
-                after.name()
-            ));
-        }
+    if new.secrets.strength() < old.secrets.strength() {
+        changes.push(format!(
+            "secrets goes from {} to {}",
+            old.secrets.name(),
+            new.secrets.name()
+        ));
     }
     for hash in new.allowed.difference(&old.allowed) {
         changes.push(format!("`allowed` gains {hash}"));
@@ -145,8 +132,7 @@ pub fn loosened(old: &Settings, new: &Settings) -> Vec<String> {
 }
 
 /// The text that takes the place of a message with a value that the never rules found.
-pub const LEFT_OUT: &str =
-    "the text is left out, because it can repeat a secret or a personal number";
+pub const LEFT_OUT: &str = "the text is left out, because it can repeat a secret";
 
 /// The values that the never rules found, so that no message repeats one.
 #[derive(Debug, Default)]
@@ -154,12 +140,14 @@ pub struct Values(Vec<String>);
 
 impl Values {
     /// Whether `message` holds one of the values. A value of at least 8 letters and digits also
-    /// counts when its spaces, its punctuation or its case differ.
+    /// counts when its spaces, its punctuation or its case differ. An error can
+    /// print a value escaped.
     pub fn are_in(&self, message: &str) -> bool {
         let plain = plain(message);
         self.0.iter().any(|value| {
             let short = self::plain(value);
             message.contains(value.as_str())
+                || message.contains(&value.escape_debug().to_string())
                 || (short.chars().count() >= 8 && plain.contains(&short))
         })
     }
@@ -175,12 +163,11 @@ fn plain(text: &str) -> String {
 struct Candidate {
     text: usize,
     line: usize,
-    rule: Rule,
     what: String,
     value: String,
 }
 
-/// K010 and K011 in each text, as paths from the store root with their text, and the values that
+/// K010 in each text, as paths from the store root with their text, and the values that
 /// they are about.
 ///
 /// Betterleaks runs only when `secrets` is not off, so a store with secrets off needs no
@@ -196,7 +183,6 @@ pub fn findings(
             candidates.push(Candidate {
                 text: hit.text,
                 line: hit.line,
-                rule: Rule::Secret,
                 what: format!("a secret that the Betterleaks rule `{}` matches", hit.rule),
                 value: hit.value,
             });
@@ -209,20 +195,8 @@ pub fn findings(
                     candidates.push(Candidate {
                         text: index,
                         line: number + 1,
-                        rule: Rule::Secret,
                         what: "a password".to_owned(),
                         value: value.to_owned(),
-                    });
-                }
-            }
-            if settings.personal_numbers != Level::Off {
-                for (name, value) in secrets::personal_numbers(line) {
-                    candidates.push(Candidate {
-                        text: index,
-                        line: number + 1,
-                        rule: Rule::PersonalNumber,
-                        what: name.to_owned(),
-                        value,
                     });
                 }
             }
@@ -236,25 +210,18 @@ pub fn findings(
             if settings.allowed.contains(&hash) {
                 return None;
             }
-            let (level, advice) = match candidate.rule {
-                Rule::Secret => (
-                    settings.secrets,
-                    "keep it in the password manager, and change it at its source",
-                ),
-                _ => (settings.personal_numbers, "keep it only if the owner stated it"),
-            };
             values.push(candidate.value);
             Some(Finding {
                 path: texts[candidate.text].0.to_path_buf(),
                 line: candidate.line,
-                rule: candidate.rule,
-                severity: if level == Level::Block {
+                rule: Rule::Secret,
+                severity: if settings.secrets == Level::Block {
                     Severity::Error
                 } else {
                     Severity::Warning
                 },
                 message: format!(
-                    "the line seems to hold {}; {advice}; for a false alarm, add \"{hash}\" to `allowed` under [never] in {STORE_FILE}, with the owner's yes",
+                    "the line seems to hold {}; keep it in the password manager, and change it at its source; for a false alarm, add \"{hash}\" to `allowed` under [never] in {STORE_FILE}, with the owner's yes",
                     candidate.what
                 ),
             })

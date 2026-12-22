@@ -249,9 +249,8 @@ title: Erased
     ),
 ];
 
-/// The store file of a new store, with the default levels of the never rules.
-const STORE_FILE: &str =
-    "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\n";
+/// The store file of a new store, with the default level of the never rules.
+const STORE_FILE: &str = "store_format = 1\n[never]\nsecrets = \"block\"\n";
 
 const FACT: &str = "facts/workshop-hours.md";
 const PERSON: &str = "people/jane-doe.md";
@@ -618,24 +617,14 @@ fn k010_rejects_a_secret_even_in_a_source() {
     let store = Store::valid();
     // Built at run time, so that no scanner reads this file as holding a real key.
     let key = fake_token();
-    store.append(SOURCE, &format!("The key was {key}.\n"));
+    store.append(SOURCE, &format!("The key was {key}.\nPassword: hunter22\n"));
     assert_findings(
         &store.check(),
-        &[("sources/2026-12-01-larch-article.md", 16, "K010")],
+        &[
+            ("sources/2026-12-01-larch-article.md", 16, "K010"),
+            ("sources/2026-12-01-larch-article.md", 17, "K010"),
+        ],
     );
-}
-
-#[test]
-fn k011_warns_about_a_card_number_and_does_not_fail() {
-    let store = Store::valid();
-    store.edit(
-        FACT,
-        "The owner stated it on 2026-12-01.",
-        "The owner stated it on 2026-12-01, card 4111 1111 1111 1111.",
-    );
-    let report = store.check();
-    assert_findings(&report, &[("facts/workshop-hours.md", 22, "K011")]);
-    assert!(!report.has_errors());
 }
 
 #[test]
@@ -703,14 +692,11 @@ fn the_command_exits_1_and_prints_path_line_and_code() {
 #[test]
 fn the_command_exits_0_on_a_warning() {
     let store = Store::valid();
-    store.edit(
-        FACT,
-        "on 2026-12-01.",
-        "on 2026-12-01, card 4111 1111 1111 1111.",
-    );
+    store.write(".kuma.toml", &store_file("warn", &[]));
+    store.append(FACT, "\nPassword: hunter22\n");
     let (code, stdout, _) = store.kuma(store.root(), &["check"]);
     assert_eq!(code, Some(0));
-    assert!(stdout.contains(": [K011] warning: "), "stdout: {stdout}");
+    assert!(stdout.contains(": [K010] warning: "), "stdout: {stdout}");
 }
 
 #[test]
@@ -1376,19 +1362,18 @@ fn the_never_rules_read_hidden_files_but_no_symlink_and_not_git() {
 
 #[test]
 fn a_finding_repeats_no_secret_of_the_same_check() {
-    for secret in [fake_token(), "4111 1111 1111 1111".to_owned()] {
-        let store = Store::valid();
-        store.write("kinds/odd.toml", &format!("\"{secret}\" = 1\n"));
-        let report = store.check();
-        let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.starts_with("the text is left out")),
-            "{messages:?}"
-        );
-        assert!(!messages.concat().contains(&secret), "{messages:?}");
-    }
+    let secret = fake_token();
+    let store = Store::valid();
+    store.write("kinds/odd.toml", &format!("\"{secret}\" = 1\n"));
+    let report = store.check();
+    let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.starts_with("the text is left out")),
+        "{messages:?}"
+    );
+    assert!(!messages.concat().contains(&secret), "{messages:?}");
 
     // The few letters of a value that is mostly punctuation hide no other finding.
     let store = Store::valid();
@@ -1401,6 +1386,149 @@ fn a_finding_repeats_no_secret_of_the_same_check() {
     let link = report.findings.iter().find(|f| f.rule.code() == "K007");
     assert!(link.unwrap().message.starts_with("use a relative"));
     assert_eq!(report.findings.len(), 2);
+}
+
+#[test]
+fn an_allowed_value_hides_no_other_value_on_its_line() {
+    let other_token = ["ghp_", "Zq7Rm2Lx9Kd4Vb6Tn1Wc8Ys3Hp5Jf0AgEuOi"].concat();
+    let token = fake_token();
+    for (line, first, second) in [
+        ("Password: hunter22 PIN: 4821", "hunter22", "4821"),
+        (
+            "Password: hunter22 PIN: Password: Sommer2024 Password: Sommer2024",
+            "hunter22",
+            "Sommer2024",
+        ),
+        ("Password: PIN: 4821", "PIN:", "4821"),
+        (
+            &format!("Tokens {token} {other_token}"),
+            &token,
+            &other_token,
+        ),
+    ] {
+        let store = Store::valid();
+        store.write(
+            ".kuma.toml",
+            &store_file("block", &[sha256(first.as_bytes())]),
+        );
+        store.append("hot.md", &format!("\n{line}\n"));
+        let report = store.check();
+        assert_eq!(report.findings.len(), 1, "{line}: {:?}", report.findings);
+        assert!(
+            report.findings[0]
+                .message
+                .contains(&sha256(second.as_bytes())),
+            "{line}: {:?}",
+            report.findings
+        );
+    }
+}
+
+#[test]
+fn a_value_that_a_line_repeats_is_found_once() {
+    let token = fake_token();
+    let store = Store::valid();
+    store.append(
+        "hot.md",
+        &format!(
+            "\nTokens {token} {} {token}\n",
+            ["ghp_", "Zq7Rm2Lx9Kd4Vb6Tn1Wc8Ys3Hp5Jf0AgEuOi"].concat()
+        ),
+    );
+    assert_eq!(store.check().findings.len(), 2);
+}
+
+#[test]
+fn a_kind_that_the_check_can_read_shows_no_secret_in_its_findings() {
+    let store = Store::valid();
+    let token = fake_token();
+    store.edit(
+        "kinds/person.md",
+        "\norigin:\n",
+        &format!("\norigin: {token}\n"),
+    );
+    let report = store.check_only(&["hot.md"]);
+    let shown: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
+    assert_ne!(shown, Vec::<String>::new());
+    assert!(!shown.concat().contains(&token), "{shown:?}");
+}
+
+#[test]
+fn a_finding_of_an_item_shows_no_secret_of_its_kind_file() {
+    let store = Store::valid();
+    let token = fake_token();
+    store.append(
+        "kinds/fact.toml",
+        &format!("\n[fields.color]\nvalues = [\"{token}\", \"blue\"]\n"),
+    );
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\ncolor: red\n");
+    let report = store.check_only(&[FACT]);
+    let line = store.line_of(FACT, "color: red");
+    assert_findings(&report, &[(FACT, line, "K004")]);
+    assert_eq!(
+        report.findings[0].message,
+        "the text is left out, because it can repeat a secret"
+    );
+}
+
+#[test]
+fn a_finding_shows_no_secret_in_another_form() {
+    let store = Store::valid();
+    store.append("hot.md", "\nPassword: Sommer-2024\n");
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\nsommer2024: x\n");
+    let report = store.check_only(&["hot.md", FACT]);
+    let unknown = report.findings.iter().find(|f| f.rule.code() == "K014");
+    assert_eq!(
+        unknown.unwrap().message,
+        "the text is left out, because it can repeat a secret"
+    );
+}
+
+#[test]
+fn an_allowed_value_hides_no_message() {
+    let store = Store::valid();
+    store.write(".kuma.toml", &store_file("block", &[sha256(b"hunter_22")]));
+    store.append("hot.md", "\nPassword: hunter_22\n");
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\nhunter_22: x\n");
+    let report = store.check();
+    assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+    assert!(
+        report.findings[0].message.contains("hunter_22"),
+        "{:?}",
+        report.findings
+    );
+}
+
+#[test]
+fn a_finding_shows_no_secret_that_it_prints_escaped() {
+    let store = Store::valid();
+    store.edit(
+        "kinds/fact.toml",
+        "page = false",
+        "page = 'password: a\\bc1'",
+    );
+    let report = store.check();
+    let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
+    assert!(
+        messages.contains(&"the text is left out, because it can repeat a secret"),
+        "{messages:?}"
+    );
+    assert!(!messages.concat().contains("bc1"), "{messages:?}");
+}
+
+#[test]
+fn a_kind_file_that_the_check_does_not_name_shows_no_secret() {
+    let store = Store::valid();
+    let token = fake_token();
+    store.write("kinds/odd.toml", &format!("{token} = 1\n"));
+    let report = store.check_only(&["hot.md"]);
+    assert_ne!(report.findings, []);
+    assert_eq!(report.files_checked, 1);
+    for finding in &report.findings {
+        assert!(!finding.message.contains(&token), "{finding}");
+        // The check reads only the named files for the never rules.
+        assert_ne!(finding.rule.code(), "K010", "{finding}");
+    }
 }
 
 #[test]
@@ -1581,19 +1709,15 @@ fn k015_reads_the_whole_store_when_one_file_is_checked() {
 }
 
 #[test]
-fn k010_and_k011_scan_every_raw_text_type() {
+fn k010_scans_every_raw_text_type() {
     let key = fake_token();
     for ext in ["txt", "csv", "eml", "html", "json"] {
         let store = Store::valid();
         let raw = format!("sources/2026-12-02-shed-plan.{ext}");
-        store.replace_plan(
-            &raw,
-            format!("key {key}\ncard 4111 1111 1111 1111\n").as_bytes(),
-        );
-        let full = raw.clone();
+        store.replace_plan(&raw, format!("key {key}\npassword: hunter22\n").as_bytes());
         assert_findings(
             &store.check(),
-            &[(full.as_str(), 1, "K010"), (full.as_str(), 2, "K011")],
+            &[(raw.as_str(), 1, "K010"), (raw.as_str(), 2, "K010")],
         );
     }
 }
@@ -1610,17 +1734,6 @@ fn k010_scans_a_utf16_raw_text_file() {
     assert_findings(
         &store.check(),
         &[("sources/2026-12-02-shed-plan.txt", 1, "K010")],
-    );
-}
-
-#[test]
-fn k011_reads_a_source_item() {
-    let store = Store::valid();
-    store.append(SOURCE, "Card 4111 1111 1111 1111.\n");
-    let line = store.line_of(SOURCE, "Card 4111 1111 1111 1111.");
-    assert_findings(
-        &store.check(),
-        &[("sources/2026-12-01-larch-article.md", line, "K011")],
     );
 }
 
@@ -2609,11 +2722,11 @@ fn line_starting(store: &Store, path: &str, prefix: &str) -> usize {
         )
 }
 
-/// The store file with the levels and the allowance list given.
-fn store_file(secrets: &str, personal_numbers: &str, allowed: &[String]) -> String {
+/// The store file with the level and the allowance list given.
+fn store_file(secrets: &str, allowed: &[String]) -> String {
     let allowed: Vec<String> = allowed.iter().map(|hash| format!("\"{hash}\"")).collect();
     format!(
-        "store_format = 1\n[never]\nsecrets = \"{secrets}\"\npersonal_numbers = \"{personal_numbers}\"\nallowed = [{}]\n",
+        "store_format = 1\n[never]\nsecrets = \"{secrets}\"\nallowed = [{}]\n",
         allowed.join(", ")
     )
 }
@@ -2692,26 +2805,17 @@ fn k010_leaves_ordinary_prose_and_the_generic_rules_alone() {
 fn a_hash_in_the_allowance_list_allows_its_text_only() {
     let key = fake_token();
     let store = Store::valid();
-    store.append(FACT, &format!("\nToken {key}\nCard 4111-1111-1111-1111\n"));
+    store.append(FACT, &format!("\nToken {key}\n"));
     let token_line = line_starting(&store, FACT, "Token ");
-    let card_line = line_starting(&store, FACT, "Card ");
     let report = store.check();
-    assert_findings(
-        &report,
-        &[(FACT, token_line, "K010"), (FACT, card_line, "K011")],
-    );
+    assert_findings(&report, &[(FACT, token_line, "K010")]);
     let token_hash = sha256(key.as_bytes());
     assert!(
         report.findings[0].message.contains(&token_hash),
         "{:?}",
         report.findings[0]
     );
-    // A card number is hashed without its separators.
-    let card_hash = sha256(b"4111111111111111");
-    store.write(
-        ".kuma.toml",
-        &store_file("block", "warn", &[token_hash, card_hash]),
-    );
+    store.write(".kuma.toml", &store_file("block", &[token_hash]));
     assert_findings(&store.check(), &[]);
     let other_key = key.replace('k', "q");
     store.append(FACT, &format!("Token {other_key}\n"));
@@ -2720,76 +2824,53 @@ fn a_hash_in_the_allowance_list_allows_its_text_only() {
 }
 
 #[test]
-fn the_levels_of_the_never_rules_decide_what_a_finding_does() {
+fn the_level_of_secrets_decides_what_a_finding_does() {
     let store = Store::valid();
     store.append(
         FACT,
-        &format!(
-            "\nToken {}\nWifi password is Sommer2024!\nCard 4111 1111 1111 1111\n",
-            fake_token()
-        ),
+        &format!("\nToken {}\nWifi password is Sommer2024!\n", fake_token()),
     );
     let token = line_starting(&store, FACT, "Token ");
     let password = line_starting(&store, FACT, "Wifi password");
-    let card = line_starting(&store, FACT, "Card ");
-    for (secrets, numbers, expected) in [
-        (
-            "block",
-            "warn",
-            vec![
-                (token, "K010", Severity::Error),
-                (password, "K010", Severity::Error),
-                (card, "K011", Severity::Warning),
-            ],
-        ),
-        (
-            "warn",
-            "block",
-            vec![
-                (token, "K010", Severity::Warning),
-                (password, "K010", Severity::Warning),
-                (card, "K011", Severity::Error),
-            ],
-        ),
-        ("off", "warn", vec![(card, "K011", Severity::Warning)]),
-        (
-            "block",
-            "off",
-            vec![
-                (token, "K010", Severity::Error),
-                (password, "K010", Severity::Error),
-            ],
-        ),
-        ("off", "off", vec![]),
+    for (secrets, severity) in [
+        ("block", Some(Severity::Error)),
+        ("warn", Some(Severity::Warning)),
+        ("off", None),
     ] {
-        store.write(".kuma.toml", &store_file(secrets, numbers, &[]));
+        store.write(".kuma.toml", &store_file(secrets, &[]));
         let report = store.check();
         let found: Vec<(usize, &str, Severity)> = report
             .findings
             .iter()
             .map(|f| (f.line, f.rule.code(), f.severity))
             .collect();
-        assert_eq!(
-            found, expected,
-            "secrets {secrets}, personal_numbers {numbers}"
-        );
-        assert_eq!(
-            report.has_errors(),
-            expected
-                .iter()
-                .any(|(_, _, severity)| *severity == Severity::Error)
-        );
+        let expected: Vec<(usize, &str, Severity)> = severity
+            .into_iter()
+            .flat_map(|severity| [(token, "K010", severity), (password, "K010", severity)])
+            .collect();
+        assert_eq!(found, expected, "secrets {secrets}");
+        assert_eq!(report.has_errors(), secrets == "block", "secrets {secrets}");
     }
+}
+
+#[test]
+fn a_card_an_account_or_an_identity_number_gives_no_finding() {
+    let store = Store::valid();
+    store.append(
+        FACT,
+        "\nCard 4111 1111 1111 1111, IBAN DK50 0040 0440 1162 43, CPR 010190-1234, SSN 123-45-6789\n",
+    );
+    assert_findings(&store.check(), &[]);
 }
 
 #[test]
 fn a_store_with_secrets_off_needs_no_betterleaks() {
     let store = Store::valid();
     let empty = tempfile::tempdir().unwrap();
-    store.write(".kuma.toml", &store_file("off", "warn", &[]));
+    store.write(".kuma.toml", &store_file("off", &[]));
     let (code, _, stderr) = run_kuma_with(&store, empty.path().as_os_str(), &[], &["check"]);
     assert_eq!(code, Some(0), "stderr: {stderr}");
-    store.write(".kuma.toml", &store_file("warn", "warn", &[]));
+    store.write(".kuma.toml", &store_file("warn", &[]));
     let (code, _, stderr) = run_kuma_with(&store, empty.path().as_os_str(), &[], &["check"]);
     assert_eq!(code, Some(2), "stderr: {stderr}");
     assert!(
@@ -2803,31 +2884,32 @@ fn the_check_cannot_run_without_a_readable_never_table() {
     for (content, expected) in [
         ("store_format = 1\n", "`[never]` is missing"),
         (
-            "store_format = 1\n[never]\nsecrets = \"block\"\n",
-            "personal_numbers",
+            "store_format = 1\n[never]\nallowed = []\n",
+            "missing field `secrets`",
+        ),
+        ("store_format = 1\n[never]\nsecrets = \"maybe\"\n", "line 3"),
+        (
+            "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\n",
+            "unknown field `personal_numbers`",
         ),
         (
-            "store_format = 1\n[never]\nsecrets = \"maybe\"\npersonal_numbers = \"warn\"\n",
-            "line 3",
+            "store_format = 1\n[never]\nsecrets = \"block\"\nlevel = 1\n",
+            "line 4",
         ),
         (
-            "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\nlevel = 1\n",
-            "line 5",
-        ),
-        (
-            "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\nallowed = [\"ABC\"]\n",
+            "store_format = 1\n[never]\nsecrets = \"block\"\nallowed = [\"ABC\"]\n",
             "64 lowercase hex",
         ),
         (
             &*format!(
-                "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\nallowed = [\"{}\"]\n",
+                "store_format = 1\n[never]\nsecrets = \"block\"\nallowed = [\"{}\"]\n",
                 "a".repeat(63)
             ),
             "64 lowercase hex",
         ),
         (
             &*format!(
-                "store_format = 1\n[never]\nsecrets = \"block\"\npersonal_numbers = \"warn\"\nallowed = [\"{}\"]\n",
+                "store_format = 1\n[never]\nsecrets = \"block\"\nallowed = [\"{}\"]\n",
                 "A".repeat(64)
             ),
             "64 lowercase hex",
