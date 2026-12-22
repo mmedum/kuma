@@ -55,7 +55,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
   Run it with `--no-cache` and `--deny-config-warnings`, and gate on `rumdl check`, because `rumdl fmt` exits 0 with findings left.
 - `kuma` drives git through the `git` command, not a git crate.
 - `kuma check` calls the `betterleaks` command at the version that `src/betterleaks.rs` pins (D-19).
-  Raise `VERSION` and `RULES_HASH` there together with the install step in `.github/workflows/code.yml`.
+  Raise `VERSION` and `RULES_HASH` there together with both install steps in `.github/workflows/code.yml`.
 - Each rule of `kuma check` has a code from K001 in `src/finding.rs`. A code never changes meaning, so a new rule gets the next free code.
 - Each rule has a test in `tests/check.rs` that breaks one valid store minimally and expects exactly one finding.
   The valid store itself must pass with no finding, so every rule has an accepted input and a rejected one.
@@ -67,6 +67,8 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 - The reviewer tags each surviving fault; the builder follows the tag and brings a disagreement to the owner.
   The review report lists every surviving fault left without a test.
 - Set no coverage or mutation-score target.
+- CI runs every test on Linux and macOS. On Windows it runs the unit tests and `tests/platforms.rs`, because the other test files need Unix.
+- Make a path from the store root with `store::portable` or from text with `/`, so that every machine writes the same path.
 - Tests that run the `kuma` binary clear the environment or pass `--store`, so that a developer's own store and settings never take part.
   Tests that commit set a git identity in the environment, because the cleared environment has none; this also keeps a developer's commit signing out.
 - A workflow installs each tool at a pinned version; `.github/scripts/install-pinned.sh` also verifies a SHA-256 checksum.

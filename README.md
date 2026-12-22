@@ -8,6 +8,8 @@ The program holds nothing about the person who uses it. Each user creates a stor
 
 ## Install
 
+`kuma` runs on Linux, macOS and Windows.
+
 ```sh
 cargo install --path .
 ```
