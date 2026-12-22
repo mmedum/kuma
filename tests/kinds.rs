@@ -441,15 +441,40 @@ fn new_writes_the_date_of_a_dated_kind_once() {
             &["--name", "2026-plan"],
             "decisions/2026-11-30-2026-plan.md",
         ),
+        (
+            "Larch",
+            &["--name", "use-larch-wood"],
+            "decisions/2026-11-30-use-larch-wood.md",
+        ),
+        (
+            "Larch",
+            &["--name", "2026-10-0123-budget"],
+            "decisions/2026-11-30-2026-10-0123-budget.md",
+        ),
+        (
+            "Larch",
+            &["--name", "2026-11-30-2026-10-01-dropped"],
+            "decisions/2026-11-30-2026-10-01-dropped.md",
+        ),
     ] {
         let (code, stdout, stderr) = new(title, more);
         assert_eq!(code, Some(0), "{title} {more:?}: {stderr}");
         assert_eq!(stdout.lines().next(), Some(expected), "{title} {more:?}");
     }
-    for name in ["2026-10-01-use-larch", "2026-11-30"] {
-        let (code, stdout, stderr) = new("Larch", &["--name", name]);
-        assert_eq!(code, Some(2), "{name}: {stdout}");
-        assert!(stderr.contains("leave the date out"), "{name}: {stderr}");
+    for (title, more, expected) in [
+        (
+            "Larch",
+            &["--name", "2026-10-01-use-larch"][..],
+            "leave the date out",
+        ),
+        ("Larch", &["--name", "2026-10-01"], "leave the date out"),
+        ("Larch", &["--name", "2026-11-30"], "give one with `--name`"),
+        ("2026-11-30", &[], "give one with `--name`"),
+        ("2026-11-30 会議", &[], "give one with `--name`"),
+    ] {
+        let (code, stdout, stderr) = new(title, more);
+        assert_eq!(code, Some(2), "{title} {more:?}: {stdout}");
+        assert!(stderr.contains(expected), "{title} {more:?}: {stderr}");
     }
     let path = store.new_item(&[
         "fact",
@@ -507,6 +532,25 @@ fn a_reader_that_stops_early_changes_no_exit_code() {
     assert_eq!(run(&["check"]), Some(1));
     assert_eq!(run(&["save", "facts/larch.md"]), Some(1));
     assert_eq!(run(&["save"]), Some(2));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn output_that_cannot_be_written_is_a_failure() {
+    let store = Store::new();
+    for stream in ["1", "2"] {
+        let status = Command::new("sh")
+            .current_dir(store.home.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", store.home.path())
+            .args(["-c", &format!("\"$0\" \"$@\" {stream}>/dev/full")])
+            .arg(env!("CARGO_BIN_EXE_kuma"))
+            .args(if stream == "1" { ["path"] } else { ["check"] })
+            .status()
+            .unwrap();
+        assert!(!status.success(), "stream {stream}: {status}");
+    }
 }
 
 #[test]

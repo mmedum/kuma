@@ -105,7 +105,7 @@ enum Command {
         /// A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat.
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
-        /// The short name of the file. By default, made from the title.
+        /// The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
         #[arg(long)]
         name: Option<String>,
     },

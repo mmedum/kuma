@@ -306,11 +306,17 @@ fn file_stem(
                         kind.name
                     ))
                 })?;
-            let rest = short
-                .strip_prefix(date)
-                .and_then(|rest| rest.strip_prefix('-'))
-                .unwrap_or(&short);
-            if request.name.is_some() && rest.get(..10).is_some_and(is_date) {
+            let rest = match short.strip_prefix(date) {
+                Some("") => "",
+                Some(rest) => rest.strip_prefix('-').unwrap_or(&short),
+                None => &short,
+            };
+            if rest.is_empty() {
+                return Err(NewError::Name(format!(
+                    "only the date is left for the file name, and `{field}` gives that already; give one with `--name`"
+                )));
+            }
+            if request.name.is_some() && rest == short && starts_with_date(rest) {
                 return Err(NewError::Name(format!(
                     "the file name starts with the date in `{field}`, {date}; leave the date out of the name `{short}`"
                 )));
@@ -318,6 +324,12 @@ fn file_stem(
             Ok(format!("{date}-{rest}"))
         }
     }
+}
+
+fn starts_with_date(short: &str) -> bool {
+    short
+        .split_at_checked(10)
+        .is_some_and(|(date, rest)| is_date(date) && (rest.is_empty() || rest.starts_with('-')))
 }
 
 /// Lowercase letters, digits and single hyphens, made from free text. Danish and other Latin
