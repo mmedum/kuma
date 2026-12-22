@@ -16,6 +16,7 @@ use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::record;
 use kuma::save::{self, Checked, Outcome, Sync};
+use kuma::start;
 use kuma::store;
 
 // These take the place of the macros of the standard library, which panic when the reader of the
@@ -165,6 +166,16 @@ enum Command {
         /// The file, as a path from the store root, such as `projects/kitchen-renovation.md`.
         path: PathBuf,
     },
+    /// Print what Claude reads when a session starts: the core, what needs attention, and the pages.
+    ///
+    /// A hook of Claude Code runs it. It changes nothing, and it exits 0 also when the store
+    /// cannot be read, because Claude sees the text of a hook only then.
+    Start {
+        /// Only `core`, the core page and what needs attention, or only `index`, the kinds and
+        /// the pages. Each part is at most 10,000 characters, the limit of one hook.
+        #[arg(value_parser = ["core", "index"])]
+        part: Option<String>,
+    },
     /// Print every item, one per line: path, kind, status and title, separated by tabs.
     List {
         /// Only items of this kind.
@@ -249,6 +260,7 @@ fn main() -> ExitCode {
             };
             run_save(flag, &env, &paths, confirm, notes)
         }
+        Command::Start { part } => run_start(flag, &env, part.as_deref()),
         Command::Log { days } => run_log(flag, &env, days),
         Command::Hook { name: _ } => run_hook(&env),
     }
@@ -628,6 +640,28 @@ fn sync_code(sync: &Sync) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn run_start(flag: Option<&Path>, env: &Env, part: Option<&str>) -> ExitCode {
+    match location::open(flag, env) {
+        Ok(store) => {
+            if part != Some("index") {
+                print!("{}", start::text(&store, start::Part::Core));
+            }
+            if part.is_none() {
+                println!();
+            }
+            if part != Some("core") {
+                print!("{}", start::text(&store, start::Part::Index));
+            }
+        }
+        // Each hook would print the same problem, so only the first part does.
+        Err(error) if part != Some("index") => {
+            print!("{}", start::unavailable(&error.to_string()));
+        }
+        Err(_) => {}
+    }
+    ExitCode::SUCCESS
 }
 
 fn run_links(flag: Option<&Path>, env: &Env, path: &Path) -> ExitCode {

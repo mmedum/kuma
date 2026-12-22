@@ -613,6 +613,39 @@ fn no_upstream(store: &Path) -> Sync {
     ))
 }
 
+/// The files whose content the last commit lacks, deleted ones included.
+pub fn unsaved(store: &Path) -> Result<Vec<String>, Error> {
+    let status = git_ok(
+        store,
+        [
+            // Without this, `git status` can write to the index, which a save may hold.
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--no-renames",
+            "-z",
+        ],
+    )?;
+    Ok(status
+        .split('\0')
+        .filter_map(|entry| entry.get(3..))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// How many commits the remote branch lacks, as far as the last fetch tells; 0 without one.
+pub fn unpushed(store: &Path) -> Result<usize, Error> {
+    if !has_upstream(store) {
+        return Ok(0);
+    }
+    let count = git_ok(store, ["rev-list", "--count", "@{upstream}..HEAD"])?;
+    count
+        .trim()
+        .parse()
+        .map_err(|error| Error::Git(format!("cannot read the count of commits: {error}")))
+}
+
 fn has_upstream(store: &Path) -> bool {
     git(
         store,

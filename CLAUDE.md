@@ -47,7 +47,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 ## The Rust program
 
 - One package at the root: `src/lib.rs` holds the logic and `src/main.rs` stays a thin entry point, so tests call the library directly.
-- `src/location.rs` finds, opens and creates a store; `src/check.rs` and `src/rules.rs` hold `kuma check`; `src/save.rs` holds `kuma save` and the store's pre-commit hook; `src/answers.rs` checks the answers that a save names; `src/record.rs` derives `kuma log` from git; `src/links.rs` computes `kuma links`.
+- `src/location.rs` finds, opens and creates a store; `src/check.rs` and `src/rules.rs` hold `kuma check`; `src/save.rs` holds `kuma save` and the store's pre-commit hook; `src/answers.rs` checks the answers that a save names; `src/record.rs` derives `kuma log` from git; `src/links.rs` computes `kuma links`; `src/start.rs` writes `kuma start`.
 - Lints live in `Cargo.toml`: `unsafe` is forbidden, `clippy::pedantic` warns, and `unwrap`, `expect`, `dbg!` and `todo!` are denied.
   `clippy.toml` allows `unwrap` and `expect` in test code: `#[test]` functions, `#[cfg(test)]` modules and the files in `tests/`.
 - The toolchain is pinned in `rust-toolchain.toml`. Raise it together with `rust-version` in `Cargo.toml`.

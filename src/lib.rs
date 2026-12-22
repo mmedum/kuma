@@ -17,4 +17,5 @@ pub mod record;
 pub mod rules;
 pub mod save;
 pub mod secrets;
+pub mod start;
 pub mod store;

@@ -59,6 +59,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
+| `kuma start [core\|index]` | Prints what Claude reads when a session starts; see [The start of a session](#the-start-of-a-session). |
 
 The first four commands are for the owner: two for setup and two for optional browsing.
 Claude runs the others (D-21).
@@ -195,7 +196,8 @@ A save that changes a kind is checked against the state that it saves, which inc
 
 ### How Claude learns the kinds
 
-`kuma kinds` prints the three texts of every kind.
+`kuma start` prints what each kind is and when Claude creates one.
+`kuma kinds` prints the three texts of every kind, with its fields and sections.
 `kuma new <kind>` prints the texts of that kind again.
 
 ## Items
@@ -333,6 +335,20 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - The core and `erased.md` count as files that point. The text of a source item does not, because it is raw material.
 - An image counts as a link. An HTML link and a link in double brackets do not, because a save refuses both. A link of a file to itself is left out.
 - A file that the store does not hold shows with the status `missing`. A markdown file whose fields or links cannot be read is named on stderr.
+
+### The start of a session
+
+`kuma start` prints two parts, and a hook of Claude Code can run each:
+
+| Part | Content |
+|---|---|
+| `core` | The path of the store, what needs attention, the forgotten topics, and the core. |
+| `index` | Each kind with its what and when, and the title, the aliases and the path of each page that is `current` or `proposed`. |
+
+- What needs attention is the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, and the files that `kuma` cannot read.
+- Claude Code passes on at most 10,000 characters of each hook ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)). `kuma` cuts a longer part at a line, and the first line then says where the rest is. The core comes last in its part, so what needs attention is never cut before it.
+- The exit code is always 0, and a problem is part of the text, because Claude sees nothing of a hook that fails.
+- The command changes nothing and does not pull, so the text can lack what another machine pushed.
 
 ## Status and replacement
 

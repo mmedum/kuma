@@ -30,6 +30,7 @@ kuma check             # Check every item. Exit 0 when clean, 1 on an error, 2 w
 kuma save people/jane-doe.md   # Format, check and commit the named files, then pull with a rebase and push.
 kuma links people/jane-doe.md  # Print what points to a file of the store, and what it points to.
 kuma log --days 7              # Print the running record of the last 7 days, derived from git.
+kuma start             # Print what Claude reads when a session starts. It changes nothing.
 ```
 
 `kuma save` exits 0 when it saved or when nothing changed, 1 when a check refuses the change, 2 when it cannot run, and 3 when the commit stays local because the pull or the push failed.

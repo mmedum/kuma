@@ -92,8 +92,7 @@ For a change that loosens the never rules, a hook enforces the yes; see [The nev
 
 ### How Claude learns the kinds
 
-A session runs `kuma kinds` at its start.
-Past about 30 kinds, the start of a session loads only the names and the cues, and Claude reads the full texts when it needs them (D-09).
+Past about 30 kinds, the start of a session loads only the names and the cues (D-09).
 
 ## Items
 
