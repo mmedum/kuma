@@ -51,7 +51,9 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 - `plugin/` is the Claude Code plugin, listed in `.claude-plugin/marketplace.json`. Keep its skill in step with the commands. Check a change with `claude plugin validate plugin` and a real session on a throwaway store.
 - Lints live in `Cargo.toml`: `unsafe` is forbidden, `clippy::pedantic` warns, and `unwrap`, `expect`, `dbg!` and `todo!` are denied.
   `clippy.toml` allows `unwrap` and `expect` in test code: `#[test]` functions, `#[cfg(test)]` modules and the files in `tests/`.
-- The toolchain is pinned in `rust-toolchain.toml`. Raise it together with `rust-version` in `Cargo.toml`.
+- `rust-toolchain.toml` names the latest stable Rust, on this machine and in CI. A new release can bring a lint that fails code which nobody changed: run `rustup update stable`, and fix the code.
+  `rust-version` in `Cargo.toml` is the oldest Rust that may build `kuma`. Raise it only when the code needs a newer one.
+- When you raise the version of an action or a tool, read its release notes first, and name in the pull request what changes for this repository.
 - `kuma` calls the `rumdl` command, not the `rumdl_lib` crate: rumdl's stability policy covers the command and excludes the Rust API.
   Run it with `--no-cache` and `--deny-config-warnings`, and gate on `rumdl check`, because `rumdl fmt` exits 0 with findings left.
 - `kuma` drives git through the `git` command, not a git crate.

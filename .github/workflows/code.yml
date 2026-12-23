@@ -24,12 +24,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the toolchain that rust-toolchain.toml names
-        run: rustup toolchain install
+      - name: Install the latest stable Rust, with the components of rust-toolchain.toml
+        # The machine can come with an older stable, which only the update replaces.
+        run: rustup update --no-self-update stable && rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
-          tool: just@1.60.0,tombi@1.12.1,typos@1.53.0,cargo-deny@0.22.3
+          tool: just@1.60.0,tombi@1.12.2,typos@1.53.0,cargo-deny@0.22.3
       - name: Install rumdl 0.4.3
         run: >
           .github/scripts/install-pinned.sh rumdl
@@ -65,8 +66,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the toolchain that rust-toolchain.toml names
-        run: rustup toolchain install
+      - name: Install the latest stable Rust, with the components of rust-toolchain.toml
+        # The machine can come with an older stable, which only the update replaces.
+        run: rustup update --no-self-update stable && rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install rumdl 0.4.3 and betterleaks 2.0.3 on macOS
         if: runner.os == 'macOS'
