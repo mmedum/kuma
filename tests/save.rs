@@ -628,6 +628,8 @@ fn a_save_waits_for_no_other_save_and_a_killed_one_blocks_nothing() {
     drop(holder);
     fs::write(&lock, "process 1").unwrap();
     assert_eq!(fixture.save(&[&item]).0, Some(0));
+    // A command that waits to open the file must not lock one that is gone.
+    assert!(lock.exists());
 }
 
 /// The store file of a new store with one line replaced.

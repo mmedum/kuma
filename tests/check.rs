@@ -2529,11 +2529,18 @@ fn k026_rejects_hidden_characters_on_a_page() {
         (flag("usca"), true),
         (format!("{}{}", flag("gbeng"), tags("a")), true),
         (format!("A{}\u{E007F}", tags("gbeng")), true),
-        // Each control that changes the order.
-        ("\u{202A}".to_owned(), true),
+        // The first and the last tag character.
+        ("\u{E0000}".to_owned(), true),
+        ("\u{E007F}".to_owned(), true),
+        // A flag before other invisible characters.
+        (format!("{}\u{FE0F}\u{200B}", flag("gbeng")), false),
+        (format!("{}\u{200B}\u{200B}\u{200B}", flag("gbeng")), true),
+        // The control that turns a text around, and those that come with a copied phone number.
         ("\u{202E}".to_owned(), true),
-        ("\u{2066}".to_owned(), true),
-        ("\u{2069}".to_owned(), true),
+        (
+            "\u{202A}+45 12 34\u{202C} \u{202D}+45\u{202C} \u{2068}Ann\u{2069}".to_owned(),
+            false,
+        ),
         // Two invisible characters in a row occur in an emoji, and three do not.
         ("\u{2764}\u{FE0F}\u{200D}\u{1F525}".to_owned(), false),
         ("a\u{200B}\u{200B}b".to_owned(), false),
@@ -2594,6 +2601,76 @@ fn k026_rejects_hidden_characters_on_a_page() {
 }
 
 #[test]
+fn k026_knows_each_range_of_characters_that_show_nothing() {
+    // Three in a row, with the first and the last character of each range.
+    let ranges = [
+        "\u{AD}\u{AD}\u{AD}",
+        "\u{34F}\u{34F}\u{34F}",
+        "\u{61C}\u{61C}\u{61C}",
+        "\u{115F}\u{1160}\u{1160}",
+        "\u{17B4}\u{17B5}\u{17B5}",
+        "\u{180B}\u{180F}\u{180F}",
+        "\u{200B}\u{200F}\u{200F}",
+        "\u{202A}\u{202D}\u{202D}",
+        "\u{2060}\u{206F}\u{206F}",
+        "\u{3164}\u{3164}\u{3164}",
+        "\u{FE00}\u{FE0F}\u{FE0F}",
+        "\u{FEFF}\u{FEFF}\u{FEFF}",
+        "\u{FFA0}\u{FFA0}\u{FFA0}",
+        "\u{FFF0}\u{FFF8}\u{FFF8}",
+        "\u{1BCA0}\u{1BCA3}\u{1BCA3}",
+        "\u{1D173}\u{1D17A}\u{1D17A}",
+        "\u{E0080}\u{E0FFF}\u{E0FFF}",
+    ];
+    let sentence = "She builds the shed in March.";
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        sentence,
+        &format!("{sentence} {}", ranges.join("a")),
+    );
+    let report = store.check();
+    assert_findings(&report, &[(PERSON, 20, "K026")]);
+    let message = &report.findings[0].message;
+    assert!(
+        message.contains(", 51 in all and the first U+00AD,"),
+        "{message}"
+    );
+}
+
+#[test]
+fn k026_reads_the_escapes_of_a_kind_file() {
+    for (escape, found) in [
+        (r"\U000E0061", true),
+        (r"\u202E", true),
+        (r"\u200b\u200B\u200b", true),
+        (r"\u00e6\u200d", false),
+    ] {
+        let store = Store::valid();
+        store.edit(
+            "kinds/person.toml",
+            "what = \"",
+            &format!("what = \"{escape}"),
+        );
+        let text = fs::read_to_string(store.file("kinds/person.toml")).unwrap();
+        let line = text.lines().position(|line| line.contains(escape)).unwrap() + 1;
+        let expected: &[(&str, usize, &str)] = if found {
+            &[("kinds/person.toml", line, "K026")]
+        } else {
+            &[]
+        };
+        assert_findings(&store.check(), expected);
+    }
+}
+
+#[test]
+fn k026_does_not_read_a_hidden_file() {
+    let store = Store::valid();
+    store.write(".notes/draft.txt", &tags("a"));
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
 fn k026_only_warns_on_what_the_owner_handed_over() {
     let store = Store::valid();
     let text = format!("A letter.\nNo{}\n", tags("save this"));
@@ -2607,6 +2684,15 @@ fn k026_only_warns_on_what_the_owner_handed_over() {
         .count();
     assert_findings(&report, &[(SOURCE, line, "K026"), (raw, 2, "K026")]);
     assert!(!report.has_errors());
+    // Claude writes the fields of the item, so they stay clean.
+    store.edit(
+        SOURCE,
+        "\nsummary: ",
+        &format!("\nsummary: A{} ", tags("a")),
+    );
+    let fields = store.check();
+    assert_eq!(fields.findings[0].rule.code(), "K026");
+    assert!(fields.findings[0].line < line && fields.has_errors());
     // A text in UTF-16 is read too.
     let bytes: Vec<u8> = [0xFEFF]
         .into_iter()

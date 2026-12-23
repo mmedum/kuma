@@ -487,6 +487,8 @@ Every command that saves or pulls first undoes such a move, and `kuma` also undo
 - Every save and `kuma edit` name the files in `kuma/aside/` until Claude has removed them.
 
 The lock is a lock of the operating system on `kuma-save.lock` in the git folder. The system releases it when the command ends, also when it is killed, so the file that stays blocks nothing.
+A git command that `kuma` started lives on when only `kuma` is killed. On Linux and macOS it holds the lock too when it changes the store, so the next command cannot undo a move that still runs.
+When git itself is killed, it can leave `index.lock`. The next save names that file, and Claude deletes it when no git command runs.
 
 ## Checks
 
@@ -962,19 +964,23 @@ Cost: the store holds more, so `kuma list` and `kuma start` show the summary of 
 Status: accepted
 
 A language model reads characters that a person does not see, so a text can carry an instruction that the owner cannot find ([AWS on Unicode character smuggling](https://aws.amazon.com/blogs/security/defending-llm-applications-against-unicode-character-smuggling)).
-`kuma check` finds three forms: a tag character, a control that changes the order of the text, and three or more invisible characters in a row.
+`kuma check` finds three forms: a tag character, the control U+202E that turns the text after it around, and three or more invisible characters in a row.
+It also reads the characters that a kind file writes as numbers, because `kuma start` prints them.
 The flags of England, Scotland and Wales are written with tag characters and pass.
 One or two invisible characters in a row pass, because emoji, soft hyphens, and Persian and Indian scripts need them.
 
 On a page, in the core and in a kind, the finding refuses the save, because Claude wrote that text and can clean it.
-In `sources/` it is a warning, because a text that the owner hands over is always kept (D-38) and stays unchanged.
+In `sources/` it is a warning, because a text that the owner hands over is always kept (D-38) and stays unchanged. The fields of a source item are the exception, because Claude writes them.
+A pull that only moves to the commits of another machine prints the finding and does not stop, as for a secret.
 
 Rejected:
 
 - Removing the characters from a source: the copy would differ from the original, and the owner would not learn of them.
 - A refusal of every invisible character: common texts from the web hold single ones.
+- A refusal of the other controls of the order: phone numbers and names that a person copies from an address book or a chat hold them.
+- Counting invisible characters across spaces: the hidden padding of many newsletters would give a warning each time.
 
-Cost: a page in Hebrew or Arabic cannot hold the controls that set the order, and a text that hides one character between every two letters passes.
+Cost: a text that hides one or two characters between letters or spaces passes, so a determined sender can still hide a sentence.
 
 ## Known weak points
 
@@ -993,4 +999,5 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.
 - `kuma` cannot tell that a line says something forgotten in other words, and does not see a forgotten sentence inside a longer line or broken over two lines. It compares a dated line only with dated lines. A short forgotten line, such as "None.", stops a merge when the other machine writes the same one.
 - The undo of a move can disturb another git command that holds `index.lock` at that moment.
+- On Windows, a git command does not hold the lock of a `kuma` that was killed. When the next command undoes the move while that git command still runs, a later save can take back a change of the other machine; the git history keeps it.
 - The oldest git version that has every option of the merge is not known.
