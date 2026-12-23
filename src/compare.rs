@@ -309,8 +309,9 @@ fn said(unit: &str) -> String {
         while parts.len() > 1
             && parts
                 .pop()
-                .is_some_and(|last| matches!(last.trim(), "proposed" | "set-aside"))
-        {}
+                .is_some_and(|last| matches!(last.trim(), "proposed" | "set-aside" | "claimed"))
+        {
+        }
     }
     // The state of a commitment.
     if parts.first().is_some_and(|part| {

@@ -32,6 +32,7 @@ pub(crate) fn unsettled(store: &Path, sides: &Sides, tree: &str) -> Result<Vec<S
     let (this_commits, other_commits) = (commits(&sides.this)?, commits(&sides.other)?);
 
     let mut found = wrong_marks(&ancestor, &this, &other, &merged);
+    found.extend(returning_facts(&ancestor, [&this, &other], &merged));
     found.extend(opposite_answers(&this_commits, &other_commits));
     for (commits, id, side, others) in [
         (&this_commits, &sides.this, &this, &by_other),
@@ -131,6 +132,30 @@ fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) ->
                 _ => return None,
             };
             Some(format!("{}: the merge would {what}", mark.0.display()))
+        })
+        .collect()
+}
+
+/// The files in which the merge brings back a fact that one side took away, because the other side
+/// moved it to another file.
+fn returning_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeSet<String> {
+    let facts = |files: &Files| -> BTreeSet<Vec<String>> {
+        files.values().flat_map(Version::facts).collect()
+    };
+    let old = facts(ancestor);
+    let sides = sides.map(facts);
+    merged
+        .iter()
+        .filter(|(_, version)| {
+            let facts = version.facts();
+            let mut gone = facts.iter().filter(|fact| old.contains(*fact));
+            gone.any(|fact| sides.iter().any(|side| !side.contains(fact)))
+        })
+        .map(|(path, _)| {
+            format!(
+                "{}: the merge would bring back a fact that one machine took away or changed",
+                path.display()
+            )
         })
         .collect()
 }

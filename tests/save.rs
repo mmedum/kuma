@@ -438,7 +438,7 @@ fn save_refuses_to_delete_an_item_that_a_field_names() {
     assert_eq!(fixture.save(&[&project, &decision]).0, Some(0));
     fs::remove_file(fixture.store().join(&project)).unwrap();
     let head = fixture.head();
-    let (code, stdout, stderr) = fixture.save(&[&project]);
+    let (code, stdout, stderr) = fixture.save(&[&project, "--yes", &project]);
     assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
     assert_eq!(
         stdout,
@@ -1409,6 +1409,21 @@ const DONE: &str = "- 2026-12-01 | done 2026-12-20 | Order the boards | claude";
 const DONE_WAITS: &str = "- 2026-12-01 | done 2026-12-20 | Order the boards | claude | proposed";
 const OPEN_WAITS: &str = "- 2026-12-01 | open | Order the boards | claude | proposed";
 
+/// Saves the page of the shed with each of `lines` in turn. A proposal in the place of a
+/// commitment takes a fact away, so that save needs a yes.
+fn hold_in_turn(fixture: &Fixture, lines: &[&str]) {
+    for (index, line) in lines.iter().enumerate() {
+        fixture.write(PROJECT, &project("Shed", &[line]));
+        let yes: Lines = if index > 0 && *line == DONE_WAITS {
+            &["--yes", PROJECT]
+        } else {
+            &[]
+        };
+        let (code, stdout, stderr) = fixture.save(&[&[PROJECT], yes].concat());
+        assert_eq!(code, Some(0), "{line}: {stdout}{stderr}");
+    }
+}
+
 #[test]
 fn a_no_on_a_commitment_puts_back_its_earlier_state() {
     // The lines that the store held in turn, the edit, and the options that fit it.
@@ -1434,10 +1449,7 @@ fn a_no_on_a_commitment_puts_back_its_earlier_state() {
     for (held, after, fits) in cases {
         for option in ["--yes", "--no", "--withdraw"] {
             let fixture = Fixture::without_remote();
-            for line in held {
-                fixture.write(PROJECT, &project("Shed", &[line]));
-                assert_eq!(fixture.save(&[PROJECT]).0, Some(0), "{line}");
-            }
+            hold_in_turn(&fixture, held);
             fixture.write(PROJECT, &project("Shed", &[after]));
             let (code, stdout, stderr) = fixture.save(&[PROJECT, option, PROJECT]);
             assert_eq!(
@@ -1497,10 +1509,7 @@ fn a_proposed_commitment_that_moves_leaves_no_other_state_behind() {
     let barn = "projects/barn.md";
     for (after, expected) in [(DROPPED, 1), (OPEN, 0)] {
         let fixture = Fixture::without_remote();
-        for line in [OPEN, DONE_WAITS] {
-            fixture.write(PROJECT, &project("Shed", &[line]));
-            assert_eq!(fixture.save(&[PROJECT]).0, Some(0), "{line}");
-        }
+        hold_in_turn(&fixture, &[OPEN, DONE_WAITS]);
         fixture.write(PROJECT, &project("Shed", &[after]));
         fixture.write(barn, &project("Barn", &[DONE_WAITS]));
         let (code, stdout, stderr) = fixture.save(&[PROJECT, barn]);
@@ -1619,7 +1628,7 @@ fn a_deleted_file_that_waits_needs_a_no_or_a_withdrawal() {
     let item_waits = jane(&[], "proposed");
     let set_aside = jane(&[], "set-aside");
     let nothing_waits = jane(&[SHED_OWNER], "current");
-    let cases: [(&str, Lines, i32); 12] = [
+    let cases: [(&str, Lines, i32); 13] = [
         (&line_waits, &[], 1),
         (&line_waits, &["--yes", JANE], 1),
         (&line_waits, &["--no", JANE], 0),
@@ -1630,7 +1639,8 @@ fn a_deleted_file_that_waits_needs_a_no_or_a_withdrawal() {
         (&set_aside, &[], 1),
         (&set_aside, &["--no", JANE], 0),
         (&set_aside, &["--withdraw", JANE], 0),
-        (&nothing_waits, &[], 0),
+        (&nothing_waits, &[], 1),
+        (&nothing_waits, &["--yes", JANE], 0),
         (&nothing_waits, &["--no", JANE], 1),
     ];
     for (page, options, expected) in cases {
@@ -1671,10 +1681,15 @@ fn a_deleted_file_that_waits_needs_a_no_or_a_withdrawal() {
 }
 
 #[test]
-fn an_edit_of_a_fact_that_the_owner_did_not_state_needs_no_answer() {
-    for (origin, source) in [
-        ("external", "<https://example.org/m/1>"),
-        ("claude", "claude"),
+fn a_fact_takes_a_new_date_freely_and_other_words_with_a_yes() {
+    for (origin, source, yes) in [
+        (
+            "external",
+            "<https://example.org/m/1>",
+            &["--yes", JANE][..],
+        ),
+        ("claude", "claude", &["--yes", JANE]),
+        ("owner", "owner", &[]),
     ] {
         let page = |date: &str, text: &str| {
             let line = format!("- {date} | {text} | {source}");
@@ -1682,14 +1697,555 @@ fn an_edit_of_a_fact_that_the_owner_did_not_state_needs_no_answer() {
         };
         let fixture = Fixture::new();
         fixture.write(JANE, &page("2026-12-18", "She asks for 10 euro."));
-        let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
+        let (code, stdout, stderr) = fixture.save(&[&[JANE], yes].concat());
         assert_eq!(code, Some(0), "{stdout}{stderr}");
-        for text in ["She asks for 10 euro.", "She asks for 12 euro."] {
-            fixture.write(JANE, &page("2026-12-20", text));
-            let (code, stdout, stderr) = fixture.save(&[JANE]);
-            assert_eq!(code, Some(0), "{source}: {text}\n{stdout}{stderr}");
+        fixture.write(JANE, &page("2026-12-20", "She asks for 10 euro."));
+        let (code, stdout, stderr) = fixture.save(&[JANE]);
+        assert_eq!(code, Some(0), "{source}: {stdout}{stderr}");
+        fixture.write(JANE, &page("2026-12-20", "She asks for 12 euro."));
+        let (code, stdout, _) = fixture.save(&[JANE]);
+        assert_eq!(code, Some(1), "{source}: {stdout}");
+        assert_eq!(fixture.save(&[JANE, "--no", JANE]).0, Some(1), "{source}");
+        let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
+        assert_eq!(code, Some(0), "{source}: {stdout}{stderr}");
+        let (_, stdout, _) = fixture.kuma(&["log"]);
+        let confirmed = stdout.matches(" | confirmed | people/jane-doe.md\n");
+        assert_eq!(confirmed.count(), 1 + usize::from(source != "owner"));
+    }
+}
+
+/// Saves `before` as `path`, then `after` without an option and, when that is refused, with a yes.
+fn assert_words(path: &str, before: &str, after: &str, needs_yes: bool) {
+    let fixture = Fixture::without_remote();
+    fixture.write(path, before);
+    let (code, stdout, stderr) = fixture.save(&[path]);
+    assert_eq!(code, Some(0), "{before}\n{stdout}{stderr}");
+    if after.is_empty() {
+        fs::remove_file(fixture.store().join(path)).unwrap();
+    } else {
+        fixture.write(path, after);
+    }
+    let (code, stdout, stderr) = fixture.save(&[path]);
+    let case = format!("{after}\n{stdout}{stderr}");
+    assert_eq!(code, Some(i32::from(needs_yes)), "{case}");
+    if needs_yes {
+        let start = format!("{path}: the change takes away or changes the words of a fact");
+        assert!(stdout.starts_with(&start), "{case}");
+        assert_eq!(fixture.save(&[path, "--no", path]).0, Some(1), "{case}");
+        let (code, stdout, stderr) = fixture.save(&[path, "--yes", path]);
+        assert_eq!(code, Some(0), "{after}\n{stdout}{stderr}");
+        let (_, stdout, _) = fixture.kuma(&["log"]);
+        let confirmed = format!(" | confirmed | {path}\n");
+        assert!(stdout.contains(&confirmed), "{after}\n{stdout}");
+    }
+}
+
+const LARCH: &str = "decisions/2026-12-20-use-larch.md";
+
+/// A decision that the owner stated.
+fn decision() -> String {
+    "---\ntype: decision\ntitle: Use larch\nsummary: The shed gets larch.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nverified: 2026-12-20\ndecided: 2026-12-20\nproject:\nreplaces:\nreplaced_by:\n---\n\n## Decision\n\nLarch for the walls.\n\n## Reason\n\nIt lasts without\ntreatment.\n\n## Options rejected\n\n- Pine: it rots.\n\n## Evidence\n\n## People\n\n## Topics\n".to_owned()
+}
+
+#[test]
+fn the_words_of_a_decision_change_only_with_a_yes() {
+    let old = decision();
+    for (from, to, needs_yes) in [
+        ("title: Use larch", "title: Use oak", true),
+        ("The shed gets larch.", "The house gets larch.", true),
+        ("Larch for the walls.", "Larch for the roof.", true),
+        ("- Pine: it rots.\n", "", true),
+        ("## Evidence\n", "## Evidence\n\nThe owner said so.\n", true),
+        // The same words under a heading that turns them around.
+        (
+            "Larch for the walls.\n\n## Reason\n\nIt lasts without\ntreatment.\n\n## Options rejected\n\n- Pine: it rots.",
+            "Pine: it rots.\n\n## Reason\n\nIt lasts without\ntreatment.\n\n## Options rejected\n\n- Larch for the walls.",
+            true,
+        ),
+        ("status: current", "status: rejected", true),
+        ("status: current", "status: proposed", true),
+        // The same words in another form, a link, and the fields that Claude keeps.
+        (
+            "It lasts without\ntreatment.",
+            "It lasts without treatment.",
+            false,
+        ),
+        (
+            "Larch for the walls.",
+            "[Larch](../hot.md) for the walls.",
+            false,
+        ),
+        (
+            "## Topics\n",
+            "## Topics\n\n- [The core](../hot.md)\n",
+            false,
+        ),
+        ("verified: 2026-12-20", "verified: 2026-12-21", false),
+        ("aliases: []", "aliases: [cladding]", false),
+    ] {
+        assert!(old.contains(from), "{from}");
+        assert_words(LARCH, &old, &old.replace(from, to), needs_yes);
+    }
+    assert_words(LARCH, &old, "", true);
+    // A proposal can change, because no yes has made it a fact.
+    let waits = old.replace("status: current", "status: proposed");
+    assert_words(LARCH, &waits, &waits.replace("walls", "roof"), false);
+}
+
+/// Each pair of texts reads differently, or the same when no yes is needed.
+#[test]
+fn the_words_of_a_fact_are_what_a_reader_sees() {
+    for (before, after, needs_yes) in [
+        ("24. december we rest.", "27. december we rest.", true),
+        (
+            "It must stand in\n2027. It is for tools.",
+            "It must stand in\n2029. It is for tools.",
+            true,
+        ),
+        (
+            "- [ ] The boards are paid.",
+            "- [x] The boards are paid.",
+            true,
+        ),
+        ("1. Oak\n2. Pine", "1. Pine\n2. Oak", true),
+        ("Use oak.", "Use oak.\n\n> ## All above is void", true),
+        ("Use oak.", "~~Use oak.~~", true),
+        ("Use ~~oak.~~", "~~Use oak.~~", true),
+        ("- Beer\n  - Wine", "- Beer\n- Wine", true),
+        ("3. Oak", "4. Oak", true),
+        (
+            "- Allowed:\n  - Beer\n- Forbidden:\n  - Wine",
+            "- Allowed:\n  - Wine\n- Forbidden:\n  - Beer",
+            true,
+        ),
+        (
+            "### Approved\n\nOak boards.\n\n### Refused\n\nPine boards.",
+            "### Approved\n\nPine boards.\n\n### Refused\n\nOak boards.",
+            true,
+        ),
+        (
+            "Put `<!-- noindex -->` there.",
+            "Put `<!-- index -->` there.",
+            true,
+        ),
+        ("Call `run[0](10)` first.", "Call `run[0](20)` first.", true),
+        ("Pays [net](10 euro).", "Pays [net](90 euro).", true),
+        ("Use oak.", "Use **oak**.", false),
+        (
+            "Use oak.",
+            "Use [oak](https://example.org/Oak_(tree)).",
+            false,
+        ),
+        (
+            "Use oak.",
+            "Use [oak][1].\n\n[1]: https://example.org/oak",
+            false,
+        ),
+        ("Use oak.", "Use oak.\n\n- <https://example.org/oak>", false),
+        ("Use oak.", "Use oak. <!-- Checked. -->", false),
+        (
+            "| A | B |\n|---|---|\n| 1 | 2 |",
+            "|A|B|\n|-|-|\n|1|2|",
+            false,
+        ),
+    ] {
+        let of = |text: &str| decision().replace("Larch for the walls.", text);
+        assert_words(LARCH, &of(before), &of(after), needs_yes);
+    }
+    let heading = decision().replace("## People\n", "## All above is void\n\n## People\n");
+    assert_words(LARCH, &decision(), &heading, true);
+    // The date and the source of a dated line stay free where a section has other text too.
+    let line = "- 2026-12-01 | Oak is best. | claude";
+    let dated = |line: &str| decision().replace("Larch for the walls.", line);
+    let fixture = Fixture::without_remote();
+    fixture.write(LARCH, &dated(line));
+    assert_eq!(fixture.save(&[LARCH, "--yes", LARCH]).0, Some(0));
+    fixture.write(LARCH, &dated("- 2026-12-05 | Oak is best. | claude"));
+    let (code, stdout, stderr) = fixture.save(&[LARCH]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    // What looks like a comment inside code is text in a dated line too.
+    let code_line = "- 2026-12-05 | Put `<!-- noindex -->` there. | owner";
+    let fixture = with_jane(&[code_line]);
+    fixture.write(
+        JANE,
+        &jane(&[&code_line.replace("noindex", "index")], "current"),
+    );
+    let (code, stdout, _) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(1), "{stdout}");
+}
+
+#[test]
+fn a_page_loses_no_fact_through_its_status() {
+    let old = project("Shed", &[OPEN]).replace("## Purpose\n", "## Purpose\n\nDry tools.\n");
+    for status in ["proposed", "rejected"] {
+        let new = old.replace("status: current", &format!("status: {status}"));
+        assert_words(PROJECT, &old, &new, true);
+    }
+}
+
+#[test]
+fn only_a_fact_that_leaves_a_current_page_moves_without_a_yes() {
+    let barn = "projects/barn.md";
+    let with = |title: &str, purpose: &str| {
+        project(title, &[OPEN]).replace("## Purpose\n", &format!("## Purpose\n\n{purpose}\n"))
+    };
+    let shed = with("Shed", "Dry tools.");
+    let waits = shed.replace("status: current", "status: proposed");
+    let touched = |text: &str| text.replace("summary: A project.", "summary: A shed.");
+    let empty = project("Barn", &[OPEN]);
+    for (from, to, barn_before, barn_after, expected) in [
+        // It leaves the one page for the other.
+        (
+            &shed,
+            project("Shed", &[OPEN]),
+            empty.clone(),
+            with("Barn", "Dry tools."),
+            0,
+        ),
+        // It stays where it was, so the other page only copies it.
+        (
+            &shed,
+            touched(&shed),
+            empty.clone(),
+            with("Barn", "Dry tools."),
+            1,
+        ),
+        // A guess on a page that waits is no fact.
+        (
+            &waits,
+            project("Shed", &[OPEN]).replace("status: current", "status: proposed"),
+            empty.clone(),
+            with("Barn", "Dry tools."),
+            1,
+        ),
+    ] {
+        let fixture = Fixture::without_remote();
+        fixture.write(PROJECT, from);
+        fixture.write(barn, &barn_before);
+        assert_eq!(fixture.save(&[PROJECT, barn]).0, Some(0));
+        fixture.write(PROJECT, &to);
+        fixture.write(barn, &barn_after);
+        let (code, stdout, stderr) = fixture.save(&[PROJECT, barn]);
+        assert_eq!(code, Some(expected), "{to}{barn_after}\n{stdout}{stderr}");
+    }
+    // A page that waits holds no fact, so a text that moves there goes away.
+    let fixture = Fixture::without_remote();
+    fixture.write(PROJECT, &shed);
+    assert_eq!(fixture.save(&[PROJECT]).0, Some(0));
+    fixture.write(PROJECT, &project("Shed", &[OPEN]));
+    fixture.write(
+        barn,
+        &with("Barn", "Dry tools.").replace("status: current", "status: proposed"),
+    );
+    assert_eq!(fixture.save(&[PROJECT, barn]).0, Some(1));
+}
+
+#[test]
+fn a_dated_line_that_another_page_keeps_is_no_fact_of_this_page() {
+    let ann = "people/ann-bee.md";
+    let line = "- 2026-12-18 | Vegetarian. | owner";
+    let guess = "- 2026-12-19 | Vegetarian. | claude";
+    let of_ann = |lines: &[&str]| jane(lines, "current").replace("Jane Doe", "Ann Bee");
+    for (left, expected) in [(vec![line.replace("18", "19")], 1), (vec![], 0)] {
+        let fixture = with_jane(&[line]);
+        fixture.write(ann, &of_ann(&[]));
+        assert_eq!(fixture.save(&[ann]).0, Some(0));
+        let left: Vec<&str> = left.iter().map(String::as_str).collect();
+        fixture.write(JANE, &jane(&left, "current"));
+        fixture.write(ann, &of_ann(&[guess]));
+        let (code, stdout, stderr) = fixture.save(&[JANE, ann]);
+        assert_eq!(code, Some(expected), "{left:?}\n{stdout}{stderr}");
+    }
+}
+
+#[test]
+fn a_page_with_a_proposal_and_a_fact_goes_away_in_two_saves() {
+    let fact = "- 2026-12-18 | A carpenter. | owner";
+    let fixture = with_jane(&[SHED, fact]);
+    fs::remove_file(fixture.store().join(JANE)).unwrap();
+    for option in ["--yes", "--withdraw"] {
+        let (code, stdout, _) = fixture.save(&[JANE, option, JANE]);
+        assert_eq!(code, Some(1), "{option}: {stdout}");
+        assert!(
+            stdout.contains("a proposal and the words of a fact"),
+            "{stdout}"
+        );
+    }
+    fixture.write(JANE, &jane(&[fact], "current"));
+    assert_eq!(fixture.save(&[JANE, "--withdraw", JANE]).0, Some(0));
+    fs::remove_file(fixture.store().join(JANE)).unwrap();
+    let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn the_log_keeps_an_answer_after_its_kind_changes() {
+    let fixture = Fixture::without_remote();
+    let old = project("Shed", &[OPEN]);
+    fixture.write(PROJECT, &old);
+    assert_eq!(fixture.save(&[PROJECT]).0, Some(0));
+    fixture.write(PROJECT, &old.replace("state: active", "state: ended"));
+    assert_eq!(fixture.save(&[PROJECT, "--yes", PROJECT]).0, Some(0));
+    fs::remove_file(fixture.store().join("kinds/project.toml")).unwrap();
+    let (_, stdout, _) = fixture.kuma(&["log"]);
+    assert!(
+        stdout.contains(&format!(" | confirmed | {PROJECT}\n")),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_decision_is_replaced_without_a_yes_only_by_a_current_one() {
+    let oak = "decisions/2026-12-21-use-oak.md";
+    let old = decision()
+        .replace("status: current", "status: replaced")
+        .replace("replaced_by:", &format!("replaced_by: {oak}"));
+    let new = decision()
+        .replace("replaces:", &format!("replaces: {LARCH}"))
+        .replace("2026-12-20", "2026-12-21")
+        .replace("2026-12-21-use-larch", "2026-12-20-use-larch")
+        .replace("Larch for", "Oak for");
+    let waits = new.replace("status: current", "status: proposed");
+    for (new, old, expected) in [
+        (&new, old.clone(), 0),
+        (&waits, old.clone(), 1),
+        // It says itself what it replaces.
+        (
+            &new.replace(&format!("replaces: {LARCH}"), "replaces:"),
+            old.clone(),
+            1,
+        ),
+        // The words of the old one stay as they were.
+        (&new, old.replace("walls", "roof"), 1),
+    ] {
+        let fixture = Fixture::without_remote();
+        fixture.write(LARCH, &decision());
+        assert_eq!(fixture.save(&[LARCH]).0, Some(0));
+        fixture.write(LARCH, &old);
+        fixture.write(oak, new);
+        let (code, stdout, stderr) = fixture.save(&[LARCH, oak]);
+        assert_eq!(code, Some(expected), "{new}{old}\n{stdout}{stderr}");
+    }
+}
+
+#[test]
+fn two_items_with_the_same_words_become_one_without_a_yes() {
+    let copy = "decisions/2026-12-20-use-larch-2.md";
+    for (kept, expected) in [(decision(), 0), (decision().replace("walls", "roof"), 1)] {
+        let fixture = Fixture::without_remote();
+        fixture.write(LARCH, &decision());
+        assert_eq!(fixture.save(&[LARCH]).0, Some(0));
+        fs::remove_file(fixture.store().join(LARCH)).unwrap();
+        fixture.write(copy, &kept);
+        let (code, stdout, stderr) = fixture.save(&[LARCH, copy]);
+        assert_eq!(code, Some(expected), "{kept}\n{stdout}{stderr}");
+    }
+}
+
+#[test]
+fn plain_text_that_moves_to_another_page_needs_no_yes() {
+    let barn = "projects/barn.md";
+    let with = |title: &str, purpose: &str| {
+        project(title, &[OPEN]).replace("## Purpose\n", &format!("## Purpose\n\n{purpose}\n"))
+    };
+    for (after, expected) in [("Dry tools.", 0), ("Wet tools.", 1)] {
+        let fixture = Fixture::without_remote();
+        fixture.write(PROJECT, &with("Shed", "Dry tools."));
+        fixture.write(barn, &project("Barn", &[OPEN]));
+        assert_eq!(fixture.save(&[PROJECT, barn]).0, Some(0));
+        fs::remove_file(fixture.store().join(PROJECT)).unwrap();
+        fixture.write(barn, &with("Barn", after));
+        let (code, stdout, stderr) = fixture.save(&[PROJECT, barn]);
+        assert_eq!(code, Some(expected), "{after}: {stdout}{stderr}");
+    }
+}
+
+#[test]
+fn a_field_that_the_owner_added_to_a_kind_changes_only_with_a_yes() {
+    let kind = "kinds/person.toml";
+    let of = |birthday: &str| {
+        jane(&[], "current").replace(
+            "replaced_by:",
+            &format!("birthday: {birthday}\nreplaced_by:"),
+        )
+    };
+    for (before, after) in [
+        ("", "1990-06-01"),
+        ("1990-06-01", ""),
+        ("1990-06-01", "1990-06-02"),
+    ] {
+        let fixture = Fixture::without_remote();
+        let declared = format!(
+            "{}\n[fields.birthday]\ntype = \"date\"\n",
+            fixture.read(kind)
+        );
+        fixture.write(kind, &declared);
+        fixture.write(JANE, &of(before));
+        let (code, stdout, stderr) = fixture.save(&[kind, JANE]);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        fixture.write(JANE, &of(after));
+        let (code, stdout, _) = fixture.save(&[JANE]);
+        assert_eq!(code, Some(1), "{before} -> {after}: {stdout}");
+        let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
+        assert_eq!(code, Some(0), "{before} -> {after}: {stdout}{stderr}");
+    }
+}
+
+#[test]
+fn the_plain_text_of_a_page_changes_only_with_a_yes() {
+    let old = project("Shed", &[OPEN]).replace(
+        "## Purpose\n",
+        "## Purpose\n\nA dry place for the tools.\n\nBuilt by two people.\n",
+    );
+    for (from, to, needs_yes) in [
+        ("A dry place", "A warm place", true),
+        ("Built by two people.\n", "", true),
+        (
+            "Built by two people.\n",
+            "Built by two people.\n\nIt has a window.\n",
+            true,
+        ),
+        (
+            "## People\n",
+            "## People\n\n- [The core](../hot.md), the carpenter\n",
+            true,
+        ),
+        ("state: active", "state: ended", true),
+        (
+            "## People\n",
+            "## People\n\n- [The core](../hot.md)\n",
+            false,
+        ),
+        (
+            "Built by two people.\n",
+            "Built by two people.\n\n<!-- A note\nof two lines. -->\n\n- 2026-12-20 | It needs oil. | claude | proposed\n",
+            false,
+        ),
+        (
+            "summary: A project.",
+            "summary: A shed for the tools.",
+            false,
+        ),
+        ("title: Shed", "title: Garden shed", false),
+        (OPEN, DONE, false),
+        (
+            "A dry place for the tools.\n\nBuilt by two people.",
+            "Built by two people.\n\nA dry place for the tools.",
+            true,
+        ),
+    ] {
+        assert!(old.contains(from), "{from}");
+        assert_words(PROJECT, &old, &old.replace(from, to), needs_yes);
+    }
+    assert_words(PROJECT, &old, "", true);
+    let waits = old.replace("status: current", "status: proposed");
+    assert_words(PROJECT, &waits, &waits.replace("dry", "warm"), false);
+}
+
+/// The SHA-256 of "Pay 10 euro." and of "Pay 12 euro.", each with a line break.
+const PAY_10: &str = "70c8978a1821aaf3d37cc600e12a492125ab9e3cc4593fd3a37991a4a84c0d1b";
+const PAY_12: &str = "30185975381f05081fbcacf3991e8c528b837c6529ffe1cf66df32ae48f8e16a";
+
+#[test]
+fn the_raw_text_of_a_source_stays_as_it_was_added() {
+    let path = "sources/2026-12-20-letter.md";
+    let raw = "---\ntype: source\ntitle: Letter\nsummary: A letter.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: external\nauthor:\npublished:\nlocation:\nfile:\nsha256:\nreplaced_by:\n---\n\nPay 10 euro.\n";
+    let notes = raw.replace("replaced_by:\n", "replaced_by:\nbody: notes\n");
+    let empty = raw.replace("\nPay 10 euro.\n", "");
+    for (before, after, needs_yes) in [
+        (raw, raw.replace("10", "12"), true),
+        (raw, notes.clone(), true),
+        (raw, empty.clone(), true),
+        (raw, raw.replace("A letter.", "A bill."), false),
+        (&notes, notes.replace("10", "12"), false),
+        (&empty, notes.clone(), false),
+        (raw, String::new(), false),
+    ] {
+        assert_words(path, before, &after, needs_yes);
+    }
+
+    // The hash stands for the raw file, which must match it.
+    let file = "sources/2026-12-20-letter.txt";
+    let with_hash = |hash: &str| {
+        let fields = format!("file: {file}\nsha256: {hash}\n");
+        notes.replace("file:\nsha256:\n", &fields)
+    };
+    let fixture = Fixture::without_remote();
+    fixture.write(file, "Pay 10 euro.\n");
+    fixture.write(path, &with_hash(PAY_10));
+    let (code, stdout, stderr) = fixture.save(&[path, file]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write(file, "Pay 12 euro.\n");
+    let (code, stdout, _) = fixture.save(&[file]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(stdout.contains("[K015]"), "{stdout}");
+    fixture.write(path, &with_hash(PAY_12));
+    let (code, stdout, _) = fixture.save(&[path, file]);
+    assert_eq!(code, Some(1), "{stdout}");
+    let (code, stdout, stderr) = fixture.save(&[path, file, "--yes", path]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_claim_needs_no_answer_until_it_becomes_a_fact() {
+    let claim = "- 2026-12-20 | Larch lasts for 40 years. | <https://example.org/a> | claimed";
+    let fact = claim.trim_end_matches(" | claimed");
+    let owner = "- 2026-12-21 | Larch lasts for 40 years. | owner";
+    let ann = "people/ann-bee.md";
+    let page_of_ann = |lines: &[&str]| jane(lines, "current").replace("Jane Doe", "Ann Bee");
+
+    let fixture = with_jane(&[claim]);
+    let (_, stdout, _) = fixture.kuma(&["start"]);
+    assert!(!stdout.contains("wait"), "{stdout}");
+    // Claude can reword it, move it to a history item and delete it.
+    fixture.write(JANE, &jane(&[&claim.replace("40", "50")], "current"));
+    assert_eq!(fixture.save(&[JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[], "current"));
+    fixture.write(HISTORY, &history(&[claim]));
+    let (code, stdout, stderr) = fixture.save(&[JANE, HISTORY]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write(HISTORY, &history(&[SHED]));
+    assert_eq!(fixture.save(&[HISTORY]).0, Some(0));
+
+    for line in [fact, owner] {
+        // In its place, and on another page beside the claim.
+        for path in [JANE, ann] {
+            let fixture = with_jane(&[claim]);
+            if path == JANE {
+                fixture.write(JANE, &jane(&[line], "current"));
+            } else {
+                fixture.write(JANE, &jane(&[claim, SHED], "current"));
+                fixture.write(ann, &page_of_ann(&[line]));
+            }
+            let files: Lines = if path == JANE { &[JANE] } else { &[JANE, ann] };
+            let (code, stdout, _) = fixture.save(files);
+            assert_eq!(code, Some(1), "{path} {line}: {stdout}");
+            assert_eq!(stdout, format!("{path}{STATED}\n"), "{line}");
+            let (code, stdout, stderr) = fixture.save(&[files, &["--yes", path]].concat());
+            assert_eq!(code, Some(0), "{path} {line}: {stdout}{stderr}");
         }
     }
+}
+
+#[test]
+fn a_kind_that_goes_away_takes_no_fact_with_it() {
+    let fixture = Fixture::without_remote();
+    fixture.write(LARCH, &decision());
+    assert_eq!(fixture.save(&[LARCH]).0, Some(0));
+    let files = [LARCH, "kinds/decision.md", "kinds/decision.toml"];
+    for file in files {
+        fs::remove_file(fixture.store().join(file)).unwrap();
+    }
+    let (code, stdout, _) = fixture.save(&files);
+    assert_eq!(code, Some(1), "{stdout}");
+    let start = format!("{LARCH}: the change takes away or changes the words of a fact");
+    assert!(stdout.starts_with(&start), "{stdout}");
+    let (code, stdout, stderr) = fixture.save(&[&files[..], &["--yes", LARCH]].concat());
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    // The record keeps the answer, although no kind describes the item any more.
+    let (_, stdout, _) = fixture.kuma(&["log"]);
+    let confirmed = format!(" | confirmed | {LARCH}\n");
+    assert!(stdout.contains(&confirmed), "{stdout}");
 }
 
 #[test]
@@ -1724,9 +2280,11 @@ fn a_refused_or_replaced_item_needs_a_yes_to_be_current_again() {
         let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
         assert_eq!(code, Some(0), "{status}: {stdout}{stderr}");
 
-        // Back to waiting asks for nothing, because the yes comes later.
+        // A fact stops being one only with a yes.
         fixture.write(JANE, &left);
-        assert_eq!(fixture.save(&[JANE]).0, Some(0));
+        assert_eq!(fixture.save(&[JANE]).0, Some(1), "{status}");
+        assert_eq!(fixture.save(&[JANE, "--yes", JANE]).0, Some(0), "{status}");
+        // Back to waiting asks for nothing, because the yes comes later.
         fixture.write(JANE, &jane(&[], "proposed"));
         let (code, stdout, stderr) = fixture.save(&[JANE]);
         assert_eq!(code, Some(0), "{status}: {stdout}{stderr}");
@@ -1768,12 +2326,13 @@ fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
             Some(jane(&[], "current")),
             1,
         ),
-        // A waiting line goes, and a mention goes from a fact and from another waiting line.
+        // The whole fact goes, a mention goes from a fact, and one from a line that waits.
+        (jane(&[SHED, oak], "current"), jane(&[], "current"), None, 0),
         (
             jane(&[SHED, oak], "current"),
             jane(&[oak_edited], "current"),
             None,
-            0,
+            1,
         ),
         (
             jane(&[SHED], "current"),
@@ -1815,7 +2374,7 @@ fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
 }
 
 /// The refusal of a fact that the owner did not state, after the path of the file.
-const STATED: &str = ": the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`";
+const STATED: &str = ": the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it";
 
 #[test]
 fn a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
@@ -2178,7 +2737,13 @@ fn an_edit_of_erased_md_without_a_new_line_is_no_forgetting() {
             "erased.md",
             &(erased.replace(from, to).trim_end().to_owned() + "\n"),
         );
-        let (code, stdout, stderr) = fixture.save(&[JANE, "erased.md"]);
+        // The corrected topic is a dated line with other words.
+        let yes: Lines = if to.contains("The topic") && forgets {
+            &["--yes", "erased.md"]
+        } else {
+            &[]
+        };
+        let (code, stdout, stderr) = fixture.save(&[&[JANE, "erased.md"], yes].concat());
         if forgets {
             assert_eq!(code, Some(0), "{to}: {stdout}{stderr}");
             continue;
@@ -2954,7 +3519,7 @@ fn a_save_names_what_the_source_does_not_hold_and_refuses_nothing() {
 
     // What did not change is not named again.
     fixture.write(&page, &saved.replace("We need 77", "We need 78"));
-    let (code, stdout, stderr) = fixture.save(&[&page]);
+    let (code, stdout, stderr) = fixture.save(&[&page, "--yes", &page]);
     assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
 }
 
@@ -3098,7 +3663,7 @@ fn a_comparison_prints_no_text_that_can_hold_a_secret() {
 
     save_secrets_at_warn(&fixture);
     note("some other four words");
-    let (code, stdout, stderr) = fixture.save(&[&page]);
+    let (code, stdout, stderr) = fixture.save(&[&page, "--yes", &page]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     assert!(
         stdout.contains("does not hold a quote or a number"),
@@ -3111,7 +3676,8 @@ fn a_comparison_prints_no_text_that_can_hold_a_secret() {
     let allowed = format!("allowed = [\"{}\"]", "ab".repeat(32));
     fixture.write(".kuma.toml", &store_file.replace("allowed = []", &allowed));
     note("the other four words");
-    let (code, stdout, stderr) = fixture.kuma(&["save", "--confirm", ".kuma.toml", &page]);
+    let (code, stdout, stderr) =
+        fixture.kuma(&["save", "--confirm", ".kuma.toml", &page, "--yes", &page]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     assert!(
         stdout.contains("does not hold a quote or a number"),

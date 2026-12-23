@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use tempfile::TempDir;
@@ -16,6 +17,7 @@ use crate::answers::{self, Edit, Notes, Version};
 use crate::check;
 use crate::compare;
 use crate::finding::{Finding, Rule, Severity};
+use crate::kinds::{self, Kind};
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
 use crate::pull::{self, Pull, Sync};
@@ -427,34 +429,37 @@ pub(crate) fn check_failed(store: &Path, tree: &Path, error: &check::Error) -> E
 }
 
 /// Checks the answers in `notes` against the change of each markdown file in `tree`, the copy
-/// of what the commit stores. Kind files, hidden files and the raw text of a source propose nothing.
+/// of what the commit stores. Kind files and hidden files propose nothing.
 fn answer_disagreements(
     store: &Path,
     tree: &Path,
     files: &[PathBuf],
     notes: &Notes,
 ) -> Result<Vec<String>, Error> {
+    let mut kinds = check::load_kinds(tree).map_err(|error| Error::Check(error.to_string()))?;
+    // The items of a kind that this commit deletes are read as the last commit knew them.
+    if files.iter().any(|file| store::is_kind_file(file)) {
+        let earlier = kinds::load(&files_at(store, "HEAD", store::is_kind_file)?).kinds;
+        let gone = |kind: &Rc<Kind>| kinds.by_folder(&kind.folder).is_none();
+        let gone: Vec<Rc<Kind>> = earlier.into_iter().filter(gone).collect();
+        kinds.kinds.extend(gone);
+    }
     let mut edits = Vec::new();
     for file in files.iter().filter(|file| {
-        store::is_markdown(file)
-            && !store::is_kind_file(file)
-            && !store::is_hidden(file)
-            && !file.starts_with("sources")
+        store::is_markdown(file) && !store::is_kind_file(file) && !store::is_hidden(file)
     }) {
+        let version = |bytes: &[u8]| Version::of_file(file, &text(bytes), Some(&kinds));
         let mut spec = OsString::from("HEAD:");
         spec.push(file);
         let old = git(store, [OsStr::new("show"), spec.as_os_str()])?;
         let new = match fs::read(tree.join(file)) {
-            Ok(bytes) => Some(Version::read(&text(&bytes))),
+            Ok(bytes) => Some(version(&bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(Error::Io(tree.join(file), error)),
         };
         edits.push(Edit {
             path: file.clone(),
-            old: old
-                .status
-                .success()
-                .then(|| Version::read(&text(&old.stdout))),
+            old: old.status.success().then(|| version(&old.stdout)),
             new,
             earlier: Vec::new(),
         });

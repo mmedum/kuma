@@ -234,11 +234,13 @@ A dated line has one form everywhere, with the date first:
 ```text
 - YYYY-MM-DD | text | source
 - YYYY-MM-DD | text | source | proposed
+- YYYY-MM-DD | text | source | claimed
 ```
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
 - The source is one of four things: `owner`, `claude`, the path of a file that the store holds, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line names the path of that item.
-- The mark is `proposed` or `set-aside`. A save that removes a mark needs the owner's answer, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
+- The mark is `proposed`, `set-aside` or `claimed`. A save that removes one of the first two marks needs the owner's answer, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
+- `claimed` means that the source says so (D-42). That source is a file in `sources/`, an address or a concept page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
 - On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23). A save that changes the state or the text comes after the save with the yes.
 
 A dated section holds only dated lines, and the check rejects a paragraph there.
@@ -274,7 +276,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 |---|---|---|
 | `added`, `changed`, `removed` | The diff | A file of the store, such as an item, a kind, `hot.md` or `.kuma.toml`, was added, changed or removed. |
 | `proposed` | The diff | An item or a line was added with `proposed`. |
-| `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item, or said yes to a new fact that the owner did not state. |
+| `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item, or said yes to a new fact that the owner did not state or to other words of a fact. |
 | `withdrawn` | The diff, for the item that Claude names | Claude took back its own proposal, such as one that repeats another in other words. |
 | `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
 | `used` | Claude | An answer relied on the item. |
@@ -283,7 +285,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
 - Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
-- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact that the owner did not state. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
+- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact that the owner did not state, or changed words of a fact. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
 - On a commitment that stays, `kuma save` tells the answers apart by the added line with the same opening date and text. `--yes` needs the proposed state. `--no` and `--withdraw` need the exact line, with its state and source, that the file last held without a mark. `kuma save` reads that line from the git history, because the proposal can stand in its place in the last commit.
 - `kuma save` refuses a change that needs an answer and has none; see [What needs the owner's answer](#what-needs-the-owners-answer).
 - `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves for a proposal that repeats another in other words, or with another date or source, and for one that Claude rewords or finds wrong. A withdrawal counts as neither a yes nor a no.
@@ -298,7 +300,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 
 ### What needs the owner's answer
 
-`kuma save` refuses each of these changes unless an option names the item, because only the owner's answer makes a fact (D-37):
+`kuma save` refuses each of these changes unless an option names the item, because only the owner's answer makes a fact (D-37) or changes its words (D-42):
 
 | Change | Option |
 |---|---|
@@ -307,15 +309,25 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 | A line with a mark goes away, or a file with such a line or a waiting `status` is deleted | `--no` or `--withdraw` |
 | `status` goes from `rejected` or `replaced` to `current` | `--yes` |
 | A new item has `status: current`, and its `origin` is `claude` or `external` | `--yes` |
-| A new dated line without a mark has `claude`, an address or a file in `sources/` as its source | `--yes` |
+| A new dated line without a mark has another source than `owner`, or holds the words of a line that is or was `claimed` in the same commit | `--yes` |
+| A dated line without a mark goes away, gets other words or gets a mark | `--yes` |
+| A `current` item gets another status | `--yes` |
+| A `current` item that is no page, such as a decision or a fact, gets another title, summary or body, or is deleted | `--yes` |
+| The text of a page outside its dated sections changes, or a value such as `state` | `--yes` |
+| The raw text or the raw file of a source changes | `--yes` |
 
 - A line with a mark needs no option when it keeps its mark in its file, as in a fix to fit a kind. The same holds when it leaves its file and another file of the commit adds it with the mark, as in a move to a history item or a merge of duplicates.
-- A line that the owner did not state is not new when a dated line without a mark, in a file of the same commit, held its text before, as for a new date, a new state of a commitment or a move. It is not new either when it keeps the source of a line that the commit removes from the same file, because that is an edit. The raw text of a source item states nothing.
+- A line that the owner did not state is not new when a dated line without a mark, in a file of the same commit, held its text before, as for a new date, a new state of a commitment or a move. The raw text of a source item states nothing.
+- The words of a fact are what a reader sees, in the order in which they stand. The address of a link, emphasis, a date of a dated line, a line break in a paragraph and a comment are no words. A line that holds only links is none either.
+- Words stay when they move to another file in the same commit: a dated line anywhere, a text of a `current` page under the same heading, or a whole decision or fact with equal words. A copy is no move, so a fact that stays on its own page does not make the same words a fact on another page.
+- A `current` item becomes `replaced` without an option when `replaced_by` names an item that the same commit holds as `current`, and that item names it in `replaces`.
+- What an item says can change freely while its `status` is not `current`, so that status needs the answer. The title and the summary of a page can always change, because Claude keeps them in step with the lines.
+- The value of each text and date field that a kind declares counts as words. A list, such as `aliases`, and a path do not.
 - What Claude did or checked itself has the source `claude` too, so a line about it needs `--yes` or the mark.
-- A commit that adds a line to `erased.md` is the owner's "forget this". It must add more lines there than it removes, because a corrected topic is a removed line and an added one. It needs no option for what goes away, lines and files. Every other change in the table needs its option there too.
+- A commit that adds a line to `erased.md` is the owner's "forget this". It must add more lines there than it removes, because a corrected topic is a removed line and an added one. It needs no option for what goes away, lines and files. Every other change in the table needs its option there too, such as a sentence that stays without the forgotten word.
 - No option covers a line that loses its mark while the commit states its text in another section or file, or with another date. The same holds for a deleted item that waits, when the commit adds a `current` item of the same title. Claude first saves the yes in place, and moves the text in a later save.
 - No option covers a commitment that loses its mark and stays with a state that is neither the proposed one nor the one before it, because that is no yes and no no. The same holds when a line with another text, which the owner did not state, takes its place. Claude first saves the yes with only the mark removed, and changes the state or the text in a later save.
-- The check compares lines by their words, so it cannot tell every edit from a removal. When a "forget this" deletes a waiting line beside an edited one, the edit belongs to the line that shares more words with it.
+- The check compares lines by their words, so it cannot tell every edit from a removal. When a "forget this" deletes a fact and adds another one to the same section, the new one counts as its changed words.
 
 ### File names
 
@@ -478,6 +490,7 @@ A line is known by its file and its whole text without the mark, with the date a
 The merge stops when one of these is true:
 
 - **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing here, also with a `--no`, so a line of it that the other side moved away waits again. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
+- **A fact would come back.** One side took a dated line away or changed its words, and the other side moved it to another file. The plain text of a page is not compared here.
 - **A yes meets a no.** The commits of one side since the ancestor carry `Yes:` for an item, and those of the other carry `No:` for it. The trailer names the item and not the line, so a yes and a no for two different proposals of one item stop the merge too.
 - **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
 - **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and the marker of a list item, a task or a quote does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
@@ -569,6 +582,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-39 | [Hidden characters stop a page and only mark a source](#d-39-hidden-characters-stop-a-page-and-only-mark-a-source) | accepted |
 | D-40 | [A raw file has any type, up to 50 MiB](#d-40-a-raw-file-has-any-type-up-to-50-mib) | accepted |
 | D-41 | [Notes on a source are compared with the source](#d-41-notes-on-a-source-are-compared-with-the-source) | accepted |
+| D-42 | [A claim is no fact, and a fact keeps its words](#d-42-a-claim-is-no-fact-and-a-fact-keeps-its-words) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -940,7 +954,7 @@ A `status` that stops waiting needs an option whatever its new value is, because
 
 What Claude inferred, or took from outside, is a guess about the owner's life until the owner confirms it, so a new line or item of that kind needs a yes even when it never carried a mark.
 This also covers a guess that Claude took back and later writes as a fact.
-Later edits of such a line need none, because an answer for each renewed date would teach the owner to say yes without reading.
+A new date of such a line needs none, because an answer for each renewed date would teach the owner to say yes without reading. Other words need one (D-42).
 A `rejected` or `replaced` item needs a yes to be `current` again, because the owner refused it, or because another item holds what is true.
 This includes the undoing of a mistaken replacement: `replaced` does not tell whether the item was ever a fact, because a proposal goes there too.
 When the owner asks for the undoing, that is the yes. When Claude finds the mistake, it asks, or sets the item to `proposed`, which needs no option.
@@ -950,7 +964,6 @@ Claude merges duplicates without asking (D-30), and names the item with `--withd
 Rejected:
 
 - An answer in the pre-commit hook: a plain `git commit` is the owner's own, and the hook sees no option.
-- A question at every line that the owner did not state, edits included: ordinary work would stop at each save.
 - An exemption for what Claude did or checked itself, such as "Page created.": the source `claude` is the same for a note on work and for a guess, so a guess would pass as a note.
 - A refusal of a bare address in `kuma check`: rumdl refuses it at the save, and a store that switched that rule off would stop working.
 
@@ -1052,13 +1065,38 @@ In notes on ten articles in English and Danish, it printed two lines. One was a 
 
 Cost: a wrong number passes when the source holds the same one elsewhere, a wrong meaning always passes, and text that a page shows only after a click can be left out.
 
+### D-42: A claim is no fact, and a fact keeps its words
+
+Status: accepted
+
+Adds to D-37.
+
+A source says many things that the owner never confirmed. As proposals, they would fill the queue of questions, and as facts, they would be false.
+So a line can carry the mark `claimed`, which says that its source says so. It asks nothing, and it never counts as a fact.
+
+When Claude works each new thing into the pages that it touches, it edits many pages in each save. A changed word in a fact would then pass unseen.
+So other words in a fact need the owner's yes, wherever the fact stands and whoever its source is. A correction that the owner gives in the conversation is that yes.
+
+A new date, a new state of a commitment, a move, and an added link stay free, because the words stay the same.
+
+Rejected:
+
+- A question for each claim of an article: the questions pile up, and the owner says yes without reading.
+- An edit that is free when the line keeps its source: every line that Claude inferred has the source `claude`, so a guess could take the place of a fact.
+- A comparison of meaning: it needs a model, which can make the same mistake.
+
+Cost: a corrected typing error in a fact needs a yes too, and a line that one page of two loses needs one when the save does not name the other page.
+
 ## Known weak points
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
 
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
 - A new state of a commitment needs no answer, so Claude can set one that the owner stated to `done` or `dropped`, with the source `claude`. An answer for each settled commitment would stop ordinary work.
-- A line that keeps the source of a removed line counts as its edit. All lines that Claude inferred have the source `claude`, so a guess passes as an edit when the same save removes another line of that source from the page.
+- A fact that keeps its words can get another source, such as `owner` for `claude`, without an answer.
+- A claim that one save deletes and a later save states with the source `owner` passes, because `kuma` compares the files of one commit.
+- A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count.
+- `kuma` does not protect the words of the core. The skill tells Claude to ask before it changes them.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.

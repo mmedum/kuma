@@ -108,6 +108,11 @@ static HTML_LINK: LazyLock<Regex> =
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").expect("a valid pattern"));
 
+/// The markdown that a store holds beyond `CommonMark`.
+pub(crate) fn options() -> Options {
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_WIKILINKS
+}
+
 /// Reads the body of `text`, which starts at byte `start`.
 pub fn read(text: &str, start: usize) -> Body {
     let line_starts: Vec<usize> = std::iter::once(0)
@@ -115,8 +120,6 @@ pub fn read(text: &str, start: usize) -> Body {
         .collect();
     let line_of = |offset: usize| line_starts.partition_point(|&line_start| line_start <= offset);
     let body = &text[start..];
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_WIKILINKS;
     let mut result = Body::default();
     let mut section = String::new();
     let mut heading: Option<(HeadingLevel, usize, String)> = None;
@@ -126,7 +129,7 @@ pub fn read(text: &str, start: usize) -> Body {
     let mut lists = 0_usize;
     // Lists, quotes, tables and the like that are open: a block inside one is part of it.
     let mut containers = 0_usize;
-    for (event, range) in Parser::new_ext(body, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext(body, options()).into_offset_iter() {
         let line = line_of(start + range.start);
         match event {
             Event::Start(Tag::Heading { level, .. }) => {

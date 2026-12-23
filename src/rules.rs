@@ -583,7 +583,7 @@ enum LineForm {
 }
 
 /// The marks that may end a dated line.
-const MARKS: [&str; 2] = ["proposed", "set-aside"];
+const MARKS: [&str; 3] = ["proposed", "set-aside", "claimed"];
 
 #[expect(
     clippy::expect_used,
@@ -819,6 +819,7 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
         ));
     }
     let write = Some(format!("write the line as {expected}"));
+    let claimed = parts.last() == Some(&"claimed");
     if parts.iter().any(|part| part.is_empty()) {
         return write;
     }
@@ -833,6 +834,9 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
             "the source is `owner`, `claude`, the path of a file in the store, or an address such as `<https://example.com/page>`: {expected}"
         ));
     }
+    if claimed && matches!(parts.last(), Some(&("owner" | "claude"))) {
+        return Some(CLAIM.to_owned());
+    }
     let middle = &parts[1..parts.len() - 1];
     let state = if middle.len() > 1 {
         read_state(middle[0])
@@ -844,7 +848,45 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
         (LineForm::Either, Some(Ok(state))) => state != CommitmentState::Open,
         _ => false,
     };
+    if claimed && valid && matches!(state, Some(Ok(_))) {
+        return Some(
+            "a commitment cannot carry the mark `claimed`; write what the source says as a line without a state in another section".to_owned(),
+        );
+    }
     if valid { None } else { write }
+}
+
+/// The message for a claim whose source is nothing that claims.
+const CLAIM: &str = "the source of a line with the mark `claimed` is a file in `sources/`, an address or a concept page; mark what Claude infers `proposed`";
+
+/// K009: the source of a line with the mark `claimed` is a page that is no topic.
+pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
+    let Some(body) = doc.readable_body() else {
+        return Vec::new();
+    };
+    let is_topic = |source: &str| match index.places.get(Path::new(source)) {
+        Some(Place::Item(kind)) => index.kinds[*kind].name == "concept",
+        _ => false,
+    };
+    body.items
+        .iter()
+        .filter_map(|item| {
+            let form = line_form(doc, &item.section)?;
+            let line = COMMENT.replace_all(&item.text, "");
+            if dated_line_error(&line, form).is_some() {
+                return None;
+            }
+            let mut parts = line.rsplit('|').map(str::trim);
+            let claimed = parts.next() == Some("claimed");
+            let source = parts.next()?;
+            // A path that names no file is K025's.
+            let wrong = index.files.contains(Path::new(source))
+                && !source.starts_with("sources/")
+                && !is_topic(source);
+            (claimed && wrong)
+                .then(|| doc.finding(item.line, Rule::InvalidDatedLine, CLAIM.to_owned()))
+        })
+        .collect()
 }
 
 /// The files of the store that the dated lines of `body` name as their source.

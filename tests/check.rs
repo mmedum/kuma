@@ -620,6 +620,37 @@ fn k009_accepts_the_proposed_mark() {
 }
 
 #[test]
+fn k009_takes_the_mark_claimed_only_with_a_source_that_claims() {
+    let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    for (source, valid) in [
+        (SOURCE, true),
+        (PLAN_PDF, true),
+        ("concepts/timber.md", true),
+        ("<https://example.com/a>", true),
+        ("owner", false),
+        ("claude", false),
+        (PROJECT, false),
+        (FACT, false),
+    ] {
+        let store = Store::valid();
+        store.edit(
+            PERSON,
+            line,
+            &line.replace("owner", &format!("{source} | claimed")),
+        );
+        let expected: &[(&str, usize, &str)] = if valid { &[] } else { &[(PERSON, 20, "K009")] };
+        assert_findings(&store.check(), expected);
+    }
+    let store = Store::valid();
+    store.edit(
+        PROJECT,
+        "| open | Order the larch boards | owner",
+        &format!("| open | Order the larch boards | {SOURCE} | claimed"),
+    );
+    assert_findings(&store.check(), &[(PROJECT, 25, "K009")]);
+}
+
+#[test]
 fn k009_rejects_a_commitment_with_an_unknown_state() {
     let store = Store::valid();
     store.edit(PROJECT, "| open |", "| maybe |");

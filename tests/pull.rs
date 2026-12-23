@@ -807,6 +807,38 @@ fn an_answered_proposal_that_the_other_machine_moved_does_not_come_back() {
 }
 
 #[test]
+fn a_fact_that_one_machine_took_away_does_not_come_back_through_a_move() {
+    let john = page("John Roe", &[], &[]);
+    let fact = "- 2030-01-03 | Lives in Oslo. | owner";
+    for (kept, expected) in [(vec![], 3), (vec![fact], 0)] {
+        let m = Machines::with(&[(JANE, &sheds(&[], &[fact])), (JOHN, &john)]);
+        m.save(
+            "two",
+            &[
+                (JANE, &sheds(&[], &[])),
+                (JOHN, &page("John Roe", &[fact], &[])),
+            ],
+            &[],
+        )
+        .is(0);
+        let called = sheds(&[], &kept).replace(
+            "## Entries\n",
+            "## Entries\n\n- 2030-01-08 | Called. | owner\n",
+        );
+        let last = m.save(
+            "one",
+            &[(JANE, &called)],
+            &["--yes", JANE][..2 * usize::from(kept.is_empty())],
+        );
+        if expected == 0 {
+            last.is(0);
+        } else {
+            last.is(3).prints("people/john-roe.md: the merge would bring back a fact that one machine took away or changed\n");
+        }
+    }
+}
+
+#[test]
 fn a_forgotten_line_does_not_come_back() {
     let line = "- 2030-01-03 | Is ill. | owner";
     let start = sheds(&[], &[line]);
@@ -851,11 +883,16 @@ fn a_forgotten_line_does_not_come_back() {
                     &[],
                 )
             };
+            let yes: &[&str] = if text.contains("Is not well") {
+                &["--yes", JANE]
+            } else {
+                &[]
+            };
             let last = if forgets_first {
                 forget("two").is(0);
-                m.save("one", &[(file, &text)], &[])
+                m.save("one", &[(file, &text)], yes)
             } else {
-                m.save("two", &[(file, &text)], &[]).is(0);
+                m.save("two", &[(file, &text)], yes).is(0);
                 forget("one")
             };
             if message.is_empty() {
