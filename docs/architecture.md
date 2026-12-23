@@ -98,7 +98,7 @@ allowed = []
 
 ## What the store holds
 
-People, projects, decisions with their reasons, facts about the owner, concepts that the owner has learned, and the raw material behind those concepts.
+People, projects, decisions with their reasons, facts about the owner, concepts that the owner has learned, and whatever the owner hands over to keep (D-38).
 The rules that decide what enters are planned; see [What the store holds](plans/2026-12-21-first-build.md#what-the-store-holds) in the plan.
 
 ## Kinds
@@ -329,6 +329,7 @@ A raw file, such as a PDF, a photo or a mail, sits in `sources/` beside the sour
 `kuma new source --file <path>` copies the file byte for byte under the name of the item, and fills `file` and `sha256`. The original stays where it is.
 A markdown file is copied as `.txt`, because a file that ends in `.md` is an item. A `.htm` file is copied as `.html`.
 `kuma` refuses a file that the store already holds with the same bytes and names it, and it keeps neither the copy nor the item when one breaks a rule.
+A newer version of a file is a source of its own, and the two summaries say which one replaces the other.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 The check limits the types and the size of raw files, and it scans the types that hold text for secrets.
 Git keeps every raw file in its history, also after a deletion.
@@ -376,7 +377,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - What needs attention is the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, and the files that `kuma` cannot read. The text tells Claude to leave files that are not saved alone, because another session may be at work on them.
 - Claude Code passes on at most 10,000 characters of each hook ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)). `kuma` cuts a longer part at a line, and the first line then tells Claude what to read. The forgotten topics take at most 3,000 of them, and the core comes last, so a long core loses its end and nothing else.
 - A summary shows at most 200 characters. When the summaries do not fit, all of them are left out before any title.
-- A page with `origin: external` that is not `current` is only counted, because somebody else wrote its title and every session reads this text. Its path still shows among the proposals that wait.
+- An item with `origin: external` that is not `current` is only counted, because somebody else wrote its title, which also gives its path, and every session reads this text. A kind without a status has nothing to confirm, so its pages show.
 - The exit code is always 0, and a problem is part of the text, because Claude sees nothing of a hook that fails.
 - The command changes nothing and does not pull, so the text can lack what another machine pushed.
 

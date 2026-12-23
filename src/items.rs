@@ -199,46 +199,62 @@ pub fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewE
     }
     let text = fill(template, &values)?;
     let stem = file_stem(kind, request, &values)?;
-    make_folder(store_dir.join(&kind.folder))?;
-    let created = create_new(store_dir, &kind.folder, &stem, &text, raw.as_ref())?;
+    let folder = store_dir.join(&kind.folder);
+    let made = make_folder(&folder)?;
+    let result = create_checked(store_dir, &kind.folder, &stem, &text, raw.as_ref());
+    if made && result.is_err() {
+        // This removes only an empty folder, so a file that another program put there stays.
+        let _ = fs::remove_dir(&folder);
+    }
+    result
+}
+
+/// Creates the files and checks them, and keeps none when the check refuses one or cannot run.
+fn create_checked(
+    store_dir: &Path,
+    folder: &str,
+    stem: &str,
+    text: &str,
+    raw: Option<&Raw>,
+) -> Result<Created, NewError> {
+    let created = create_new(store_dir, folder, stem, text, raw)?;
     let paths: Vec<PathBuf> = std::iter::once(&created.item)
         .chain(&created.raw)
         .cloned()
         .collect();
-    let remove_all = || {
-        paths
-            .iter()
-            .try_for_each(|path| remove(&store_dir.join(path)))
-    };
-    let report = check::run(store_dir, Some(&paths));
-    let refused: Vec<Finding> = match report {
-        Ok(report) => report
-            .findings
-            .into_iter()
-            .filter(|finding| paths.contains(&finding.path) && finding.severity == Severity::Error)
-            .collect(),
-        Err(error) => {
-            remove_all()?;
-            return Err(NewError::Check(error));
+    let error = match check::run(store_dir, Some(&paths)) {
+        Ok(report) => {
+            let refused: Vec<Finding> = report
+                .findings
+                .into_iter()
+                .filter(|finding| {
+                    paths.contains(&finding.path) && finding.severity == Severity::Error
+                })
+                .collect();
+            if refused.is_empty() {
+                return Ok(created);
+            }
+            NewError::Refused(refused)
         }
+        Err(error) => NewError::Check(error),
     };
-    if refused.is_empty() {
-        Ok(created)
-    } else {
-        remove_all()?;
-        Err(NewError::Refused(refused))
+    for path in &paths {
+        remove(&store_dir.join(path))?;
     }
+    Err(error)
 }
 
-/// Makes the folder of a kind, unless it is there.
-fn make_folder(folder: PathBuf) -> Result<(), NewError> {
-    match fs::symlink_metadata(&folder) {
-        Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(NewError::NotAFolder(folder)),
+/// Makes the folder of a kind, and returns false when it is there.
+fn make_folder(folder: &Path) -> Result<bool, NewError> {
+    let failed = |error| NewError::Io(folder.to_path_buf(), error);
+    match fs::symlink_metadata(folder) {
+        Ok(meta) if meta.is_dir() => Ok(false),
+        Ok(_) => Err(NewError::NotAFolder(folder.to_path_buf())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir(&folder).map_err(|error| NewError::Io(folder, error))
+            fs::create_dir(folder).map_err(failed)?;
+            Ok(true)
         }
-        Err(error) => Err(NewError::Io(folder, error)),
+        Err(error) => Err(failed(error)),
     }
 }
 
@@ -281,12 +297,33 @@ fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
         )));
     }
     if let Some(held) = find_raw(store_dir, &bytes)? {
-        return Err(NewError::File(format!(
-            "the store already holds this file as {}; use the source item that names it",
-            held.display()
-        )));
+        let held = held.display();
+        return Err(NewError::File(if is_named(store_dir, &held.to_string())? {
+            format!(
+                "the store already holds this file as {held}; use the source item that names it"
+            )
+        } else {
+            format!(
+                "the store already holds this file as {held}, and no source item names it; leave out `--file` and give `--field file={held}` and `--field sha256={}`",
+                check::hex(&Sha256::digest(&bytes))
+            )
+        }));
     }
     Ok(Raw { bytes, extension })
+}
+
+/// Whether a source item names the raw file at `raw`.
+fn is_named(store_dir: &Path, raw: &str) -> Result<bool, NewError> {
+    for item in list(store_dir, Some("source"), None).map_err(NewError::Check)? {
+        let full = store_dir.join(&item.path);
+        let bytes = fs::read(&full).map_err(|error| NewError::Io(full, error))?;
+        if front_matter::parse(&String::from_utf8_lossy(&bytes))
+            .is_ok_and(|fields| fields.text("file") == Some(raw))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The raw file in the store with exactly these bytes.

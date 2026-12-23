@@ -262,9 +262,11 @@ fn read_commit(chunk: &str) -> Option<Commit> {
             erased.push(path.clone());
         }
         // A proposed line that the commit removes elsewhere moved, as to a history item.
-        let proposes = added
-            .get(path)
-            .is_some_and(|lines| lines.iter().any(|line| proposes(line, &removed)));
+        // The text of a source item is raw material, so a line in it proposes nothing.
+        let proposes = !path.starts_with("sources/")
+            && added
+                .get(path)
+                .is_some_and(|lines| lines.iter().any(|line| proposes(line, &removed)));
         if proposes {
             push("proposed", path);
         }

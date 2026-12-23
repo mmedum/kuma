@@ -25,18 +25,28 @@ macro_rules! revision {
             template: include_str!(concat!("../kinds/", $name, ".md")),
         }
     };
+    // An older revision, whose definition is in `kinds/old/`; its template is the same as the latest.
+    ($name:literal, $revision:literal, $old:literal) => {
+        DefaultKind {
+            name: $name,
+            revision: $revision,
+            definition: include_str!(concat!("../kinds/old/", $old, ".toml")),
+            template: include_str!(concat!("../kinds/", $name, ".md")),
+        }
+    };
 }
 
 /// Every revision of every default kind. A revision never changes once a store holds it; a
 /// change to a default adds the next revision and keeps the old text here.
-pub const REVISIONS: [DefaultKind; 7] = [
+pub const REVISIONS: [DefaultKind; 8] = [
     revision!("concept", 1),
     revision!("decision", 1),
     revision!("fact", 1),
     revision!("history", 1),
     revision!("person", 1),
     revision!("project", 1),
-    revision!("source", 1),
+    revision!("source", 1, "source-1"),
+    revision!("source", 2),
 ];
 
 /// The latest revision of each default kind.
