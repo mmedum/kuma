@@ -295,10 +295,11 @@ fn edit_opens_the_store_as_it_is_when_the_pull_stops() {
 
     // Another command holds the lock.
     fs::remove_file(m.path("opened.txt")).unwrap();
-    fs::write(m.path("one/.git/kuma-save.lock"), "process 1").unwrap();
+    let held = fs::File::create(m.path("one/.git/kuma-save.lock")).unwrap();
+    held.lock().unwrap();
     m.kuma_with("one", &editor, &["edit"])
         .is(0)
-        .says("kuma-save.lock");
+        .says("another kuma command is saving or pulling in this store");
     assert!(m.path("opened.txt").exists());
 }
 

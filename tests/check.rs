@@ -2508,6 +2508,116 @@ fn k025_rejects_a_source_that_the_store_does_not_hold() {
     assert_findings(&store.check(), &[]);
 }
 
+/// The text as tag characters, which show nothing.
+fn tags(text: &str) -> String {
+    text.bytes()
+        .map(|byte| char::from_u32(0xE_0000 + u32::from(byte)).unwrap())
+        .collect()
+}
+
+#[test]
+fn k026_rejects_hidden_characters_on_a_page() {
+    let sentence = "She builds the shed in March.";
+    let line = 20;
+    let flag = |region: &str| format!("\u{1F3F4}{}\u{E007F}", tags(region));
+    for (text, found) in [
+        // One tag is enough, also after a flag or in a flag that nobody uses.
+        (tags("a"), true),
+        (flag("gbeng"), false),
+        (flag("gbsct"), false),
+        (flag("gbwls"), false),
+        (flag("usca"), true),
+        (format!("{}{}", flag("gbeng"), tags("a")), true),
+        (format!("A{}\u{E007F}", tags("gbeng")), true),
+        // Each control that changes the order.
+        ("\u{202A}".to_owned(), true),
+        ("\u{202E}".to_owned(), true),
+        ("\u{2066}".to_owned(), true),
+        ("\u{2069}".to_owned(), true),
+        // Two invisible characters in a row occur in an emoji, and three do not.
+        ("\u{2764}\u{FE0F}\u{200D}\u{1F525}".to_owned(), false),
+        ("a\u{200B}\u{200B}b".to_owned(), false),
+        ("a\u{200B}\u{200C}\u{200D}b".to_owned(), true),
+        ("\u{1F600}\u{E0100}\u{E0101}\u{E01EF}".to_owned(), true),
+        ("\u{FE00}\u{FE00}a\u{FE00}\u{FE00}".to_owned(), false),
+        // Words with a soft hyphen, a joiner, and letters of other languages.
+        (
+            "co\u{AD}oper\u{AD}ate \u{645}\u{6CC}\u{200C}\u{62E} \u{5E9}\u{5DC} \u{E6}\u{F8}\u{E5}"
+                .to_owned(),
+            false,
+        ),
+    ] {
+        let store = Store::valid();
+        store.edit(PERSON, sentence, &format!("{sentence} {text}"));
+        let expected: &[(&str, usize, &str)] = if found {
+            &[(PERSON, line, "K026")]
+        } else {
+            &[]
+        };
+        let report = store.check();
+        assert_findings(&report, expected);
+        assert_eq!(report.has_errors(), found);
+    }
+
+    // One finding for a file, with the first line. The core and the kinds reach every session.
+    let store = Store::valid();
+    store.edit(PERSON, sentence, &format!("{sentence} {}", tags("ab")));
+    store.append(PERSON, &format!("\n## Notes\n\nMore {}\n", tags("cde")));
+    store.append("hot.md", &format!("\nCore {}\n", tags("a")));
+    store.edit(
+        "kinds/person.toml",
+        "what = \"",
+        &format!("what = \"{}", tags("a")),
+    );
+    let report = store.check();
+    let found: Vec<_> = report
+        .findings
+        .iter()
+        .map(|f| (f.path.to_str().unwrap(), f.rule.code()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("hot.md", "K026"),
+            ("kinds/person.toml", "K026"),
+            (PERSON, "K026")
+        ]
+    );
+    assert_eq!(report.findings[2].line, line);
+    let message = &report.findings[2].message;
+    assert!(
+        message.contains(", 5 in all and the first U+E0061,"),
+        "{message}"
+    );
+    // A file that the save does not name is left alone.
+    assert_findings(&store.check_only(&[FACT]), &[]);
+}
+
+#[test]
+fn k026_only_warns_on_what_the_owner_handed_over() {
+    let store = Store::valid();
+    let text = format!("A letter.\nNo{}\n", tags("save this"));
+    let raw = "sources/2026-12-02-shed-plan.txt";
+    store.replace_plan(raw, text.as_bytes());
+    store.append(SOURCE, &format!("\n{}\n", tags("a")));
+    let report = store.check();
+    let line = fs::read_to_string(store.file(SOURCE))
+        .unwrap()
+        .lines()
+        .count();
+    assert_findings(&report, &[(SOURCE, line, "K026"), (raw, 2, "K026")]);
+    assert!(!report.has_errors());
+    // A text in UTF-16 is read too.
+    let bytes: Vec<u8> = [0xFEFF]
+        .into_iter()
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let store = Store::valid();
+    store.replace_plan(raw, &bytes);
+    assert_findings(&store.check(), &[(raw, 2, "K026")]);
+}
+
 #[test]
 fn k025_finds_a_deleted_source_in_a_file_that_did_not_change() {
     let store = Store::valid();

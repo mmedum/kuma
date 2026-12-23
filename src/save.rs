@@ -39,8 +39,8 @@ pub enum Error {
     Io(PathBuf, io::Error),
     /// A path given to the save names no file of the store.
     BadPath(PathBuf, &'static str),
-    /// Another save holds the lock; the text is what the lock file says.
-    Locked(PathBuf, String),
+    /// Another command of kuma holds the lock.
+    Locked,
     /// HEAD names no branch, so a commit would belong to none.
     Detached,
     /// `kuma check` could not run.
@@ -63,10 +63,9 @@ impl fmt::Display for Error {
             | Error::Tool(message) => write!(f, "{message}"),
             Error::Io(path, error) => write!(f, "{}: {error}", path.display()),
             Error::BadPath(path, why) => write!(f, "{} {why}", path.display()),
-            Error::Locked(path, holder) => write!(
+            Error::Locked => write!(
                 f,
-                "another save is running ({holder}); when none is, delete {}",
-                path.display()
+                "another kuma command is saving or pulling in this store; run this again when it is done"
             ),
             Error::Detached => write!(
                 f,
@@ -1167,40 +1166,24 @@ pub(crate) fn one_line(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-/// The lock that lets one save run at a time; dropping it removes the file.
-struct Lock(PathBuf);
+/// The lock that lets one save run at a time. The system releases it when the file closes, also
+/// when the process is killed. The file itself stays, because a command that waits to open it would
+/// otherwise lock a file that is gone.
+struct Lock(#[expect(dead_code, reason = "the open file holds the lock")] fs::File);
 
 impl Lock {
     fn take(git_dir: &Path) -> Result<Lock, Error> {
         let path = git_dir.join(LOCK);
-        match fs::OpenOptions::new()
+        let file = fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
+            .create(true)
+            .truncate(false)
             .open(&path)
-        {
-            Ok(mut file) => {
-                let lock = Lock(path);
-                io::Write::write_all(
-                    &mut file,
-                    format!("process {}", std::process::id()).as_bytes(),
-                )
-                .map_err(|error| Error::Io(lock.0.clone(), error))?;
-                Ok(lock)
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let holder = fs::read_to_string(&path)
-                    .ok()
-                    .filter(|holder| !holder.trim().is_empty())
-                    .unwrap_or_else(|| "a process that left no number".to_owned());
-                Err(Error::Locked(path, holder.trim().to_owned()))
-            }
-            Err(error) => Err(Error::Io(path, error)),
+            .map_err(|error| Error::Io(path.clone(), error))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Lock(file)),
+            Err(fs::TryLockError::WouldBlock) => Err(Error::Locked),
+            Err(fs::TryLockError::Error(error)) => Err(Error::Io(path, error)),
         }
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
     }
 }

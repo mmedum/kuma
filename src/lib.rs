@@ -7,6 +7,7 @@ pub mod check;
 pub mod defaults;
 pub mod finding;
 pub mod front_matter;
+mod hidden;
 pub mod items;
 pub mod kind;
 pub mod kinds;

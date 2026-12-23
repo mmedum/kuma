@@ -47,6 +47,8 @@ pub struct Created {
     pub item: PathBuf,
     /// The copy of the file that the owner handed over.
     pub raw: Option<PathBuf>,
+    /// What the check warns of in the two files.
+    pub warnings: Vec<Finding>,
 }
 
 /// Why `kuma new` created no item.
@@ -217,21 +219,20 @@ fn create_checked(
     text: &str,
     raw: Option<&Raw>,
 ) -> Result<Created, NewError> {
-    let created = create_new(store_dir, folder, stem, text, raw)?;
+    let mut created = create_new(store_dir, folder, stem, text, raw)?;
     let paths: Vec<PathBuf> = std::iter::once(&created.item)
         .chain(&created.raw)
         .cloned()
         .collect();
     let error = match check::run(store_dir, Some(&paths)) {
         Ok(report) => {
-            let refused: Vec<Finding> = report
+            let (refused, warnings): (Vec<Finding>, Vec<Finding>) = report
                 .findings
                 .into_iter()
-                .filter(|finding| {
-                    paths.contains(&finding.path) && finding.severity == Severity::Error
-                })
-                .collect();
+                .filter(|finding| paths.contains(&finding.path))
+                .partition(|finding| finding.severity == Severity::Error);
             if refused.is_empty() {
+                created.warnings = warnings;
                 return Ok(created);
             }
             NewError::Refused(refused)
@@ -574,7 +575,11 @@ fn create_new(
         let item = PathBuf::from(format!("{folder}/{name}.md"));
         let Some(raw) = raw else {
             if write_new(&store_dir.join(&item), text.as_bytes())? {
-                return Ok(Created { item, raw: None });
+                return Ok(Created {
+                    item,
+                    raw: None,
+                    warnings: Vec::new(),
+                });
             }
             continue;
         };
@@ -589,6 +594,7 @@ fn create_new(
                 return Ok(Created {
                     item,
                     raw: Some(copy),
+                    warnings: Vec::new(),
                 });
             }
             Ok(false) => remove(&store_dir.join(&item))?,

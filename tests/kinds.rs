@@ -970,6 +970,23 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_handed_over_file_with_hidden_characters_is_kept_with_a_warning() {
+    let store = Store::new();
+    let text = "A note.\nHi\u{E0061}\u{E0062}\n";
+    fs::write(store.home.path().join("note.txt"), text).unwrap();
+    let (code, stdout, stderr) = hand_over(&store, "note.txt", &[]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let raw = "sources/2026-12-20-letter-from-ann.txt";
+    assert_eq!(store.read(raw), text);
+    assert!(
+        stderr.starts_with(&format!(
+            "kuma new: {raw}:2: [K026] warning: the text holds hidden characters, 2 in all and the first U+E0061,"
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn only_the_same_bytes_in_a_raw_file_count_as_held() {
     let store = Store::new();
     let home = store.home.path();

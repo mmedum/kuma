@@ -610,25 +610,24 @@ fn save_without_a_remote_commits_locally() {
 }
 
 #[test]
-fn a_save_waits_for_no_other_save_and_names_the_lock() {
+fn a_save_waits_for_no_other_save_and_a_killed_one_blocks_nothing() {
     let fixture = Fixture::new();
     let item = fixture.new_item("person", "Jane Doe", &[]);
     let lock = fixture.store().join(".git/kuma-save.lock");
-    fs::write(&lock, "").unwrap();
+    let holder = fs::File::create(&lock).unwrap();
+    holder.lock().unwrap();
     let head = fixture.head();
     let (code, _, stderr) = fixture.save(&[&item]);
     assert_eq!(code, Some(2), "stderr: {stderr}");
     assert_eq!(
         stderr,
-        format!(
-            "kuma save: another save is running (a process that left no number); when none is, delete {}\n",
-            lock.display()
-        )
+        "kuma save: another kuma command is saving or pulling in this store; run this again when it is done\n"
     );
     assert_eq!(fixture.head(), head);
-    fs::remove_file(&lock).unwrap();
+    // The file of a command that was killed stays, and its lock does not.
+    drop(holder);
+    fs::write(&lock, "process 1").unwrap();
     assert_eq!(fixture.save(&[&item]).0, Some(0));
-    assert!(!lock.exists());
 }
 
 /// The store file of a new store with one line replaced.

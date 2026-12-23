@@ -509,3 +509,21 @@ fn a_handed_over_file_keeps_its_bytes_through_a_save() {
     let (_, stderr) = kuma(home, &["check"]);
     assert!(stderr.contains("0 errors, 0 warnings"), "{stderr}");
 }
+
+#[test]
+fn one_save_runs_at_a_time_and_a_killed_one_blocks_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    kuma(home, &["init"]);
+    let git = home.join(".local").join("share").join("kuma").join(".git");
+    let lock = git.join("kuma-save.lock");
+    let held = fs::File::create(&lock).unwrap();
+    held.lock().unwrap();
+    let output = run(home, &[], &["save", "hot.md"]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("another kuma command"), "{stderr}");
+    drop(held);
+    fs::write(&lock, "process 1").unwrap();
+    kuma(home, &["save", "hot.md"]);
+}

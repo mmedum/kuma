@@ -486,7 +486,7 @@ Every command that saves or pulls first undoes such a move, and `kuma` also undo
 - A save of other files goes through. It and `kuma edit` name the missing files once.
 - Every save and `kuma edit` name the files in `kuma/aside/` until Claude has removed them.
 
-A killed command also leaves the lock. The next command names the lock file, and Claude deletes it when no other command runs.
+The lock is a lock of the operating system on `kuma-save.lock` in the git folder. The system releases it when the command ends, also when it is killed, so the file that stays blocks nothing.
 
 ## Checks
 
@@ -497,7 +497,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | Check | Covers |
 |---|---|
 | rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
-| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, raw files, and the size limits. |
+| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, hidden characters, raw files, and the size limits. |
 
 - `rumdl fmt` may rewrite spacing only. Some of its other fixes change meaning: a paragraph that starts with `#52` becomes a heading. Every other finding is fixed by hand.
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
@@ -550,6 +550,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-36 | [Two machines are joined by a merge in memory, and Claude settles each conflict](#d-36-two-machines-are-joined-by-a-merge-in-memory-and-claude-settles-each-conflict) | accepted |
 | D-37 | [An exemption from the owner's answer covers one line or file](#d-37-an-exemption-from-the-owners-answer-covers-one-line-or-file) | accepted |
 | D-38 | [What the owner hands over is saved](#d-38-what-the-owner-hands-over-is-saved) | accepted |
+| D-39 | [Hidden characters stop a page and only mark a source](#d-39-hidden-characters-stop-a-page-and-only-mark-a-source) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -955,6 +956,25 @@ Rejected:
 - A second copy of the same file under a new title: two sources for one text look like two independent ones.
 
 Cost: the store holds more, so `kuma list` and `kuma start` show the summary of an item, and a search by other words can find it.
+
+### D-39: Hidden characters stop a page and only mark a source
+
+Status: accepted
+
+A language model reads characters that a person does not see, so a text can carry an instruction that the owner cannot find ([AWS on Unicode character smuggling](https://aws.amazon.com/blogs/security/defending-llm-applications-against-unicode-character-smuggling)).
+`kuma check` finds three forms: a tag character, a control that changes the order of the text, and three or more invisible characters in a row.
+The flags of England, Scotland and Wales are written with tag characters and pass.
+One or two invisible characters in a row pass, because emoji, soft hyphens, and Persian and Indian scripts need them.
+
+On a page, in the core and in a kind, the finding refuses the save, because Claude wrote that text and can clean it.
+In `sources/` it is a warning, because a text that the owner hands over is always kept (D-38) and stays unchanged.
+
+Rejected:
+
+- Removing the characters from a source: the copy would differ from the original, and the owner would not learn of them.
+- A refusal of every invisible character: common texts from the web hold single ones.
+
+Cost: a page in Hebrew or Arabic cannot hold the controls that set the order, and a text that hides one character between every two letters passes.
 
 ## Known weak points
 
