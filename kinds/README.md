@@ -10,7 +10,7 @@ A copy in a store is the owner's file. kuma never changes it.
 ## Revisions
 
 A default with a revision that a store holds never changes.
-A change to a default adds the next revision and keeps the text of the old one in `src/defaults.rs`, so that kuma can still tell an old copy from an edited one.
+A change to a default adds the next revision in `src/defaults.rs` and keeps the old definition in `kinds/old/`, so that kuma can still tell an old copy from an edited one.
 
 ## The definition
 

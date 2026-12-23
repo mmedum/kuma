@@ -2840,6 +2840,34 @@ fn a_raw_file_with_its_own_line_endings_stops_no_save() {
 }
 
 #[test]
+fn a_line_in_a_pasted_text_proposes_nothing_in_the_record() {
+    let fixture = Fixture::new();
+    let item = fixture.new_item("source", "Letter", &[]);
+    let pasted = "\n- 2026-12-03 | Pay the bill | claude | proposed\n";
+    fixture.write(&item, &format!("{}{pasted}", fixture.read(&item)));
+    let (code, stdout, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let (_, stdout, _) = fixture.kuma(&["log"]);
+    assert!(stdout.contains(&format!(" | added | {item}\n")), "{stdout}");
+    assert!(!stdout.contains("| proposed |"), "{stdout}");
+
+    // The line proposes something once it stands on a page, also when the text goes.
+    let page = fixture.new_item("project", "Bills", &["state=active"]);
+    let text = fixture.read(&page);
+    let heading = "## Entries\n";
+    assert!(text.contains(heading), "{text}");
+    fixture.write(&page, &text.replace(heading, &format!("{heading}{pasted}")));
+    fs::remove_file(fixture.store().join(&item)).unwrap();
+    let (code, stdout, stderr) = fixture.save(&[&item, &page]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let (_, stdout, _) = fixture.kuma(&["log"]);
+    assert!(
+        stdout.contains(&format!(" | proposed | {page}\n")),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn a_markdown_finding_keeps_its_text_unless_its_file_holds_a_secret() {
     let fixture = Fixture::new();
     let rules = fixture.read(".rumdl.toml");

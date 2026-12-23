@@ -1,10 +1,10 @@
 [stamp]
 default = "source"
-revision = 1
+revision = 2
 
 [texts]
 what = "Raw material byte for byte as the owner added it: a mail, a letter, a document, or the text of a page. Claude never edits it. Not a summary of it; that goes in the item that uses it."
-when = "The owner hands over material that other items will cite."
+when = "The owner hands over a file, a text or a web page to keep, whether or not another item will cite it."
 name = "YYYY-MM-DD-short-name, with the `created` date; a raw file beside it takes the same name with its own extension"
 
 [kind]

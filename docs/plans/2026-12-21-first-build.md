@@ -28,14 +28,14 @@ A test at build time settles it; the fallback is to name the schemas in the chec
 
 ## What the store holds
 
-An item enters only when all three answers are yes (D-02):
+What the owner hands over or asks to keep always enters (D-38).
+Anything else enters only when all three answers are yes (D-02):
 
 1. Would a later session do something differently because of it?
 2. Would a later session fail to find it by itself in a live source, such as the code, the mail or the calendar?
 3. Will it still be true in a few weeks? An open commitment passes this question until it is done.
 
-Raw material that the owner adds on purpose is exempt from question 2.
-It stays as it is, because concepts derived from it lose detail.
+Raw material that the owner adds stays as it is, because concepts derived from it lose detail.
 
 A live source wins over the store: the code, the mail, the calendar.
 
