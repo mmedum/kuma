@@ -71,7 +71,7 @@ Claude runs the others (D-21).
 |---|---|
 | `.kuma.toml` | The format of the store and the level of the never rules. See [The store file](#the-store-file). |
 | `.rumdl.toml` | The markdown rules of the items. Which other tool files a store gets is open ([#8](https://github.com/mmedum/kuma/issues/8)). |
-| `.gitattributes` | The git settings for line ends: LF for text on every system, and the files in `sources/` byte for byte, because Git for Windows can change line ends. |
+| `.gitattributes` | The git settings for line ends: LF for text on every system, and the files in `sources/` byte for byte, because Git for Windows can change line ends, and settings for every repository can change other bytes. |
 | `kinds/` | Two files per kind: `<kind>.toml`, the definition, and `<kind>.md`, the template. |
 | One folder per kind, such as `people/` | The items. One item is one file, directly in the folder of its kind. |
 | `sources/` | Source items, and the raw files beside them. |
@@ -332,6 +332,7 @@ A markdown file is copied as `.txt`, because a file that ends in `.md` is an ite
 A newer version of a file is a source of its own, and the two summaries say which one replaces the other.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 A raw file has any type and at most 50 MiB (D-40). The check scans a raw file that holds text for secrets and hidden characters, and `kuma new` names a file that the check cannot read.
+When a git setting for every repository ignores the type of the file, `kuma new` adds a line for this file to `info/exclude` in the git folder, so that a save can take it. A `.gitignore` in the store still counts.
 For a larger file, such as a video, the store keeps its text, such as a transcript, and `location` says where the file is.
 Git keeps every raw file in its history, also after a deletion.
 
@@ -992,7 +993,7 @@ Changes D-38.
 
 The owner sets no limit on what the store can hold, and a fixed list of types refused common files such as a Word document.
 So `kuma` keeps a file of any type.
-The check reads a file of an unknown type as text when it has no zero byte or starts with the byte order mark of UTF-16, and `kuma new` says when it cannot read a file.
+The check reads a file of an unknown type as text when it has no zero byte or starts with the byte order mark of UTF-16, and `kuma new` says when it cannot read a file. It judges that from control characters, because a coded file can hold no zero byte.
 
 The size is the one limit left. [GitHub warns above 50 MiB and refuses a file above 100 MiB](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github), and git keeps every version for good.
 Of a larger file, the store keeps the text and the place.

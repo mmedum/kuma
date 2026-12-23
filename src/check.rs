@@ -388,7 +388,7 @@ fn with_items_of_kinds(
 
 /// The text of a raw file: UTF-16 when it starts with a byte order mark for it, else UTF-8 with
 /// U+FFFD for bytes that are not.
-fn decode_text(content: &[u8]) -> String {
+pub(crate) fn decode_text(content: &[u8]) -> String {
     let utf16 = |big_endian: bool| {
         let units = content[2..].as_chunks::<2>().0.iter().map(|&pair| {
             if big_endian {

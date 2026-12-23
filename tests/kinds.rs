@@ -982,6 +982,19 @@ fn a_file_of_any_type_is_kept_and_an_unreadable_one_is_named() {
         ("tool", b"\x7fELF\0", "bin", true),
         ("main.c++", b"int x;", "txt", false),
         ("scan.pdf", b"%PDF-1.4", "pdf", true),
+        // A coded file without a zero byte, and text in an older encoding.
+        ("note.gpg", b"\x8c\x0d\x04\x09\x03\x08\xc4", "gpg", true),
+        (
+            "menu.ini",
+            b"[r\xf8d gr\xf8d]\r\n\tfl\xf8de=1\x0c",
+            "ini",
+            false,
+        ),
+        ("wide.log", b"\xff\xfea\0\n\0", "log", false),
+        // UTF-32, UTF-16 without a mark, and a text that starts like an archive.
+        ("wider.yaml", b"\xff\xfe\0\0a\0\0\0", "yaml", true),
+        ("unmarked.txt", b"a\0b\0", "txt", true),
+        ("odd.log", b"PK\x03\x04 a log", "log", true),
     ]
     .into_iter()
     .enumerate()
@@ -1011,6 +1024,42 @@ fn a_file_of_any_type_is_kept_and_an_unreadable_one_is_named() {
     }
     let (code, stdout, stderr) = store.kuma(&["check"]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_type_that_git_ignores_in_every_repository_is_kept_and_saved() {
+    let store = Store::new();
+    let home = store.home.path();
+    fs::write(home.join("ignore"), "*.zip\n*.log\n").unwrap();
+    fs::write(
+        home.join(".gitconfig"),
+        "[core]\n\texcludesFile = ~/ignore\n",
+    )
+    .unwrap();
+    fs::write(home.join("a.zip"), "PK\0").unwrap();
+    let (code, stdout, stderr) = hand_over(&store, "a.zip", &[]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let item = "sources/2026-12-20-letter-from-ann.md";
+    let (code, stdout, stderr) =
+        store.kuma(&["save", item, "sources/2026-12-20-letter-from-ann.zip"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    // Another file of the type stays ignored.
+    fs::write(store.root().join("sources/2026-12-20-other.zip"), "x").unwrap();
+    let (_, _, stderr) = store.kuma(&["save", "sources/2026-12-20-other.zip"]);
+    assert!(stderr.contains("is ignored by git"), "{stderr}");
+    fs::remove_file(store.root().join("sources/2026-12-20-other.zip")).unwrap();
+
+    // A rule of the store itself counts, and nothing stays behind.
+    let before = sources(&store);
+    fs::write(store.root().join(".gitignore"), "*.log\n").unwrap();
+    fs::write(home.join("a.log"), "a log").unwrap();
+    let (code, stdout, stderr) = hand_over(&store, "a.log", &[]);
+    assert_eq!((code, stdout.as_str()), (Some(2), ""), "{stderr}");
+    assert!(
+        stderr.contains("a `.gitignore` in the store makes git ignore"),
+        "{stderr}"
+    );
+    assert_eq!(sources(&store), before);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! and describe the kinds.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::io::{self, Read as _, Write as _};
@@ -17,6 +18,7 @@ use crate::front_matter::{self, Value};
 use crate::kind::{Origin, is_date};
 use crate::kinds::{self, FieldType, FileName, Kind, Kinds, Lines, Target};
 use crate::rules::{self, RAW_BYTES, RawFile};
+use crate::save;
 use crate::store::{self, Place};
 
 /// What `kuma new` creates.
@@ -234,10 +236,16 @@ fn create_checked(
                 .filter(|finding| paths.contains(&finding.path))
                 .partition(|finding| finding.severity == Severity::Error);
             if refused.is_empty() {
-                created.warnings = warnings;
-                return Ok(created);
+                match allow_in_git(store_dir, &paths) {
+                    Ok(()) => {
+                        created.warnings = warnings;
+                        return Ok(created);
+                    }
+                    Err(error) => error,
+                }
+            } else {
+                NewError::Refused(refused)
             }
-            NewError::Refused(refused)
         }
         Err(error) => NewError::Check(error),
     };
@@ -245,6 +253,48 @@ fn create_checked(
         remove(&store_dir.join(path))?;
     }
     Err(error)
+}
+
+/// Lets git take the files where a setting for every repository ignores their type, such as
+/// `*.zip`. A line in `info/exclude` wins over that setting, and git needs it only until the first
+/// save. A `.gitignore` of the store wins over that line, and its owner wrote it for this store.
+fn allow_in_git(store_dir: &Path, paths: &[PathBuf]) -> Result<(), NewError> {
+    let failed = |error: save::Error| NewError::File(error.to_string());
+    let is_ignored = |path: &Path| {
+        let arguments = [
+            OsStr::new("check-ignore"),
+            OsStr::new("--quiet"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ];
+        let output = save::git(store_dir, arguments).map_err(failed)?;
+        Ok(output.status.success())
+    };
+    for path in paths {
+        if !is_ignored(path)? {
+            continue;
+        }
+        let name =
+            save::git_ok(store_dir, ["rev-parse", "--git-path", "info/exclude"]).map_err(failed)?;
+        let exclude = store_dir.join(name.trim_end());
+        let io_error = |error| NewError::Io(exclude.clone(), error);
+        if let Some(folder) = exclude.parent() {
+            fs::create_dir_all(folder).map_err(io_error)?;
+        }
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&exclude)
+            .and_then(|mut file| write!(file, "\n!/{}\n", store::portable(path).display()))
+            .map_err(io_error)?;
+        if is_ignored(path)? {
+            return Err(NewError::File(format!(
+                "a `.gitignore` in the store makes git ignore {}, so no save could take it",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Makes the folder of a kind, and returns false when it is there.
@@ -295,7 +345,7 @@ fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
     }
     let extension = if rules::is_raw_extension(&extension) {
         extension
-    } else if rules::is_text(&bytes) {
+    } else if RawFile::is_readable("", &bytes) {
         "txt".to_owned()
     } else {
         "bin".to_owned()
@@ -598,7 +648,7 @@ fn create_new(
                 return Ok(Created {
                     item,
                     raw: Some(copy),
-                    unread: !RawFile::holds_text(&raw.extension, &raw.bytes),
+                    unread: !RawFile::is_readable(&raw.extension, &raw.bytes),
                     warnings: Vec::new(),
                 });
             }

@@ -15,6 +15,7 @@ use pulldown_cmark::HeadingLevel;
 use regex::Regex;
 
 use crate::body::{self, Body, LinkForm};
+use crate::check;
 use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter::{self, FrontMatter, ParseError, Value};
 use crate::kind::{CommitmentState, Origin, Status, is_date};
@@ -140,6 +141,21 @@ impl RawFile {
     pub fn holds_text(extension: &str, content: &[u8]) -> bool {
         TEXT_TYPES.contains(&extension) || (!BINARY_TYPES.contains(&extension) && is_text(content))
     }
+
+    /// Whether the check finds what the file says. A coded file can hold no zero byte, and the
+    /// check then reads it as text that says nothing.
+    pub fn is_readable(extension: &str, content: &[u8]) -> bool {
+        !BINARY_TYPES.contains(&extension) && is_plain(&check::decode_text(content))
+    }
+}
+
+/// Whether `text`, read from a file, is one that a person can read, and not a coded or packed file:
+/// it holds no control character but tabs, line ends, form feeds and escapes. Half a pair of UTF-16
+/// becomes U+FFFD, as a byte that is not UTF-8 does, so only the control characters count.
+fn is_plain(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r' | '\u{0C}' | '\u{1B}'))
 }
 
 /// Whether the bytes of a file of an unknown type are text: none is zero, or a byte order mark

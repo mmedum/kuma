@@ -65,7 +65,7 @@ The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passe
 - The never rules do not read a raw file that holds no text, such as a PDF, a photo, a recording, a Word document or an archive, or a hidden file with a zero byte, unless that file is UTF-16 with a byte order mark.
 - The never rules read no UTF-16 text without a byte order mark. They read only the content of a file, not its name, which also goes into the commit message.
 - `kuma kinds`, `kuma new`, `kuma list` and `kuma start` print texts of the store as they are, without the never rules. A hook runs `kuma start` in every session, so the core, the forgotten topics, and the titles and summaries of the pages reach every session. A changed title or summary needs no answer of the owner, so a text from outside can get there when Claude writes it into a confirmed page.
-- `kuma new source --file` copies any file of an accepted type that the user can read into the store, and the next save pushes it. A permission for `kuma new` covers this too.
+- `kuma new source --file` copies any file up to 50 MiB that the user can read into the store, and the next save pushes it. A permission for `kuma new` covers this too.
 - When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file.
 - The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge` and `git cherry-pick` skip it. The next save pushes such a commit unchecked, unless another machine saved too: then `kuma` checks the joined files, but not the older text in the history.
 - The files of the store are not encrypted. Anyone who can read the folder, a clone or the remote can read the memory.
