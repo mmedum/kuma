@@ -767,13 +767,30 @@ fn k015_rejects_a_raw_file_named_by_two_items() {
 }
 
 #[test]
-fn k015_rejects_a_type_that_is_not_allowed() {
-    let store = Store::valid();
-    store.replace_plan("sources/2026-12-02-shed-plan.exe", b"MZ");
-    assert_findings(
-        &store.check(),
-        &[("sources/2026-12-02-shed-plan.exe", 1, "K015")],
-    );
+fn k015_accepts_every_type_and_rejects_another_form_of_extension() {
+    for (extension, accepted) in [
+        ("exe", true),
+        ("docx", true),
+        ("7z", true),
+        ("abcdefghijklmnop", true),
+        ("abcdefghijklmnopq", false),
+        ("c++", false),
+        ("p\u{E6}re", false),
+    ] {
+        let store = Store::valid();
+        let raw = format!("sources/2026-12-02-shed-plan.{extension}");
+        store.replace_plan(&raw, b"MZ\0");
+        let found: Vec<_> = store
+            .check()
+            .findings
+            .iter()
+            .filter(|finding| finding.path == Path::new(&raw))
+            .map(|finding| finding.rule.code())
+            .collect();
+        let expected: &[&str] = if accepted { &[] } else { &["K015"] };
+        assert_eq!(found, expected, "{extension}");
+        assert_eq!(store.check().has_errors(), !accepted, "{extension}");
+    }
 }
 
 #[test]
@@ -1810,11 +1827,54 @@ fn k010_scans_every_raw_text_type() {
     for ext in ["txt", "csv", "eml", "html", "json"] {
         let store = Store::valid();
         let raw = format!("sources/2026-12-02-shed-plan.{ext}");
-        store.replace_plan(&raw, format!("key {key}\npassword: hunter22\n").as_bytes());
+        // A zero byte does not make a known type of text unread.
+        store.replace_plan(
+            &raw,
+            format!("key {key}\npassword: hunter22\n\0").as_bytes(),
+        );
         assert_findings(
             &store.check(),
             &[(raw.as_str(), 1, "K010"), (raw.as_str(), 2, "K010")],
         );
+    }
+}
+
+#[test]
+fn k010_scans_a_raw_file_of_another_type_when_it_is_text() {
+    let text = format!("key {}\n", fake_token());
+    let zero = format!("{text}\0");
+    let late = format!("{text}{}\0", "a line\n".repeat(20_000));
+    let utf16: Vec<u8> = [0xFEFF]
+        .into_iter()
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    for (extension, bytes, found) in [
+        ("yaml", text.as_bytes(), true),
+        ("yaml", &utf16, true),
+        // A zero byte marks a type that holds no text, and a known type of text is always read.
+        ("zip", zero.as_bytes(), false),
+        ("txt", zero.as_bytes(), true),
+        ("pdf", text.as_bytes(), false),
+        ("png", text.as_bytes(), false),
+        ("jpg", text.as_bytes(), false),
+        ("jpeg", text.as_bytes(), false),
+        ("webp", text.as_bytes(), false),
+        ("gif", text.as_bytes(), false),
+        ("heic", text.as_bytes(), false),
+        ("mp3", text.as_bytes(), false),
+        ("m4a", text.as_bytes(), false),
+        ("dat", late.as_bytes(), false),
+    ] {
+        let store = Store::valid();
+        let raw = format!("sources/2026-12-02-shed-plan.{extension}");
+        store.replace_plan(&raw, bytes);
+        let expected: &[(&str, usize, &str)] = if found {
+            &[(raw.as_str(), 1, "K010")]
+        } else {
+            &[]
+        };
+        assert_findings(&store.check(), expected);
     }
 }
 

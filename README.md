@@ -119,7 +119,7 @@ The plugin does not reach cloud sessions, because the store is on your machine.
 | `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
 | `.kuma.toml` | The store format, and the level and the allowance list of the never rules. |
 | `.rumdl.toml` | The markdown rules of the items. |
-| `.gitattributes` | The line ends: LF for text on every system, and raw files byte for byte. |
+| `.gitattributes` | LF line ends for text on every system, and raw files byte for byte. |
 
 `kinds/` in this repository holds the default kinds, and `kinds/README.md` defines the keys of a kind.
 

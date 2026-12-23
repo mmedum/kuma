@@ -15,6 +15,7 @@ use pulldown_cmark::HeadingLevel;
 use regex::Regex;
 
 use crate::body::{self, Body, LinkForm};
+use crate::check;
 use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter::{self, FrontMatter, ParseError, Value};
 use crate::kind::{CommitmentState, Origin, Status, is_date};
@@ -27,15 +28,17 @@ pub const PAGE_LINES: usize = 500;
 pub const PAGE_CHARS: usize = 40_000;
 /// The most lines that the core may hold.
 pub const CORE_LINES: usize = 200;
-/// The largest raw file, in bytes: 20 MiB. GitHub warns about files over 50 MB.
-pub const RAW_BYTES: u64 = 20 * 1024 * 1024;
-/// The extensions that a raw file may have.
-pub const RAW_TYPES: [&str; 14] = [
-    "pdf", "png", "jpg", "jpeg", "webp", "gif", "heic", "txt", "csv", "eml", "html", "json", "mp3",
-    "m4a",
+/// The largest raw file, in bytes: 50 MiB, above which GitHub warns.
+/// <https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github>
+pub const RAW_BYTES: u64 = 50 * 1024 * 1024;
+/// The most characters in the extension of a raw file.
+const EXTENSION_CHARS: usize = 16;
+/// The raw types that hold no text, whatever their bytes look like.
+const BINARY_TYPES: [&str; 9] = [
+    "pdf", "png", "jpg", "jpeg", "webp", "gif", "heic", "mp3", "m4a",
 ];
-/// The raw types that hold text, which the check scans for secrets.
-pub const TEXT_TYPES: [&str; 5] = ["txt", "csv", "eml", "html", "json"];
+/// The raw types that hold text, whatever their bytes look like.
+const TEXT_TYPES: [&str; 5] = ["txt", "csv", "eml", "html", "json"];
 
 /// The date fields that the program defines; a kind adds its own.
 const DATE_FIELDS: [&str; 3] = ["created", "updated", "verified"];
@@ -122,7 +125,7 @@ pub struct RawFile {
     pub bytes: u64,
     /// The SHA-256 as lowercase hexadecimal digits, unless the file is over [`RAW_BYTES`].
     pub sha256: Option<String>,
-    /// The text of a file whose type holds text, with bytes that are not UTF-8 as U+FFFD.
+    /// The text of a file that holds text, with bytes that are not UTF-8 as U+FFFD.
     pub text: Option<String>,
 }
 
@@ -134,12 +137,39 @@ impl RawFile {
             .unwrap_or("")
     }
 
-    /// Whether the check reads this file as text.
-    pub fn holds_text(path: &Path) -> bool {
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| TEXT_TYPES.contains(&ext))
+    /// Whether the check reads a file of this extension and content as text.
+    pub fn holds_text(extension: &str, content: &[u8]) -> bool {
+        TEXT_TYPES.contains(&extension) || (!BINARY_TYPES.contains(&extension) && is_text(content))
     }
+
+    /// Whether the check finds what the file says. A coded file can hold no zero byte, and the
+    /// check then reads it as text that says nothing.
+    pub fn is_readable(extension: &str, content: &[u8]) -> bool {
+        !BINARY_TYPES.contains(&extension) && is_plain(&check::decode_text(content))
+    }
+}
+
+/// Whether `text`, read from a file, is one that a person can read, and not a coded or packed file.
+/// Old texts, manuals and logs of a terminal hold some control characters, such as the end mark of
+/// DOS, and no text holds the others.
+fn is_plain(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| matches!(c, '\0'..='\u{06}' | '\u{10}'..='\u{19}' | '\u{1C}'..='\u{1F}'))
+}
+
+/// Whether the bytes of a file of an unknown type are text: none is zero, or a byte order mark
+/// says that they are UTF-16.
+pub(crate) fn is_text(content: &[u8]) -> bool {
+    !content.contains(&0) || matches!(content, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..])
+}
+
+/// Whether a raw file may have this extension. Any type is kept, and the form keeps its path plain.
+pub(crate) fn is_raw_extension(extension: &str) -> bool {
+    (1..=EXTENSION_CHARS).contains(&extension.len())
+        && extension
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
 fn finding_at(path: &Path, line: usize, rule: Rule, message: String) -> Finding {
@@ -892,12 +922,11 @@ pub fn raw_file(raw: &RawFile) -> Vec<Finding> {
         )];
     }
     let mut findings = Vec::new();
-    if !RAW_TYPES.contains(&raw.extension()) {
+    if !is_raw_extension(raw.extension()) {
         findings.push(at(
             Rule::RawFile,
             format!(
-                "a raw file has one of these extensions, in lowercase: {}",
-                RAW_TYPES.join(", ")
+                "a raw file has an extension of 1 to {EXTENSION_CHARS} lowercase letters and digits, such as `pdf`"
             ),
         ));
     }

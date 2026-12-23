@@ -1246,6 +1246,70 @@ fn a_save_names_the_lock_that_a_killed_git_command_left() {
 }
 
 #[test]
+fn a_raw_file_keeps_its_bytes_whatever_attributes_every_repository_has() {
+    let m = Machines::with(&[]);
+    let attributes =
+        "*.docx filter=up\n*.log ident eol=crlf\n*.yaml working-tree-encoding=UTF-16LE\n";
+    m.write(".", "attributes", attributes);
+    let config = format!(
+        "[core]\n\tautocrlf = true\n\tattributesFile = {}\n[filter \"up\"]\n\tclean = tr a-z A-Z\n\tsmudge = tr A-Z a-z\n",
+        m.path("attributes").display()
+    );
+    let files = [
+        ("a.docx", "Mixed Case\n"),
+        ("b.log", "one $Id$\ntwo\r\n"),
+        ("c.yaml", "a: 1\n"),
+    ];
+    // Each of the two machines has the settings once.
+    for saves in [true, false] {
+        fs::write(
+            m.path("gitconfig"),
+            if saves { config.as_str() } else { "" },
+        )
+        .unwrap();
+        for (name, text) in files {
+            let text = format!("{saves} {text}");
+            m.write(".", name, &text);
+            let file = m.path(name);
+            let title = format!("{saves} {name}");
+            let new = [
+                "new",
+                "source",
+                "--title",
+                &title,
+                "--summary",
+                "S.",
+                "--origin",
+                "owner",
+                "--file",
+            ];
+            let made = m
+                .kuma("one", &[&new[..], &[file.to_str().unwrap()]].concat())
+                .is(0)
+                .out;
+            let paths: Vec<&str> = made.lines().take(2).collect();
+            m.kuma("one", &["save", paths[0], paths[1]]).is(0);
+        }
+        fs::write(
+            m.path("gitconfig"),
+            if saves { "" } else { config.as_str() },
+        )
+        .unwrap();
+        m.kuma("two", &["save", "erased.md"]).is(0);
+        m.git("two", &["pull", "-q"]);
+        m.kuma("two", &["check"]).is(0);
+        for (name, text) in files {
+            let extension = name.rsplit('.').next().unwrap();
+            let raw = format!(
+                "sources/2030-01-10-{saves}-{}.{extension}",
+                name.replace('.', "-")
+            );
+            assert_eq!(m.read("two", &raw), format!("{saves} {text}"), "{raw}");
+        }
+    }
+}
+
+#[test]
 fn a_monitor_that_lives_on_does_not_keep_the_lock() {
     let m = Machines::with(&[]);
     let monitor = "#!/bin/sh\nexec 3<&0\nsleep 5 <&3 >/dev/null 2>&1 &\n";

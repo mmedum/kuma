@@ -2,6 +2,7 @@
 //! and describe the kinds.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::io::{self, Read as _, Write as _};
@@ -16,7 +17,8 @@ use crate::finding::{Finding, Severity};
 use crate::front_matter::{self, Value};
 use crate::kind::{Origin, is_date};
 use crate::kinds::{self, FieldType, FileName, Kind, Kinds, Lines, Target};
-use crate::rules::{RAW_BYTES, RAW_TYPES};
+use crate::rules::{self, RAW_BYTES, RawFile};
+use crate::save;
 use crate::store::{self, Place};
 
 /// What `kuma new` creates.
@@ -47,6 +49,8 @@ pub struct Created {
     pub item: PathBuf,
     /// The copy of the file that the owner handed over.
     pub raw: Option<PathBuf>,
+    /// Whether the check cannot read what the copy holds, because it is no text.
+    pub unread: bool,
     /// What the check warns of in the two files.
     pub warnings: Vec<Finding>,
 }
@@ -232,10 +236,16 @@ fn create_checked(
                 .filter(|finding| paths.contains(&finding.path))
                 .partition(|finding| finding.severity == Severity::Error);
             if refused.is_empty() {
-                created.warnings = warnings;
-                return Ok(created);
+                match allow_in_git(store_dir, &paths) {
+                    Ok(()) => {
+                        created.warnings = warnings;
+                        return Ok(created);
+                    }
+                    Err(error) => error,
+                }
+            } else {
+                NewError::Refused(refused)
             }
-            NewError::Refused(refused)
         }
         Err(error) => NewError::Check(error),
     };
@@ -243,6 +253,62 @@ fn create_checked(
         remove(&store_dir.join(path))?;
     }
     Err(error)
+}
+
+/// Lets git take the files where a setting for every repository ignores their type, such as
+/// `*.zip`. A line in `info/exclude` wins over that setting, and git needs it only until the first
+/// save. A `.gitignore` of the store wins over that line, and its owner wrote it for this store.
+fn allow_in_git(store_dir: &Path, paths: &[PathBuf]) -> Result<(), NewError> {
+    let failed = |error: save::Error| NewError::File(error.to_string());
+    let is_ignored = |path: &Path| {
+        let arguments = [
+            OsStr::new("check-ignore"),
+            OsStr::new("--quiet"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ];
+        let output = save::git(store_dir, arguments).map_err(failed)?;
+        Ok(output.status.success())
+    };
+    let mut ignored = Vec::new();
+    for path in paths {
+        if is_ignored(path)? {
+            ignored.push(path);
+        }
+    }
+    if ignored.is_empty() {
+        return Ok(());
+    }
+    let name =
+        save::git_ok(store_dir, ["rev-parse", "--git-path", "info/exclude"]).map_err(failed)?;
+    let exclude = store_dir.join(name.trim_end());
+    let io_error = |error| NewError::Io(exclude.clone(), error);
+    if let Some(folder) = exclude.parent() {
+        fs::create_dir_all(folder).map_err(io_error)?;
+    }
+    let before = match fs::read(&exclude) {
+        Ok(before) => before,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(io_error(error)),
+    };
+    let mut text = before.clone();
+    for path in &ignored {
+        // Git takes no file below a folder that it ignores, so the folder comes first.
+        let folder = path.parent().unwrap_or(path);
+        let (folder, path) = (store::portable(folder), store::portable(path));
+        text.extend(format!("\n!/{}/\n!/{}\n", folder.display(), path.display()).bytes());
+    }
+    fs::write(&exclude, text).map_err(io_error)?;
+    for path in ignored {
+        if is_ignored(path)? {
+            fs::write(&exclude, before).map_err(io_error)?;
+            return Err(NewError::File(format!(
+                "a `.gitignore` in the store makes git ignore {}, so no save could take it",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Makes the folder of a kind, and returns false when it is there.
@@ -282,21 +348,22 @@ fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
         "htm" => "html".to_owned(),
         _ => extension,
     };
-    if !RAW_TYPES.contains(&extension.as_str()) {
-        return Err(NewError::File(format!(
-            "{shown} has a type that the store does not keep; it keeps md, {}",
-            RAW_TYPES.join(", ")
-        )));
-    }
     let mut bytes = Vec::new();
     fs::File::open(path)
         .and_then(|file| file.take(RAW_BYTES + 1).read_to_end(&mut bytes))
         .map_err(unread)?;
     if bytes.len() as u64 > RAW_BYTES {
         return Err(NewError::File(format!(
-            "{shown} is over the limit of {RAW_BYTES} bytes"
+            "{shown} is over the limit of {RAW_BYTES} bytes; keep its text instead, such as a transcript, and put into `location` where the file is"
         )));
     }
+    let extension = if rules::is_raw_extension(&extension) {
+        extension
+    } else if RawFile::is_readable("", &bytes) {
+        "txt".to_owned()
+    } else {
+        "bin".to_owned()
+    };
     if let Some(held) = find_held(store_dir, &bytes)? {
         return Err(NewError::File(format!(
             "the store already holds this file as {held}; use the source item that names it"
@@ -578,6 +645,7 @@ fn create_new(
                 return Ok(Created {
                     item,
                     raw: None,
+                    unread: false,
                     warnings: Vec::new(),
                 });
             }
@@ -594,6 +662,7 @@ fn create_new(
                 return Ok(Created {
                     item,
                     raw: Some(copy),
+                    unread: !RawFile::is_readable(&raw.extension, &raw.bytes),
                     warnings: Vec::new(),
                 });
             }

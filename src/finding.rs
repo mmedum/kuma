@@ -42,8 +42,8 @@ pub enum Rule {
     CoreTooLong,
     /// K014: a field that the kind does not have.
     UnknownField,
-    /// K015: a raw file breaks a rule: no source item names it, its type is not allowed, it is
-    /// too large, or its SHA-256 differs from the one in its item.
+    /// K015: a raw file breaks a rule: no source item names it, its extension has another
+    /// form, it is too large, or its SHA-256 differs from the one in its item.
     RawFile,
     /// K016: a markdown file is not UTF-8 text.
     NotUtf8,

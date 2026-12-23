@@ -896,8 +896,6 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
     let store = Store::new();
     let home = store.home.path();
     for (name, text) in [
-        ("tool.zip", "x"),
-        ("README", "x"),
         ("held.txt", "held"),
         ("again.csv", "held"),
         ("ok.txt", "ok"),
@@ -909,20 +907,22 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
         let file = fs::File::create(home.join(name)).unwrap();
         file.set_len(bytes).unwrap();
     };
-    // The limit is 20 MiB.
-    sized("limit.pdf", 20_971_520);
-    sized("over.pdf", 20_971_521);
+    // The limit is 50 MiB.
+    sized("limit.pdf", 52_428_800);
+    sized("over.pdf", 52_428_801);
     assert_eq!(hand_over(&store, "held.txt", &[]).0, Some(0));
     assert_eq!(hand_over(&store, "limit.pdf", &[]).0, Some(0));
     let before = sources(&store);
     assert_eq!(before.len(), 4);
     for (file, more, expected) in [
-        ("tool.zip", &[][..], "a type that the store does not keep"),
-        ("README", &[], "a type that the store does not keep"),
-        ("missing.txt", &[], "cannot read missing.txt"),
+        ("missing.txt", &[][..], "cannot read missing.txt"),
         ("folder.txt", &[], "is not a file"),
         ("/dev/null", &[], "is not a file"),
-        ("over.pdf", &[], "over the limit of 20971520 bytes"),
+        (
+            "over.pdf",
+            &[],
+            "over the limit of 52428800 bytes; keep its text instead",
+        ),
         (
             "again.csv",
             &[],
@@ -967,6 +967,117 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
     // At the level `warn` the finding refuses nothing.
     store.edit(".kuma.toml", "secrets = \"block\"", "secrets = \"warn\"");
     assert_eq!(hand_over(&store, "mail.eml", &[]).0, Some(0));
+}
+
+#[test]
+fn a_file_of_any_type_is_kept_and_an_unreadable_one_is_named() {
+    let store = Store::new();
+    let home = store.home.path();
+    let binary = b"PK\x03\x04\0\xff".as_slice();
+    for (number, (name, bytes, extension, unread)) in [
+        ("Plan.DOCX", binary, "docx", true),
+        ("list.yaml", b"a: 1\r\n".as_slice(), "yaml", false),
+        // Without a plain extension, the content decides.
+        ("README", b"Read me.", "txt", false),
+        ("tool", b"\x7fELF\0", "bin", true),
+        ("main.c++", b"int x;", "txt", false),
+        ("scan.pdf", b"%PDF-1.4", "pdf", true),
+        // A coded file without a zero byte, and text in an older encoding.
+        ("note.gpg", b"\x8c\x0d\x04\x09\x03\x08\xc4", "gpg", true),
+        (
+            "menu.ini",
+            b"[r\xf8d gr\xf8d]\r\n\tfl\xf8de=1\x0c",
+            "ini",
+            false,
+        ),
+        ("wide.log", b"\xff\xfea\0\n\0", "log", false),
+        // The end mark of DOS, a bell and a backspace.
+        (
+            "OLD",
+            b"old\r\n_\x08a\x0b\x07\x7f\x0e\x0f\x1b[0m\x1a",
+            "txt",
+            false,
+        ),
+        // UTF-32, UTF-16 without a mark, and a text that starts like an archive.
+        ("wider.yaml", b"\xff\xfe\0\0a\0\0\0", "yaml", true),
+        ("unmarked.txt", b"a\0b\0", "txt", true),
+        ("odd.log", b"PK\x03\x04 a log", "log", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(home.join(name), bytes).unwrap();
+        let (code, stdout, stderr) = hand_over(&store, name, &[]);
+        assert_eq!(code, Some(0), "{name}: {stdout}{stderr}");
+        let stem = if number == 0 {
+            "sources/2026-12-20-letter-from-ann".to_owned()
+        } else {
+            format!("sources/2026-12-20-letter-from-ann-{}", number + 1)
+        };
+        let raw = format!("{stem}.{extension}");
+        assert!(
+            stdout.starts_with(&format!("{stem}.md\n{raw}\n")),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(store.root().join(&raw)).unwrap(), bytes);
+        let expected = if unread {
+            format!(
+                "kuma new: the check cannot read all that {raw} holds, so it can miss a secret or a hidden text in it\n"
+            )
+        } else {
+            String::new()
+        };
+        assert_eq!(stderr, expected, "{name}");
+    }
+    let (code, stdout, stderr) = store.kuma(&["check"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_type_that_git_ignores_in_every_repository_is_kept_and_saved() {
+    let store = Store::new();
+    let home = store.home.path();
+    fs::write(home.join("ignore"), "*.zip\n*.log\n").unwrap();
+    fs::write(
+        home.join(".gitconfig"),
+        "[core]\n\texcludesFile = ~/ignore\n",
+    )
+    .unwrap();
+    fs::write(home.join("a.zip"), "PK\0").unwrap();
+    let (code, stdout, stderr) = hand_over(&store, "a.zip", &[]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let item = "sources/2026-12-20-letter-from-ann.md";
+    let (code, stdout, stderr) =
+        store.kuma(&["save", item, "sources/2026-12-20-letter-from-ann.zip"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    // Another file of the type stays ignored.
+    fs::write(store.root().join("sources/2026-12-20-other.zip"), "x").unwrap();
+    let (_, _, stderr) = store.kuma(&["save", "sources/2026-12-20-other.zip"]);
+    assert!(stderr.contains("is ignored by git"), "{stderr}");
+    fs::remove_file(store.root().join("sources/2026-12-20-other.zip")).unwrap();
+
+    // Git takes no file of an ignored folder, so the folder comes back too.
+    fs::write(home.join("ignore"), "*\nsources/\n").unwrap();
+    fs::write(home.join("b.zip"), "PK\0b").unwrap();
+    let (code, stdout, stderr) = hand_over(&store, "b.zip", &[]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let paths: Vec<&str> = stdout.lines().take(2).collect();
+    let (code, stdout, stderr) = store.kuma(&["save", paths[0], paths[1]]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+
+    // A rule of the store itself counts, and nothing stays behind.
+    let before = sources(&store);
+    let exclude = store.read(".git/info/exclude");
+    fs::write(store.root().join(".gitignore"), "*.log\n").unwrap();
+    fs::write(home.join("a.log"), "a log").unwrap();
+    let (code, stdout, stderr) = hand_over(&store, "a.log", &[]);
+    assert_eq!((code, stdout.as_str()), (Some(2), ""), "{stderr}");
+    assert!(
+        stderr.contains("a `.gitignore` in the store makes git ignore"),
+        "{stderr}"
+    );
+    assert_eq!(sources(&store), before);
+    assert_eq!(store.read(".git/info/exclude"), exclude);
 }
 
 #[test]

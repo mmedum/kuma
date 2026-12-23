@@ -188,7 +188,7 @@ fn hidden_texts(
             Err(error) if store::is_out_of_reach(&error) => continue,
             Err(error) => return Err(Error::Io(full, error)),
         };
-        if !content.contains(&0) || matches!(content[..], [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]) {
+        if rules::is_text(&content) {
             texts.push((path, decode_text(&content)));
         }
     }
@@ -233,7 +233,9 @@ fn read_files(
             // A file over the limit is reported by its size and not read.
             let (sha256, text) = if bytes <= rules::RAW_BYTES {
                 let content = fs::read(&full).map_err(io_error)?;
-                let text = RawFile::holds_text(&path).then(|| decode_text(&content));
+                let extension = path.extension().and_then(|ext| ext.to_str());
+                let text = RawFile::holds_text(extension.unwrap_or(""), &content)
+                    .then(|| decode_text(&content));
                 (Some(hex(&Sha256::digest(&content))), text)
             } else {
                 (None, None)
@@ -386,7 +388,7 @@ fn with_items_of_kinds(
 
 /// The text of a raw file: UTF-16 when it starts with a byte order mark for it, else UTF-8 with
 /// U+FFFD for bytes that are not.
-fn decode_text(content: &[u8]) -> String {
+pub(crate) fn decode_text(content: &[u8]) -> String {
     let utf16 = |big_endian: bool| {
         let units = content[2..].as_chunks::<2>().0.iter().map(|&pair| {
             if big_endian {

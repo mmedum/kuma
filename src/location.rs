@@ -51,8 +51,9 @@ allowed = []
 "#;
 
 /// The git attributes of a new store. Git for Windows can turn line ends into CRLF, but a raw file
-/// must keep its bytes, and every machine must read the same text.
-const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text\nsources/*.md text eol=lf\n";
+/// must keep its bytes, and every machine must read the same text. The other three attributes also
+/// change bytes, when a setting for every repository gives them to a type of file.
+const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text -filter -ident -working-tree-encoding\nsources/*.md text eol=lf\n";
 
 /// The files that `kuma init` writes into a new store, as paths from the store root.
 const STORE_FILES: [(&str, &str); 5] = [
