@@ -270,24 +270,38 @@ fn allow_in_git(store_dir: &Path, paths: &[PathBuf]) -> Result<(), NewError> {
         let output = save::git(store_dir, arguments).map_err(failed)?;
         Ok(output.status.success())
     };
+    let mut ignored = Vec::new();
     for path in paths {
-        if !is_ignored(path)? {
-            continue;
-        }
-        let name =
-            save::git_ok(store_dir, ["rev-parse", "--git-path", "info/exclude"]).map_err(failed)?;
-        let exclude = store_dir.join(name.trim_end());
-        let io_error = |error| NewError::Io(exclude.clone(), error);
-        if let Some(folder) = exclude.parent() {
-            fs::create_dir_all(folder).map_err(io_error)?;
-        }
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&exclude)
-            .and_then(|mut file| write!(file, "\n!/{}\n", store::portable(path).display()))
-            .map_err(io_error)?;
         if is_ignored(path)? {
+            ignored.push(path);
+        }
+    }
+    if ignored.is_empty() {
+        return Ok(());
+    }
+    let name =
+        save::git_ok(store_dir, ["rev-parse", "--git-path", "info/exclude"]).map_err(failed)?;
+    let exclude = store_dir.join(name.trim_end());
+    let io_error = |error| NewError::Io(exclude.clone(), error);
+    if let Some(folder) = exclude.parent() {
+        fs::create_dir_all(folder).map_err(io_error)?;
+    }
+    let before = match fs::read(&exclude) {
+        Ok(before) => before,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(io_error(error)),
+    };
+    let mut text = before.clone();
+    for path in &ignored {
+        // Git takes no file below a folder that it ignores, so the folder comes first.
+        let folder = path.parent().unwrap_or(path);
+        let (folder, path) = (store::portable(folder), store::portable(path));
+        text.extend(format!("\n!/{}/\n!/{}\n", folder.display(), path.display()).bytes());
+    }
+    fs::write(&exclude, text).map_err(io_error)?;
+    for path in ignored {
+        if is_ignored(path)? {
+            fs::write(&exclude, before).map_err(io_error)?;
             return Err(NewError::File(format!(
                 "a `.gitignore` in the store makes git ignore {}, so no save could take it",
                 path.display()

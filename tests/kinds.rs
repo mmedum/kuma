@@ -991,6 +991,13 @@ fn a_file_of_any_type_is_kept_and_an_unreadable_one_is_named() {
             false,
         ),
         ("wide.log", b"\xff\xfea\0\n\0", "log", false),
+        // The end mark of DOS, a bell and a backspace.
+        (
+            "OLD",
+            b"old\r\n_\x08a\x0b\x07\x7f\x0e\x0f\x1b[0m\x1a",
+            "txt",
+            false,
+        ),
         // UTF-32, UTF-16 without a mark, and a text that starts like an archive.
         ("wider.yaml", b"\xff\xfe\0\0a\0\0\0", "yaml", true),
         ("unmarked.txt", b"a\0b\0", "txt", true),
@@ -1015,7 +1022,7 @@ fn a_file_of_any_type_is_kept_and_an_unreadable_one_is_named() {
         assert_eq!(fs::read(store.root().join(&raw)).unwrap(), bytes);
         let expected = if unread {
             format!(
-                "kuma new: the check cannot read what {raw} holds, so no secret and no hidden text in it is found\n"
+                "kuma new: the check cannot read all that {raw} holds, so it can miss a secret or a hidden text in it\n"
             )
         } else {
             String::new()
@@ -1049,8 +1056,18 @@ fn a_type_that_git_ignores_in_every_repository_is_kept_and_saved() {
     assert!(stderr.contains("is ignored by git"), "{stderr}");
     fs::remove_file(store.root().join("sources/2026-12-20-other.zip")).unwrap();
 
+    // Git takes no file of an ignored folder, so the folder comes back too.
+    fs::write(home.join("ignore"), "*\nsources/\n").unwrap();
+    fs::write(home.join("b.zip"), "PK\0b").unwrap();
+    let (code, stdout, stderr) = hand_over(&store, "b.zip", &[]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let paths: Vec<&str> = stdout.lines().take(2).collect();
+    let (code, stdout, stderr) = store.kuma(&["save", paths[0], paths[1]]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+
     // A rule of the store itself counts, and nothing stays behind.
     let before = sources(&store);
+    let exclude = store.read(".git/info/exclude");
     fs::write(store.root().join(".gitignore"), "*.log\n").unwrap();
     fs::write(home.join("a.log"), "a log").unwrap();
     let (code, stdout, stderr) = hand_over(&store, "a.log", &[]);
@@ -1060,6 +1077,7 @@ fn a_type_that_git_ignores_in_every_repository_is_kept_and_saved() {
         "{stderr}"
     );
     assert_eq!(sources(&store), before);
+    assert_eq!(store.read(".git/info/exclude"), exclude);
 }
 
 #[test]

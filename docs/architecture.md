@@ -332,7 +332,7 @@ A markdown file is copied as `.txt`, because a file that ends in `.md` is an ite
 A newer version of a file is a source of its own, and the two summaries say which one replaces the other.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 A raw file has any type and at most 50 MiB (D-40). The check scans a raw file that holds text for secrets and hidden characters, and `kuma new` names a file that the check cannot read.
-When a git setting for every repository ignores the type of the file, `kuma new` adds a line for this file to `info/exclude` in the git folder, so that a save can take it. A `.gitignore` in the store still counts.
+When a git setting for every repository ignores the type of the file, `kuma new` adds lines for this file and its folder to `info/exclude` in the git folder, so that a save can take it. They also win over older lines in that file. A `.gitignore` in the store still counts.
 For a larger file, such as a video, the store keeps its text, such as a transcript, and `location` says where the file is.
 Git keeps every raw file in its history, also after a deletion.
 
@@ -993,7 +993,7 @@ Changes D-38.
 
 The owner sets no limit on what the store can hold, and a fixed list of types refused common files such as a Word document.
 So `kuma` keeps a file of any type.
-The check reads a file of an unknown type as text when it has no zero byte or starts with the byte order mark of UTF-16, and `kuma new` says when it cannot read a file. It judges that from control characters, because a coded file can hold no zero byte.
+The check reads a file of an unknown type as text when it has no zero byte or starts with the byte order mark of UTF-16, and `kuma new` says when it cannot read a file. It judges that from control characters, because a coded file can hold no zero byte. A coded file that is written in letters, such as an armored PGP message, passes as text.
 
 The size is the one limit left. [GitHub warns above 50 MiB and refuses a file above 100 MiB](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github), and git keeps every version for good.
 Of a larger file, the store keeps the text and the place.

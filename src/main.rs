@@ -499,7 +499,7 @@ fn run_new(
                 println!("{}", raw.display());
                 if created.unread {
                     eprintln!(
-                        "kuma new: the check cannot read what {} holds, so no secret and no hidden text in it is found",
+                        "kuma new: the check cannot read all that {} holds, so it can miss a secret or a hidden text in it",
                         raw.display()
                     );
                 }

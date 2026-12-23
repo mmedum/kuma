@@ -149,13 +149,13 @@ impl RawFile {
     }
 }
 
-/// Whether `text`, read from a file, is one that a person can read, and not a coded or packed file:
-/// it holds no control character but tabs, line ends, form feeds and escapes. Half a pair of UTF-16
-/// becomes U+FFFD, as a byte that is not UTF-8 does, so only the control characters count.
+/// Whether `text`, read from a file, is one that a person can read, and not a coded or packed file.
+/// Old texts, manuals and logs of a terminal hold some control characters, such as the end mark of
+/// DOS, and no text holds the others.
 fn is_plain(text: &str) -> bool {
     !text
         .chars()
-        .any(|c| c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r' | '\u{0C}' | '\u{1B}'))
+        .any(|c| matches!(c, '\0'..='\u{06}' | '\u{10}'..='\u{19}' | '\u{1C}'..='\u{1F}'))
 }
 
 /// Whether the bytes of a file of an unknown type are text: none is zero, or a byte order mark
