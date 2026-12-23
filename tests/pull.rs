@@ -1228,18 +1228,37 @@ fn a_killed_save_keeps_the_lock_until_its_git_command_ends() {
 #[test]
 fn a_save_names_the_lock_that_a_killed_git_command_left() {
     let m = Machines::with(&[]);
-    m.write("one", ".git/index.lock", "");
-    let run = m.save("one", &[("hot.md", &m.core("One."))], &[]).is(2);
-    let lock = m.path("one/.git/index.lock");
-    assert_eq!(
-        run.err,
-        format!(
-            "kuma save: another git command is running in the store; when none is, delete {}\n",
-            lock.display()
-        )
-    );
-    fs::remove_file(lock).unwrap();
+    m.write("one", "hot.md", &m.core("One."));
+    for name in ["index.lock", "HEAD.lock", "ORIG_HEAD.lock"] {
+        let lock = m.path("one/.git").join(name);
+        fs::write(&lock, "").unwrap();
+        let run = m.kuma("one", &["save", "hot.md"]).is(2);
+        assert_eq!(
+            run.err,
+            format!(
+                "kuma save: another git command is running in the store; when none is, delete {}\n",
+                lock.display()
+            )
+        );
+        fs::remove_file(lock).unwrap();
+    }
     m.kuma("one", &["save", "hot.md"]).is(0);
+}
+
+#[test]
+fn a_monitor_that_lives_on_does_not_keep_the_lock() {
+    let m = Machines::with(&[]);
+    let monitor = "#!/bin/sh\nexec 3<&0\nsleep 5 <&3 >/dev/null 2>&1 &\n";
+    m.write(".", "monitor", monitor);
+    fs::set_permissions(m.path("monitor"), fs::Permissions::from_mode(0o755)).unwrap();
+    let monitor = m.path("monitor");
+    m.git(
+        "one",
+        &["config", "core.fsmonitor", monitor.to_str().unwrap()],
+    );
+    m.save("one", &[("hot.md", &m.core("One."))], &[]).is(0);
+    let lock = fs::File::open(m.path("one/.git/kuma-save.lock")).unwrap();
+    lock.try_lock().unwrap();
 }
 
 const ANN: &str = "people/ann-poe.md";

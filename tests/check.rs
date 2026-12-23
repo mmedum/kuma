@@ -2640,11 +2640,15 @@ fn k026_knows_each_range_of_characters_that_show_nothing() {
 
 #[test]
 fn k026_reads_the_escapes_of_a_kind_file() {
+    let joined = "\\u200b\\u200b\\\n";
     for (escape, found) in [
         (r"\U000E0061", true),
         (r"\u202E", true),
         (r"\u200b\u200B\u200b", true),
+        (r"\xAD\xAD\xAD", true),
         (r"\u00e6\u200d", false),
+        // An escaped backslash, so the value holds the letters.
+        (r"C:\\u202Enew", false),
     ] {
         let store = Store::valid();
         store.edit(
@@ -2661,6 +2665,24 @@ fn k026_reads_the_escapes_of_a_kind_file() {
         };
         assert_findings(&store.check(), expected);
     }
+
+    // A value over two lines that TOML joins, and a comment.
+    let store = Store::valid();
+    let text = fs::read_to_string(store.file("kinds/person.toml")).unwrap();
+    let what = text
+        .lines()
+        .find(|line| line.starts_with("what = "))
+        .unwrap();
+    let comment = r"# Never write \u202E.";
+    store.edit("kinds/person.toml", what, &format!("{comment}\n{what}"));
+    assert_findings(&store.check(), &[]);
+    let line = store.line_of("kinds/person.toml", what);
+    store.edit(
+        "kinds/person.toml",
+        what,
+        &format!("what = \"\"\"\nOne{joined}{joined}page.\"\"\""),
+    );
+    assert_findings(&store.check(), &[("kinds/person.toml", line, "K026")]);
 }
 
 #[test]

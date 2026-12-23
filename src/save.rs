@@ -210,7 +210,7 @@ pub fn save(
     }
     let files = if changed { files } else { Vec::new() };
     let message = message(&files, notes);
-    let mut commit = git_command(store);
+    let mut commit = git_with_lock(store);
     if files.is_empty() {
         // With --only and no paths, git commits nothing that is staged for other files.
         commit.args([
@@ -310,7 +310,7 @@ fn stage(store: &Path, files: &[PathBuf], lock: &Lock) -> Result<(), Error> {
         .cloned()
         .collect();
     if !present.is_empty() {
-        let output = git_command(store)
+        let output = git_with_lock(store)
             .args(args(&["add", "--all", "--"], &present))
             .stdin(lock.share()?)
             .output()
@@ -1075,6 +1075,14 @@ pub(crate) fn git_command(store: &Path) -> Command {
     let mut command = plain_git();
     // A save runs without a person at the terminal, so git must fail rather than ask.
     command.arg("-C").arg(store).env("GIT_TERMINAL_PROMPT", "0");
+    command
+}
+
+/// A git command for the caller to share the lock with. A monitor of the file system that the
+/// owner set up can live on, and git would hand it the lock.
+pub(crate) fn git_with_lock(store: &Path) -> Command {
+    let mut command = git_command(store);
+    command.args(["-c", "core.fsmonitor=false"]);
     command
 }
 

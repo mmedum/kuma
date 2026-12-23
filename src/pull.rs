@@ -15,7 +15,7 @@ use crate::location::{self, STORE_FILE};
 use crate::marks;
 use crate::save::{
     self, Begun, Checked, Error, Lock, Snapshot, feed, git, git_bytes, git_command, git_ok,
-    git_ok_with_index, one_line, path_of, with_input,
+    git_ok_with_index, git_with_lock, one_line, path_of, with_input,
 };
 use crate::store;
 
@@ -38,7 +38,7 @@ const MESSAGE: &str = "Merge the saves of another machine";
 pub enum Sync {
     /// Every commit of this machine is on the remote, joined with those of other machines.
     Pushed,
-    /// This machine moved to the commits of another one. The text tells what the never rules say
+    /// This machine moved to the commits of another one. The text tells what the check says
     /// about them, or is empty.
     Pulled(String),
     /// Neither side had a new commit.
@@ -533,7 +533,7 @@ fn move_to(store: &Path, begun: &Begun, on: &str, this: &str, target: &str) -> R
         .and_then(|()| fs::rename(&draft, &note))
         .map_err(|error| Error::Io(note.clone(), error))?;
     let name = on.strip_prefix("refs/heads/").unwrap_or(on);
-    let output = git_command(store)
+    let output = git_with_lock(store)
         // The strategies `ours` and `subtree` make git ignore --ff-only, and `ours` drops the changes
         // of the other machine. Two settings can choose one: this one, which adds to `-s`, and
         // `pull.twohead`, which `-s` replaces. With `-c`, git would split the name of a branch at an
@@ -562,14 +562,16 @@ fn move_to(store: &Path, begun: &Begun, on: &str, this: &str, target: &str) -> R
     Err(Stop::Retry(message))
 }
 
-/// Refuses while git's own lock on the index exists, which a killed git command leaves too.
+/// Refuses while a lock of git itself exists, which a killed git command leaves too.
 pub(crate) fn free_index(git_dir: &Path) -> Result<(), String> {
-    let lock = git_dir.join("index.lock");
-    if lock.exists() {
-        return Err(format!(
-            "another git command is running in the store; when none is, delete {}",
-            lock.display()
-        ));
+    for name in ["index.lock", "HEAD.lock", "ORIG_HEAD.lock"] {
+        let lock = git_dir.join(name);
+        if lock.exists() {
+            return Err(format!(
+                "another git command is running in the store; when none is, delete {}",
+                lock.display()
+            ));
+        }
     }
     Ok(())
 }
@@ -680,7 +682,7 @@ fn put_back(store: &Path, git_dir: &Path, lock: &Lock, note: &str) -> Result<Vec
     let run = |arguments: &[&str], input: &[u8]| {
         // These commands print nothing, and their stdin is taken.
         let output = feed(
-            git_command(store).args(arguments).stdout(lock.share()?),
+            git_with_lock(store).args(arguments).stdout(lock.share()?),
             input,
         )?;
         succeed(&format!("git {}", arguments[0]), &output)

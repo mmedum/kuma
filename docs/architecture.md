@@ -488,7 +488,7 @@ Every command that saves or pulls first undoes such a move, and `kuma` also undo
 
 The lock is a lock of the operating system on `kuma-save.lock` in the git folder. The system releases it when the command ends, also when it is killed, so the file that stays blocks nothing.
 A git command that `kuma` started lives on when only `kuma` is killed. On Linux and macOS it holds the lock too when it changes the store, so the next command cannot undo a move that still runs.
-When git itself is killed, it can leave `index.lock`. The next save names that file, and Claude deletes it when no git command runs.
+When git itself is killed, it can leave a lock of its own, such as `index.lock`. The next save names that file, and Claude deletes it when no git command runs.
 
 ## Checks
 
@@ -965,7 +965,7 @@ Status: accepted
 
 A language model reads characters that a person does not see, so a text can carry an instruction that the owner cannot find ([AWS on Unicode character smuggling](https://aws.amazon.com/blogs/security/defending-llm-applications-against-unicode-character-smuggling)).
 `kuma check` finds three forms: a tag character, the control U+202E that turns the text after it around, and three or more invisible characters in a row.
-It also reads the characters that a kind file writes as numbers, because `kuma start` prints them.
+In a kind file it also reads the values as TOML gives them, where a number can stand for a character, because `kuma start` prints them.
 The flags of England, Scotland and Wales are written with tag characters and pass.
 One or two invisible characters in a row pass, because emoji, soft hyphens, and Persian and Indian scripts need them.
 
