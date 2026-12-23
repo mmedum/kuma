@@ -56,7 +56,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
-| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. |
+| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
@@ -237,9 +237,9 @@ A dated line has one form everywhere, with the date first:
 ```
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
-- The source is one of four things: `owner`, `claude`, the path of a file in the store, or a URL. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without a URL, such as a letter on paper, becomes a source item, and the line names the path of that item.
+- The source is one of four things: `owner`, `claude`, the path of a file that the store holds, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line names the path of that item.
 - The mark is `proposed` or `set-aside`. A save that removes a mark needs the owner's answer, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
-- On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23).
+- On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23). A save that changes the state or the text comes after the save with the yes.
 
 A dated section holds only dated lines, and the check rejects a paragraph there.
 A section may be empty.
@@ -274,27 +274,48 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 |---|---|---|
 | `added`, `changed`, `removed` | The diff | A file of the store, such as an item, a kind, `hot.md` or `.kuma.toml`, was added, changed or removed. |
 | `proposed` | The diff | An item or a line was added with `proposed`. |
-| `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item. |
-| `withdrawn` | The diff, for the item that Claude names | Claude removed its own proposed line that repeats another proposal in other words. |
+| `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item, or said yes to a new fact that the owner did not state. |
+| `withdrawn` | The diff, for the item that Claude names | Claude took back its own proposal, such as one that repeats another in other words. |
 | `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
 | `used` | Claude | An answer relied on the item. |
 | `missed` | Claude | The owner pointed out something that Claude should have known. The line names the item that Claude creates after it. |
 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
-- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for its own duplicate proposal, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
-- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`. `--no` and `--withdraw` need removed lines with a mark that have no such added line, or for `--no`, `status` going to `rejected`.
-- On a commitment, `--yes` keeps the state and `--no` puts back the earlier state, so `kuma save` tells them apart by the state of the added line with the same opening date and text.
-- A save that removes a line with a mark from an item, or moves `status` from `proposed` or `set-aside` to `current` or `rejected`, is refused unless `--yes`, `--no` or `--withdraw` names the item, because only the owner answers a proposal. These cases need no option: the same commit adds the line, mark included, to another file, as a move to a history item or a merge does; the line stays with its mark, as in a fix to fit a kind; the item is deleted, which is a `removed` event; and the commit adds a line to `erased.md`, because "forget this" is the owner's own decision.
-- `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves only for a proposal that repeats another in other words, or with another date or source. A withdrawal counts as neither a yes nor a no.
+- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
+- `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact that the owner did not state. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
+- On a commitment that stays, `kuma save` tells the answers apart by the added line with the same opening date and text. `--yes` needs the proposed state. `--no` and `--withdraw` need the exact line, with its state and source, that the file last held without a mark. `kuma save` reads that line from the git history, because the proposal can stand in its place in the last commit.
+- `kuma save` refuses a change that needs an answer and has none; see [What needs the owner's answer](#what-needs-the-owners-answer).
+- `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves for a proposal that repeats another in other words, or with another date or source, and for one that Claude rewords or finds wrong. A withdrawal counts as neither a yes nor a no.
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
 - A save with only `--used` and `--missed` makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask rule `Bash(kuma *--confirm*)` matches no other option.
 - The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file differs from the last commit after the formatting, followed by the trailers. The commit that joins two machines is `Merge the saves of another machine`.
 - `kuma log` shows the trailers of a merge commit and no other event of it, because the commits that it joins hold the others.
-- `kuma log` counts a trailer as written, because `kuma save` checked it against the diff. A merge keeps the commits of both machines, so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
+- `kuma log` shows an answer only when the diff of its commit holds something that it can be about, because anyone can write a trailer. For a merge commit, the diff against any of its parents counts. This test is weaker than the one of `kuma save`, so that an answer that an earlier version accepted still shows. A merge keeps the commits of both machines, so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
 - `kuma save` checks the answers, and the pre-commit hook does not. A plain `git commit` by the owner is the owner's own answer and carries no trailer.
 - `kuma use` refuses a shallow clone, because the record needs the whole history.
+
+### What needs the owner's answer
+
+`kuma save` refuses each of these changes unless an option names the item, because only the owner's answer makes a fact (D-37):
+
+| Change | Option |
+|---|---|
+| `status` leaves `proposed` or `set-aside` | `current` needs `--yes`, `rejected` needs `--no`, and `replaced` needs `--withdraw` |
+| A line loses its mark and stays | `--yes` |
+| A line with a mark goes away, or a file with such a line or a waiting `status` is deleted | `--no` or `--withdraw` |
+| `status` goes from `rejected` or `replaced` to `current` | `--yes` |
+| A new item has `status: current`, and its `origin` is `claude` or `external` | `--yes` |
+| A new dated line without a mark has `claude`, an address or a file in `sources/` as its source | `--yes` |
+
+- A line with a mark needs no option when it keeps its mark in its file, as in a fix to fit a kind. The same holds when it leaves its file and another file of the commit adds it with the mark, as in a move to a history item or a merge of duplicates.
+- A line that the owner did not state is not new when a dated line without a mark, in a file of the same commit, held its text before, as for a new date, a new state of a commitment or a move. It is not new either when it keeps the source of a line that the commit removes from the same file, because that is an edit. The raw text of a source item states nothing.
+- What Claude did or checked itself has the source `claude` too, so a line about it needs `--yes` or the mark.
+- A commit that adds a line to `erased.md` is the owner's "forget this". It must add more lines there than it removes, because a corrected topic is a removed line and an added one. It needs no option for what goes away, lines and files. Every other change in the table needs its option there too.
+- No option covers a line that loses its mark while the commit states its text in another section or file, or with another date. The same holds for a deleted item that waits, when the commit adds a `current` item of the same title. Claude first saves the yes in place, and moves the text in a later save.
+- No option covers a commitment that loses its mark and stays with a state that is neither the proposed one nor the one before it, because that is no yes and no no. The same holds when a line with another text, which the owner did not state, takes its place. Claude first saves the yes with only the mark removed, and changes the state or the text in a later save.
+- The check compares lines by their words, so it cannot tell every edit from a removal. When a "forget this" deletes a waiting line beside an edited one, the edit belongs to the line that shares more words with it.
 
 ### File names
 
@@ -317,6 +338,7 @@ The items form one graph: an item is a node, a reference field is an edge with a
 |---|---|---|
 | A link in the body | What an item is about: a project, a person, a concept, a source | rumdl |
 | A path in a field | A dependency, a version or another typed relation, such as `rests_on`, `replaced_by` or the `project` of a decision | `kuma check` |
+| A path as the source of a dated line | Where the line comes from | `kuma check` |
 
 - A link in the body is a standard relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. The double-bracket form is not used, because no check can verify it (D-10).
 - A path in a field is written from the root of the store, such as `people/jane-doe.md`.
@@ -367,7 +389,8 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 
 - A new item starts as `proposed`, unless the owner stated it. Then it starts as `current`.
 - The review queue is the set of `proposed` items.
-- `rejected` means that the owner said no to a proposed item.
+- `rejected` means that the owner said no to a proposed item. It needs a yes to be `current` again, and so does a `replaced` item.
+- A proposed item that a corrected one takes the place of goes to `replaced`, with `--withdraw`.
 
 The check does not verify that `replaces`, `replaced_by` and `status` agree ([#9](https://github.com/mmedum/kuma/issues/9)).
 The rest of replacement is planned; see [Status and replacement](plans/2026-12-21-first-build.md#status-and-replacement) in the plan.
@@ -379,9 +402,9 @@ The rest of replacement is planned; see [Status and replacement](plans/2026-12-2
 - The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner. After it, every other clone must be made again, because a clone with the old history brings the text back with its next push.
 - Deleting does not reach what a session already sent to the model's provider.
 
-After a removal, `kuma check` reports every path in a field that still points at the removed path, in the whole store.
+After a removal, `kuma check` reports every path in a field and every source of a dated line that still points at the removed path, in the whole store.
 rumdl reports a link in a body that points at it only in the files that the save or the commit changes.
-The same commit fixes them.
+The same commit fixes them. A line that rests on a forgotten source goes too, or names `owner` when the owner confirms it.
 
 ## Storage and git
 
@@ -436,10 +459,12 @@ A line is known by its file and its whole text without the mark, with the date a
 
 The merge stops when one of these is true:
 
-- **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
+- **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing here, also with a `--no`, so a line of it that the other side moved away waits again. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
 - **A yes meets a no.** The commits of one side since the ancestor carry `Yes:` for an item, and those of the other carry `No:` for it. The trailer names the item and not the line, so a yes and a no for two different proposals of one item stop the merge too.
 - **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
 - **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and the marker of a list item, a task or a quote does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
+
+The merge does not ask again for an answer that a save of either machine needed. A commit that skipped `kuma save`, or that an earlier version made, can therefore bring a fact without an answer.
 
 ### A crash
 
@@ -466,14 +491,14 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | Check | Covers |
 |---|---|
 | rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
-| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, raw files, and the size limits. |
+| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, raw files, and the size limits. |
 
 - `rumdl fmt` may rewrite spacing only. Some of its other fixes change meaning: a paragraph that starts with `#52` becomes a heading. Every other finding is fixed by hand.
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
 - `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
-- Paths in fields and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
+- Paths in fields, the sources of dated lines and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
 - A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. The move itself is planned; see [Checks](plans/2026-12-21-first-build.md#checks) in the plan.
 
@@ -517,6 +542,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-34 | [One review a week, and no warnings at a save](#d-34-one-review-a-week-and-no-warnings-at-a-save) | accepted |
 | D-35 | [Kuma does not look for personal numbers](#d-35-kuma-does-not-look-for-personal-numbers) | accepted |
 | D-36 | [Two machines are joined by a merge in memory, and Claude settles each conflict](#d-36-two-machines-are-joined-by-a-merge-in-memory-and-claude-settles-each-conflict) | accepted |
+| D-37 | [An exemption from the owner's answer covers one line or file](#d-37-an-exemption-from-the-owners-answer-covers-one-line-or-file) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -875,11 +901,43 @@ Rejected:
 
 Cost: every page that both machines changed at the same place is a conflict, which takes Claude's time. While one waits, the other machine gets no save of this one and no sign of the conflict.
 
+### D-37: An exemption from the owner's answer covers one line or file
+
+Status: accepted
+
+Adds to D-24 and D-30.
+
+The check of the answers compares the versions of an item, and every exemption from it is a way for a guess to become a fact.
+An exemption for a whole commit or a whole file also covers changes that it is not about: a "forget this" would free the yes for another item, and a deleted file could come back without its marks.
+So each exemption covers only what gave the reason for it: the line that moves with its mark, and the line or the file that a "forget this" takes away.
+A `status` that stops waiting needs an option whatever its new value is, because a later save can set the next value without one.
+
+What Claude inferred, or took from outside, is a guess about the owner's life until the owner confirms it, so a new line or item of that kind needs a yes even when it never carried a mark.
+This also covers a guess that Claude took back and later writes as a fact.
+Later edits of such a line need none, because an answer for each renewed date would teach the owner to say yes without reading.
+A `rejected` or `replaced` item needs a yes to be `current` again, because the owner refused it, or because another item holds what is true.
+This includes the undoing of a mistaken replacement: `replaced` does not tell whether the item was ever a fact, because a proposal goes there too.
+When the owner asks for the undoing, that is the yes. When Claude finds the mistake, it asks, or sets the item to `proposed`, which needs no option.
+
+Claude merges duplicates without asking (D-30), and names the item with `--withdraw` when the duplicate was a proposal.
+
+Rejected:
+
+- An answer in the pre-commit hook: a plain `git commit` is the owner's own, and the hook sees no option.
+- A question at every line that the owner did not state, edits included: ordinary work would stop at each save.
+- An exemption for what Claude did or checked itself, such as "Page created.": the source `claude` is the same for a note on work and for a guess, so a guess would pass as a note.
+- A refusal of a bare address in `kuma check`: rumdl refuses it at the save, and a store that switched that rule off would stop working.
+
+Cost: a note of Claude on its own work needs a yes or stays a proposal, a proposal that is confirmed and moved at once takes two saves, and a store with a source path that names no file needs that line fixed before its next save.
+
 ## Known weak points
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
 
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
+- A new state of a commitment needs no answer, so Claude can set one that the owner stated to `done` or `dropped`, with the source `claude`. An answer for each settled commitment would stop ordinary work.
+- A line that keeps the source of a removed line counts as its edit. All lines that Claude inferred have the source `claude`, so a guess passes as an edit when the same save removes another line of that source from the page.
+- A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.
 - No study compares these choices for a store that an agent maintains for one person.

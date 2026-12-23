@@ -66,7 +66,7 @@ struct Cli {
 enum Command {
     /// Check items against Kuma's own rules. Exit 0 when no error is found, 1 when one is, 2 when the check cannot run.
     ///
-    /// Paths in fields are checked in the whole store, because a deletion breaks paths in files that did not change.
+    /// Paths in fields and as the source of a dated line are checked in the whole store, because a deletion breaks paths in files that did not change.
     Check {
         /// The files to check, items or raw files. By default, every file in the store.
         paths: Vec<PathBuf>,
@@ -96,7 +96,8 @@ enum Command {
     /// Create an item from the template of its kind, and print its path and the kind.
     ///
     /// The item starts `current` when the owner supplied it, else `proposed`. It is checked
-    /// at once and not kept when it breaks a rule (exit 1).
+    /// at once and not kept when it breaks a rule (exit 1). When a page of the same kind has the
+    /// same title or alias, the item is made all the same, and stderr names that page.
     New {
         /// The kind, such as `person`.
         kind: String,
@@ -129,13 +130,15 @@ enum Command {
         /// Let the change loosen the never rules in `.kuma.toml`; only with the owner's yes.
         #[arg(long)]
         confirm: bool,
-        /// An item in which the owner said yes to a proposal. May repeat.
+        /// An item in which the owner said yes to a proposal, to a new fact that the owner did not
+        /// state, or to a rejected or replaced item that is current again. May repeat.
         #[arg(long = "yes", value_name = "ITEM")]
         yes: Vec<PathBuf>,
-        /// An item in which the owner said no to a proposal. May repeat.
+        /// An item in which the owner said no to a proposal, a deleted one included. May repeat.
         #[arg(long = "no", value_name = "ITEM")]
         no: Vec<PathBuf>,
-        /// An item from which Claude takes back its own proposal that repeats another. May repeat.
+        /// An item from which Claude takes back its own proposal, by deleting it or with the status
+        /// `replaced`. May repeat.
         #[arg(long = "withdraw", value_name = "ITEM")]
         withdraw: Vec<PathBuf>,
         /// An item that an answer relied on. May repeat.
@@ -146,6 +149,8 @@ enum Command {
         missed: Vec<PathBuf>,
     },
     /// Print the running record, newest first, derived from the git history of the store.
+    ///
+    /// An answer of the owner shows only when the change of its commit agrees.
     Log {
         /// Only the last N days, today included.
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
@@ -485,6 +490,20 @@ fn run_new(
             {
                 println!();
                 print!("{}", items::describe(found));
+            }
+            match items::namesakes(&store, &path) {
+                Ok(others) => {
+                    for other in others {
+                        eprintln!(
+                            "kuma new: {} has the same title or alias; if it is about the same, write there and delete {}",
+                            other.display(),
+                            path.display()
+                        );
+                    }
+                }
+                Err(error) => {
+                    eprintln!("kuma new: cannot look for pages of the same name: {error}");
+                }
             }
             ExitCode::SUCCESS
         }

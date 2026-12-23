@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 use tempfile::TempDir;
 
-use crate::answers::{self, Notes, Version};
+use crate::answers::{self, Edit, Notes, Version};
 use crate::check;
 use crate::finding::{Finding, Rule, Severity};
 use crate::location::{STORE_FILE, normalize};
@@ -182,11 +182,9 @@ pub fn save(
     if status.is_empty() && notes.is_empty() {
         return Ok(Outcome::Nothing(pull::catch_up(store, git_dir)));
     }
-    let markdown = if status.is_empty() {
-        Vec::new()
-    } else {
-        linted(store, &files)
-    };
+    // Git can skip the changes of a file, and the commit then stores the text of the last one.
+    let files = if status.is_empty() { Vec::new() } else { files };
+    let markdown = linted(store, &files);
     if !markdown.is_empty() {
         let output = rumdl(store, "fmt", &markdown)?;
         if !output.status.success() {
@@ -421,51 +419,66 @@ pub(crate) fn check_failed(store: &Path, tree: &Path, error: &check::Error) -> E
 }
 
 /// Checks the answers in `notes` against the change of each markdown file in `tree`, the copy
-/// of what the commit stores. A deleted file is a removed item and answers nothing, and a commit
-/// that adds a line to `erased.md` is the owner's "forget this", which needs no answer.
+/// of what the commit stores. Kind files, hidden files and the raw text of a source propose nothing.
 fn answer_disagreements(
     store: &Path,
     tree: &Path,
     files: &[PathBuf],
     notes: &Notes,
 ) -> Result<Vec<String>, Error> {
-    let mut versions = Vec::new();
-    for file in files
-        .iter()
-        .filter(|file| file.extension().is_some_and(|ext| ext == "md"))
-    {
-        let Ok(new) = fs::read_to_string(tree.join(file)) else {
-            continue;
-        };
+    let mut edits = Vec::new();
+    for file in files.iter().filter(|file| {
+        store::is_markdown(file)
+            && !store::is_kind_file(file)
+            && !store::is_hidden(file)
+            && !file.starts_with("sources")
+    }) {
         let mut spec = OsString::from("HEAD:");
         spec.push(file);
         let old = git(store, [OsStr::new("show"), spec.as_os_str()])?;
-        let old = if old.status.success() {
-            Version::read(&text(&old.stdout))
-        } else {
-            Version::default()
+        let new = match fs::read(tree.join(file)) {
+            Ok(bytes) => Some(Version::read(&text(&bytes))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(Error::Io(tree.join(file), error)),
         };
-        versions.push((file, old, Version::read(&new)));
+        edits.push(Edit {
+            path: file.clone(),
+            old: old
+                .status
+                .success()
+                .then(|| Version::read(&text(&old.stdout))),
+            new,
+            earlier: Vec::new(),
+        });
     }
-    let added: Vec<(&PathBuf, Vec<Vec<String>>)> = versions
-        .iter()
-        .map(|(file, old, new)| (*file, new.added_since(old)))
+    let mut changes = answers::changes(&edits);
+    if changes.iter().any(|(_, change)| change.altered > 0) {
+        for (edit, (_, change)) in edits.iter_mut().zip(&changes) {
+            if change.altered > 0 {
+                edit.earlier = earlier_versions(store, &edit.path)?;
+            }
+        }
+        changes = answers::changes(&edits);
+    }
+    Ok(answers::disagreements(
+        notes,
+        &changes,
+        answers::forgets(&edits),
+    ))
+}
+
+/// The versions of a file in the history of HEAD, newest first.
+fn earlier_versions(store: &Path, file: &Path) -> Result<Vec<Version>, Error> {
+    let mut literal = OsString::from(":(literal)");
+    literal.push(file);
+    let arguments = ["rev-list", "HEAD", "--"].map(OsStr::new);
+    let commits = git_ok(store, arguments.into_iter().chain([literal.as_os_str()]))?;
+    let objects: Vec<String> = commits
+        .lines()
+        .map(|commit| format!("{commit}:{}", file.display()))
         .collect();
-    let erase = added
-        .iter()
-        .any(|(file, lines)| file.as_path() == Path::new("erased.md") && !lines.is_empty());
-    let changes: Vec<(PathBuf, answers::Change)> = versions
-        .iter()
-        .map(|(file, old, new)| {
-            let moved: BTreeSet<Vec<String>> = added
-                .iter()
-                .filter(|(other, _)| other != file)
-                .flat_map(|(_, lines)| lines.iter().cloned())
-                .collect();
-            ((*file).clone(), answers::change(old, new, &moved))
-        })
-        .collect();
-    Ok(answers::disagreements(notes, &changes, erase))
+    let versions = blobs(store, &objects)?.into_iter().flatten();
+    Ok(versions.map(|bytes| Version::read(&text(&bytes))).collect())
 }
 
 /// A copy of the files that a commit would store, in a temporary folder that is removed when
@@ -651,7 +664,7 @@ pub(crate) fn files_at(
     wanted: impl Fn(&Path) -> bool,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
     let mut paths = Vec::new();
-    let mut objects = String::new();
+    let mut objects = Vec::new();
     // Each entry is `<mode> <type> <object>`, a tab and the name.
     for entry in git_bytes(store, ["ls-tree", "-r", "-z", tree])?.split(|byte| *byte == 0) {
         let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
@@ -665,36 +678,62 @@ pub(crate) fn files_at(
             && let Some(object) = about.split(' ').nth(2)
         {
             paths.push(path);
-            objects.push_str(object);
-            objects.push('\n');
+            objects.push(object.to_owned());
         }
     }
 
-    let output = with_input(
-        git_command(store).args(["cat-file", "--batch"]),
-        objects.as_bytes(),
-    )?;
-
-    // Each file is a line that ends with its size, then its bytes and a line break.
-    let mut rest = output.stdout.as_slice();
     let mut files = Vec::new();
-    for path in paths {
-        let read = rest.iter().position(|byte| *byte == b'\n').and_then(|end| {
-            let size: usize = text(&rest[..end]).rsplit(' ').next()?.parse().ok()?;
-            let bytes = rest.get(end + 1..end + 1 + size)?.to_vec();
-            rest = rest.get(end + 2 + size..)?;
-            Some(bytes)
-        });
-        let Some(bytes) = read else {
+    for (path, bytes) in paths.into_iter().zip(blobs(store, &objects)?) {
+        let Some(bytes) = bytes else {
             return Err(Error::Git(format!(
-                "git cat-file gave no content for {}: {}",
-                path.display(),
-                one_line(&output.stderr)
+                "git cat-file gave no content for {}",
+                path.display()
             )));
         };
         files.push((path, bytes));
     }
     Ok(files)
+}
+
+/// The content of each object, named by its id or as `<commit>:<path>`, in the same order; `None`
+/// for one that git does not hold.
+pub(crate) fn blobs(store: &Path, objects: &[String]) -> Result<Vec<Option<Vec<u8>>>, Error> {
+    if objects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut names = objects.join("\n");
+    names.push('\n');
+    let output = with_input(
+        git_command(store).args(["cat-file", "--batch"]),
+        names.as_bytes(),
+    )?;
+    if !output.status.success() {
+        return Err(Error::Git(format!(
+            "git cat-file failed: {}",
+            one_line(&output.stderr)
+        )));
+    }
+
+    // Each object is a line that ends with its size, then its bytes and a line break. For a missing
+    // one, the line ends with a word.
+    let mut rest = output.stdout.as_slice();
+    let mut found = Vec::new();
+    for _ in objects {
+        let Some(end) = rest.iter().position(|byte| *byte == b'\n') else {
+            return Err(Error::Git("git cat-file stopped early".to_owned()));
+        };
+        let size: Option<usize> = text(&rest[..end])
+            .rsplit(' ')
+            .next()
+            .and_then(|size| size.parse().ok());
+        rest = &rest[end + 1..];
+        found.push(size.and_then(|size| {
+            let bytes = rest.get(..size)?.to_vec();
+            rest = rest.get(size + 1..)?;
+            Some(bytes)
+        }));
+    }
+    Ok(found)
 }
 
 /// Runs a git command with `input` on its stdin.
@@ -924,12 +963,20 @@ fn rumdl_findings(
             line.to_owned()
         }
     };
+    let hinted = |line: String| {
+        if line.contains(": [MD034] ") {
+            format!("{line}; write an address as `<https://…>`, also as the source of a dated line")
+        } else {
+            line
+        }
+    };
     match output.status.code() {
         Some(0) => Ok(Vec::new()),
         Some(1) => Ok(text(&output.stdout)
             .lines()
             .filter(|line| line.contains(": [MD"))
             .map(shown)
+            .map(hinted)
             .collect()),
         _ => Err(rumdl_failed(
             store,

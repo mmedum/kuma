@@ -202,7 +202,7 @@ fn page(title: &str, agreed: &[&str], entries: &[&str]) -> String {
         }
     };
     format!(
-        "---\ntype: person\ntitle: {title}\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
+        "---\ntype: person\ntitle: {title}\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
         lines(agreed),
         lines(entries)
     )
@@ -402,7 +402,7 @@ fn no_setting_or_attributes_file_joins_a_conflict() {
 #[test]
 fn an_edit_of_a_forgotten_item_does_not_land_in_a_similar_one() {
     let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
-    let entry = "- 2030-01-08 | Called. | claude";
+    let entry = "- 2030-01-08 | Called. | owner";
     m.save("two", &[(JANE, &page("Jane Doe", &[], &[entry]))], &[])
         .is(0);
     let remote = m.remote();
@@ -712,10 +712,10 @@ fn a_missing_tool_is_no_error_of_the_joined_files() {
 
 const SHED: &str = "- 2030-01-03 | Builds the shed. | claude | proposed";
 const AROUND: [&str; 4] = [
-    "- 2030-01-06 | Likes oak. | claude",
-    "- 2030-01-05 | Likes ash. | claude",
-    "- 2030-01-02 | Likes elm. | claude",
-    "- 2030-01-01 | Likes fir. | claude",
+    "- 2030-01-06 | Likes oak. | owner",
+    "- 2030-01-05 | Likes ash. | owner",
+    "- 2030-01-02 | Likes elm. | owner",
+    "- 2030-01-01 | Likes fir. | owner",
 ];
 
 /// Jane's page with `first` on top, and `shed` between the other lines.
@@ -759,7 +759,7 @@ fn a_yes_against_a_no_stops_also_when_git_joins_them() {
 
     // The same yes against a change of another line.
     let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
-    let entry = "- 2030-01-08 | Called. | claude";
+    let entry = "- 2030-01-08 | Called. | owner";
     let called = sheds(&[], &[SHED]).replace("## Entries\n", &format!("## Entries\n\n{entry}\n"));
     m.save("two", &[(JANE, &called)], &[]).is(0);
     m.save("one", &[(JANE, yes)], &["--yes", JANE]).is(0);
@@ -860,7 +860,7 @@ fn a_line_that_the_forgetting_machine_kept_elsewhere_stops_nothing() {
     let m = Machines::with(&[(JANE, &sheds(&[], &[line])), (JOHN, &john(&[]))]);
     m.save(
         "two",
-        &[(JOHN, &john(&["- 2030-01-08 | Called. | claude"]))],
+        &[(JOHN, &john(&["- 2030-01-08 | Called. | owner"]))],
         &[],
     )
     .is(0);
@@ -1109,7 +1109,7 @@ const ANN: &str = "people/ann-poe.md";
 fn stopped_and_missing() -> Machines {
     let jane = page("Jane Doe", &[], &[]);
     let m = Machines::with(&[(JANE, &jane), (ANN, &page("Ann Poe", &[], &[]))]);
-    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | owner"]);
     let john = page("John Roe", &[], &[]);
     m.save("two", &[(JANE, &called), (ANN, ""), (JOHN, &john)], &[])
         .is(0);
@@ -1182,7 +1182,7 @@ fn a_file_that_was_missing_after_a_stopped_move_is_named_once() {
 fn a_missing_file_that_changed_since_the_undo_is_saved() {
     // The command that undid the move was killed before it named the file.
     let jane = page("Jane Doe", &[], &[]);
-    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | owner"]);
     for (text, code) in [(&*jane, 1), (&called, 0), ("", 0)] {
         let m = Machines::with(&[(JANE, &jane), (ANN, &page("Ann Poe", &[], &[]))]);
         m.write("one", ".git/kuma/missing", &format!("{JANE}\0"));
@@ -1199,7 +1199,7 @@ fn a_missing_file_that_changed_since_the_undo_is_saved() {
 #[test]
 fn an_undo_that_cannot_finish_copies_a_file_once() {
     let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
-    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | claude"]);
+    let called = page("Jane Doe", &[], &["- 2030-01-08 | Called. | owner"]);
     m.save("two", &[("hot.md", &m.core("Two.")), (JANE, &called)], &[])
         .is(0);
     m.git("one", &["fetch", "-q"]);
@@ -1394,15 +1394,69 @@ fn a_move_that_git_cannot_finish_is_undone_at_once() {
     assert_eq!(m.head("one"), target);
 }
 
+#[test]
+fn a_line_that_names_a_source_that_the_other_machine_deleted_stops_the_merge() {
+    let bill = "sources/2030-01-02-bill.md";
+    let source = "---\ntype: source\ntitle: Bill\nsummary: A bill.\ncreated: 2030-01-02\nupdated: 2030-01-02\norigin: external\n---\n\nTen euro.\n";
+    let john = page(
+        "John Roe",
+        &[&format!("- 2030-01-03 | Sent a bill. | {bill}")],
+        &[],
+    );
+    for deletes in [false, true] {
+        let m = Machines::with(&[(bill, source)]);
+        if deletes {
+            m.save("two", &[(bill, "")], &[]).is(0);
+        } else {
+            m.save("two", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+                .is(0);
+        }
+        let remote = m.remote();
+        let last = m.save("one", &[(JOHN, &john)], &["--yes", JOHN]);
+        if deletes {
+            last.is(3).prints("people/john-roe.md:").prints(" [K025] ");
+            m.only_saved(&remote);
+        } else {
+            last.is(0);
+            assert_eq!(m.remote(), m.head("one"));
+        }
+    }
+}
+
 // The running record.
 
 #[test]
+fn the_log_shows_an_answer_of_a_merge_commit_to_a_proposal_of_either_machine() {
+    let [john, ann] = ["John Roe", "Ann Poe"].map(|name| page(name, &[], &[SHED]));
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
+    m.save("two", &[(JOHN, &john)], &[]).is(0);
+    m.save("one", &[(ANN, &ann)], &[]).is(0);
+    for (path, text) in [(JOHN, &john), (ANN, &ann)] {
+        m.write("one", path, &text.replace("claude | proposed", "owner"));
+        m.git("one", &["add", path]);
+    }
+    let message = format!("Settle\n\nYes: {JOHN}\nYes: {ANN}");
+    m.git("one", &["commit", "-q", "--amend", "-m", &message]);
+    let log = m.kuma("one", &["log"]).is(0).out;
+    for path in [JOHN, ANN] {
+        assert_eq!(
+            log.matches(&format!("| confirmed | {path}\n")).count(),
+            1,
+            "{log}"
+        );
+    }
+}
+
+#[test]
 fn the_log_shows_the_answers_of_a_merge_commit_and_no_other_event_of_it() {
-    let m = Machines::with(&[]);
+    let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
     m.save("two", &[(JOHN, &page("John Roe", &[], &[]))], &[])
         .is(0);
-    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
-        .is(0);
+    let entry = sheds(&[], &[SHED]).replace(
+        "## Entries\n",
+        "## Entries\n\n- 2030-01-08 | Called. | owner\n",
+    );
+    m.save("one", &[(JANE, &entry)], &[]).is(0);
     let events = |m: &Machines| -> BTreeSet<String> {
         let log = m.kuma("one", &["log"]).is(0).out;
         let count = log.lines().count();
@@ -1418,24 +1472,30 @@ fn the_log_shows_the_answers_of_a_merge_commit_and_no_other_event_of_it() {
         );
         events
     };
-    let added = [JANE, JOHN].map(|item| format!("added | {item}"));
-    assert_eq!(events(&m), added.clone().into());
+    let mut expected: BTreeSet<String> = [
+        format!("added | {JANE}"),
+        format!("proposed | {JANE}"),
+        format!("changed | {JANE}"),
+        format!("added | {JOHN}"),
+    ]
+    .into();
+    assert_eq!(events(&m), expected);
 
-    m.git(
-        "one",
-        &[
-            "commit",
-            "-q",
-            "--amend",
-            "-m",
-            "Settle\n\nYes: people/jane-doe.md",
-        ],
-    );
-    let [jane, john] = added;
-    assert_eq!(
-        events(&m),
-        [jane, john, format!("confirmed | {JANE}")].into()
-    );
+    let amend = [
+        "commit",
+        "-q",
+        "--amend",
+        "-m",
+        "Settle\n\nYes: people/jane-doe.md",
+    ];
+    m.git("one", &amend);
+    assert_eq!(events(&m), expected, "a merge that answers nothing");
+
+    m.write("one", JANE, &entry.replace(" | proposed", ""));
+    m.git("one", &["add", JANE]);
+    m.git("one", &amend);
+    expected.insert(format!("confirmed | {JANE}"));
+    assert_eq!(events(&m), expected);
 }
 
 #[test]

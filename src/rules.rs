@@ -713,10 +713,24 @@ fn is_store_path(value: &str) -> bool {
         })
 }
 
-/// Whether `value` is a source of a dated line: `owner`, `claude`, a path in the store, or a URL
-/// (D-22).
+/// The address that the source of a dated line gives, without the `<` and `>` that markdown needs
+/// around it.
+///
+/// One without them is valid here, because rumdl refuses it (MD034) and takes a bare `mailto:`.
+pub(crate) fn address(source: &str) -> Option<&str> {
+    let inner = source
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'));
+    match inner {
+        Some(inner) => (URL.is_match(inner) && !inner.contains(['<', '>'])).then_some(inner),
+        None => URL.is_match(source).then_some(source),
+    }
+}
+
+/// Whether `value` is a source of a dated line: `owner`, `claude`, a path in the store, or an
+/// address (D-22).
 fn is_source(value: &str) -> bool {
-    value == "owner" || value == "claude" || URL.is_match(value) || is_store_path(value)
+    value == "owner" || value == "claude" || address(value).is_some() || is_store_path(value)
 }
 
 /// The state of a commitment, or why the text is not a state; `None` for text that is not
@@ -773,7 +787,7 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
     }
     if !parts.last().is_some_and(|source| is_source(source)) {
         return Some(format!(
-            "the source is `owner`, `claude`, the path of a file in the store, or a URL: {expected}"
+            "the source is `owner`, `claude`, the path of a file in the store, or an address such as `<https://example.com/page>`: {expected}"
         ));
     }
     let middle = &parts[1..parts.len() - 1];
@@ -1010,6 +1024,8 @@ pub struct Index {
     pub origins: BTreeMap<PathBuf, String>,
     /// Every raw file in `sources/`.
     pub raws: BTreeSet<PathBuf>,
+    /// Every file, hidden ones included, which a dated line may name as its source.
+    pub files: BTreeSet<PathBuf>,
     /// The kinds, which [`Place::Item`] indexes.
     pub kinds: Vec<Rc<Kind>>,
 }
@@ -1116,7 +1132,7 @@ fn percent_decoded(text: &str) -> Cow<'_, str> {
 /// which separates folders on Windows only.
 ///
 /// It reads the text, not `Path::components`, which drops a `.` inside a path.
-fn is_plain_path(value: &str) -> bool {
+pub(crate) fn is_plain_path(value: &str) -> bool {
     !value.contains('\\')
         && value
             .split('/')
@@ -1172,6 +1188,38 @@ pub fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
     findings
 }
 
+/// K025: the source of a dated line is the path of a file that the store does not hold.
+pub fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
+    let Some(body) = doc.readable_body() else {
+        return Vec::new();
+    };
+    body.items
+        .iter()
+        .filter_map(|item| {
+            let form = line_form(doc, &item.section)?;
+            let line = COMMENT.replace_all(&item.text, "");
+            // A line that K009 rejects gets no second finding here.
+            if dated_line_error(&line, form).is_some() {
+                return None;
+            }
+            let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
+            if parts.len() > 3 && parts.last().is_some_and(|last| MARKS.contains(last)) {
+                parts.pop();
+            }
+            let source = *parts.last()?;
+            let is_path = !matches!(source, "owner" | "claude") && address(source).is_none();
+            (is_path && !index.files.contains(Path::new(source))).then(|| {
+                // The path is left out, because it may hold a secret.
+                doc.finding(
+                    item.line,
+                    Rule::MissingSource,
+                    "the source of this line is a path that names no file in the store; correct the path, and write an address as `<https://example.com/page>`. When the file was deleted, delete the line too, or name `owner` as the source when the owner confirms it".to_owned(),
+                )
+            })
+        })
+        .collect()
+}
+
 /// K004 across the store: a history item takes `origin` from its page.
 pub fn history_origin(doc: &Document, index: &Index) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
@@ -1200,7 +1248,42 @@ mod tests {
     use super::{LineForm, dated_line_error};
 
     /// Lines with their form and whether they are valid, from "Dated lines" in docs/architecture.md.
-    const DATED_LINES: [(&str, LineForm, bool); 46] = [
+    const DATED_LINES: [(&str, LineForm, bool); 53] = [
+        (
+            "- 2026-12-01 | x | <https://a.example/b>",
+            LineForm::Plain,
+            true,
+        ),
+        (
+            "- 2026-12-01 | x | <mailto:jane@example.com>",
+            LineForm::Plain,
+            true,
+        ),
+        (
+            "- 2026-12-01 | x | <https://a.example/b",
+            LineForm::Plain,
+            false,
+        ),
+        (
+            "- 2026-12-01 | x | <https://a.example/b>c>",
+            LineForm::Plain,
+            false,
+        ),
+        (
+            "- 2026-12-01 | x | <people/jane-doe.md>",
+            LineForm::Plain,
+            false,
+        ),
+        (
+            "- 2026-12-01 | x | [a](https://a.example/b)",
+            LineForm::Plain,
+            false,
+        ),
+        (
+            "- 2026-12-01 | x | www.example.com/b",
+            LineForm::Plain,
+            false,
+        ),
         ("- 2026-12-01 | text | owner", LineForm::Plain, true),
         (
             "- 2026-12-01 | text | owner | proposed",

@@ -2,12 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::answers::{self, Answer, Edit, Version};
+use crate::rules;
 use crate::save::{self, Error};
+use crate::store;
 
 /// One line of the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +32,9 @@ impl fmt::Display for Event {
 /// One commit of the history, as the record reads it.
 pub(crate) struct Commit {
     pub(crate) id: String,
+    parents: Vec<String>,
+    /// The markdown files that the commit changes; none for a merge commit.
+    changed: Vec<String>,
     date: String,
     pub(crate) events: Vec<Event>,
     /// Whether the owner said "forget this": the commit adds a line to `erased.md`.
@@ -78,7 +84,7 @@ pub fn events(store: &Path, since: Option<&str>) -> Result<Vec<Event>, Error> {
 }
 
 /// The commits of `range`, newest first. A merge commit shows only its trailers, because the
-/// commits that it joins hold every other event.
+/// commits that it joins hold every other event. An answer shows only when the diff agrees.
 pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
     let log = save::git_ok(
         store,
@@ -100,18 +106,96 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
             "--date=short-local",
             "--patch-with-raw",
             "--unified=0",
-            "--format=%x01%H%x00%ad%x00%(trailers:only,unfold)%x00",
+            "--format=%x01%H%x00%P%x00%ad%x00%(trailers:only,unfold)%x00",
             range,
             "--",
         ],
     )?;
-    Ok(log.split('\u{1}').filter_map(read_commit).collect())
+    let mut commits: Vec<Commit> = log.split('\u{1}').filter_map(read_commit).collect();
+    drop_unproven_answers(store, &mut commits)?;
+    Ok(commits)
 }
 
-/// Reads one commit of the log: the id, the date, the trailers, then the raw lines and the patch.
+/// The answer that an event stands for, if it is one.
+fn answer_of(event: &Event) -> Option<Answer> {
+    match event.event {
+        "confirmed" => Some(Answer::Yes),
+        "rejected" => Some(Answer::No),
+        "withdrawn" => Some(Answer::Withdraw),
+        _ => None,
+    }
+}
+
+/// Removes the answers that the diff of their commit does not show, because a trailer can also be
+/// written by hand. For a merge commit, the diff against any of its parents counts.
+fn drop_unproven_answers(store: &Path, commits: &mut [Commit]) -> Result<(), Error> {
+    let files_of = |commit: &Commit| -> BTreeSet<String> {
+        let named = commit.events.iter().filter(|e| answer_of(e).is_some());
+        // Git stops at a path such as `../a.md`, which a trailer written by hand can hold.
+        let named: BTreeSet<String> = named
+            .map(|event| event.path.clone())
+            .filter(|path| rules::is_plain_path(path))
+            .collect();
+        if named.is_empty() {
+            return named;
+        }
+        named.into_iter().chain(commit.changed.clone()).collect()
+    };
+    let mut objects = Vec::new();
+    for commit in commits.iter() {
+        for file in files_of(commit) {
+            for side in std::iter::once(&commit.id).chain(&commit.parents) {
+                objects.push(format!("{side}:{file}"));
+            }
+        }
+    }
+    let mut versions = save::blobs(store, &objects)?
+        .into_iter()
+        .map(|bytes| bytes.map(|bytes| Version::read(&save::text(&bytes))));
+    for commit in commits {
+        let mut edits: Vec<Vec<Edit>> = Vec::new();
+        edits.resize_with(commit.parents.len().max(1), Vec::new);
+        for file in files_of(commit) {
+            let new = versions.next().flatten();
+            for (index, against) in edits.iter_mut().enumerate() {
+                let old = commit.parents.get(index).and_then(|_| versions.next()?);
+                against.push(Edit {
+                    path: PathBuf::from(&file),
+                    old,
+                    new: new.clone(),
+                    earlier: Vec::new(),
+                });
+            }
+        }
+        let changes: Vec<_> = edits
+            .iter()
+            .flat_map(|edits| answers::changes(edits))
+            .collect();
+        commit.events.retain(|event| {
+            answer_of(event).is_none_or(|answer| {
+                changes
+                    .iter()
+                    .any(|(path, change)| path == Path::new(&event.path) && change.shows(answer))
+            })
+        });
+    }
+    Ok(())
+}
+
+fn markdown_files(raws: Vec<(char, String)>) -> Vec<String> {
+    raws.into_iter()
+        .map(|(_, path)| path)
+        .filter(|path| store::is_markdown(Path::new(path)))
+        .collect()
+}
+
+/// Reads one commit of the log: the id, the parents, the date, the trailers, then the raw lines and
+/// the patch.
 fn read_commit(chunk: &str) -> Option<Commit> {
-    let mut fields = chunk.splitn(4, '\0');
+    let mut fields = chunk.splitn(5, '\0');
     let id = fields.next()?.trim().to_owned();
+    let parents = fields.next()?.split_whitespace();
+    let parents: Vec<String> = parents.map(str::to_owned).collect();
     let date = fields.next()?.trim().to_owned();
     if date.is_empty() {
         return None;
@@ -201,6 +285,8 @@ fn read_commit(chunk: &str) -> Option<Commit> {
     }
     Some(Commit {
         id,
+        parents,
+        changed: markdown_files(raws),
         date,
         events,
         forgets,

@@ -9,14 +9,18 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 - `kuma init` creates a store with the default kinds, and `kuma use` points the settings at an existing one. Both install a pre-commit hook.
 - `kuma path` prints the path of the store, and `kuma edit` pulls and opens it in your editor.
-- `kuma kinds` prints the kinds, `kuma new` creates an item from its template, and `kuma list` prints all items.
+- `kuma kinds` prints the kinds, `kuma new` creates an item from its template and names a page that has the same title or alias, and `kuma list` prints all items.
 - `kuma check` checks the items against Kuma's rules, and finds secrets, also in hidden files.
 - `kuma save` formats, checks and commits the named files, then pulls and pushes.
 - `kuma save --confirm` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one.
 - `kuma save` and `kuma edit` join the saves of two machines and check the result. A conflict changes nothing, pushes nothing and names the files.
-- `kuma save` records your answers to proposals, and which items a session used or missed.
+- `kuma save` records your answers to proposals, and which items a session used or missed. It refuses to turn a proposal into a fact, or to delete one, without an answer; "forget this" needs none.
+- `kuma save` asks for your yes to a new fact that Claude inferred or took from outside.
+- `kuma save` asks for your yes before a rejected or replaced item is current again.
+- A dated line takes an address such as `<https://example.com/page>` as its source.
+- `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines; until then every save is refused.
 - `kuma links` prints what points to an item and what it points to.
-- `kuma log` prints the running record, derived from the git history.
+- `kuma log` prints the running record, derived from the git history. It shows an answer only when the change of its commit agrees.
 - `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages.
 - A Claude Code plugin gives every session the memory and tells Claude how to use it. The README lists the permissions to add.
 - `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.

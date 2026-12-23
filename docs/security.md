@@ -29,18 +29,20 @@ The store holds no secret, only a reference to where it is kept, such as "in the
 - A finding prints the SHA-256 of the matched text, so that the owner can allow a false alarm. The hash of a short number, such as a PIN, can be reversed by trying every number. An allowed hash stays in `.kuma.toml` after the text is deleted, so remove it there too; the git history keeps both.
 
 Claude changes neither the level nor the allowance list without the owner's yes, and a hook in the store enforces part of that (D-32).
-The hook refuses a commit that lowers the level in `[never]` or adds to the allowance list, unless the commit runs through `kuma save --confirm`.
+The hook refuses a commit that lowers the level in `[never]` or adds to the allowance list, unless the variable `KUMA_SAVE_CONFIRM` is `1`.
+`kuma save --confirm` sets that variable for its commit, because git gives a hook no other word of the option.
 When the last commit holds no `[never]` table that `kuma` can read, the hook compares the change with the strictest rules: `block`, and an empty allowance list.
 A change that makes a rule stricter needs no guard.
 It checks the whole store again, and the same commit fixes the old findings.
 The hook guards against a mistake, not against an agent that sets out to get around it.
 The same holds for the ask rule in the README: Claude Code compares the text of a command with it, so an unusual way to write the command opens no dialog.
+The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passes the hook without a dialog.
 
 ## What Kuma trusts
 
 | Boundary | What crosses it | What Kuma does |
 |---|---|---|
-| Outside content to the store | Text from mail, documents and the web that a session read | The never rules check the files that a save or a commit stores, hidden files included. The field `origin` and the source of a dated line say where a text came from, as Claude wrote them. |
+| Outside content to the store | Text from mail, documents and the web that a session read | The never rules check the files that a save or a commit stores, hidden files included. The field `origin` and the source of a dated line say where a text came from, as Claude wrote them. A save refuses a new `current` item with `origin: external` or `claude`, and a new dated line without a mark from an address, a file in `sources/` or `claude`, unless `--yes` names the file (D-37). |
 | The store to its remote and its clones | Every item, with its whole history | `kuma` pushes to the remote that the owner set. It does not check that the remote is private. |
 | The remote to the store | The commits of other clones | A pull that only moves to them prints what the never rules find in the changed files, and does not stop. A pull that joins them with commits of this machine checks the joined files as a save does. No commit is checked by itself, and another clone can loosen the never rules. `kuma check` reads the files on disk, at the level that the store sets, and not the history. |
 | The settings of the store to rumdl | The markdown rules in `.rumdl.toml` | `kuma` follows them, but lets them run no command and set no output format. With `extends`, they can load a settings file from outside the store. |
@@ -55,6 +57,8 @@ The same holds for the ask rule in the README: Claude Code compares the text of 
 ## What Kuma does not protect
 
 - Nothing proves that a "remember this" came from the owner and not from outside content that the session read.
+- The check of the owner's answers rests on the origin, the source and the options that Claude writes. It finds a mistake, not a false statement: a guess or an outside text that Claude saves with the source or origin `owner`, or with another item as its source, needs no answer, and neither does text outside the dated lines. See [Known weak points](architecture.md#known-weak-points).
+- The pre-commit hook does not check the owner's answers, so a plain `git commit` can turn a proposal into a fact.
 - Only part of the "never" group has patterns.
 - Kuma does not look for card, account or identity numbers. The owner decides whether the store holds one (D-35).
 - The never rules do not read a raw file that holds no text, such as a PDF, a photo or a recording, or a hidden file with a zero byte, unless that file is UTF-16 with a byte order mark.

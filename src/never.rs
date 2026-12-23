@@ -263,3 +263,23 @@ pub fn findings(
         .collect();
     Ok((findings, values))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Values;
+
+    #[test]
+    fn a_message_that_prints_a_short_value_escaped_holds_it() {
+        let values = Values {
+            values: ["a1\"\\b2".to_owned()].into(),
+            ..Values::default()
+        };
+        for (message, held) in [
+            (r#"unknown value a1"\b2 here"#, true),
+            (r#"unknown value "a1\"\\b2" here"#, true),
+            (r#"unknown value "a1b3" here"#, false),
+        ] {
+            assert_eq!(values.are_in(message), held, "{message}");
+        }
+    }
+}

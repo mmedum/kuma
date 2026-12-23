@@ -1,6 +1,7 @@
 //! `kuma new`, `kuma list` and `kuma kinds`: create an item from its template, list the items,
 //! and describe the kinds.
 
+use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::io;
@@ -190,6 +191,49 @@ pub fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<PathBuf, NewE
     } else {
         remove(&full)?;
         Err(NewError::Refused(refused))
+    }
+}
+
+/// The other pages of the same kind that share a title or an alias with the page at `path`, whatever
+/// their case. Two people can share a name, so this refuses nothing. An item that is no page has none.
+pub fn namesakes(store_dir: &Path, path: &Path) -> Result<Vec<PathBuf>, check::Error> {
+    let kinds = check::load_kinds(store_dir)?;
+    let Some(kind) = kind_of(path, &kinds).filter(|kind| kind.page) else {
+        return Ok(Vec::new());
+    };
+    let names = |path: &Path| -> Result<BTreeSet<String>, check::Error> {
+        let full = store_dir.join(path);
+        let bytes = fs::read(&full).map_err(|error| check::Error::Io(full, error))?;
+        let Ok(fields) = front_matter::parse(&String::from_utf8_lossy(&bytes)) else {
+            return Ok(BTreeSet::new());
+        };
+        let aliases = match fields.get("aliases").map(|field| &field.value) {
+            Some(Value::List(aliases)) => aliases.as_slice(),
+            _ => &[],
+        };
+        Ok(fields
+            .text("title")
+            .into_iter()
+            .chain(aliases.iter().map(String::as_str))
+            .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|name| name.to_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect())
+    };
+    let own = names(path)?;
+    let mut found = Vec::new();
+    for item in list(store_dir, Some(&kind.name), None)? {
+        if item.path != path && !own.is_disjoint(&names(&item.path)?) {
+            found.push(item.path);
+        }
+    }
+    Ok(found)
+}
+
+fn kind_of<'a>(path: &Path, kinds: &'a Kinds) -> Option<&'a Kind> {
+    match store::place(path, kinds) {
+        Place::Item(position) => kinds.kinds.get(position).map(Rc::as_ref),
+        _ => None,
     }
 }
 

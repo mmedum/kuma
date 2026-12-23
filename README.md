@@ -48,6 +48,7 @@ kuma save <file>       # Any file of the store. The save pushes the merge.
 ```
 
 Claude names the owner's answers to proposals with `--yes`, `--no` and `--withdraw`, and what a session used and missed with `--used` and `--missed`; the save checks the answers against the change and writes all five as trailers of the commit.
+It refuses a change that states as a fact, without an answer, what Claude inferred or took from outside.
 A change that loosens the never rules in `.kuma.toml` needs `kuma save --confirm`.
 
 `kuma init` and `kuma use` install a pre-commit hook in the store, so a plain `git commit` runs the same checks.

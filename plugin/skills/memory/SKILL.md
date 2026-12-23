@@ -52,16 +52,16 @@ A later session has only the page, not this conversation. Write so that it can g
 
 ## Save
 
-1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title that exists makes a second page.
+1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title or an alias that exists makes a second page and names the first one. When both are about the same, delete the second one and write in the first.
 2. Otherwise run `kuma new <kind> --title "…" --summary "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision. It prints the path and what each section holds. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead. The origin is `owner` when the owner said it, `claude` when you inferred it, and `external` when it came from a mail, a document or the web.
 3. Edit the file. Fill the sections that you know something about and leave the others empty.
 4. Set `updated` to today in an item that you change.
 5. Run `kuma save <path> <path>…` with exactly the files that you changed. It formats, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.
 
-- A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, a path in the store or a URL.
+- A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, the path of a file in the store, or an address in angle brackets, such as `<https://example.com/page>`.
 - A commitment has a state after the date, and only a section of commitments takes it, such as "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date.
 - Put a promise that belongs to a project on the page of that project, also when a person made it. Any other promise is a line without a state under "Agreed" of the person. When the owner says that it is settled, rewrite that line so that it says so, with the date.
-- What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. A general rule that you draw from single remarks is inferred too.
+- What the owner states needs no confirmation. What you infer, or take from a mail, a document or the web, is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. What you did or checked yourself counts as inferred too. When the owner already said yes to such a text, leave the mark out and save with `--yes <path>`. A general rule that you draw from single remarks is inferred too.
 - A guess never changes what is on the page. Add it as a new line under "Entries" of the page, such as `- YYYY-MM-DD | The boards seem to be ordered | claude | proposed`, also when it is about a field, a commitment or a section without dates. Make the change itself after the yes. A guess about a decision or a fact is a new item; see [Correct and forget](#correct-and-forget).
 - A rule for how Claude should work belongs in the owner's `CLAUDE.md` and not in Kuma. Suggest it there.
 - Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. A path in a field starts at the store, such as `projects/shed.md`.
@@ -78,12 +78,15 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 | Answer | Item with `status: proposed` | Line that ends in `\| proposed` | Save with |
 |---|---|---|---|
 | Yes | Set `status: current`, and `verified` to today where the kind has it. | Remove the mark, and make the change that the line proposes. | `--yes <path>` |
-| Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, remove the mark, and make the change. | `--yes <path>` |
+| Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, remove the mark, and make the change. A commitment takes two saves; see below. | `--yes <path>` |
 | No | Set `status: rejected`. | Delete the line. | `--no <path>` |
 
 - An answer goes in the same command as the file: `kuma save facts/shoe-size.md --yes facts/shoe-size.md`.
-- To reword or take back your own open proposal, save with `--withdraw <path>`. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
-- When a yes corrects the date of a decision, make a new item with the right date and `--origin owner`, because the date is in the file name. Set the proposed one to `status: replaced` with `replaced_by`, and save both without an answer.
+- To reword, take back or delete your own open proposal, save with `--withdraw <path>`. A deleted file that holds one needs `--withdraw`, or `--no` when the owner refused it. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
+- When a yes corrects the date of a decision, make a new item with the right date and `--origin owner`, because the date is in the file name. Set the proposed one to `status: replaced` with `replaced_by`, and save both with `--withdraw <path of the proposed one>`.
+- Confirm a line in its place. To move it to another section or file, do that in a later save.
+- For a yes to a proposed commitment, remove only the mark and save with `--yes <path>`. Change its state or its text in a later save, also when the owner says "yes, and that is done".
+- To make a `rejected` or `replaced` item `current` again, save with `--yes <path>` when the owner asked for it. When you found the mistake yourself, ask first, or set `status: proposed`.
 - One save takes one kind of answer per file. For a yes and a no on the same page, save the first answer before you edit the second.
 
 ## Correct and forget
@@ -99,7 +102,7 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 3. Delete the files first, because that step can need the owner's permission.
 4. Delete every line, link, field and mention that is left in other items, and its hash in `allowed` of `.kuma.toml` when it was a secret.
 5. Add `- YYYY-MM-DD | topic | owner` to `erased.md`, with the topic and not the content.
-6. Save all of these files together, the deleted ones too. Tell the owner that the git history still holds the text.
+6. Save all of these files together, the deleted ones too. What goes away needs no answer. When `kuma save` names a line whose source is gone, delete that line too, or name `owner` as its source when the owner confirms it. Tell the owner that the git history still holds the text.
 
 Do not bring up a topic in `erased.md`, and do not propose to remember it.
 
