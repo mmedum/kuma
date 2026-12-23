@@ -131,7 +131,7 @@ The plugin does not reach cloud sessions, because the store is on your machine.
 
 Requirements:
 
-- [rustup](https://rustup.rs). It installs the Rust version that `rust-toolchain.toml` names.
+- [rustup](https://rustup.rs). It installs the latest stable Rust, and `rustup update stable` raises it.
 - [rumdl](https://github.com/rvben/rumdl), which lints the markdown files and the links between them.
 - [betterleaks](https://github.com/betterleaks/betterleaks) 2.0.3, which the tests of `kuma check` run.
 - [just](https://github.com/casey/just), which runs the checks.
