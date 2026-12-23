@@ -49,7 +49,7 @@ The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passe
 | The environment to `kuma edit` | The editor in `VISUAL` or `EDITOR` | `kuma` runs that text as a shell command. |
 | The environment to git | The `GIT_` variables | Every git command of `kuma` runs without the variables that name a repository, such as `GIT_DIR`, and without the settings of a `git -c`, because a hook of another repository sets them. The settings in `GIT_CONFIG_COUNT` count, because a person sets them for every repository. The pre-commit hook reads `GIT_INDEX_FILE`, which names the files of the commit. |
 | The store to the provider of the model | Every item that a session reads | Nothing. What a session reads is sent to the provider. |
-| `kuma` to other commands | The files of the store | `kuma` runs `git`, `rumdl` and `betterleaks` from `PATH`. It checks the version and the rules of `betterleaks` only. |
+| `kuma` to other commands | The files of the store | `kuma` runs `git`, `rumdl`, `betterleaks` and, when it is installed, `pdftotext` from `PATH`. It checks the version and the rules of `betterleaks` only. |
 | The program to its public repository | Code, docs and examples | The repository holds nothing about any user. Tests use made-up people and fake tokens. |
 
 `kuma` opens no network connection itself; git makes the pull and the push.
@@ -65,6 +65,9 @@ The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passe
 - The never rules do not read a raw file that holds no text, such as a PDF, a photo, a recording, a Word document or an archive, or a hidden file with a zero byte, unless that file is UTF-16 with a byte order mark.
 - The never rules read no UTF-16 text without a byte order mark. They read only the content of a file, not its name, which also goes into the commit message.
 - `kuma kinds`, `kuma new`, `kuma list` and `kuma start` print texts of the store as they are, without the never rules. A hook runs `kuma start` in every session, so the core, the forgotten topics, and the titles and summaries of the pages reach every session. A changed title or summary needs no answer of the owner, so a text from outside can get there when Claude writes it into a confirmed page.
+- `kuma new source --web-page` leaves out what the page hides with the attribute `hidden` or a style of the element itself, and what a browser shows only in the place of a video or a drawing. It counts the characters of both. Text that a style sheet hides, or that is white, tiny or outside the screen, stays in the copy.
+- `kuma save` runs `pdftotext`, when it is installed, on a PDF that a changed text names. That command reads a file from outside, so keep it up to date.
+- `curl` can send content of the store out, so do not allow it without a question. `kuma` opens no address itself.
 - `kuma new source --file` copies any file up to 50 MiB that the user can read into the store, and the next save pushes it. A permission for `kuma new` covers this too.
 - When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file.
 - The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge` and `git cherry-pick` skip it. The next save pushes such a commit unchecked, unless another machine saved too: then `kuma` checks the joined files, but not the older text in the history.

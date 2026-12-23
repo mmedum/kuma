@@ -17,6 +17,7 @@ cargo install --path .
 `kuma init` needs git with a name and an email for commits, and `kuma edit` needs `VISUAL` or `EDITOR` set.
 `kuma save` needs [rumdl](https://github.com/rvben/rumdl) 0.2.65 or later on `PATH`.
 `kuma check` needs [betterleaks](https://github.com/betterleaks/betterleaks) 2.0.3 on `PATH`, which finds the keys and tokens of named services. A store that sets `secrets = "off"` does not need it.
+`kuma save` uses `pdftotext` of [Poppler](https://poppler.freedesktop.org), when it is installed, to compare notes with a PDF.
 
 ## Use
 
@@ -29,6 +30,7 @@ kuma edit              # Pull and push, then open the store in $VISUAL, else $ED
 kuma check             # Check every item. Exit 0 when clean, 1 on an error, 2 when the check cannot run.
 kuma save people/jane-doe.md   # Format, check and commit the named files, then pull and push.
 kuma links people/jane-doe.md  # Print what points to a file of the store, and what it points to.
+kuma new source --title "Larch" --summary "How long it lasts." --origin external --field 'location=https://example.com/larch' --web-page page.html   # Keep the text of a downloaded page.
 kuma new source --title "Shed plan" --summary "The drawing." --origin external --file ~/plan.pdf   # Keep a file unchanged.
 kuma list              # Print every item with its title and summary.
 kuma log --days 7              # Print the running record of the last 7 days, derived from git.
@@ -99,6 +101,8 @@ Name your own path when the store is not in the default place.
   }
 }
 ```
+
+Leave `curl` out of the allowed commands, because it can send content of the store to any address. Claude uses it to download a web page that you hand over, and Claude Code then asks once for each page.
 
 Claude asks for your yes before it forgets something. In Claude Code's default permission mode, deleting a page also opens a dialog.
 The `ask` line opens a dialog before Claude runs `kuma save --confirm`, wherever `--confirm` stands after `kuma`.

@@ -10,7 +10,7 @@ A copy in a store is the owner's file. kuma never changes it.
 ## Revisions
 
 A default with a revision that a store holds never changes.
-A change to a default adds the next revision in `src/defaults.rs` and keeps the old definition in `kinds/old/`, so that kuma can still tell an old copy from an edited one.
+A change to a default adds the next revision in `src/defaults.rs` and keeps the old definition, and the old template when it changes, in `kinds/old/`, so that kuma can still tell an old copy from an edited one.
 
 ## The definition
 
@@ -44,6 +44,7 @@ The common fields `type`, `title`, `summary`, `created`, `updated` and `origin` 
 
 `history` and `source` keep the form of their default, because the size limit of a page and the raw files depend on them.
 They may add fields.
+In `source`, the field `body` with the value `notes` says that the body holds notes and not the raw text.
 Only `source` names raw files and holds a SHA-256.
 
 ## The template

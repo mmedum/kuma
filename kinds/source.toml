@@ -1,9 +1,9 @@
 [stamp]
 default = "source"
-revision = 2
+revision = 3
 
 [texts]
-what = "Raw material byte for byte as the owner added it: a mail, a letter, a document, or the text of a page. Claude never edits it. Not a summary of it; that goes in the item that uses it."
+what = "Raw material as the owner added it: a mail, a letter, a document, or the text of a page. The raw file beside the item never changes, and the body holds the notes of Claude about it. Not a page about its subject; use `concept`."
 when = "The owner hands over a file, a text or a web page to keep, whether or not another item will cite it."
 name = "YYYY-MM-DD-short-name, with the `created` date; a raw file beside it takes the same name with its own extension"
 
@@ -27,3 +27,10 @@ target = "raw"
 
 [fields.sha256]
 type = "sha256"
+
+[fields.replaced_by]
+type = "path"
+target = "same"
+
+[fields.body]
+values = ["notes"]

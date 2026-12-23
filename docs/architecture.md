@@ -56,7 +56,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items, each with its title and summary. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
-| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. With `--file`, a source also gets a copy of that file; see [Raw files](#raw-files). When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
+| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. With `--file`, a source also gets a copy of that file, and with `--web-page` the text of a downloaded page; see [Raw files](#raw-files). When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
@@ -123,7 +123,7 @@ It reports when a kind file differs from the default that its stamp names, and i
 | concept | `concepts/` | One page per concept or topic |
 | decision | `decisions/` | One item per decision: the decision, the reason, the options rejected, the evidence |
 | fact | `facts/` | One item per fact about the owner that belongs to no single person or project |
-| source | `sources/` | Raw material, byte for byte as the owner added it |
+| source | `sources/` | Raw material as the owner added it, with notes of Claude about it |
 | history | `history/` | Older dated lines that were moved out of a page |
 
 A page has a short current part on top and dated lines below.
@@ -329,12 +329,22 @@ A raw file, such as a PDF, a photo, a mail or an archive, sits in `sources/` bes
 `kuma new source --file <path>` copies the file byte for byte under the name of the item, and fills `file` and `sha256`. The original stays where it is.
 A markdown file is copied as `.txt`, because a file that ends in `.md` is an item. A `.htm` file is copied as `.html`. A file without a plain extension is copied as `.txt` when it holds text, and as `.bin` when it does not.
 `kuma` refuses a file when a source item already names one with the same bytes, and names that one, and it keeps neither the copy nor the item when one breaks a rule.
-A newer version of a file is a source of its own, and the two summaries say which one replaces the other.
+A newer version of a file is a source of its own, and the older one names it in `replaced_by`.
+`kuma new source --web-page <path>` keeps the text that a person sees on a downloaded page, as a `.txt` file, and needs the address in `location`. It says how much text the page hides, such as with the attribute `hidden`, and leaves that out. A page that is not UTF-8, holds no text or takes more than 20 seconds to read is refused.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 A raw file has any type and at most 50 MiB (D-40). The check scans a raw file that holds text for secrets and hidden characters, and `kuma new` names a file that the check cannot read.
 When a git setting for every repository ignores the type of the file, `kuma new` adds lines for this file and its folder to `info/exclude` in the git folder, so that a save can take it. They also win over older lines in that file. A `.gitignore` in the store still counts.
 For a larger file, such as a video, the store keeps its text, such as a transcript, and `location` says where the file is.
 Git keeps every raw file in its history, also after a deletion.
+
+### Notes on a source
+
+The body of a source item holds the notes of Claude when its field `body` is `notes`, as `kuma new` sets it: what the source is about, what it claims, passages worth quoting, and how much of it Claude read.
+Without the field, the body is raw text that the owner pasted, as revision 2 of the kind and older ones have it, and Claude never edits it.
+
+- Notes are never a fact, and nothing in them needs an answer. A dated line in them proposes nothing.
+- The rules of `kuma check` on a page read them, except the size limit. rumdl does not, so `kuma check` also finds a link in them to a file that the store does not hold.
+- `replaced_by` names the source that holds a newer version.
 
 ## Links
 
@@ -362,7 +372,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 
 - Tabs separate the columns. `in` means that the other file points to this one, and `out` that this one points to it.
 - The second column is where the relation is written: a field, the section of a link, `link` for a link outside every section, or `source` for the source of a dated line.
-- The core and `erased.md` count as files that point. The text of a source item does not, because it is raw material.
+- The core and `erased.md` count as files that point. The notes in a source item count too, and its raw text does not.
 - An image counts as a link. An HTML link and a link in double brackets do not, because a save refuses both. A link of a file to itself is left out.
 - A file that the store does not hold shows with the status `missing`. A markdown file whose fields or links cannot be read is named on stderr.
 
@@ -501,7 +511,9 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | Check | Covers |
 |---|---|
 | rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
-| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, hidden characters, raw files, and the size limits. |
+| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, hidden characters, raw files, links in the notes of a source, and the size limits. |
+
+`kuma save` also compares each changed paragraph and line with the sources that it links to, and notes with their own raw file (D-41). It prints what a source does not hold, and refuses nothing.
 
 - `rumdl fmt` may rewrite spacing only. Some of its other fixes change meaning: a paragraph that starts with `#52` becomes a heading. Every other finding is fixed by hand.
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
@@ -556,6 +568,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-38 | [What the owner hands over is saved](#d-38-what-the-owner-hands-over-is-saved) | accepted |
 | D-39 | [Hidden characters stop a page and only mark a source](#d-39-hidden-characters-stop-a-page-and-only-mark-a-source) | accepted |
 | D-40 | [A raw file has any type, up to 50 MiB](#d-40-a-raw-file-has-any-type-up-to-50-mib) | accepted |
+| D-41 | [Notes on a source are compared with the source](#d-41-notes-on-a-source-are-compared-with-the-source) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1004,6 +1017,40 @@ Rejected:
 - Opening archives and office files for the check: it needs a reader for each format, and each reader is a target for a harmful file.
 
 Cost: a secret or a hidden instruction inside a file that is no text is not found, and the store grows with every such file. Each save reads all raw files, so it takes longer as they grow: about 3 seconds with 400 MB on a laptop.
+
+### D-41: Notes on a source are compared with the source
+
+Status: accepted
+
+Adds to D-38.
+
+A model that retells a text can change a number, a date or a quote, and every link still works.
+So `kuma save` reads the raw file again and prints each quote, date and number that it does not find.
+
+- A quote counts from four words on, between double quote marks in any form or `«»`. Single quote marks do not count, because an apostrophe looks the same. The comparison reads letters and digits only, so markup and a line break make no difference. `…` in a quote stands for words that are left out.
+- A number counts with its unit when that is a currency, a percentage, a million, a billion, a kilometer or a kilogram, in English or Danish. `1.000` can be a thousand or one, and either one in the source is enough. A number at the start or the end of a table cell, without a unit, fits every unit, because the unit often stands in the heading.
+- A date in the form `YYYY-MM-DD` is found in the usual English and Danish forms.
+- With several sources in one paragraph, one that holds the text is enough.
+- The text of a PDF comes from the `pdftotext` command when it is installed. Of another file that holds no text, or more than 5 MiB of it, `kuma` says that it is not compared.
+- A save waits at most 5 seconds for one PDF and about 20 seconds for the whole comparison, because a file from outside can be made to take hours. It then says that the comparison stopped, and saves.
+- The comparison reads only files inside the store, and follows no symlink.
+- When the store allows a secret, or does not block secrets, the output leaves out the quotes, the numbers and the paths.
+
+It refuses nothing, because a translated quote, the owner's own words and a sum are rightly absent from the source.
+
+Claude downloads a web page, and `kuma` opens no address, because the owner allows `kuma new` without a question and an address can carry content of the store out.
+`kuma` keeps the text of the page and not its code, because the code of common pages holds public keys that the never rules refuse, and lines of some hundred thousand characters that no search can show. The parser of the html5ever crate builds the page as a browser does.
+
+Rejected:
+
+- The page as the web tool of Claude Code gives it: for most pages, that is a retelling.
+- A second model that compares the meaning: it costs a call at each save and can be wrong in the same way.
+- A reader of tags without such a parser: pages leave out many end tags, and it lost visible text.
+- Notes in an item of their own: every source would have two items, and a search would find both.
+
+In notes on ten articles in English and Danish, it printed two lines. One was a false alarm, "1980s" for "80'erne", and one named a figure that Claude had added from elsewhere. Of 308 numbers that were changed on purpose in these notes, it found 245.
+
+Cost: a wrong number passes when the source holds the same one elsewhere, a wrong meaning always passes, and text that a page shows only after a click can be left out.
 
 ## Known weak points
 

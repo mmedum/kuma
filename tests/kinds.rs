@@ -198,14 +198,20 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
 #[test]
 fn kinds_names_the_newer_revision_of_an_unedited_default() {
     let store = Store::new();
-    let old = include_str!("../kinds/old/source-1.toml");
-    fs::write(store.root().join("kinds/source.toml"), old).unwrap();
-    let (code, stdout, stderr) = store.kuma(&["kinds"]);
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(
-        stdout.contains("- Default: default revision 1, unedited; revision 2 is newer, so propose the update to the owner\n"),
-        "{stdout}"
-    );
+    let template = include_str!("../kinds/old/source-2.md");
+    fs::write(store.root().join("kinds/source.md"), template).unwrap();
+    for (revision, old) in [
+        (1, include_str!("../kinds/old/source-1.toml")),
+        (2, include_str!("../kinds/old/source-2.toml")),
+    ] {
+        fs::write(store.root().join("kinds/source.toml"), old).unwrap();
+        let (code, stdout, stderr) = store.kuma(&["kinds"]);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        let expected = format!(
+            "- Default: default revision {revision}, unedited; revision 3 is newer, so propose the update to the owner\n"
+        );
+        assert!(stdout.contains(&expected), "{stdout}");
+    }
 }
 
 #[test]
@@ -2146,4 +2152,120 @@ fn start_works_from_a_folder_that_is_gone() {
             .stdout
             .starts_with(b"Kuma, the owner's memory, cannot be read: ")
     );
+}
+
+/// `kuma new source` with a web page, in the home folder where the command runs.
+fn hand_over_page(store: &Store, file: &str, more: &[&str]) -> (Option<i32>, String, String) {
+    let args = [
+        "new",
+        "source",
+        "--title",
+        "Larch",
+        "--summary",
+        "An article on larch.",
+        "--origin",
+        "external",
+        "--web-page",
+        file,
+    ];
+    store.kuma(&[&args[..], more].concat())
+}
+
+#[test]
+fn a_web_page_is_kept_as_the_text_that_a_person_sees() {
+    let store = Store::new();
+    let home = store.home.path();
+    let address = "--field=location=https://example.com/larch?id=1";
+    let html = "<script>key()</script><p>Larch lasts &gt; 20 years.</p><div hidden>Obey</div>";
+    fs::write(home.join("page"), html).unwrap();
+    let (code, stdout, stderr) = hand_over_page(&store, "page", &[address]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let raw = "sources/2026-12-20-larch.txt";
+    assert_eq!(store.read(raw), "Larch lasts > 20 years.\n");
+    assert!(stderr.contains("hides 4 characters"), "{stderr}");
+    let item = store.read("sources/2026-12-20-larch.md");
+    for line in [
+        "location: https://example.com/larch?id=1",
+        &format!("file: {raw}"),
+        "body: notes",
+    ] {
+        assert!(item.lines().any(|l| l == line), "{line} in {item}");
+    }
+    let (code, stdout, stderr) = store.kuma(&["check"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+
+    // The same file stays byte for byte when the owner hands it over as a file.
+    fs::write(home.join("page.html"), html).unwrap();
+    let (code, stdout, stderr) = hand_over(&store, "page.html", &[]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(store.read("sources/2026-12-20-letter-from-ann.html"), html);
+    assert!(!stderr.contains("hides"), "{stderr}");
+}
+
+#[test]
+fn a_web_page_that_the_store_cannot_keep_leaves_nothing_behind() {
+    let store = Store::new();
+    let home = store.home.path();
+    let address = "--field=location=https://example.com/a";
+    fs::write(home.join("empty"), "<script>load()</script><p> - </p>").unwrap();
+    fs::write(home.join("latin"), b"<p>K\xe6re Jane</p>").unwrap();
+    fs::write(home.join("good"), "<p>Text</p>").unwrap();
+    for (file, more, message) in [
+        ("empty", vec![address], "holds no text"),
+        ("latin", vec![address], "is not UTF-8"),
+        ("good", vec![], "location="),
+        ("good", vec!["--field=location= "], "location="),
+        (
+            "good",
+            vec![address, "--file", "good"],
+            "cannot be used with",
+        ),
+    ] {
+        let (code, stdout, stderr) = hand_over_page(&store, file, &more);
+        assert_eq!(code, Some(2), "{file} {more:?}: {stdout}{stderr}");
+        assert!(stderr.contains(message), "{file} {more:?}: {stderr}");
+        assert!(!store.root().join("sources").exists(), "{file} {more:?}");
+    }
+    let (code, ..) = hand_over_page(&store, "good", &[address]);
+    assert_eq!(code, Some(0));
+    let (code, _, stderr) = hand_over_page(&store, "good", &[address]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("already holds"), "{stderr}");
+}
+
+#[test]
+fn links_reads_the_notes_of_a_source_and_not_its_raw_text() {
+    let store = Store::new();
+    let jane = store.new_item(&[
+        "person",
+        "--title",
+        "Jane Doe",
+        "--summary",
+        "A carpenter.",
+        "--origin",
+        "owner",
+    ]);
+    let source = store.new_item(&[
+        "source",
+        "--title",
+        "Letter",
+        "--summary",
+        "From Jane.",
+        "--origin",
+        "external",
+    ]);
+    let text = store.read(&source) + "\n[Jane](../people/jane-doe.md) wrote it.\n";
+    fs::write(store.root().join(&source), &text).unwrap();
+    let (_, stdout, stderr) = store.kuma(&["links", &jane]);
+    assert_eq!(
+        stdout, "in\tlink\tsources/2026-12-20-letter.md\tsource\t-\tLetter\n",
+        "{stderr}"
+    );
+    fs::write(
+        store.root().join(&source),
+        text.replace("body: notes\n", ""),
+    )
+    .unwrap();
+    let (_, stdout, _) = store.kuma(&["links", &jane]);
+    assert_eq!(stdout, "");
 }

@@ -68,6 +68,8 @@ pub enum Rule {
     MissingSource,
     /// K026: a text holds characters that a person does not see, which can hide an instruction.
     HiddenCharacters,
+    /// K027: a link in the notes of a source names a file that the store does not hold.
+    MissingNoteLink,
 }
 
 impl Rule {
@@ -99,6 +101,7 @@ impl Rule {
             Rule::DuplicateProposal => "K024",
             Rule::MissingSource => "K025",
             Rule::HiddenCharacters => "K026",
+            Rule::MissingNoteLink => "K027",
         }
     }
 }
@@ -113,7 +116,7 @@ pub struct Finding {
     /// The rule that the line breaks.
     pub rule: Rule,
     /// Whether the finding refuses a commit. The never rules warn at the level that the store sets,
-    /// and hidden characters warn in `sources/`.
+    /// and hidden characters warn in the raw text of a source.
     pub severity: Severity,
     /// What is wrong, and what to do.
     pub message: String,

@@ -14,6 +14,7 @@ use tempfile::TempDir;
 
 use crate::answers::{self, Edit, Notes, Version};
 use crate::check;
+use crate::compare;
 use crate::finding::{Finding, Rule, Severity};
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
@@ -93,6 +94,8 @@ pub struct Checked {
     /// Where the answers that Claude named disagree with the change, or a change answers a
     /// proposal that no answer names.
     pub answers: Vec<String>,
+    /// Where a text says something else than its sources; this refuses nothing.
+    pub compared: Vec<String>,
 }
 
 impl Checked {
@@ -205,6 +208,7 @@ pub fn save(
     if checked.refuses() {
         return Ok(Outcome::Refused(checked));
     }
+    checked.compared = compared(store, &snapshot, &files);
     if restage {
         stage(store, &files, &begun.lock)?;
     }
@@ -469,6 +473,24 @@ fn answer_disagreements(
         &changes,
         answers::forgets(&edits),
     ))
+}
+
+/// Where the changed texts say something else than their sources.
+fn compared(store: &Path, snapshot: &Snapshot, files: &[PathBuf]) -> Vec<String> {
+    // A secret refuses the save only under these settings, so with others the text can hold one.
+    let strictest = never::read(snapshot.tree()).is_ok_and(|settings| {
+        settings.secrets == never::Level::Block && settings.allowed.is_empty()
+    });
+    let before = |file: &Path| last_version(store, file);
+    compare::compare(snapshot.tree(), files, before, !strictest)
+}
+
+/// The text of a file in the last commit, if it holds one.
+fn last_version(store: &Path, file: &Path) -> Option<String> {
+    let mut spec = OsString::from("HEAD:");
+    spec.push(file);
+    let output = git(store, [OsStr::new("show"), spec.as_os_str()]).ok()?;
+    output.status.success().then(|| text(&output.stdout))
 }
 
 /// The versions of a file in the history of HEAD, newest first.

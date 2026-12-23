@@ -456,7 +456,7 @@ fn the_plugin_runs_commands_that_exist() {
     for command in commands {
         help.push_str(&kuma(home, &[&command, "--help"]).0);
     }
-    let options = found("(--[a-z]+)");
+    let options = found("(--[a-z]+(?:-[a-z]+)*)");
     assert!(options.contains("--yes"), "{options:?}");
     for option in options {
         assert!(

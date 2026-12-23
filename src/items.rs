@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -20,6 +21,7 @@ use crate::kinds::{self, FieldType, FileName, Kind, Kinds, Lines, Target};
 use crate::rules::{self, RAW_BYTES, RawFile};
 use crate::save;
 use crate::store::{self, Place};
+use crate::web_page;
 
 /// What `kuma new` creates.
 #[derive(Debug, Clone)]
@@ -37,9 +39,18 @@ pub struct NewItem<'a> {
     /// The short name of the file, instead of one made from the title.
     pub name: Option<&'a str>,
     /// A file that the item keeps as its raw file; only a source takes one.
-    pub file: Option<&'a Path>,
+    pub file: Option<Handed<'a>>,
     /// Today's date, as YYYY-MM-DD.
     pub today: &'a str,
+}
+
+/// A file that a source keeps, and how.
+#[derive(Debug, Clone, Copy)]
+pub enum Handed<'a> {
+    /// The file byte for byte.
+    File(&'a Path),
+    /// The text that a person sees on the web page in this file.
+    WebPage(&'a Path),
 }
 
 /// What `kuma new` created, as paths from the store root.
@@ -51,6 +62,8 @@ pub struct Created {
     pub raw: Option<PathBuf>,
     /// Whether the check cannot read what the copy holds, because it is no text.
     pub unread: bool,
+    /// The number of characters that the web page hides, which the copy leaves out.
+    pub hidden: usize,
     /// What the check warns of in the two files.
     pub warnings: Vec<Finding>,
 }
@@ -197,7 +210,18 @@ pub fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewE
                 kind.name
             )));
         }
-        Some(file) => Some(read_raw(store_dir, file)?),
+        Some(Handed::File(file)) => Some(read_raw(store_dir, file)?),
+        Some(Handed::WebPage(file)) => {
+            if !values
+                .iter()
+                .any(|(key, value)| key == "location" && !value.trim().is_empty())
+            {
+                return Err(NewError::Field(
+                    "give the address of the page with `--field 'location=https://…'`".to_owned(),
+                ));
+            }
+            Some(read_web_page(store_dir, file)?)
+        }
         None => None,
     };
     if let Some(raw) = &raw {
@@ -329,16 +353,13 @@ fn make_folder(folder: &Path) -> Result<bool, NewError> {
 struct Raw {
     bytes: Vec<u8>,
     extension: String,
+    /// The number of characters that a web page hides.
+    hidden: usize,
 }
 
 /// Reads the file at `path`, and refuses one that the store cannot keep or holds already.
 fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
-    let shown = path.display();
-    let unread = |error: io::Error| NewError::File(format!("cannot read {shown}: {error}"));
-    // The type comes first, because reading a pipe waits for its other end.
-    if !fs::metadata(path).map_err(unread)?.is_file() {
-        return Err(NewError::File(format!("{shown} is not a file")));
-    }
+    let bytes = read_bytes(path)?;
     let extension = path
         .extension()
         .map_or_default(|extension| extension.to_string_lossy().to_lowercase());
@@ -348,6 +369,61 @@ fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
         "htm" => "html".to_owned(),
         _ => extension,
     };
+    let extension = if rules::is_raw_extension(&extension) {
+        extension
+    } else if RawFile::is_readable("", &bytes) {
+        "txt".to_owned()
+    } else {
+        "bin".to_owned()
+    };
+    refuse_held(store_dir, &bytes)?;
+    Ok(Raw {
+        bytes,
+        extension,
+        hidden: 0,
+    })
+}
+
+/// How long the reading of a web page can take; a common one takes far less than a second.
+const PAGE_TIME: Duration = Duration::from_secs(20);
+
+/// Reads the text of the web page in the file at `path`, and refuses one without text.
+fn read_web_page(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
+    let html = String::from_utf8(read_bytes(path)?).map_err(|_| {
+        NewError::File(format!(
+            "{} is not UTF-8 text; keep the page as a PDF or as pasted text instead",
+            path.display()
+        ))
+    })?;
+    let page = web_page::read_within(html, PAGE_TIME).ok_or_else(|| {
+        NewError::File(format!(
+            "{} cannot be read, or takes too long; keep the page as a PDF or as pasted text instead",
+            path.display()
+        ))
+    })?;
+    if !page.text.contains(char::is_alphanumeric) {
+        return Err(NewError::File(format!(
+            "{} holds no text that a person sees; keep the page as a PDF or as pasted text instead",
+            path.display()
+        )));
+    }
+    let bytes = page.text.into_bytes();
+    refuse_held(store_dir, &bytes)?;
+    Ok(Raw {
+        bytes,
+        extension: "txt".to_owned(),
+        hidden: page.hidden,
+    })
+}
+
+/// The content of a file that the store can keep.
+fn read_bytes(path: &Path) -> Result<Vec<u8>, NewError> {
+    let shown = path.display();
+    let unread = |error: io::Error| NewError::File(format!("cannot read {shown}: {error}"));
+    // The type comes first, because reading a pipe waits for its other end.
+    if !fs::metadata(path).map_err(unread)?.is_file() {
+        return Err(NewError::File(format!("{shown} is not a file")));
+    }
     let mut bytes = Vec::new();
     fs::File::open(path)
         .and_then(|file| file.take(RAW_BYTES + 1).read_to_end(&mut bytes))
@@ -357,19 +433,16 @@ fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
             "{shown} is over the limit of {RAW_BYTES} bytes; keep its text instead, such as a transcript, and put into `location` where the file is"
         )));
     }
-    let extension = if rules::is_raw_extension(&extension) {
-        extension
-    } else if RawFile::is_readable("", &bytes) {
-        "txt".to_owned()
-    } else {
-        "bin".to_owned()
-    };
-    if let Some(held) = find_held(store_dir, &bytes)? {
-        return Err(NewError::File(format!(
+    Ok(bytes)
+}
+
+fn refuse_held(store_dir: &Path, bytes: &[u8]) -> Result<(), NewError> {
+    match find_held(store_dir, bytes)? {
+        Some(held) => Err(NewError::File(format!(
             "the store already holds this file as {held}; use the source item that names it"
-        )));
+        ))),
+        None => Ok(()),
     }
-    Ok(Raw { bytes, extension })
 }
 
 /// The raw file with exactly these bytes that a source item names. One that no item names is no
@@ -646,6 +719,7 @@ fn create_new(
                     item,
                     raw: None,
                     unread: false,
+                    hidden: 0,
                     warnings: Vec::new(),
                 });
             }
@@ -663,6 +737,7 @@ fn create_new(
                     item,
                     raw: Some(copy),
                     unread: !RawFile::is_readable(&raw.extension, &raw.bytes),
+                    hidden: raw.hidden,
                     warnings: Vec::new(),
                 });
             }
