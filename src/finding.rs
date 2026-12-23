@@ -66,6 +66,8 @@ pub enum Rule {
     DuplicateProposal,
     /// K025: the source of a dated line is the path of a file that the store does not hold.
     MissingSource,
+    /// K026: a text holds characters that a person does not see, which can hide an instruction.
+    HiddenCharacters,
 }
 
 impl Rule {
@@ -96,6 +98,7 @@ impl Rule {
             Rule::UnlistedRestsOn => "K023",
             Rule::DuplicateProposal => "K024",
             Rule::MissingSource => "K025",
+            Rule::HiddenCharacters => "K026",
         }
     }
 }
@@ -109,8 +112,8 @@ pub struct Finding {
     pub line: usize,
     /// The rule that the line breaks.
     pub rule: Rule,
-    /// Whether the finding refuses a commit. Only the never rules can warn, at the level that the
-    /// store sets.
+    /// Whether the finding refuses a commit. The never rules warn at the level that the store sets,
+    /// and hidden characters warn in `sources/`.
     pub severity: Severity,
     /// What is wrong, and what to do.
     pub message: String,

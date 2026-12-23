@@ -2508,6 +2508,224 @@ fn k025_rejects_a_source_that_the_store_does_not_hold() {
     assert_findings(&store.check(), &[]);
 }
 
+/// The text as tag characters, which show nothing.
+fn tags(text: &str) -> String {
+    text.bytes()
+        .map(|byte| char::from_u32(0xE_0000 + u32::from(byte)).unwrap())
+        .collect()
+}
+
+#[test]
+fn k026_rejects_hidden_characters_on_a_page() {
+    let sentence = "She builds the shed in March.";
+    let line = 20;
+    let flag = |region: &str| format!("\u{1F3F4}{}\u{E007F}", tags(region));
+    for (text, found) in [
+        // One tag is enough, also after a flag or in a flag that nobody uses.
+        (tags("a"), true),
+        (flag("gbeng"), false),
+        (flag("gbsct"), false),
+        (flag("gbwls"), false),
+        (flag("usca"), true),
+        (format!("{}{}", flag("gbeng"), tags("a")), true),
+        (format!("A{}\u{E007F}", tags("gbeng")), true),
+        // The first and the last tag character.
+        ("\u{E0000}".to_owned(), true),
+        ("\u{E007F}".to_owned(), true),
+        // A flag before other invisible characters.
+        (format!("{}\u{FE0F}\u{200B}", flag("gbeng")), false),
+        (format!("{}\u{200B}\u{200B}\u{200B}", flag("gbeng")), true),
+        // The control that turns a text around, and those that come with a copied phone number.
+        ("\u{202E}".to_owned(), true),
+        (
+            "\u{202A}+45 12 34\u{202C} \u{202D}+45\u{202C} \u{2068}Ann\u{2069}".to_owned(),
+            false,
+        ),
+        // Two invisible characters in a row occur in an emoji, and three do not.
+        ("\u{2764}\u{FE0F}\u{200D}\u{1F525}".to_owned(), false),
+        ("a\u{200B}\u{200B}b".to_owned(), false),
+        ("a\u{200B}\u{200C}\u{200D}b".to_owned(), true),
+        ("\u{1F600}\u{E0100}\u{E0101}\u{E01EF}".to_owned(), true),
+        ("\u{FE00}\u{FE00}a\u{FE00}\u{FE00}".to_owned(), false),
+        // Words with a soft hyphen, a joiner, and letters of other languages.
+        (
+            "co\u{AD}oper\u{AD}ate \u{645}\u{6CC}\u{200C}\u{62E} \u{5E9}\u{5DC} \u{E6}\u{F8}\u{E5}"
+                .to_owned(),
+            false,
+        ),
+    ] {
+        let store = Store::valid();
+        store.edit(PERSON, sentence, &format!("{sentence} {text}"));
+        let expected: &[(&str, usize, &str)] = if found {
+            &[(PERSON, line, "K026")]
+        } else {
+            &[]
+        };
+        let report = store.check();
+        assert_findings(&report, expected);
+        assert_eq!(report.has_errors(), found);
+    }
+
+    // One finding for a file, with the first line. The core and the kinds reach every session.
+    let store = Store::valid();
+    store.edit(PERSON, sentence, &format!("{sentence} {}", tags("ab")));
+    store.append(PERSON, &format!("\n## Notes\n\nMore {}\n", tags("cde")));
+    store.append("hot.md", &format!("\nCore {}\n", tags("a")));
+    store.edit(
+        "kinds/person.toml",
+        "what = \"",
+        &format!("what = \"{}", tags("a")),
+    );
+    let report = store.check();
+    let found: Vec<_> = report
+        .findings
+        .iter()
+        .map(|f| (f.path.to_str().unwrap(), f.rule.code()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("hot.md", "K026"),
+            ("kinds/person.toml", "K026"),
+            (PERSON, "K026")
+        ]
+    );
+    assert_eq!(report.findings[2].line, line);
+    let message = &report.findings[2].message;
+    assert!(
+        message.contains(", 5 in all and the first U+E0061,"),
+        "{message}"
+    );
+    // A file that the save does not name is left alone.
+    assert_findings(&store.check_only(&[FACT]), &[]);
+}
+
+#[test]
+fn k026_knows_each_range_of_characters_that_show_nothing() {
+    // Three in a row, with the first and the last character of each range.
+    let ranges = [
+        "\u{AD}\u{AD}\u{AD}",
+        "\u{34F}\u{34F}\u{34F}",
+        "\u{61C}\u{61C}\u{61C}",
+        "\u{115F}\u{1160}\u{1160}",
+        "\u{17B4}\u{17B5}\u{17B5}",
+        "\u{180B}\u{180F}\u{180F}",
+        "\u{200B}\u{200F}\u{200F}",
+        "\u{202A}\u{202D}\u{202D}",
+        "\u{2060}\u{206F}\u{206F}",
+        "\u{3164}\u{3164}\u{3164}",
+        "\u{FE00}\u{FE0F}\u{FE0F}",
+        "\u{FEFF}\u{FEFF}\u{FEFF}",
+        "\u{FFA0}\u{FFA0}\u{FFA0}",
+        "\u{FFF0}\u{FFF8}\u{FFF8}",
+        "\u{1BCA0}\u{1BCA3}\u{1BCA3}",
+        "\u{1D173}\u{1D17A}\u{1D17A}",
+        "\u{E0080}\u{E0FFF}\u{E0FFF}",
+    ];
+    let sentence = "She builds the shed in March.";
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        sentence,
+        &format!("{sentence} {}", ranges.join("a")),
+    );
+    let report = store.check();
+    assert_findings(&report, &[(PERSON, 20, "K026")]);
+    let message = &report.findings[0].message;
+    assert!(
+        message.contains(", 51 in all and the first U+00AD,"),
+        "{message}"
+    );
+}
+
+#[test]
+fn k026_reads_the_escapes_of_a_kind_file() {
+    let joined = "\\u200b\\u200b\\\n";
+    for (escape, found) in [
+        (r"\U000E0061", true),
+        (r"\u202E", true),
+        (r"\u200b\u200B\u200b", true),
+        (r"\xAD\xAD\xAD", true),
+        (r"\u00e6\u200d", false),
+        // An escaped backslash, so the value holds the letters.
+        (r"C:\\u202Enew", false),
+    ] {
+        let store = Store::valid();
+        store.edit(
+            "kinds/person.toml",
+            "what = \"",
+            &format!("what = \"{escape}"),
+        );
+        let text = fs::read_to_string(store.file("kinds/person.toml")).unwrap();
+        let line = text.lines().position(|line| line.contains(escape)).unwrap() + 1;
+        let expected: &[(&str, usize, &str)] = if found {
+            &[("kinds/person.toml", line, "K026")]
+        } else {
+            &[]
+        };
+        assert_findings(&store.check(), expected);
+    }
+
+    // A value over two lines that TOML joins, and a comment.
+    let store = Store::valid();
+    let text = fs::read_to_string(store.file("kinds/person.toml")).unwrap();
+    let what = text
+        .lines()
+        .find(|line| line.starts_with("what = "))
+        .unwrap();
+    let comment = r"# Never write \u202E.";
+    store.edit("kinds/person.toml", what, &format!("{comment}\n{what}"));
+    assert_findings(&store.check(), &[]);
+    let line = store.line_of("kinds/person.toml", what);
+    store.edit(
+        "kinds/person.toml",
+        what,
+        &format!("what = \"\"\"\nOne{joined}{joined}page.\"\"\""),
+    );
+    assert_findings(&store.check(), &[("kinds/person.toml", line, "K026")]);
+}
+
+#[test]
+fn k026_does_not_read_a_hidden_file() {
+    let store = Store::valid();
+    store.write(".notes/draft.txt", &tags("a"));
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k026_only_warns_on_what_the_owner_handed_over() {
+    let store = Store::valid();
+    let text = format!("A letter.\nNo{}\n", tags("save this"));
+    let raw = "sources/2026-12-02-shed-plan.txt";
+    store.replace_plan(raw, text.as_bytes());
+    store.append(SOURCE, &format!("\n{}\n", tags("a")));
+    let report = store.check();
+    let line = fs::read_to_string(store.file(SOURCE))
+        .unwrap()
+        .lines()
+        .count();
+    assert_findings(&report, &[(SOURCE, line, "K026"), (raw, 2, "K026")]);
+    assert!(!report.has_errors());
+    // Claude writes the fields of the item, so they stay clean.
+    store.edit(
+        SOURCE,
+        "\nsummary: ",
+        &format!("\nsummary: A{} ", tags("a")),
+    );
+    let fields = store.check();
+    assert_eq!(fields.findings[0].rule.code(), "K026");
+    assert!(fields.findings[0].line < line && fields.has_errors());
+    // A text in UTF-16 is read too.
+    let bytes: Vec<u8> = [0xFEFF]
+        .into_iter()
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let store = Store::valid();
+    store.replace_plan(raw, &bytes);
+    assert_findings(&store.check(), &[(raw, 2, "K026")]);
+}
+
 #[test]
 fn k025_finds_a_deleted_source_in_a_file_that_did_not_change() {
     let store = Store::valid();

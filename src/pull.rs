@@ -14,8 +14,8 @@ use crate::finding::Rule;
 use crate::location::{self, STORE_FILE};
 use crate::marks;
 use crate::save::{
-    self, Checked, Error, Snapshot, git, git_bytes, git_command, git_ok, git_ok_with_index,
-    one_line, path_of, with_input,
+    self, Begun, Checked, Error, Lock, Snapshot, feed, git, git_bytes, git_command, git_ok,
+    git_ok_with_index, git_with_lock, one_line, path_of, with_input,
 };
 use crate::store;
 
@@ -38,7 +38,7 @@ const MESSAGE: &str = "Merge the saves of another machine";
 pub enum Sync {
     /// Every commit of this machine is on the remote, joined with those of other machines.
     Pushed,
-    /// This machine moved to the commits of another one. The text tells what the never rules say
+    /// This machine moved to the commits of another one. The text tells what the check says
     /// about them, or is empty.
     Pulled(String),
     /// Neither side had a new commit.
@@ -99,25 +99,25 @@ pub(crate) struct Sides {
 /// Pulls and pushes, for a command that commits nothing itself.
 pub fn pull(store: &Path) -> Result<Pull, Error> {
     let begun = save::begin(store)?;
-    Ok(sync(store, &begun.git_dir))
+    Ok(sync(store, &begun))
 }
 
 /// Pulls and pushes when the last fetch or push left the two sides apart, so that a save with
 /// nothing to do needs no network.
-pub(crate) fn catch_up(store: &Path, git_dir: &Path) -> Pull {
+pub(crate) fn catch_up(store: &Path, begun: &Begun) -> Pull {
     match (commit_id(store, "HEAD"), commit_id(store, "@{upstream}")) {
         (Ok(this), Ok(other)) if this == other => Sync::UpToDate.into(),
-        _ => sync(store, git_dir),
+        _ => sync(store, begun),
     }
 }
 
-/// Pulls and pushes. The caller holds the lock.
-pub(crate) fn sync(store: &Path, git_dir: &Path) -> Pull {
+/// Pulls and pushes.
+pub(crate) fn sync(store: &Path, begun: &Begun) -> Pull {
     if !has_upstream(store) {
         return no_upstream(store).into();
     }
     let mut found = Checked::default();
-    let sync = match join(store, git_dir, &mut found) {
+    let sync = match join(store, begun, &mut found) {
         Ok(sync) => sync,
         Err(Stop::Unsettled(message)) => Sync::Unsettled(message),
         Err(Stop::Retry(message)) => {
@@ -132,7 +132,7 @@ pub(crate) fn sync(store: &Path, git_dir: &Path) -> Pull {
     Pull { sync, found }
 }
 
-fn join(store: &Path, git_dir: &Path, found: &mut Checked) -> Result<Sync, Stop> {
+fn join(store: &Path, begun: &Begun, found: &mut Checked) -> Result<Sync, Stop> {
     git_ok(store, ["fetch", "--quiet"])
         .map_err(|error| Stop::Retry(format!("the pull failed: {error}")))?;
     let branch = branch(store)?;
@@ -147,8 +147,8 @@ fn join(store: &Path, git_dir: &Path, found: &mut Checked) -> Result<Sync, Stop>
         return Ok(Sync::Pushed);
     }
     if ancestor == this {
-        move_to(store, git_dir, &branch, &this, &other)?;
-        return Ok(Sync::Pulled(never_rules(store, &this, &other, found)));
+        move_to(store, begun, &branch, &this, &other)?;
+        return Ok(Sync::Pulled(look_at_pulled(store, &this, &other, found)));
     }
     let sides = Sides {
         ancestor,
@@ -175,7 +175,7 @@ fn join(store: &Path, git_dir: &Path, found: &mut Checked) -> Result<Sync, Stop>
     let commit = commit.trim();
     // The push comes first, so that a crash leaves this machine behind its remote and no more.
     push(store, &branch, commit)?;
-    move_to(store, git_dir, &branch, &sides.this, commit)?;
+    move_to(store, begun, &branch, &sides.this, commit)?;
     Ok(Sync::Pushed)
 }
 
@@ -388,9 +388,9 @@ fn check_merged(store: &Path, sides: &Sides, tree: &str, found: &mut Checked) ->
     Ok(())
 }
 
-/// Runs the never rules on the files that another machine changed, puts what they find into
-/// `found`, and says so. The store already holds the files.
-fn never_rules(store: &Path, from: &str, to: &str, found: &mut Checked) -> String {
+/// Looks for secrets and hidden characters in the files that another machine changed, puts what
+/// it finds into `found`, and says so. The store already holds the files.
+fn look_at_pulled(store: &Path, from: &str, to: &str, found: &mut Checked) -> String {
     let report = changed(store, from, to).and_then(|files| {
         let files: Vec<PathBuf> = files.into_iter().collect();
         let snapshot = Snapshot::of_tree(store, to)?;
@@ -402,14 +402,14 @@ fn never_rules(store: &Path, from: &str, to: &str, found: &mut Checked) -> Strin
             found.findings = report.findings;
             found
                 .findings
-                .retain(|finding| finding.rule == Rule::Secret);
+                .retain(|finding| matches!(finding.rule, Rule::Secret | Rule::HiddenCharacters));
             if found.findings.is_empty() {
                 String::new()
             } else {
-                "the never rules find what the lines above name in the pulled files".to_owned()
+                "the check finds what the lines above name in the pulled files".to_owned()
             }
         }
-        Err(error) => format!("the never rules did not run on the pulled files: {error}"),
+        Err(error) => format!("the check did not run on the pulled files: {error}"),
     }
 }
 
@@ -462,7 +462,7 @@ fn staged(
         .collect())
 }
 
-fn succeed(command: &str, output: &std::process::Output) -> Result<(), Error> {
+pub(crate) fn succeed(command: &str, output: &std::process::Output) -> Result<(), Error> {
     if output.status.success() {
         Ok(())
     } else {
@@ -516,7 +516,8 @@ fn refuse_clashes(store: &Path, incoming: &BTreeSet<PathBuf>) -> Result<(), Stop
 }
 
 /// Brings the store folder and its branch from `this` to `target`, which descends from it.
-fn move_to(store: &Path, git_dir: &Path, on: &str, this: &str, target: &str) -> Result<(), Stop> {
+fn move_to(store: &Path, begun: &Begun, on: &str, this: &str, target: &str) -> Result<(), Stop> {
+    let git_dir = &begun.git_dir;
     refuse_clashes(store, &changed(store, this, target)?)?;
     if branch(store)? != on || commit_id(store, "HEAD")? != this {
         return Err(Stop::Retry(
@@ -524,13 +525,7 @@ fn move_to(store: &Path, git_dir: &Path, on: &str, this: &str, target: &str) -> 
         ));
     }
     // The undo deletes this file, so one of another command must stop the move before it starts.
-    let lock = git_dir.join("index.lock");
-    if lock.exists() {
-        return Err(Stop::Retry(format!(
-            "another git command is running in the store; when none is, delete {}",
-            lock.display()
-        )));
-    }
+    free_index(git_dir).map_err(Stop::Retry)?;
     let note = git_dir.join(MOVE);
     let draft = git_dir.join(format!("{MOVE}.tmp"));
     // The rename makes sure that a crash leaves no half-written note.
@@ -538,7 +533,7 @@ fn move_to(store: &Path, git_dir: &Path, on: &str, this: &str, target: &str) -> 
         .and_then(|()| fs::rename(&draft, &note))
         .map_err(|error| Error::Io(note.clone(), error))?;
     let name = on.strip_prefix("refs/heads/").unwrap_or(on);
-    let output = git_command(store)
+    let output = git_with_lock(store)
         // The strategies `ours` and `subtree` make git ignore --ff-only, and `ours` drops the changes
         // of the other machine. Two settings can choose one: this one, which adds to `-s`, and
         // `pull.twohead`, which `-s` replaces. With `-c`, git would split the name of a branch at an
@@ -553,6 +548,7 @@ fn move_to(store: &Path, git_dir: &Path, on: &str, this: &str, target: &str) -> 
         .arg("--no-overwrite-ignore")
         .args(["--no-verify-signatures", "--no-squash", "--no-autostash"])
         .arg(target)
+        .stdin(begun.lock.share()?)
         .output()
         .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
     if commit_id(store, "HEAD")? == target {
@@ -560,22 +556,36 @@ fn move_to(store: &Path, git_dir: &Path, on: &str, this: &str, target: &str) -> 
         return Ok(());
     }
     let mut message = format!("the move failed: {}", one_line(&output.stderr));
-    if let Err(error) = undo(store, git_dir) {
+    if let Err(error) = undo(store, git_dir, &begun.lock) {
         message = format!("{message}; {error}");
     }
     Err(Stop::Retry(message))
 }
 
+/// Refuses while a lock of git itself exists, which a killed git command leaves too.
+pub(crate) fn free_index(git_dir: &Path) -> Result<(), String> {
+    for name in ["index.lock", "HEAD.lock", "ORIG_HEAD.lock"] {
+        let lock = git_dir.join(name);
+        if lock.exists() {
+            return Err(format!(
+                "another git command is running in the store; when none is, delete {}",
+                lock.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Undoes a move that stopped halfway, and returns the files that it set aside, as paths from the
 /// store root. Without such a move it does nothing.
-pub(crate) fn undo(store: &Path, git_dir: &Path) -> Result<Vec<PathBuf>, Error> {
+pub(crate) fn undo(store: &Path, git_dir: &Path, lock: &Lock) -> Result<Vec<PathBuf>, Error> {
     let note = git_dir.join(MOVE);
     let text = match fs::read_to_string(&note) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(Error::Io(note, error)),
     };
-    let aside = put_back(store, git_dir, &text).map_err(|error| {
+    let aside = put_back(store, git_dir, lock, &text).map_err(|error| {
         Error::Git(format!(
             "cannot undo the pull that stopped halfway, which {} names: {error}",
             note.display()
@@ -586,7 +596,7 @@ pub(crate) fn undo(store: &Path, git_dir: &Path) -> Result<Vec<PathBuf>, Error> 
 }
 
 /// Puts every file that the move named in `note` touched back to the version of the branch.
-fn put_back(store: &Path, git_dir: &Path, note: &str) -> Result<Vec<PathBuf>, Error> {
+fn put_back(store: &Path, git_dir: &Path, lock: &Lock, note: &str) -> Result<Vec<PathBuf>, Error> {
     let [this, target] = note.lines().collect::<Vec<_>>()[..] else {
         return Err(Error::Git("the file does not hold two commits".to_owned()));
     };
@@ -607,7 +617,7 @@ fn put_back(store: &Path, git_dir: &Path, note: &str) -> Result<Vec<PathBuf>, Er
             succeed("git merge-base", &held)?;
         }
     }
-    // The move can have left it. Every command of kuma that moves the store holds the lock.
+    // The move can have left it. Kuma and its git commands that move the store hold the lock.
     remove(&git_dir.join("index.lock"))?;
     if done {
         return Ok(Vec::new());
@@ -670,7 +680,11 @@ fn put_back(store: &Path, git_dir: &Path, note: &str) -> Result<Vec<PathBuf>, Er
         )));
     }
     let run = |arguments: &[&str], input: &[u8]| {
-        let output = with_input(git_command(store).args(arguments), input)?;
+        // These commands print nothing, and their stdin is taken.
+        let output = feed(
+            git_with_lock(store).args(arguments).stdout(lock.share()?),
+            input,
+        )?;
         succeed(&format!("git {}", arguments[0]), &output)
     };
     run(

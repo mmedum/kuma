@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const JANE: &str = "people/jane-doe.md";
 const JOHN: &str = "people/john-roe.md";
@@ -295,10 +295,11 @@ fn edit_opens_the_store_as_it_is_when_the_pull_stops() {
 
     // Another command holds the lock.
     fs::remove_file(m.path("opened.txt")).unwrap();
-    fs::write(m.path("one/.git/kuma-save.lock"), "process 1").unwrap();
+    let held = fs::File::create(m.path("one/.git/kuma-save.lock")).unwrap();
+    held.lock().unwrap();
     m.kuma_with("one", &editor, &["edit"])
         .is(0)
-        .says("kuma-save.lock");
+        .says("another kuma command is saving or pulling in this store");
     assert!(m.path("opened.txt").exists());
 }
 
@@ -666,11 +667,26 @@ fn a_secret_in_a_pulled_file_is_printed_and_does_not_stop_the_move() {
     let run = m
         .kuma("one", &["save", "erased.md"])
         .is(0)
-        .says(", and pulled; the never rules find");
+        .says(", and pulled; the check finds what the lines above name");
     assert!(run.out.starts_with("hot.md:5: [K010]"), "{}", run.out);
-    // Only the never rules run, and the token is not repeated.
+    // The link in brackets is no finding here, and the token is not repeated.
     assert_eq!(run.out.lines().count(), 1, "{}", run.out);
     assert!(!run.out.contains(&fake_token()), "{}", run.out);
+    assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn hidden_characters_in_a_pulled_file_are_printed_and_do_not_stop_the_move() {
+    let m = Machines::with(&[]);
+    let hidden = format!("{EMPTY_CORE}\nHi\u{E0061}\n");
+    m.commit("two", &[("hot.md", &hidden)], "Two");
+    m.git("two", &["push", "-q"]);
+    m.git("one", &["fetch", "-q"]);
+    let run = m
+        .kuma("one", &["save", "erased.md"])
+        .is(0)
+        .says(", and pulled; the check finds what the lines above name");
+    assert!(run.out.starts_with("hot.md:5: [K026]"), "{}", run.out);
     assert_eq!(m.head("one"), m.remote());
 }
 
@@ -1100,6 +1116,149 @@ fn a_move_that_stopped_halfway_is_undone_and_made_again() {
     assert_eq!(m.head("one"), target);
     assert_eq!(m.status("one"), "");
     assert!(!m.path("one/.git/kuma-move").exists());
+}
+
+/// Writes a script to `file` that touches `reached` and waits for `go`, when `condition` holds, and
+/// that then prints its input.
+fn waiting_script(m: &Machines, file: &str, condition: &str) {
+    let home = m.home.path().display();
+    let script = format!(
+        "#!/bin/sh\nif {condition}; then\n  touch '{home}/reached'\n  n=0\n  while [ ! -e '{home}/go' ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\nfi\nexec cat\n"
+    );
+    m.write(".", file, &script);
+    fs::set_permissions(m.path(file), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Kills `kuma save <file>` in the store `one` while its git command waits in the script, checks
+/// that the lock lasts until that command ends, and returns the next run of the same save.
+fn killed_and_repeated(m: &Machines, file: &str) -> Run {
+    let wait = |what: &str, done: &mut dyn FnMut() -> bool| {
+        for _ in 0..1200 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("waited too long until {what}");
+    };
+    let mut kuma = m
+        .command(env!("CARGO_BIN_EXE_kuma"), ".")
+        .arg("--store")
+        .arg(m.path("one"))
+        .args(["save", file])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait("git runs the script", &mut || m.path("reached").exists());
+    kuma.kill().unwrap();
+    kuma.wait().unwrap();
+    m.kuma("one", &["save", file])
+        .is(2)
+        .says("another kuma command is saving or pulling in this store");
+
+    fs::write(m.path("go"), "").unwrap();
+    let lock = fs::File::open(m.path("one/.git/kuma-save.lock")).unwrap();
+    wait("git ends", &mut || lock.try_lock().is_ok());
+    drop(lock);
+    m.kuma("one", &["save", file])
+}
+
+/// The hook that git runs before it moves the branch.
+const MOVES_BRANCH: &str = "one/.git/kuma/hooks/reference-transaction";
+const IS_BRANCH: &str = "[ \"$1\" = prepared ] && grep -q refs/heads/main";
+
+#[test]
+fn a_killed_pull_keeps_the_lock_until_its_git_command_ends() {
+    let m = Machines::with(&[]);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    m.git("one", &["fetch", "-q"]);
+    waiting_script(&m, MOVES_BRANCH, IS_BRANCH);
+    killed_and_repeated(&m, "erased.md").is(0);
+    assert_eq!(m.head("one"), m.remote());
+    assert_eq!(m.read("one", "hot.md"), m.core("Two."));
+    assert_eq!(m.status("one"), "");
+}
+
+#[test]
+fn a_killed_undo_keeps_the_lock_until_its_git_command_ends() {
+    let (m, _, target) = stopped();
+    m.git("one", &["read-tree", &target]);
+    m.write("one", "hot.md", &m.core("Two."));
+    waiting_script(&m, "slow", "true");
+    m.write("one", ".git/info/attributes", "hot.md filter=slow\n");
+    let slow = m.path("slow");
+    m.git(
+        "one",
+        &["config", "filter.slow.smudge", slow.to_str().unwrap()],
+    );
+    killed_and_repeated(&m, "erased.md").is(0);
+    assert_eq!(m.head("one"), target);
+    assert_eq!(m.read("one", "hot.md"), m.core("Two."));
+    assert_eq!(m.status("one"), "");
+}
+
+#[test]
+fn a_killed_save_keeps_the_lock_until_its_git_command_ends() {
+    // While git commits.
+    let m = Machines::with(&[]);
+    m.write("one", "hot.md", &m.core("One."));
+    waiting_script(&m, MOVES_BRANCH, IS_BRANCH);
+    let run = killed_and_repeated(&m, "hot.md").is(0);
+    assert_eq!(run.err, "kuma save: nothing to do, and pushed\n");
+    assert_eq!(m.head("one"), m.remote());
+
+    // While git stages.
+    let m = Machines::with(&[]);
+    m.write("one", "hot.md", &m.core("One."));
+    waiting_script(&m, "slow", "[ -e .git/index.lock ]");
+    m.write("one", ".git/info/attributes", "hot.md filter=slow\n");
+    let slow = m.path("slow");
+    m.git(
+        "one",
+        &["config", "filter.slow.clean", slow.to_str().unwrap()],
+    );
+    killed_and_repeated(&m, "hot.md")
+        .is(0)
+        .says(", and pushed\n");
+    assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn a_save_names_the_lock_that_a_killed_git_command_left() {
+    let m = Machines::with(&[]);
+    m.write("one", "hot.md", &m.core("One."));
+    for name in ["index.lock", "HEAD.lock", "ORIG_HEAD.lock"] {
+        let lock = m.path("one/.git").join(name);
+        fs::write(&lock, "").unwrap();
+        let run = m.kuma("one", &["save", "hot.md"]).is(2);
+        assert_eq!(
+            run.err,
+            format!(
+                "kuma save: another git command is running in the store; when none is, delete {}\n",
+                lock.display()
+            )
+        );
+        fs::remove_file(lock).unwrap();
+    }
+    m.kuma("one", &["save", "hot.md"]).is(0);
+}
+
+#[test]
+fn a_monitor_that_lives_on_does_not_keep_the_lock() {
+    let m = Machines::with(&[]);
+    let monitor = "#!/bin/sh\nexec 3<&0\nsleep 5 <&3 >/dev/null 2>&1 &\n";
+    m.write(".", "monitor", monitor);
+    fs::set_permissions(m.path("monitor"), fs::Permissions::from_mode(0o755)).unwrap();
+    let monitor = m.path("monitor");
+    m.git(
+        "one",
+        &["config", "core.fsmonitor", monitor.to_str().unwrap()],
+    );
+    m.save("one", &[("hot.md", &m.core("One."))], &[]).is(0);
+    let lock = fs::File::open(m.path("one/.git/kuma-save.lock")).unwrap();
+    lock.try_lock().unwrap();
 }
 
 const ANN: &str = "people/ann-poe.md";

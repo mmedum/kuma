@@ -39,8 +39,8 @@ pub enum Error {
     Io(PathBuf, io::Error),
     /// A path given to the save names no file of the store.
     BadPath(PathBuf, &'static str),
-    /// Another save holds the lock; the text is what the lock file says.
-    Locked(PathBuf, String),
+    /// Another command of kuma holds the lock.
+    Locked,
     /// HEAD names no branch, so a commit would belong to none.
     Detached,
     /// `kuma check` could not run.
@@ -63,10 +63,9 @@ impl fmt::Display for Error {
             | Error::Tool(message) => write!(f, "{message}"),
             Error::Io(path, error) => write!(f, "{}: {error}", path.display()),
             Error::BadPath(path, why) => write!(f, "{} {why}", path.display()),
-            Error::Locked(path, holder) => write!(
+            Error::Locked => write!(
                 f,
-                "another save is running ({holder}); when none is, delete {}",
-                path.display()
+                "another kuma command is saving or pulling in this store; run this again when it is done"
             ),
             Error::Detached => write!(
                 f,
@@ -149,7 +148,6 @@ pub fn save(
     notes: &Notes,
 ) -> Result<Outcome, Error> {
     let begun = begin(store)?;
-    let git_dir = &begun.git_dir;
     let root = normalize(store);
     let named: BTreeSet<PathBuf> = paths
         .iter()
@@ -180,8 +178,9 @@ pub fn save(
         )?
     };
     if status.is_empty() && notes.is_empty() {
-        return Ok(Outcome::Nothing(pull::catch_up(store, git_dir)));
+        return Ok(Outcome::Nothing(pull::catch_up(store, &begun)));
     }
+    pull::free_index(&begun.git_dir).map_err(Error::Git)?;
     // Git can skip the changes of a file, and the commit then stores the text of the last one.
     let files = if status.is_empty() { Vec::new() } else { files };
     let markdown = linted(store, &files);
@@ -197,8 +196,8 @@ pub fn save(
     // Another staged version would stop the pull, or go into a later commit.
     let restage = !status.is_empty() && !changed;
     if !changed && notes.is_empty() {
-        stage(store, &files)?;
-        return Ok(Outcome::Nothing(pull::catch_up(store, git_dir)));
+        stage(store, &files, &begun.lock)?;
+        return Ok(Outcome::Nothing(pull::catch_up(store, &begun)));
     }
     let mut checked = check_tree(store, snapshot.tree(), &files, confirm)?;
     check_notes(snapshot.tree(), notes)?;
@@ -207,11 +206,11 @@ pub fn save(
         return Ok(Outcome::Refused(checked));
     }
     if restage {
-        stage(store, &files)?;
+        stage(store, &files, &begun.lock)?;
     }
     let files = if changed { files } else { Vec::new() };
     let message = message(&files, notes);
-    let mut commit = git_command(store);
+    let mut commit = git_with_lock(store);
     if files.is_empty() {
         // With --only and no paths, git commits nothing that is staged for other files.
         commit.args([
@@ -223,13 +222,14 @@ pub fn save(
             &message,
         ]);
     } else {
-        stage(store, &files)?;
+        stage(store, &files, &begun.lock)?;
         commit.args(args(&["commit", "--quiet", "-m", &message, "--"], &files));
     }
     if confirm {
         commit.env(CONFIRM, "1");
     }
     let output = commit
+        .stdin(begun.lock.share()?)
         .output()
         .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
     if !output.status.success() {
@@ -245,7 +245,7 @@ pub fn save(
         commit,
         files,
         checked,
-        pull: pull::sync(store, git_dir),
+        pull: pull::sync(store, &begun),
     })
 }
 
@@ -256,8 +256,7 @@ pub(crate) struct Begun {
     aside: BTreeSet<PathBuf>,
     /// The files that were missing before that undo.
     missing: BTreeSet<PathBuf>,
-    // Held so that no other command of kuma changes the store meanwhile.
-    _lock: Lock,
+    pub(crate) lock: Lock,
 }
 
 /// Takes the lock of the store and undoes a pull that stopped halfway.
@@ -270,13 +269,13 @@ pub(crate) fn begin(store: &Path) -> Result<Begun, Error> {
         return Err(Error::Detached);
     }
     let lock = Lock::take(&git_dir)?;
-    let aside = pull::undo(store, &git_dir)?.into_iter().collect();
+    let aside = pull::undo(store, &git_dir, &lock)?.into_iter().collect();
     let missing = pull::missing(&git_dir)?;
     Ok(Begun {
         git_dir,
         aside,
         missing,
-        _lock: lock,
+        lock,
     })
 }
 
@@ -297,7 +296,7 @@ fn check_notes(tree: &Path, notes: &Notes) -> Result<(), Error> {
 }
 
 /// Stages the files for the commit.
-fn stage(store: &Path, files: &[PathBuf]) -> Result<(), Error> {
+fn stage(store: &Path, files: &[PathBuf], lock: &Lock) -> Result<(), Error> {
     // A deletion that is already staged is in neither the folder nor the index, and git add
     // refuses a path that matches nothing.
     let indexed = git_ok(store, args(&["ls-files", "-z", "--"], files))?;
@@ -311,7 +310,12 @@ fn stage(store: &Path, files: &[PathBuf]) -> Result<(), Error> {
         .cloned()
         .collect();
     if !present.is_empty() {
-        git_ok(store, args(&["add", "--all", "--"], &present))?;
+        let output = git_with_lock(store)
+            .args(args(&["add", "--all", "--"], &present))
+            .stdin(lock.share()?)
+            .output()
+            .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+        pull::succeed("git add", &output)?;
     }
     Ok(())
 }
@@ -738,10 +742,14 @@ pub(crate) fn blobs(store: &Path, objects: &[String]) -> Result<Vec<Option<Vec<u
 
 /// Runs a git command with `input` on its stdin.
 pub(crate) fn with_input(command: &mut Command, input: &[u8]) -> Result<Output, Error> {
+    feed(command.stdout(Stdio::piped()), input)
+}
+
+/// Runs a git command with `input` on its stdin, and leaves its stdout as the caller set it.
+pub(crate) fn feed(command: &mut Command, input: &[u8]) -> Result<Output, Error> {
     let failed = |error: io::Error| Error::Git(format!("cannot run git: {error}"));
     let mut child = command
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(failed)?;
@@ -1070,6 +1078,14 @@ pub(crate) fn git_command(store: &Path) -> Command {
     command
 }
 
+/// A git command for the caller to share the lock with. A monitor of the file system that the
+/// owner set up can live on, and git would hand it the lock.
+pub(crate) fn git_with_lock(store: &Path) -> Command {
+    let mut command = git_command(store);
+    command.args(["-c", "core.fsmonitor=false"]);
+    command
+}
+
 pub(crate) fn git<I, S>(store: &Path, arguments: I) -> Result<Output, Error>
 where
     I: IntoIterator<Item = S>,
@@ -1167,40 +1183,32 @@ pub(crate) fn one_line(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-/// The lock that lets one save run at a time; dropping it removes the file.
-struct Lock(PathBuf);
+/// The lock that lets one save run at a time. The system releases it when the file closes, also
+/// when the process is killed. The file itself stays, because a command that waits to open it would
+/// otherwise lock a file that is gone.
+pub(crate) struct Lock(fs::File);
 
 impl Lock {
     fn take(git_dir: &Path) -> Result<Lock, Error> {
         let path = git_dir.join(LOCK);
-        match fs::OpenOptions::new()
+        let file = fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
+            .create(true)
+            .truncate(false)
             .open(&path)
-        {
-            Ok(mut file) => {
-                let lock = Lock(path);
-                io::Write::write_all(
-                    &mut file,
-                    format!("process {}", std::process::id()).as_bytes(),
-                )
-                .map_err(|error| Error::Io(lock.0.clone(), error))?;
-                Ok(lock)
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let holder = fs::read_to_string(&path)
-                    .ok()
-                    .filter(|holder| !holder.trim().is_empty())
-                    .unwrap_or_else(|| "a process that left no number".to_owned());
-                Err(Error::Locked(path, holder.trim().to_owned()))
-            }
-            Err(error) => Err(Error::Io(path, error)),
+            .map_err(|error| Error::Io(path.clone(), error))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Lock(file)),
+            Err(fs::TryLockError::WouldBlock) => Err(Error::Locked),
+            Err(fs::TryLockError::Error(error)) => Err(Error::Io(path, error)),
         }
     }
-}
 
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+    /// The lock as an input or output for a git command that changes the store. A git command
+    /// lives on when kuma is killed, and on Unix the lock then lasts until it ends too.
+    pub(crate) fn share(&self) -> Result<Stdio, Error> {
+        let file = self.0.try_clone();
+        file.map(Stdio::from)
+            .map_err(|error| Error::Io(PathBuf::from(LOCK), error))
     }
 }

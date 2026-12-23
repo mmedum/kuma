@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::betterleaks;
 use crate::finding::{Finding, Severity};
+use crate::hidden;
 use crate::kinds::{self, KindFile, Kinds};
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
@@ -139,6 +140,12 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
         }
     }
     findings.extend(rules::raw_links(&documents, &raws));
+    findings.extend(
+        texts
+            .iter()
+            .filter(|(path, _)| is_selected(&path.to_path_buf()))
+            .filter_map(|(path, text)| hidden::finding(path, text)),
+    );
     // A hidden file is no item, but git commits it like any other file.
     let hidden = hidden_texts(store_dir, is_selected)?;
     texts.extend(hidden.iter().map(|(p, t)| (p.as_path(), t.as_str())));

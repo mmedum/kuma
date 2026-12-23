@@ -498,6 +498,9 @@ fn run_new(
             if let Some(raw) = created.raw {
                 println!("{}", raw.display());
             }
+            for warning in created.warnings {
+                eprintln!("kuma new: {warning}");
+            }
             if let Ok(kinds) = check::load_kinds(&store)
                 && let Some(found) = kinds.by_name(kind)
             {
