@@ -648,6 +648,27 @@ fn k009_takes_the_mark_claimed_only_with_a_source_that_claims() {
         &format!("| open | Order the larch boards | {SOURCE} | claimed"),
     );
     assert_findings(&store.check(), &[(PROJECT, 25, "K009")]);
+    for (from, to, expected) in [
+        (
+            "| open | Order the larch boards | owner",
+            format!("| done 2026-12-05 | Order the larch boards | {SOURCE} | claimed"),
+            (PROJECT, 25, "K009"),
+        ),
+        (
+            "She builds the shed in March. | owner",
+            format!("She builds the shed in March. | {PROJECT} | claimed <!-- x -->"),
+            (PERSON, 20, "K009"),
+        ),
+        (
+            "She builds the shed in March. | owner",
+            "She builds the shed in March. | concepts/none.md | claimed".to_owned(),
+            (PERSON, 20, "K025"),
+        ),
+    ] {
+        let store = Store::valid();
+        store.edit(expected.0, from, &to);
+        assert_findings(&store.check(), &[expected]);
+    }
 }
 
 #[test]

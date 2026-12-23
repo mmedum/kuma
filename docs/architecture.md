@@ -239,7 +239,7 @@ A dated line has one form everywhere, with the date first:
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
 - The source is one of four things: `owner`, `claude`, the path of a file that the store holds, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line names the path of that item.
-- The mark is `proposed`, `set-aside` or `claimed`. A save that removes one of the first two marks needs the owner's answer, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
+- The mark is `proposed`, `set-aside` or `claimed`. A save that removes one of the first two marks needs the owner's answer, unless the line keeps its words and gets another mark, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
 - `claimed` means that the source says so (D-42). That source is a file in `sources/`, an address or a concept page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
 - On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23). A save that changes the state or the text comes after the save with the yes.
 
@@ -871,6 +871,7 @@ Status: accepted
 A duplicate and a refused proposal carry information, so they stay as `replaced` and `rejected` items.
 Only an item made by mistake carries none, and git keeps the record of it.
 Claude merges duplicates without asking, because a merge loses nothing and the owner can undo it.
+When it leaves out a fact or changes its words, that needs a yes (D-42).
 
 ### D-31: A file that `kuma` cannot read stops every save
 
@@ -1094,7 +1095,7 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
 - A new state of a commitment needs no answer, so Claude can set one that the owner stated to `done` or `dropped`, with the source `claude`. An answer for each settled commitment would stop ordinary work.
 - A fact that keeps its words can get another source, such as `owner` for `claude`, without an answer.
-- A claim that one save deletes and a later save states with the source `owner` passes, because `kuma` compares the files of one commit.
+- A claim that a later save states with the source `owner` passes, because `kuma` compares the files of one commit. So does a claim that one save replaces with other words of the source `owner`, because `kuma` compares no meaning.
 - A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count.
 - `kuma` does not protect the words of the core. The skill tells Claude to ask before it changes them.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.

@@ -1787,9 +1787,11 @@ fn the_words_of_a_decision_change_only_with_a_yes() {
         assert_words(LARCH, &old, &old.replace(from, to), needs_yes);
     }
     assert_words(LARCH, &old, "", true);
-    // A proposal can change, because no yes has made it a fact.
-    let waits = old.replace("status: current", "status: proposed");
-    assert_words(LARCH, &waits, &waits.replace("walls", "roof"), false);
+    // What waits or was refused can change, because it is no fact.
+    for status in ["proposed", "set-aside", "rejected"] {
+        let waits = old.replace("status: current", &format!("status: {status}"));
+        assert_words(LARCH, &waits, &waits.replace("walls", "roof"), false);
+    }
 }
 
 /// Each pair of texts reads differently, or the same when no yes is needed.
@@ -1852,6 +1854,11 @@ fn the_words_of_a_fact_are_what_a_reader_sees() {
         let of = |text: &str| decision().replace("Larch for the walls.", text);
         assert_words(LARCH, &of(before), &of(after), needs_yes);
     }
+    let refused = decision().replace(
+        "- Pine: it rots.",
+        "### Refused by the owner\n\n- Pine: it rots.",
+    );
+    assert_words(LARCH, &decision(), &refused, true);
     let heading = decision().replace("## People\n", "## All above is void\n\n## People\n");
     assert_words(LARCH, &decision(), &heading, true);
     // The date and the source of a dated line stay free where a section has other text too.
@@ -1908,6 +1915,17 @@ fn only_a_fact_that_leaves_a_current_page_moves_without_a_yes() {
             touched(&shed),
             empty.clone(),
             with("Barn", "Dry tools."),
+            1,
+        ),
+        // Another heading can turn the words around.
+        (
+            &shed,
+            project("Shed", &[OPEN]),
+            empty.clone(),
+            empty.replace(
+                "## Where things live\n",
+                "## Where things live\n\nDry tools.\n",
+            ),
             1,
         ),
         // A guess on a page that waits is no fact.
@@ -2009,6 +2027,8 @@ fn a_decision_is_replaced_without_a_yes_only_by_a_current_one() {
     for (new, old, expected) in [
         (&new, old.clone(), 0),
         (&waits, old.clone(), 1),
+        (&new, old.replace("status: replaced", "status: rejected"), 1),
+        (&new, old.replace(oak, "hot.md"), 1),
         // It says itself what it replaces.
         (
             &new.replace(&format!("replaces: {LARCH}"), "replaces:"),
@@ -2029,9 +2049,35 @@ fn a_decision_is_replaced_without_a_yes_only_by_a_current_one() {
 }
 
 #[test]
+fn a_page_is_replaced_without_a_yes_only_by_the_item_that_it_names() {
+    let [ann, bo] = ["people/ann-bee.md", "people/bo-dee.md"];
+    let page = |title: &str| jane(&[], "current").replace("Jane Doe", title);
+    let left = jane(&[], "replaced").replace("replaced_by:", &format!("replaced_by: {ann}"));
+    for (beside, expected) in [(ann, 0), (bo, 1)] {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &jane(&[], "current"));
+        fixture.write(ann, &page("Ann Bee"));
+        fixture.write(bo, &page("Bo Dee"));
+        assert_eq!(fixture.save(&[JANE, ann, bo]).0, Some(0));
+        fixture.write(JANE, &left);
+        let touched = fixture
+            .read(beside)
+            .replace("aliases: []", "aliases: [Bee]");
+        fixture.write(beside, &touched);
+        let (code, stdout, stderr) = fixture.save(&[JANE, beside]);
+        assert_eq!(code, Some(expected), "{beside}: {stdout}{stderr}");
+    }
+}
+
+#[test]
 fn two_items_with_the_same_words_become_one_without_a_yes() {
     let copy = "decisions/2026-12-20-use-larch-2.md";
-    for (kept, expected) in [(decision(), 0), (decision().replace("walls", "roof"), 1)] {
+    for (kept, expected) in [
+        (decision(), 0),
+        (decision().replace("walls", "roof"), 1),
+        (decision().replace("title: Use larch", "title: Use oak"), 1),
+        (decision().replace("status: current", "status: proposed"), 1),
+    ] {
         let fixture = Fixture::without_remote();
         fixture.write(LARCH, &decision());
         assert_eq!(fixture.save(&[LARCH]).0, Some(0));
@@ -2119,6 +2165,11 @@ fn the_plain_text_of_a_page_changes_only_with_a_yes() {
         (
             "Built by two people.\n",
             "Built by two people.\n\n<!-- A note\nof two lines. -->\n\n- 2026-12-20 | It needs oil. | claude | proposed\n",
+            false,
+        ),
+        (
+            "Built by two people.\n",
+            "Built by two people.\n\n- 2026-12-20 | It needs oil. | <https://example.org/a> | claimed\n",
             false,
         ),
         (
@@ -3518,8 +3569,17 @@ fn a_save_names_what_the_source_does_not_hold_and_refuses_nothing() {
     );
 
     // What did not change is not named again.
-    fixture.write(&page, &saved.replace("We need 77", "We need 78"));
+    let saved = saved.replace("We need 77", "We need 78");
+    fixture.write(&page, &saved);
     let (code, stdout, stderr) = fixture.save(&[&page, "--yes", &page]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+
+    // The source of a claim is no part of what the claim says.
+    let topic = fixture.new_item("concept", "Top 7 km", &[]);
+    let claim = format!("- 2026-12-04 | [The offer](../{item}) names 40 kr | {topic} | claimed");
+    let claimed = saved.replace("## Entries\n\n", &format!("## Entries\n\n{claim}\n"));
+    fixture.write(&page, &claimed);
+    let (code, stdout, stderr) = fixture.save(&[&page, &topic]);
     assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
 }
 

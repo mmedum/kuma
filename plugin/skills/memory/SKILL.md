@@ -64,7 +64,7 @@ A session can end at any time, and what you did not save is then lost.
 A statement is what the owner said. What seems to follow from it is a guess, however likely it is.
 "The ladder is in my garage again" states where a ladder is. That Ann gave it back is a guess.
 Save a statement with the source `owner`. Save a guess as a proposal, or ask at once and save the answer.
-What an article, a mail or a page says is a third thing, a claim. Save it with the mark `claimed`. When the owner agrees with it, take the mark away and save with `--yes <path>`.
+What an article, a mail or a page says is a third thing, a claim. Save it with the mark `claimed`. When the owner agrees with it, take the mark away and save with `--yes <path>`. When the owner says that it is wrong, delete the line, which needs no option.
 
 ## Keep the details
 
@@ -79,7 +79,7 @@ A later session has only the page, not this conversation. Write so that it can g
 
 ## Save
 
-1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title or an alias that exists makes a second page and names the first one. When both are about the same, delete the second one and write in the first.
+1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title or an alias that exists makes a second page and names the first one. When both are about the same, delete the second one and write in the first. To join two pages that both hold text, move every line and text to the first page under the same heading, change the links to the second one, delete it, and save all of them together. When the owner agreed to leave out something, or a link gets other words, name the page that loses it with `--yes`; otherwise keep the words.
 2. Otherwise run `kuma new <kind> --title "…" --summary "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision. It prints the path and what each section holds. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead. The origin is `owner` when the owner said it, `claude` when you inferred it, and `external` when it came from a mail, a document or the web.
 3. Edit the file. Fill the sections that you know something about and leave the others empty.
 4. Set `updated` to today in an item that you change.
@@ -88,8 +88,8 @@ A later session has only the page, not this conversation. Write so that it can g
 - A line in a dated section has the form `- YYYY-MM-DD | text | source`, newest first. The source is `owner`, `claude`, the path of a file in the store, or an address in angle brackets, such as `<https://example.com/page>`.
 - A commitment has a state after the date, and only a section of commitments takes it, such as "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date.
 - Put a promise that belongs to a project on the page of that project, also when a person made it. Any other promise is a line without a state under "Agreed" of the person. When the owner says that it is settled, rewrite that line so that it says so, with the date, and save with `--yes <path>`.
-- What the owner states needs no confirmation. What you infer is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. What you take from a mail, a document or the web is a claim, and its line ends in `| claimed`. Its source is a file in `sources/`, an address or a concept page, and a commitment never carries that mark. What you did or checked yourself counts as inferred too. When the owner already said yes to such a text, leave the mark out and save with `--yes <path>`. A general rule that you draw from single remarks is inferred too.
-- The words of a fact change only with the owner's yes. That holds for a dated line without a mark, a decision, a fact, the text of a page outside its dated sections, and a value such as `state`. When the owner states the change in the conversation, that is the yes: save with `--yes <path>`. Otherwise ask first. A new date, a new state of a commitment, a link, a move of the same words, and the title and the summary of a page need none.
+- What the owner states needs no confirmation. What you infer is a proposal: `kuma new` marks a new item, and you end a new line with `| proposed`. What you take from a mail, a document or the web is a claim, and its line ends in `| claimed`. Its source is a file in `sources/`, an address or a concept page, and a commitment never carries that mark. A promise in a mail is therefore a proposal: `- YYYY-MM-DD | open | what | <address> | proposed`. What you did or checked yourself counts as inferred too. When the owner already said yes to such a text, leave the mark out and save with `--yes <path>`. A general rule that you draw from single remarks is inferred too.
+- The words of a fact change only with the owner's yes. That holds for a dated line without a mark, a decision, a fact, the text of a page outside its dated sections, and a value such as `state`. When the owner states the change in the conversation, that is the yes: save with `--yes <path>`. Otherwise ask first. A new date, a new state of a commitment, a link, a dated line that moves as it is, plain text that moves to the same heading of another page, and the title and the summary of a page need none.
 - A guess never changes what is on the page. Add it as a new line under "Entries" of the page, such as `- YYYY-MM-DD | The boards seem to be ordered | claude | proposed`, also when it is about a field, a commitment or a section without dates. Make the change itself after the yes. A guess about a decision or a fact is a new item; see [Correct and forget](#correct-and-forget).
 - A rule for how Claude should work belongs in the owner's `CLAUDE.md` and not in Kuma. Suggest it there.
 - Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. A path in a field starts at the store, such as `projects/shed.md`.
@@ -120,7 +120,8 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 ## Correct and forget
 
 - When something on a page changes, add a new dated line. Do not make a second page.
-- When a decision or a fact changes, make a new item with `--field replaces=<old path>`. In the old item set `status: replaced` and `replaced_by` to the new path. Save both together. When you only inferred the change, leave the old item as it is until the owner says yes to the new one, and then save both with `--yes <new path>`.
+- When a decision or a fact was written down wrong, such as a wrong name, correct it in its item and save with `--yes <path>`.
+- When the owner changes a decision, or a fact is no longer so, make a new item with `--field replaces=<old path>`. In the old item set `status: replaced` and `replaced_by` to the new path. Save both together. When you only inferred the change, leave the old item as it is until the owner says yes to the new one, and then save both with `--yes <new path>`.
 - When the owner says "forget this", follow the steps below. When it is about one line and not the whole item, only that line goes.
 
 ### Forget something
@@ -130,7 +131,7 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 3. Delete the files first, because that step can need the owner's permission.
 4. Delete every line, link, field and mention that is left in other items, and its hash in `allowed` of `.kuma.toml` when it was a secret.
 5. Add `- YYYY-MM-DD | topic | owner` to `erased.md`, with the topic and not the content.
-6. Save all of these files together, the deleted ones too. What goes away needs no answer. A sentence or a title that stays without the forgotten word needs `--yes <path>`, and the yes of step 2 covers it. When `kuma save` names a line whose source is gone, delete that line too, or name `owner` as its source when the owner confirms it. Tell the owner that the git history still holds the text.
+6. Save all of these files together, the deleted ones too. What goes away needs no answer. A sentence or a title of a `current` item that stays without the forgotten word needs `--yes <path>`, and the yes of step 2 covers it. An item with another `status` needs none. When `kuma save` names a line whose source is gone, delete that line too, or name `owner` as its source when the owner confirms it. Tell the owner that the git history still holds the text.
 
 Do not bring up a topic in `erased.md`, and do not propose to remember it.
 

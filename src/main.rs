@@ -139,7 +139,8 @@ enum Command {
         #[arg(long)]
         confirm: bool,
         /// An item in which the owner said yes to a proposal, to a new fact that the owner did not
-        /// state, or to a rejected or replaced item that is current again. May repeat.
+        /// state, to other words of a fact or its removal, or to a rejected or replaced item that is
+        /// current again. May repeat.
         #[arg(long = "yes", value_name = "ITEM")]
         yes: Vec<PathBuf>,
         /// An item in which the owner said no to a proposal, a deleted one included. May repeat.

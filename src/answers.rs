@@ -794,8 +794,13 @@ pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool
                     "a proposed or set-aside line or item that went away, or `status` going to `replaced`, and no other answer in the same file"
                 }
             };
+            let free = if change.needs_answer(forgets) {
+                ""
+            } else {
+                ". It needs no answer, so save it without the option"
+            };
             messages.push(format!(
-                "{}: {} needs {needs}; the change of the file does not show that",
+                "{}: {} needs {needs}; the change of the file does not show that{free}",
                 path.display(),
                 answer.option()
             ));
@@ -834,7 +839,9 @@ fn missing(change: &Change, forgets: bool) -> String {
     if change.dropped > 0 && change.rewords() && !forgets {
         return BOTH.to_owned();
     }
-    if !answers && change.rewords() {
+    // A "forget this" frees the proposal that went away, and not the changed words.
+    let freed = forgets && change.confirmed == 0 && status.is_none();
+    if change.rewords() && (!answers || freed) {
         return REWORDED.to_owned();
     }
     if !answers {
@@ -1089,6 +1096,9 @@ mod tests {
         ] {
             assert_eq!(of(old, new), expected, "{old:?} -> {new:?}");
         }
+        // A "forget this" that takes one line away and renews the date of another.
+        let both = format!("{tea}\n{coffee}");
+        assert_eq!(of(&both, &tea.replace("12-10", "12-12")), (1, 0));
         // The words move to another file, or stay in one of two.
         for (old, new) in [(None, Some(tea)), (Some(tea), Some(tea))] {
             let result = commit(&[("a.md", Some(tea), None), ("b.md", old, new)]);
@@ -1123,6 +1133,12 @@ mod tests {
             (claim, owner, &stated),
             (claim, &format!("{claim}\n{owner}"), &stated),
             (fact, &format!("{claim}\n{fact}"), &none),
+            // An address reads the same with and without `<` and `>`, under each mark.
+            (
+                "- 2026-12-10 | Prices rise. | https://example.org/a | proposed",
+                "- 2026-12-10 | Prices rise. | <https://example.org/a> | claimed",
+                &none,
+            ),
             // A proposal that turns out to be a claim of its source stays open to the owner's yes.
             (&format!("{fact} | proposed"), claim, &none),
         ] {
@@ -1134,6 +1150,29 @@ mod tests {
             ("b.md", None, Some(owner)),
         ]);
         assert_eq!((&result[0], &result[1]), (&none, &stated));
+        // The claim is as new as the fact that repeats it.
+        let result = commit(&[("a.md", None, Some(claim)), ("b.md", None, Some(owner))]);
+        assert_eq!((&result[0], &result[1]), (&none, &stated));
+        // A proposal goes away when only a claim says the same, here or on another page.
+        let dropped = Change {
+            dropped: 1,
+            ..Change::default()
+        };
+        let proposed = "- 2026-12-10 | Prices rise. | claude | proposed";
+        let result = commit(&[
+            ("a.md", Some(proposed), Some("")),
+            ("b.md", None, Some(claim)),
+        ]);
+        assert_eq!((&result[0], &result[1]), (&dropped, &none));
+        for new in [
+            claim.to_owned(),
+            claim
+                .replace("rise", "may rise")
+                .replace("sources/a.md", "claude"),
+        ] {
+            let result = commit(&[("a.md", Some(proposed), Some(&new))]).remove(0);
+            assert_eq!(result, dropped, "{new}");
+        }
     }
 
     #[test]
@@ -1280,6 +1319,10 @@ mod tests {
             changed,
             ..Change::default()
         };
+        let beside = |gone: usize, changed: usize| Change {
+            dropped: 1,
+            ..reworded(gone, changed)
+        };
         let kept = |change: Change| Change { kept: 1, ..change };
         let altered = |change: Change| Change {
             altered: 1,
@@ -1312,6 +1355,11 @@ mod tests {
             (Answer::Yes, reworded(0, 1), true),
             (Answer::No, reworded(1, 0), false),
             (Answer::Withdraw, reworded(0, 1), false),
+            (Answer::No, beside(1, 0), false),
+            (Answer::No, beside(0, 1), false),
+            (Answer::Withdraw, beside(1, 0), false),
+            (Answer::Withdraw, beside(0, 1), false),
+            (Answer::Yes, beside(1, 0), false),
             (Answer::Yes, kept(of(0, 1, None)), false),
             (Answer::No, kept(of(0, 1, None)), false),
             (Answer::Withdraw, kept(of(0, 1, None)), false),
@@ -1327,6 +1375,21 @@ mod tests {
             let messages = disagreements(&notes, &[(item.clone(), found)], false);
             assert_eq!(messages.is_empty(), agrees, "{answer:?}: {messages:?}");
         }
+        // A "forget this" frees what goes away, so a no covers the proposal beside it.
+        for (found, agrees) in [(beside(1, 0), true), (beside(0, 1), false)] {
+            let notes = Notes {
+                answers: vec![(Answer::No, item.clone())],
+                ..Notes::default()
+            };
+            let messages = disagreements(&notes, &[(item.clone(), found)], true);
+            assert_eq!(messages.is_empty(), agrees, "{messages:?}");
+        }
+        // The message for changed words in a "forget this" names the one answer that works.
+        let messages = disagreements(&Notes::default(), &[(item, beside(0, 1))], true);
+        assert!(
+            messages[0].contains("changes the words of a fact"),
+            "{messages:?}"
+        );
     }
 
     #[test]
