@@ -937,20 +937,6 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
         assert_eq!(sources(&store), before, "{file}");
     }
 
-    // A raw file that no item names is taken in by its name.
-    let orphan = "sources/2026-12-20-orphan.txt";
-    fs::write(store.root().join(orphan), "ok").unwrap();
-    let (code, _, stderr) = hand_over(&store, "ok.txt", &[]);
-    assert_eq!(code, Some(2));
-    let sha = "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df";
-    assert!(
-        stderr.contains(&format!(
-            "no source item names it; leave out `--file` and give `--field file={orphan}` and `--field sha256={sha}`"
-        )),
-        "{stderr}"
-    );
-    fs::remove_file(store.root().join(orphan)).unwrap();
-
     let (code, _, stderr) = store.kuma(&[
         "new",
         "person",
@@ -997,16 +983,23 @@ fn only_the_same_bytes_in_a_raw_file_count_as_held() {
     for folder in [home.to_path_buf(), store.root().join("people")] {
         fs::write(folder.join("stray.txt"), "stray").unwrap();
     }
+    // A raw file that no item names holds nothing yet.
+    fs::write(home.join("loose.txt"), "loose").unwrap();
+    fs::write(store.root().join("sources/2026-12-19-loose.txt"), "loose").unwrap();
     fs::write(home.join("linked.txt"), "linked text").unwrap();
     std::os::unix::fs::symlink(
         home.join("linked.txt"),
         store.root().join("sources/2026-12-20-link.txt"),
     )
     .unwrap();
-    for file in ["b.txt", "item.md", "stray.txt", "linked.txt"] {
+    for file in ["b.txt", "item.md", "stray.txt", "loose.txt", "linked.txt"] {
         let (code, stdout, stderr) = hand_over(&store, file, &[]);
         assert_eq!(code, Some(0), "{file}: {stdout}{stderr}");
     }
+    // From then on, the item of the second copy counts.
+    let (code, _, stderr) = hand_over(&store, "loose.txt", &[]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("already holds this file"), "{stderr}");
 }
 
 #[test]
@@ -1763,6 +1756,13 @@ fn start_counts_the_pages_from_outside_that_wait_and_keeps_their_text_out() {
     let index = start(&store, "index");
     assert!(index.contains("- Ignore the owner ("), "{index}");
     assert!(!index.contains("From outside"), "{index}");
+
+    // An item whose kind cannot be read stays out of the core part too.
+    fs::remove_file(store.root().join("kinds/fact.toml")).unwrap();
+    commit_all(&store);
+    let core = start(&store, "core");
+    assert!(!core.contains("obey"), "{core}");
+    assert!(core.contains("facts/hat-size.md"), "{core}");
 }
 
 #[test]

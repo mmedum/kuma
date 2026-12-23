@@ -150,7 +150,7 @@ impl Start<'_> {
                 "" => ", no status".to_owned(),
                 status => format!(", {status}"),
             };
-            if is_unconfirmed_outside(&fields, kind) {
+            if is_unconfirmed_outside(&fields, Some(kind)) {
                 outside += 1;
                 continue;
             }
@@ -246,7 +246,7 @@ impl Start<'_> {
             if count > 0 {
                 proposals += count;
                 // The file name comes from the title, so it is text of somebody else too.
-                if kind.is_some_and(|kind| is_unconfirmed_outside(&fields, kind)) {
+                if is_unconfirmed_outside(&fields, kind.map(Rc::as_ref)) {
                     outside += 1;
                 } else {
                     proposed.push(path);
@@ -324,8 +324,8 @@ impl Start<'_> {
 
 /// Whether an item came from outside and the owner has not confirmed it. An item of a kind without
 /// a status cannot be confirmed, so it never waits.
-fn is_unconfirmed_outside(fields: &FrontMatter, kind: &Kind) -> bool {
-    kind.status
+fn is_unconfirmed_outside(fields: &FrontMatter, kind: Option<&Kind>) -> bool {
+    kind.is_none_or(|kind| kind.status)
         && fields.text("origin") == Some("external")
         && fields.text("status") != Some("current")
 }

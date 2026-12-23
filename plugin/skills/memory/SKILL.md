@@ -38,7 +38,7 @@ A session can end at any time, and what you did not save is then lost.
 
 1. For a file, run `kuma new source --title "…" --summary "…" --origin external --file <path>`. It copies the file unchanged and prints two paths, the item and the copy. Never copy or retype the file yourself. The origin is `owner` when the owner wrote the text.
 2. For a pasted text, leave out `--file` and write the text into the item word for word, below its fields.
-   For a link, fetch the page, put the address in `--field location=<address>`, and write the text of the page in the same way. When you cannot get the text itself, or get only a retelling of it, save the item with the address alone. Tell the owner that the page itself is not kept, and ask for the text or a PDF.
+   For a link, fetch the page, put the address in single quotes, as in `--field 'location=https://example.com/page?id=1'`, because the shell cuts an address at some characters, and write the text of the page in the same way. When you cannot get the text itself, or get only a retelling of it, save the item with the address alone. Tell the owner that the page itself is not kept, and ask for the text or a PDF.
 3. Read what you took in. Put into the summary what it is about, in the words that the owner would search for. Fill `author`, `published` and `location` when you know them.
 4. Save all of it with `kuma save <item> <copy>`, and tell the owner how much of it you read.
 

@@ -328,7 +328,7 @@ A kind states its own rule, such as `YYYY-MM-DD-short-name.md` with the `decided
 A raw file, such as a PDF, a photo or a mail, sits in `sources/` beside the source item that names it in its `file` field.
 `kuma new source --file <path>` copies the file byte for byte under the name of the item, and fills `file` and `sha256`. The original stays where it is.
 A markdown file is copied as `.txt`, because a file that ends in `.md` is an item. A `.htm` file is copied as `.html`.
-`kuma` refuses a file that the store already holds with the same bytes and names it, and it keeps neither the copy nor the item when one breaks a rule.
+`kuma` refuses a file when a source item already names one with the same bytes, and names that one, and it keeps neither the copy nor the item when one breaks a rule.
 A newer version of a file is a source of its own, and the two summaries say which one replaces the other.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 The check limits the types and the size of raw files, and it scans the types that hold text for secrets.

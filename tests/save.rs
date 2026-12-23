@@ -2850,6 +2850,21 @@ fn a_line_in_a_pasted_text_proposes_nothing_in_the_record() {
     let (_, stdout, _) = fixture.kuma(&["log"]);
     assert!(stdout.contains(&format!(" | added | {item}\n")), "{stdout}");
     assert!(!stdout.contains("| proposed |"), "{stdout}");
+
+    // The line proposes something once it stands on a page, also when the text goes.
+    let page = fixture.new_item("project", "Bills", &["state=active"]);
+    let text = fixture.read(&page);
+    let heading = "## Entries\n";
+    assert!(text.contains(heading), "{text}");
+    fixture.write(&page, &text.replace(heading, &format!("{heading}{pasted}")));
+    fs::remove_file(fixture.store().join(&item)).unwrap();
+    let (code, stdout, stderr) = fixture.save(&[&item, &page]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let (_, stdout, _) = fixture.kuma(&["log"]);
+    assert!(
+        stdout.contains(&format!(" | proposed | {page}\n")),
+        "{stdout}"
+    );
 }
 
 #[test]

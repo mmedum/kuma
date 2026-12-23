@@ -296,52 +296,37 @@ fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
             "{shown} is over the limit of {RAW_BYTES} bytes"
         )));
     }
-    if let Some(held) = find_raw(store_dir, &bytes)? {
-        let held = held.display();
-        return Err(NewError::File(if is_named(store_dir, &held.to_string())? {
-            format!(
-                "the store already holds this file as {held}; use the source item that names it"
-            )
-        } else {
-            format!(
-                "the store already holds this file as {held}, and no source item names it; leave out `--file` and give `--field file={held}` and `--field sha256={}`",
-                check::hex(&Sha256::digest(&bytes))
-            )
-        }));
+    if let Some(held) = find_held(store_dir, &bytes)? {
+        return Err(NewError::File(format!(
+            "the store already holds this file as {held}; use the source item that names it"
+        )));
     }
     Ok(Raw { bytes, extension })
 }
 
-/// Whether a source item names the raw file at `raw`.
-fn is_named(store_dir: &Path, raw: &str) -> Result<bool, NewError> {
+/// The raw file with exactly these bytes that a source item names. One that no item names is no
+/// part of the memory yet, so it does not count.
+fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError> {
     for item in list(store_dir, Some("source"), None).map_err(NewError::Check)? {
         let full = store_dir.join(&item.path);
-        let bytes = fs::read(&full).map_err(|error| NewError::Io(full, error))?;
-        if front_matter::parse(&String::from_utf8_lossy(&bytes))
-            .is_ok_and(|fields| fields.text("file") == Some(raw))
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// The raw file in the store with exactly these bytes.
-fn find_raw(store_dir: &Path, bytes: &[u8]) -> Result<Option<PathBuf>, NewError> {
-    let all =
-        store::files(store_dir).map_err(|error| NewError::Io(store_dir.to_path_buf(), error))?;
-    for path in all {
-        if store::is_markdown(&path) || !store::is_raw_place(&path) {
+        let text = fs::read(&full).map_err(|error| NewError::Io(full, error))?;
+        let Ok(fields) = front_matter::parse(&String::from_utf8_lossy(&text)) else {
+            continue;
+        };
+        let Some(raw) = fields.text("file") else {
+            continue;
+        };
+        if !store::is_raw_place(Path::new(raw)) {
             continue;
         }
-        let full = store_dir.join(&path);
-        let failed = |error| NewError::Io(full.clone(), error);
-        let meta = fs::symlink_metadata(&full).map_err(failed)?;
-        if meta.is_file()
-            && meta.len() == bytes.len() as u64
-            && fs::read(&full).map_err(failed)? == bytes
-        {
-            return Ok(Some(path));
+        let full = store_dir.join(raw);
+        let held = match fs::symlink_metadata(&full) {
+            Ok(meta) if meta.is_file() && meta.len() == bytes.len() as u64 => fs::read(&full),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => continue,
+        };
+        if held.map_err(|error| NewError::Io(full, error))? == bytes {
+            return Ok(Some(raw.to_owned()));
         }
     }
     Ok(None)

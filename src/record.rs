@@ -189,6 +189,20 @@ fn markdown_files(raws: Vec<(char, String)>) -> Vec<String> {
         .collect()
 }
 
+/// The event and the path that a trailer of a save names.
+fn trailer_event(line: &str) -> Option<(&'static str, &str)> {
+    let (key, value) = line.split_once(": ")?;
+    let event = match key {
+        "Yes" => "confirmed",
+        "No" => "rejected",
+        "Withdraw" => "withdrawn",
+        "Used" => "used",
+        "Missed" => "missed",
+        _ => return None,
+    };
+    Some((event, value.trim()))
+}
+
 /// Reads one commit of the log: the id, the parents, the date, the trailers, then the raw lines and
 /// the patch.
 fn read_commit(chunk: &str) -> Option<Commit> {
@@ -205,7 +219,7 @@ fn read_commit(chunk: &str) -> Option<Commit> {
     let mut raws: Vec<(char, String)> = Vec::new();
     let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut removed: BTreeSet<String> = BTreeSet::new();
-    let mut current = String::new();
+    let (mut earlier, mut current) = ("", "");
     // Between `diff --git` and the first hunk, lines are headers and not added text.
     let mut header = false;
     for line in rest.lines() {
@@ -214,10 +228,10 @@ fn read_commit(chunk: &str) -> Option<Commit> {
         } else if line.starts_with("@@") {
             header = false;
         } else if header {
-            if let Some(path) = line.strip_prefix("+++ ") {
-                path.strip_prefix("b/")
-                    .unwrap_or(path)
-                    .clone_into(&mut current);
+            if let Some(path) = line.strip_prefix("--- ") {
+                earlier = path.strip_prefix("a/").unwrap_or(path);
+            } else if let Some(path) = line.strip_prefix("+++ ") {
+                current = path.strip_prefix("b/").unwrap_or(path);
             }
         } else if let Some(raw) = line.strip_prefix(':') {
             if let Some((info, path)) = raw.split_once('\t') {
@@ -230,8 +244,14 @@ fn read_commit(chunk: &str) -> Option<Commit> {
                 }
             }
         } else if let Some(text) = line.strip_prefix('+') {
-            added.entry(current.clone()).or_default().push(normal(text));
-        } else if let Some(text) = line.strip_prefix('-') {
+            added
+                .entry(current.to_owned())
+                .or_default()
+                .push(normal(text));
+        } else if let Some(text) = line.strip_prefix('-')
+            // The text of a source item is raw material, so no proposal moves away from there.
+            && !earlier.starts_with("sources/")
+        {
             removed.insert(normal(text));
         }
     }
@@ -262,7 +282,6 @@ fn read_commit(chunk: &str) -> Option<Commit> {
             erased.push(path.clone());
         }
         // A proposed line that the commit removes elsewhere moved, as to a history item.
-        // The text of a source item is raw material, so a line in it proposes nothing.
         let proposes = !path.starts_with("sources/")
             && added
                 .get(path)
@@ -272,18 +291,9 @@ fn read_commit(chunk: &str) -> Option<Commit> {
         }
     }
     for line in trailers.lines() {
-        let Some((key, value)) = line.split_once(": ") else {
-            continue;
-        };
-        let event = match key {
-            "Yes" => "confirmed",
-            "No" => "rejected",
-            "Withdraw" => "withdrawn",
-            "Used" => "used",
-            "Missed" => "missed",
-            _ => continue,
-        };
-        push(event, value.trim());
+        if let Some((event, path)) = trailer_event(line) {
+            push(event, path);
+        }
     }
     Some(Commit {
         id,
