@@ -11,6 +11,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma path` prints the path of the store, and `kuma edit` pulls and opens it in your editor.
 - `kuma kinds` prints the kinds, `kuma new` creates an item from its template and names a page that has the same title or alias, and `kuma list` prints all items with their summaries.
 - `kuma new source --file <path>` copies a file of any type, up to 50 MiB, unchanged into the store, beside an item that names it.
+- `kuma new source --web-page <path>` keeps the text of a web page that Claude downloaded, without its code.
+- A source item holds notes of Claude beside its raw file, and names the source that replaces it. A store made earlier needs revision 3 of the kind `source`, which `kuma kinds` reports.
+- `kuma save` prints each quote, date and number that the named source does not hold. It refuses nothing. Install `pdftotext` to compare PDF files too.
+- `kuma check` finds a link in the notes of a source that names no file (K027).
 - `kuma check` checks the items against Kuma's rules, and finds secrets, also in hidden files.
 - `kuma check` finds hidden characters, which can carry an instruction that you do not see (K026). They refuse a page and only warn in a file that you handed over.
 - `kuma save` formats, checks and commits the named files, then pulls and pushes.

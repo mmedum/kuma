@@ -103,12 +103,20 @@ impl Document {
         self.kind.as_deref()
     }
 
+    /// Whether the item is a source whose body is notes.
+    pub(crate) fn holds_notes(&self) -> bool {
+        self.kind().is_some_and(Kind::is_source)
+            && self.front_matter.as_ref().is_ok_and(holds_notes)
+    }
+
     /// The body, for the rules that read the body: the core, the erased list and every item
-    /// except sources.
+    /// except a source that holds its raw text.
     fn readable_body(&self) -> Option<&Body> {
         match (self.place, self.kind()) {
             (Place::Core | Place::Erased, _) => self.body.as_ref(),
-            (Place::Item(_), Some(kind)) if !kind.is_source() => self.body.as_ref(),
+            (Place::Item(_), Some(kind)) if !kind.is_source() || self.holds_notes() => {
+                self.body.as_ref()
+            }
             _ => None,
         }
     }
@@ -170,6 +178,11 @@ pub(crate) fn is_raw_extension(extension: &str) -> bool {
         && extension
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+}
+
+/// Whether the body of a source item is notes of Claude, and not the raw text of the source.
+pub(crate) fn holds_notes(fields: &FrontMatter) -> bool {
+    fields.text("body") == Some("notes")
 }
 
 fn finding_at(path: &Path, line: usize, rule: Rule, message: String) -> Finding {
@@ -1245,6 +1258,32 @@ pub fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
                     "the source of this line is a path that names no file in the store; correct the path, and write an address as `<https://example.com/page>`. When the file was deleted, delete the line too, or name `owner` as the source when the owner confirms it".to_owned(),
                 )
             })
+        })
+        .collect()
+}
+
+/// K027: a link in the notes of a source names a file that the store does not hold. rumdl finds
+/// such a link on every other page, and it does not read `sources/`.
+pub fn missing_note_links(doc: &Document, index: &Index) -> Vec<Finding> {
+    let Some(body) = doc.body.as_ref().filter(|_| doc.holds_notes()) else {
+        return Vec::new();
+    };
+    let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
+    body.links
+        .iter()
+        .filter(|link| link.form != LinkForm::DoubleBracket)
+        .filter(|link| match resolve_link(folder, &link.target) {
+            Some(target) => !index.files.contains(&target),
+            // An address and a place on the same page name no file, and an HTML link has no target.
+            None => !link.target.contains(':') && !link.target.starts_with('#'),
+        })
+        .map(|link| {
+            // The path is left out, because it may hold a secret.
+            doc.finding(
+                link.line,
+                Rule::MissingNoteLink,
+                "a link in these notes names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, or delete it when the file was deleted".to_owned(),
+            )
         })
         .collect()
 }

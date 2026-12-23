@@ -6,3 +6,5 @@ extend-exclude = ["/.git/"]
 [default.extend-words]
 # The file-name slug spells ü as "ue".
 ue = "ue"
+# The Danish word for three, which `kuma save` reads as a number.
+tre = "tre"

@@ -3528,3 +3528,102 @@ fn k024_accepts_one_proposed_line_in_two_items() {
     );
     assert_findings(&store.check(), &[]);
 }
+
+/// A valid store whose shed plan holds notes, with these lines at the end.
+fn with_notes(lines: &str) -> Store {
+    let store = Store::valid();
+    store.edit(PLAN, "\n---\n\nThe plan", "\nbody: notes\n---\n\nThe plan");
+    store.append(PLAN, lines);
+    store
+}
+
+#[test]
+fn k027_rejects_a_link_in_notes_to_a_file_that_the_store_does_not_hold() {
+    let store = with_notes(
+        "\n[Jane](../people/jane-doe.md) drew it, see [the plan](2026-12-02-shed-plan.pdf), [a page](https://example.com/x) and [above](#top).\n",
+    );
+    assert_findings(&store.check(), &[]);
+    store.append(PLAN, "[John](../people/john-doe.md) builds it.\n");
+    let line = store.line_of(PLAN, "[John](../people/john-doe.md) builds it.");
+    // A deletion breaks a link in a file that did not change.
+    assert_findings(&store.check_only(&[FACT]), &[(PLAN, line, "K027")]);
+    store.edit(PLAN, "[John](../people/john-doe.md) builds it.\n", "");
+    for link in [
+        "[a](../../outside.md)",
+        "[a](/etc/hosts)",
+        "<a href=\"../people/jane-doe.md\">a</a>",
+    ] {
+        store.append(PLAN, &format!("\n{link}\n"));
+        let line = store.line_of(PLAN, link);
+        assert_findings(&store.check(), &[(PLAN, line, "K027")]);
+        store.edit(PLAN, &format!("\n{link}\n"), "");
+    }
+    // The raw text of a source is not Claude's writing.
+    store.append(PLAN, "\n[John](../people/john-doe.md)\n");
+    store.edit(PLAN, "body: notes\n", "");
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn notes_in_a_source_follow_the_rules_of_a_page() {
+    for (text, code) in [
+        ("# A title", "K002"),
+        ("[[Jane Doe]]", "K007"),
+        ("A\u{200B}\u{200B}\u{200B}B", "K026"),
+    ] {
+        let store = with_notes(&format!("\n{text}\n"));
+        let line = store.line_of(PLAN, text);
+        let report = store.check();
+        assert_findings(&report, &[(PLAN, line, code)]);
+        assert_eq!(report.findings[0].severity, Severity::Error, "{text:?}");
+        // YAML reads the same value with quote marks.
+        store.edit(PLAN, "body: notes", "body: \"notes\"");
+        assert_eq!(store.check().findings, report.findings, "{text:?}");
+    }
+}
+
+#[test]
+fn only_the_field_of_a_source_makes_its_body_notes() {
+    // The line stands in the raw text, not in the fields.
+    let store = Store::valid();
+    store.append(PLAN, "body: notes\nA\u{200B}\u{200B}\u{200B}B\n");
+    let line = store.line_of(PLAN, "A\u{200B}\u{200B}\u{200B}B");
+    let report = store.check();
+    assert_findings(&report, &[(PLAN, line, "K026")]);
+    assert_eq!(report.findings[0].severity, Severity::Warning);
+
+    // A kind of the owner can have a field of the same name.
+    let store = Store::valid();
+    let kind = fs::read_to_string(store.file("kinds/person.toml")).unwrap();
+    store.write(
+        "kinds/person.toml",
+        &format!("{kind}\n[fields.body]\nvalues = [\"notes\"]\n"),
+    );
+    store.edit(PERSON, "\n---\n", "\nbody: notes\n---\n");
+    store.append(PERSON, "\n[John](john-doe.md)\n");
+    assert!(
+        store
+            .check()
+            .findings
+            .iter()
+            .all(|f| f.rule.code() != "K027")
+    );
+}
+
+#[test]
+fn a_source_names_the_source_that_replaces_it() {
+    let store = Store::valid();
+    store.edit(
+        PLAN,
+        "\n---\n\nThe plan",
+        &format!("\nreplaced_by: {SOURCE}\n---\n\nThe plan"),
+    );
+    assert_findings(&store.check(), &[]);
+    store.edit(
+        PLAN,
+        &format!("replaced_by: {SOURCE}"),
+        &format!("replaced_by: {PERSON}"),
+    );
+    let line = store.line_of(PLAN, &format!("replaced_by: {PERSON}"));
+    assert_findings(&store.check(), &[(PLAN, line, "K006")]);
+}

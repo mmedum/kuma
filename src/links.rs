@@ -155,8 +155,9 @@ fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
             }));
         }
     }
-    // The text of a source item is raw material, so a link in it is no relation.
-    let raw = doc.kind().is_some_and(Kind::is_source) || store::is_raw_place(&doc.path);
+    // The raw text of a source item is no writing of Claude, so a link in it is no relation.
+    let raw = !doc.holds_notes()
+        && (doc.kind().is_some_and(Kind::is_source) || store::is_raw_place(&doc.path));
     if let Some(body) = doc.body.as_ref().filter(|_| !raw) {
         let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
         for link in &body.links {

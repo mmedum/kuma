@@ -2898,3 +2898,224 @@ fn a_markdown_finding_keeps_its_text_unless_its_file_holds_a_secret() {
         "{stdout}"
     );
 }
+
+#[test]
+fn a_save_names_what_the_source_does_not_hold_and_refuses_nothing() {
+    let fixture = Fixture::new();
+    let offer = "Larch costs 40 kr a meter, and it lasts for many years.\n";
+    fs::write(fixture.store().join("../offer.txt"), offer).unwrap();
+    let (code, stdout, stderr) = fixture.kuma(&[
+        "new",
+        "source",
+        "--title",
+        "Offer",
+        "--summary",
+        "The price of larch.",
+        "--origin",
+        "external",
+        "--file",
+        fixture.store().join("../offer.txt").to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let mut paths = stdout.lines();
+    let (item, raw) = (paths.next().unwrap(), paths.next().unwrap());
+    let notes = "\nIt costs 40 kr, and \"it lasts for many years\".\n";
+    fixture.write(item, &(fixture.read(item) + notes));
+    let (code, stdout, stderr) = fixture.save(&[item, raw]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+
+    // The page of a project names the source by a link or as the source of a line.
+    let page = fixture.new_item("project", "Shed", &["state=active"]);
+    let paragraph = format!("Larch from [the offer](../{item}) lasts \"for a few years only\".");
+    let line = format!("- 2026-12-03 | Larch costs 48 kr | {raw} | proposed");
+    let shed = fixture
+        .read(&page)
+        .replace(
+            "## Purpose\n",
+            &format!("## Purpose\n\n{paragraph}\n\nWe need 77 meters.\n"),
+        )
+        .replace("## Entries\n", &format!("## Entries\n\n{line}\n"));
+    fixture.write(&page, &shed);
+    let (code, stdout, stderr) = fixture.save(&[&page]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let saved = fixture.read(&page);
+    let named = |line: &str, what: &str| {
+        let at = saved.lines().position(|l| l == line).unwrap() + 1;
+        format!("{page}:{at}: the source does not hold {what}; look whether it was copied wrong")
+    };
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            named(&paragraph, "\"for a few years only\""),
+            named(&line, "48 kr")
+        ],
+        "{stderr}"
+    );
+
+    // What did not change is not named again.
+    fixture.write(&page, &saved.replace("We need 77", "We need 78"));
+    let (code, stdout, stderr) = fixture.save(&[&page]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+}
+
+#[test]
+fn a_save_says_when_it_cannot_compare_a_source() {
+    let fixture = Fixture::new();
+    // An item with an address alone holds only what Claude wrote about it.
+    let item = fixture.new_item("source", "Video", &["location=https://example.com/v"]);
+    fixture.write(&item, &(fixture.read(&item) + "\nIt says 40 kr.\n"));
+    let (code, stdout, stderr) = fixture.save(&[&item]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(&format!(
+            "not compared with {item}, because kuma cannot read it"
+        )),
+        "{stdout}"
+    );
+    // Without a quote or a number there is nothing to compare.
+    fixture.write(&item, &(fixture.read(&item) + "\nIt is about larch.\n"));
+    let (code, stdout, stderr) = fixture.save(&[&item]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_comparison_reads_no_file_outside_the_store() {
+    let fixture = Fixture::new();
+    let home = fixture.home.path().canonicalize().unwrap();
+    fs::write(home.join("outside.txt"), "It costs 4321 kr.\n").unwrap();
+    let up = "../".repeat(home.components().count() + 9);
+    let outside = home.join("outside.txt");
+    let outside = outside.to_str().unwrap().trim_start_matches('/');
+    let page = fixture.new_item("project", "Shed", &["state=active"]);
+    let claim = format!("- 2026-12-03 | It costs 4321 kr | sources/{up}{outside} | proposed");
+    let text = fixture.read(&page);
+    fixture.write(
+        &page,
+        &text.replace("## Purpose\n", &format!("## Purpose\n\nCompare {claim}\n")),
+    );
+    // The path leads out only when its first folder is there.
+    let source = fixture.new_item("source", "Letter", &[]);
+    let (code, stdout, stderr) = fixture.save(&[&page, &source]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    // Kuma says the same as for a file that is not there.
+    assert!(
+        stdout.contains("because kuma cannot read it"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pdf_that_cannot_be_read_in_time_stops_no_save() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let home = fixture.home.path();
+    fs::write(home.join("plan.pdf"), b"%PDF-1.7\n\0").unwrap();
+    let (code, stdout, stderr) = fixture.kuma(&[
+        "new",
+        "source",
+        "--title",
+        "Plan",
+        "--summary",
+        "The plan.",
+        "--origin",
+        "external",
+        "--file",
+        "plan.pdf",
+    ]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let mut paths = stdout.lines();
+    let (item, raw) = (paths.next().unwrap(), paths.next().unwrap());
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let tool = bin.join("pdftotext");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    for (script, note, said) in [
+        (
+            "echo It costs 40 kr",
+            "It costs 48 kr.",
+            "does not hold 48 kr",
+        ),
+        (
+            "exec sleep 60",
+            "It costs 49 kr.",
+            "because kuma cannot read it",
+        ),
+        (
+            "exec yes 50 kr",
+            "It costs 50 kr.",
+            "because kuma cannot read it",
+        ),
+        (
+            "echo 51 kr; exit 1",
+            "It costs 51 kr.",
+            "because kuma cannot read it",
+        ),
+        // A scanned page holds no text.
+        ("true", "It costs 52 kr.", "because kuma cannot read it"),
+    ] {
+        fs::write(&tool, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        fixture.write(item, &format!("{}\n{note}\n", fixture.read(item)));
+        let start = std::time::Instant::now();
+        let (code, stdout, stderr) = fixture.kuma_with(&[("PATH", &path)], &["save", item, raw]);
+        assert_eq!(code, Some(0), "{script}: {stdout}{stderr}");
+        assert!(stdout.contains(said), "{script}: {stdout}{stderr}");
+        assert!(start.elapsed().as_secs() < 40, "{script}");
+    }
+}
+
+#[test]
+fn a_comparison_prints_no_text_that_can_hold_a_secret() {
+    let fixture = Fixture::new();
+    let item = fixture.new_item("source", "Letter", &[]);
+    // Without a raw file, the text of an older source is what it is compared with.
+    fixture.write(
+        &item,
+        &fixture.read(&item).replace("body: notes\n", "\nHello.\n"),
+    );
+    let text = fixture
+        .read(&item)
+        .replace("\n\nHello.\n---\n", "\n---\n\nHello.\n");
+    fixture.write(&item, &text);
+    let page = fixture.new_item("project", "Shed", &["state=active"]);
+    let shed = fixture.read(&page);
+    let note = |words: &str| {
+        let line = format!("[The letter](../{item}) says \"{words}\".");
+        fixture.write(
+            &page,
+            &shed.replace("## Purpose\n", &format!("## Purpose\n\n{line}\n")),
+        );
+    };
+    note("the first four words");
+    let (code, stdout, stderr) = fixture.save(&[&item, &page]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("does not hold \"the first four words\""),
+        "{stdout}"
+    );
+
+    save_secrets_at_warn(&fixture);
+    note("some other four words");
+    let (code, stdout, stderr) = fixture.save(&[&page]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("does not hold a quote or a number"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("four words"), "{stdout}");
+    store_file_with(&fixture, "secrets = \"warn\"", "secrets = \"block\"");
+
+    let store_file = fixture.read(".kuma.toml");
+    let allowed = format!("allowed = [\"{}\"]", "ab".repeat(32));
+    fixture.write(".kuma.toml", &store_file.replace("allowed = []", &allowed));
+    note("the other four words");
+    let (code, stdout, stderr) = fixture.kuma(&["save", "--confirm", ".kuma.toml", &page]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("does not hold a quote or a number"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("four words"), "{stdout}");
+}

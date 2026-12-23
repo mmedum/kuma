@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand};
 use kuma::answers::{Answer, Notes};
 use kuma::check;
 use kuma::finding::Severity;
-use kuma::items::{self, NewError, NewItem};
+use kuma::items::{self, Handed, NewError, NewItem};
 use kuma::kind::is_date;
 use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
@@ -121,6 +121,9 @@ enum Command {
         /// A file that a source keeps unchanged. kuma copies it beside the item and fills `file` and `sha256`. A markdown file is kept as `.txt`.
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
+        /// An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`.
+        #[arg(long, value_name = "PATH", conflicts_with = "file")]
+        web_page: Option<PathBuf>,
     },
     /// Format, check and commit the named files, then pull, join the saves of other machines and push.
     ///
@@ -244,6 +247,7 @@ fn main() -> ExitCode {
             fields,
             name,
             file,
+            web_page,
         } => run_new(
             flag,
             &env,
@@ -253,7 +257,9 @@ fn main() -> ExitCode {
             &origin,
             &fields,
             name.as_deref(),
-            file.as_deref(),
+            file.as_deref()
+                .map(Handed::File)
+                .or(web_page.as_deref().map(Handed::WebPage)),
         ),
         Command::Links { path } => run_links(flag, &env, &path),
         Command::List { kind, status } => run_list(flag, &env, kind.as_deref(), status.as_deref()),
@@ -461,7 +467,7 @@ fn run_new(
     origin: &str,
     fields: &[String],
     name: Option<&str>,
-    file: Option<&Path>,
+    file: Option<Handed<'_>>,
 ) -> ExitCode {
     let mut pairs = Vec::new();
     for field in fields {
@@ -503,6 +509,12 @@ fn run_new(
                         raw.display()
                     );
                 }
+            }
+            if created.hidden > 0 {
+                eprintln!(
+                    "kuma new: the page hides {} characters from a person, and the copy leaves them out; when text is missing, ask the owner for a PDF",
+                    created.hidden
+                );
             }
             for warning in created.warnings {
                 eprintln!("kuma new: {warning}");
@@ -734,6 +746,9 @@ fn print_checked(checked: &Checked) {
         println!("{line}");
     }
     for line in &checked.answers {
+        println!("{line}");
+    }
+    for line in &checked.compared {
         println!("{line}");
     }
     for change in &checked.loosened {

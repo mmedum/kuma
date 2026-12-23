@@ -10,4 +10,6 @@ published:
 location:
 file:
 sha256:
+replaced_by:
+body: notes
 ---

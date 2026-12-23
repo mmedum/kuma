@@ -130,6 +130,7 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
         }
         findings.extend(rules::missing_paths(doc, &index));
         findings.extend(rules::missing_sources(doc, &index));
+        findings.extend(rules::missing_note_links(doc, &index));
         findings.extend(rules::history_origin(doc, &index));
     }
     for raw in raws.iter().filter(|raw| is_selected(&raw.path)) {
