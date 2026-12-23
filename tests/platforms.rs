@@ -94,12 +94,12 @@ fn a_store_works_from_init_to_the_record() {
     );
     assert_eq!(
         kuma(home, &["list"]).0,
-        "decisions/2026-12-20-use-larch.md\tdecision\tcurrent\tUse larch\n\
-         projects/shed.md\tproject\tcurrent\tShed\n"
+        "decisions/2026-12-20-use-larch.md\tdecision\tcurrent\tUse larch\tS.\n\
+         projects/shed.md\tproject\tcurrent\tShed\tS.\n"
     );
     let (start, _) = kuma(home, &["start"]);
     assert!(
-        start.ends_with("## Pages\n\n- Shed (project, projects/shed.md)\n"),
+        start.ends_with("## Pages\n\n- Shed (project, projects/shed.md): S.\n"),
         "{start}"
     );
     assert!(!start.contains("not saved"), "{start}");
@@ -464,4 +464,48 @@ fn the_plugin_runs_commands_that_exist() {
             "{option}"
         );
     }
+}
+
+#[test]
+fn a_handed_over_file_keeps_its_bytes_through_a_save() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    fs::write(home.join("gitconfig"), "[core]\n\tautocrlf = true\n").unwrap();
+    kuma(home, &["init"]);
+    fs::create_dir(home.join("in box")).unwrap();
+    let letter = home.join("in box").join("letter.txt");
+    fs::write(&letter, "one\r\ntwo\r\n").unwrap();
+    let (stdout, _) = kuma(
+        home,
+        &[
+            "new",
+            "source",
+            "--title",
+            "Letter",
+            "--summary",
+            "S.",
+            "--origin",
+            "external",
+            "--file",
+            letter.to_str().unwrap(),
+        ],
+    );
+    let paths: Vec<&str> = stdout.lines().take(2).collect();
+    assert_eq!(
+        paths,
+        [
+            "sources/2026-12-20-letter.md",
+            "sources/2026-12-20-letter.txt"
+        ]
+    );
+    let store = home.join(".local").join("share").join("kuma");
+    let item = fs::read_to_string(store.join("sources").join("2026-12-20-letter.md")).unwrap();
+    assert!(
+        item.contains("\nfile: sources/2026-12-20-letter.txt\n"),
+        "{item}"
+    );
+    assert!(item.contains(CRLF_SHA), "{item}");
+    kuma(home, &["save", paths[0], paths[1]]);
+    let (_, stderr) = kuma(home, &["check"]);
+    assert!(stderr.contains("0 errors, 0 warnings"), "{stderr}");
 }

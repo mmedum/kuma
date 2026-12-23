@@ -54,9 +54,9 @@ A folder without `.kuma.toml` is not a store.
 | `kuma path` | Prints the path of the store. |
 | `kuma edit` | Pulls and pushes, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull or the push fails, it says why and opens the store as it is. |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
-| `kuma list` | Prints the list of all items. |
+| `kuma list` | Prints the list of all items, each with its title and summary. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
-| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
+| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. With `--file`, a source also gets a copy of that file; see [Raw files](#raw-files). When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
 | `kuma check` | Checks the store against Kuma's own rules. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
@@ -326,6 +326,9 @@ A kind states its own rule, such as `YYYY-MM-DD-short-name.md` with the `decided
 ### Raw files
 
 A raw file, such as a PDF, a photo or a mail, sits in `sources/` beside the source item that names it in its `file` field.
+`kuma new source --file <path>` copies the file byte for byte under the name of the item, and fills `file` and `sha256`. The original stays where it is.
+A markdown file is copied as `.txt`, because a file that ends in `.md` is an item. A `.htm` file is copied as `.html`.
+`kuma` refuses a file that the store already holds with the same bytes and names it, and it keeps neither the copy nor the item when one breaks a rule.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 The check limits the types and the size of raw files, and it scans the types that hold text for secrets.
 Git keeps every raw file in its history, also after a deletion.
@@ -367,11 +370,13 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 | Part | Content |
 |---|---|
 | `core` | The path of the store, what needs attention, the forgotten topics, and the core. |
-| `index` | Each kind with its what and when, the number of items of each kind that is no page, and the title, the aliases and the path of each page that is not `replaced` or `rejected`. |
+| `index` | Each kind with its what and when, the number of items of each kind that is no page, and the title, the aliases, the path and the summary of each page that is not `replaced` or `rejected`. |
 
 - The text shows the last commit and not the files on disk, so an edit that waits for the owner's yes reads as a fact in no other session.
 - What needs attention is the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, and the files that `kuma` cannot read. The text tells Claude to leave files that are not saved alone, because another session may be at work on them.
 - Claude Code passes on at most 10,000 characters of each hook ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)). `kuma` cuts a longer part at a line, and the first line then tells Claude what to read. The forgotten topics take at most 3,000 of them, and the core comes last, so a long core loses its end and nothing else.
+- A summary shows at most 200 characters. When the summaries do not fit, all of them are left out before any title.
+- A page with `origin: external` that is not `current` is only counted, because somebody else wrote its title and every session reads this text. Its path still shows among the proposals that wait.
 - The exit code is always 0, and a problem is part of the text, because Claude sees nothing of a hook that fails.
 - The command changes nothing and does not pull, so the text can lack what another machine pushed.
 
@@ -543,6 +548,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-35 | [Kuma does not look for personal numbers](#d-35-kuma-does-not-look-for-personal-numbers) | accepted |
 | D-36 | [Two machines are joined by a merge in memory, and Claude settles each conflict](#d-36-two-machines-are-joined-by-a-merge-in-memory-and-claude-settles-each-conflict) | accepted |
 | D-37 | [An exemption from the owner's answer covers one line or file](#d-37-an-exemption-from-the-owners-answer-covers-one-line-or-file) | accepted |
+| D-38 | [What the owner hands over is saved](#d-38-what-the-owner-hands-over-is-saved) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -929,6 +935,25 @@ Rejected:
 - A refusal of a bare address in `kuma check`: rumdl refuses it at the save, and a store that switched that rule off would stop working.
 
 Cost: a note of Claude on its own work needs a yes or stays a proposal, a proposal that is confirmed and moved at once takes two saves, and a store with a source path that names no file needs that line fixed before its next save.
+
+### D-38: What the owner hands over is saved
+
+Status: accepted
+
+Adds to D-02.
+
+The owner sets no limit on what the store can hold.
+So the three questions decide only what Claude saves unasked, and never refuse a file, a text or a remark that the owner asks to keep.
+They also decide what gets a page: a source can stand alone.
+
+A file is copied by `kuma` and not by Claude, because a copy that a model writes can differ from the original.
+
+Rejected:
+
+- A type for any file, such as a zip: the check cannot read what is inside, and a store in git grows with every binary file.
+- A second copy of the same file under a new title: two sources for one text look like two independent ones.
+
+Cost: the store holds more, so `kuma list` and `kuma start` show the summary of an item, and a search by other words can find it.
 
 ## Known weak points
 

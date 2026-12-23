@@ -95,6 +95,8 @@ enum Command {
     Kinds,
     /// Create an item from the template of its kind, and print its path and the kind.
     ///
+    /// With `--file`, the second line is the path of the copy. Save both files.
+    ///
     /// The item starts `current` when the owner supplied it, else `proposed`. It is checked
     /// at once and not kept when it breaks a rule (exit 1). When a page of the same kind has the
     /// same title or alias, the item is made all the same, and stderr names that page.
@@ -116,6 +118,9 @@ enum Command {
         /// The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
         #[arg(long)]
         name: Option<String>,
+        /// A file that a source keeps unchanged. kuma copies it beside the item and fills `file` and `sha256`. A markdown file is kept as `.txt`.
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
     },
     /// Format, check and commit the named files, then pull, join the saves of other machines and push.
     ///
@@ -184,7 +189,7 @@ enum Command {
         #[arg(value_parser = ["core", "index"])]
         part: Option<String>,
     },
-    /// Print every item, one per line: path, kind, status and title, separated by tabs.
+    /// Print every item, one per line: path, kind, status, title and summary, separated by tabs.
     List {
         /// Only items of this kind.
         #[arg(long)]
@@ -238,6 +243,7 @@ fn main() -> ExitCode {
             origin,
             fields,
             name,
+            file,
         } => run_new(
             flag,
             &env,
@@ -247,6 +253,7 @@ fn main() -> ExitCode {
             &origin,
             &fields,
             name.as_deref(),
+            file.as_deref(),
         ),
         Command::Links { path } => run_links(flag, &env, &path),
         Command::List { kind, status } => run_list(flag, &env, kind.as_deref(), status.as_deref()),
@@ -454,6 +461,7 @@ fn run_new(
     origin: &str,
     fields: &[String],
     name: Option<&str>,
+    file: Option<&Path>,
 ) -> ExitCode {
     let mut pairs = Vec::new();
     for field in fields {
@@ -480,11 +488,16 @@ fn run_new(
         origin,
         fields: &pairs,
         name,
+        file,
         today: &today,
     };
     match items::new_item(&store, &request) {
-        Ok(path) => {
+        Ok(created) => {
+            let path = created.item;
             println!("{}", path.display());
+            if let Some(raw) = created.raw {
+                println!("{}", raw.display());
+            }
             if let Ok(kinds) = check::load_kinds(&store)
                 && let Some(found) = kinds.by_name(kind)
             {
@@ -807,7 +820,7 @@ fn run_list(flag: Option<&Path>, env: &Env, kind: Option<&str>, status: Option<&
     match listed {
         Ok(listed) => {
             for item in listed {
-                println!("{item}");
+                println!("{item}\t{}", item.summary);
             }
             ExitCode::SUCCESS
         }

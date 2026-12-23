@@ -29,6 +29,8 @@ kuma edit              # Pull and push, then open the store in $VISUAL, else $ED
 kuma check             # Check every item. Exit 0 when clean, 1 on an error, 2 when the check cannot run.
 kuma save people/jane-doe.md   # Format, check and commit the named files, then pull and push.
 kuma links people/jane-doe.md  # Print what points to a file of the store, and what it points to.
+kuma new source --title "Shed plan" --summary "The drawing." --origin external --file ~/plan.pdf   # Keep a file unchanged.
+kuma list              # Print every item with its title and summary.
 kuma log --days 7              # Print the running record of the last 7 days, derived from git.
 kuma start             # Print what Claude reads when a session starts. It changes nothing.
 ```
