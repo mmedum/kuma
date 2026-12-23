@@ -497,6 +497,12 @@ fn run_new(
             println!("{}", path.display());
             if let Some(raw) = created.raw {
                 println!("{}", raw.display());
+                if created.unread {
+                    eprintln!(
+                        "kuma new: the check cannot read what {} holds, so no secret and no hidden text in it is found",
+                        raw.display()
+                    );
+                }
             }
             for warning in created.warnings {
                 eprintln!("kuma new: {warning}");

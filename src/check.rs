@@ -188,7 +188,7 @@ fn hidden_texts(
             Err(error) if store::is_out_of_reach(&error) => continue,
             Err(error) => return Err(Error::Io(full, error)),
         };
-        if !content.contains(&0) || matches!(content[..], [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]) {
+        if rules::is_text(&content) {
             texts.push((path, decode_text(&content)));
         }
     }
@@ -233,7 +233,9 @@ fn read_files(
             // A file over the limit is reported by its size and not read.
             let (sha256, text) = if bytes <= rules::RAW_BYTES {
                 let content = fs::read(&full).map_err(io_error)?;
-                let text = RawFile::holds_text(&path).then(|| decode_text(&content));
+                let extension = path.extension().and_then(|ext| ext.to_str());
+                let text = RawFile::holds_text(extension.unwrap_or(""), &content)
+                    .then(|| decode_text(&content));
                 (Some(hex(&Sha256::digest(&content))), text)
             } else {
                 (None, None)

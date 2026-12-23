@@ -62,7 +62,7 @@ The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passe
 - Only part of the "never" group has patterns.
 - Hidden characters are found in text only, and not in a PDF, in a hidden file, or where the text writes them in another form, such as an HTML entity, an escape in JSON or the encoding of a mail. One or two in a row pass, also when spaces separate many such pairs. Text that a page hides in another way, such as white letters or an HTML comment, is not found.
 - Kuma does not look for card, account or identity numbers. The owner decides whether the store holds one (D-35).
-- The never rules do not read a raw file that holds no text, such as a PDF, a photo or a recording, or a hidden file with a zero byte, unless that file is UTF-16 with a byte order mark.
+- The never rules do not read a raw file that holds no text, such as a PDF, a photo, a recording, a Word document or an archive, or a hidden file with a zero byte, unless that file is UTF-16 with a byte order mark.
 - The never rules read no UTF-16 text without a byte order mark. They read only the content of a file, not its name, which also goes into the commit message.
 - `kuma kinds`, `kuma new`, `kuma list` and `kuma start` print texts of the store as they are, without the never rules. A hook runs `kuma start` in every session, so the core, the forgotten topics, and the titles and summaries of the pages reach every session. A changed title or summary needs no answer of the owner, so a text from outside can get there when Claude writes it into a confirmed page.
 - `kuma new source --file` copies any file of an accepted type that the user can read into the store, and the next save pushes it. A permission for `kuma new` covers this too.

@@ -896,8 +896,6 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
     let store = Store::new();
     let home = store.home.path();
     for (name, text) in [
-        ("tool.zip", "x"),
-        ("README", "x"),
         ("held.txt", "held"),
         ("again.csv", "held"),
         ("ok.txt", "ok"),
@@ -909,20 +907,22 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
         let file = fs::File::create(home.join(name)).unwrap();
         file.set_len(bytes).unwrap();
     };
-    // The limit is 20 MiB.
-    sized("limit.pdf", 20_971_520);
-    sized("over.pdf", 20_971_521);
+    // The limit is 50 MiB.
+    sized("limit.pdf", 52_428_800);
+    sized("over.pdf", 52_428_801);
     assert_eq!(hand_over(&store, "held.txt", &[]).0, Some(0));
     assert_eq!(hand_over(&store, "limit.pdf", &[]).0, Some(0));
     let before = sources(&store);
     assert_eq!(before.len(), 4);
     for (file, more, expected) in [
-        ("tool.zip", &[][..], "a type that the store does not keep"),
-        ("README", &[], "a type that the store does not keep"),
-        ("missing.txt", &[], "cannot read missing.txt"),
+        ("missing.txt", &[][..], "cannot read missing.txt"),
         ("folder.txt", &[], "is not a file"),
         ("/dev/null", &[], "is not a file"),
-        ("over.pdf", &[], "over the limit of 20971520 bytes"),
+        (
+            "over.pdf",
+            &[],
+            "over the limit of 52428800 bytes; keep its text instead",
+        ),
         (
             "again.csv",
             &[],
@@ -967,6 +967,50 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
     // At the level `warn` the finding refuses nothing.
     store.edit(".kuma.toml", "secrets = \"block\"", "secrets = \"warn\"");
     assert_eq!(hand_over(&store, "mail.eml", &[]).0, Some(0));
+}
+
+#[test]
+fn a_file_of_any_type_is_kept_and_an_unreadable_one_is_named() {
+    let store = Store::new();
+    let home = store.home.path();
+    let binary = b"PK\x03\x04\0\xff".as_slice();
+    for (number, (name, bytes, extension, unread)) in [
+        ("Plan.DOCX", binary, "docx", true),
+        ("list.yaml", b"a: 1\r\n".as_slice(), "yaml", false),
+        // Without a plain extension, the content decides.
+        ("README", b"Read me.", "txt", false),
+        ("tool", b"\x7fELF\0", "bin", true),
+        ("main.c++", b"int x;", "txt", false),
+        ("scan.pdf", b"%PDF-1.4", "pdf", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(home.join(name), bytes).unwrap();
+        let (code, stdout, stderr) = hand_over(&store, name, &[]);
+        assert_eq!(code, Some(0), "{name}: {stdout}{stderr}");
+        let stem = if number == 0 {
+            "sources/2026-12-20-letter-from-ann".to_owned()
+        } else {
+            format!("sources/2026-12-20-letter-from-ann-{}", number + 1)
+        };
+        let raw = format!("{stem}.{extension}");
+        assert!(
+            stdout.starts_with(&format!("{stem}.md\n{raw}\n")),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(store.root().join(&raw)).unwrap(), bytes);
+        let expected = if unread {
+            format!(
+                "kuma new: the check cannot read what {raw} holds, so no secret and no hidden text in it is found\n"
+            )
+        } else {
+            String::new()
+        };
+        assert_eq!(stderr, expected, "{name}");
+    }
+    let (code, stdout, stderr) = store.kuma(&["check"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
 }
 
 #[test]
