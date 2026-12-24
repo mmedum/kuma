@@ -93,26 +93,26 @@ aliases: [wood]
 created: 2026-12-01
 updated: 2026-12-01
 origin: owner
-rests_on: [sources/2026-12-01-larch-article.md]
 status: current
 replaced_by:
 ---
 
 ## What it is
 
-Larch and oak last outdoors without treatment.
+Larch and oak last outdoors without treatment, says the
+[larch article](../sources/2026-12-01-larch-article.md).
 
-## Sources
+## What is known
 
-- [Larch article](../sources/2026-12-01-larch-article.md)
+- No source: untreated wood turns gray.
+
+## What follows from it
+
+- 2026-12-01 | The shed gets no paint. | owner
 
 ## Related
 
-- [Garden shed](../projects/garden-shed.md)
-
-## Entries
-
-- 2026-12-01 | Page created. | claude
+- [Garden shed](../projects/garden-shed.md), which is built of larch
 ",
     ),
     (
@@ -262,6 +262,37 @@ const PLAN: &str = "sources/2026-12-02-shed-plan.md";
 const PLAN_PDF: &str = "sources/2026-12-02-shed-plan.pdf";
 const HISTORY: &str = "history/people-jane-doe-1.md";
 
+/// An item of the first revision of the kind `concept`.
+const FIRST_CONCEPT: &str = r"---
+type: concept
+title: Timber
+summary: Which woods last outdoors without treatment.
+aliases: [wood]
+created: 2026-12-01
+updated: 2026-12-01
+origin: owner
+rests_on: [sources/2026-12-01-larch-article.md]
+status: current
+replaced_by:
+---
+
+## What it is
+
+Larch and oak last outdoors without treatment.
+
+## Sources
+
+- [Larch article](../sources/2026-12-01-larch-article.md)
+
+## Related
+
+- [Garden shed](../projects/garden-shed.md)
+
+## Entries
+
+- 2026-12-01 | Page created. | claude
+";
+
 /// The files of the valid store: `FILES` and the default kinds.
 fn valid_files() -> usize {
     FILES.len() + kuma::defaults::files().len()
@@ -282,6 +313,22 @@ impl Store {
         for (path, text) in FILES {
             store.write(path, text);
         }
+        store
+    }
+
+    /// The valid store with the first revision of the kind `concept`, which has free text, a dated
+    /// section "Entries" and a section that lists `rests_on`.
+    fn with_first_concept() -> Store {
+        let store = Store::valid();
+        store.write(
+            "kinds/concept.toml",
+            include_str!("../kinds/old/concept-1.toml"),
+        );
+        store.write(
+            "kinds/concept.md",
+            include_str!("../kinds/old/concept-1.md"),
+        );
+        store.write(CONCEPT, FIRST_CONCEPT);
         store
     }
 
@@ -538,7 +585,7 @@ fn k006_rejects_a_path_that_names_no_item() {
 
 #[test]
 fn k006_reads_the_whole_store_when_one_file_is_checked() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     fs::remove_file(store.file(SOURCE)).unwrap();
     let report = store.check_only(&[PERSON]);
     assert_findings(&report, &[("concepts/timber.md", 9, "K006")]);
@@ -547,7 +594,7 @@ fn k006_reads_the_whole_store_when_one_file_is_checked() {
 
 #[test]
 fn k007_rejects_a_double_bracket_link() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(
         CONCEPT,
         "Larch and oak last outdoors without treatment.",
@@ -566,7 +613,7 @@ fn the_valid_source_holds_a_heading_and_a_double_bracket_link() {
 #[test]
 fn k008_accepts_three_related_links_and_rejects_four() {
     let three = "- [A](a.md)\n- [B](b.md)\n- [C](c.md)";
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(
         CONCEPT,
         "- [Garden shed](../projects/garden-shed.md)",
@@ -983,7 +1030,7 @@ fn k017_rejects_a_decision_named_without_its_date_or_with_another_date() {
 
 #[test]
 fn k017_rejects_a_source_named_with_another_date_than_created() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.rename(SOURCE, "sources/2026-12-03-larch-article.md");
     store.edit(
         CONCEPT,
@@ -1062,7 +1109,7 @@ fn k006_rejects_a_path_to_a_file_of_the_wrong_kind() {
         ),
     ];
     for (path, old, new) in cases {
-        let store = Store::valid();
+        let store = Store::with_first_concept();
         let line = store.line_of(path, old);
         store.edit(path, old, new);
         let full = path.to_string();
@@ -1110,7 +1157,7 @@ fn k009_checks_every_dated_section_and_a_history_item() {
         ),
     ];
     for (path, old, new) in cases {
-        let store = Store::valid();
+        let store = Store::with_first_concept();
         let line = store.line_of(path, old);
         store.edit(path, old, new);
         let full = path.to_string();
@@ -1185,7 +1232,7 @@ fn k009_reads_every_form_of_list_item_and_section_heading() {
         ("   ## Entries", "- not dated"),
     ];
     for (heading, item) in cases {
-        let store = Store::valid();
+        let store = Store::with_first_concept();
         let line = store.line_of(CONCEPT, entry);
         store.edit(CONCEPT, "## Entries", heading);
         store.edit(CONCEPT, entry, item);
@@ -1208,7 +1255,7 @@ fn k009_and_k002_skip_code_and_comments() {
         "Text.\n\n    - indented code\n",
     ];
     for block in blocks {
-        let store = Store::valid();
+        let store = Store::with_first_concept();
         store.edit(CONCEPT, "## Sources", &format!("{block}\n## Sources"));
         assert_findings(&store.check(), &[]);
     }
@@ -1216,7 +1263,7 @@ fn k009_and_k002_skip_code_and_comments() {
 
 #[test]
 fn k009_sees_a_line_after_inline_code_that_looks_like_a_fence() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.append(CONCEPT, "\n```a``` is inline code\n\n- not dated\n");
     let line = store.line_of(CONCEPT, "- not dated");
     assert_findings(
@@ -1245,7 +1292,7 @@ fn k002_rejects_a_level_one_heading_in_every_form() {
 
 #[test]
 fn k007_skips_double_brackets_in_code() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(
         CONCEPT,
         "## Sources",
@@ -1256,7 +1303,7 @@ fn k007_skips_double_brackets_in_code() {
 
 #[test]
 fn k008_counts_reference_links_and_skips_images() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(
         CONCEPT,
         "- [Garden shed](../projects/garden-shed.md)",
@@ -1448,7 +1495,7 @@ fn the_never_rules_read_hidden_files_but_no_symlink_and_not_git() {
 #[test]
 fn a_finding_repeats_no_secret_of_the_same_check() {
     let secret = fake_token();
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.write("kinds/odd.toml", &format!("\"{secret}\" = 1\n"));
     let report = store.check();
     let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
@@ -1462,7 +1509,7 @@ fn a_finding_repeats_no_secret_of_the_same_check() {
     assert!(!messages.concat().contains(&secret), "{messages:?}");
 
     // The few letters of a value that is mostly punctuation hide no other finding.
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(
         CONCEPT,
         "Larch and oak last outdoors without treatment.",
@@ -1961,7 +2008,7 @@ fn k014_rejects_the_fields_of_other_kinds() {
         (DECISION, "file: sources/2026-12-02-shed-plan.pdf"),
     ];
     for (path, extra) in cases {
-        let store = Store::valid();
+        let store = Store::with_first_concept();
         store.edit(path, "origin: ", &format!("{extra}\norigin: "));
         let line = store.line_of(path, extra);
         let full = path.to_string();
@@ -1992,7 +2039,7 @@ fn k015_rejects_an_uppercase_raw_extension() {
 
 #[test]
 fn a_comment_does_not_change_a_section_or_a_dated_line() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(CONCEPT, "## Entries", "## Entries <!-- newest first -->");
     store.edit(
         CONCEPT,
@@ -2005,7 +2052,7 @@ fn a_comment_does_not_change_a_section_or_a_dated_line() {
 
 #[test]
 fn k008_counts_html_links_and_reads_a_heading_with_a_comment() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(CONCEPT, "## Related", "## Related <!-- three at most -->");
     store.edit(
         CONCEPT,
@@ -3045,7 +3092,7 @@ fn k021_leaves_erased_to_its_lines() {
 
 #[test]
 fn k023_requires_a_link_under_sources_for_every_path_in_rests_on() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(
         CONCEPT,
         "rests_on: [sources/2026-12-01-larch-article.md]",
@@ -3073,7 +3120,7 @@ fn k023_leaves_a_path_that_k006_rejects_to_k006() {
         "sources/./2026-12-02-shed-plan.md",
         "sources/2026-12-02-shed-plan.md/",
     ] {
-        let store = Store::valid();
+        let store = Store::with_first_concept();
         store.edit(
             CONCEPT,
             "rests_on: [sources/2026-12-01-larch-article.md]",
@@ -3112,7 +3159,7 @@ fn k019_keeps_lists_rests_on_to_one_section_of_links_on_a_kind_with_rests_on() {
         ),
     ];
     for (old, new, old2, new2) in cases {
-        let store = Store::valid();
+        let store = Store::with_first_concept();
         store.edit("kinds/concept.toml", old, new);
         if !old2.is_empty() {
             store.edit("kinds/concept.toml", old2, new2);
@@ -3153,7 +3200,7 @@ fn k023_counts_only_a_markdown_link_that_resolves_to_the_path() {
         ("[Plan](#sources)", &["K023"]),
     ];
     for (link, expected) in cases {
-        let store = Store::valid();
+        let store = Store::with_first_concept();
         store.edit(
             CONCEPT,
             "rests_on: [sources/2026-12-01-larch-article.md]",
@@ -3176,7 +3223,7 @@ fn k023_counts_only_a_markdown_link_that_resolves_to_the_path() {
 
 #[test]
 fn k023_follows_the_kind_file() {
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit("kinds/concept.toml", "lists_rests_on = true\n", "");
     store.edit(
         "kinds/concept.toml",
@@ -3185,7 +3232,7 @@ fn k023_follows_the_kind_file() {
     );
     assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
 
-    let store = Store::valid();
+    let store = Store::with_first_concept();
     store.edit(
         "kinds/concept.toml",
         "type = \"path\"\nlist = true",
@@ -3693,4 +3740,147 @@ fn a_source_names_the_source_that_replaces_it() {
     );
     let line = store.line_of(PLAN, &format!("replaced_by: {PERSON}"));
     assert_findings(&store.check(), &[(PLAN, line, "K006")]);
+}
+
+/// The list item of linked text that the tests of K028 replace.
+const LINKED: &str = "- No source: untreated wood turns gray.";
+
+#[test]
+fn k028_refuses_linked_text_that_rests_on_no_other_item() {
+    let article = "[article](../sources/2026-12-01-larch-article.md)";
+    // Each text, and its lines without support, counted from 0.
+    let cases: [(&str, &[usize]); 16] = [
+        ("### See [the letter](../sources/none.md)", &[0]),
+        (
+            "| [Letter](../sources/none.md) |\n|---|\n| The ARTICLE |",
+            &[0],
+        ),
+        ("Larch lasts for 40 years.", &[0]),
+        ("- Larch lasts for 40 years.", &[0]),
+        (
+            "- Larch, says the ARTICLE.\n  - It lasts for 40 years.",
+            &[1],
+        ),
+        ("Larch, says the ARTICLE.\n\nIt lasts for 40 years.", &[2]),
+        (
+            "Larch lasts, as [above](timber.md) and [here](#what-it-is).",
+            &[0],
+        ),
+        (
+            "Larch lasts, says [the web](https://example.com/larch).",
+            &[0],
+        ),
+        (
+            "Larch lasts, as in the [plan](../sources/2026-12-02-shed-plan.pdf).",
+            &[0],
+        ),
+        ("Larch lasts, as in the [core](../hot.md).", &[0]),
+        ("![Larch](../sources/2026-12-01-larch-article.md)", &[0]),
+        (
+            "| Wood | Years |\n|---|---|\n| Larch, says the ARTICLE | 40 |\n| Oak | 30 |",
+            &[3],
+        ),
+        ("```text\nlarch = 40\n```", &[0]),
+        ("<p>Larch lasts for 40 years.</p>", &[0]),
+        ("Larch has no source: it lasts for 40 years.", &[0]),
+        (
+            "Larch, says the ARTICLE and [another](../sources/none.md).",
+            &[0],
+        ),
+    ];
+    for (text, lines) in cases {
+        let store = Store::valid();
+        let first = store.line_of(CONCEPT, LINKED);
+        store.edit(CONCEPT, LINKED, &text.replace("ARTICLE", article));
+        let expected: Vec<(&str, usize, &str)> = lines
+            .iter()
+            .map(|line| (CONCEPT, first + line, "K028"))
+            .collect();
+        assert_findings(&store.check(), &expected);
+    }
+}
+
+#[test]
+fn k028_accepts_text_that_links_to_an_item_or_says_that_it_has_no_source() {
+    let texts = [
+        "Larch lasts for 40 years, says the\n[article](../sources/2026-12-01-larch-article.md).",
+        "1. No source: larch is a conifer.\n   - **No source:** so is pine.",
+        "- [Shed](../projects/garden-shed.md)",
+        "### How long it lasts\n\nThe shed is of larch, see [Shed](../projects/garden-shed.md#purpose):\n\n```text\nlarch = 40\n```",
+        "<!-- a note -->",
+        "",
+    ];
+    for text in texts {
+        let store = Store::valid();
+        store.edit(CONCEPT, LINKED, text);
+        assert_findings(&store.check(), &[]);
+    }
+}
+
+#[test]
+fn k028_counts_no_link_to_an_item_that_the_owner_has_not_confirmed() {
+    for (status, codes) in [
+        ("proposed", &["K028"][..]),
+        ("set-aside", &["K028"]),
+        ("rejected", &["K028"]),
+        ("current", &[]),
+    ] {
+        let store = Store::valid();
+        store.edit(
+            CONCEPT,
+            LINKED,
+            "- Mornings, see [hours](../facts/workshop-hours.md).",
+        );
+        store.edit(FACT, "status: current", &format!("status: {status}"));
+        let report = store.check();
+        let found: Vec<&str> = report.findings.iter().map(|f| f.rule.code()).collect();
+        assert_eq!(found, codes, "{status}");
+    }
+}
+
+#[test]
+fn k028_shows_every_text_that_used_a_deleted_source_when_another_file_is_checked() {
+    let store = Store::valid();
+    let line = store.line_of(CONCEPT, LINKED);
+    store.edit(
+        CONCEPT,
+        LINKED,
+        "- [Shed](../projects/garden-shed.md), and the [article](../sources/2026-12-01-larch-article.md)",
+    );
+    store.remove(SOURCE);
+    let first = store.line_of(
+        CONCEPT,
+        "Larch and oak last outdoors without treatment, says the",
+    );
+    let expected = [(CONCEPT, first, "K028"), (CONCEPT, line, "K028")];
+    assert_findings(&store.check_only(&[PERSON]), &expected);
+}
+
+#[test]
+fn k019_keeps_moves_to_between_two_sections_of_dated_lines() {
+    let moves = "lines = \"dated\"\nmoves_to = \"Earlier\"";
+    for new in [
+        "lines = \"dated\"\nmoves_to = \"Role\"",
+        "lines = \"dated\"\nmoves_to = \"Topics\"",
+        "lines = \"dated\"\nmoves_to = \"Gone\"",
+        "moves_to = \"Earlier\"",
+        "lines = \"linked\"\norder = \"oldest-first\"",
+    ] {
+        let store = Store::valid();
+        store.remove(PERSON);
+        store.remove(HISTORY);
+        store.edit(
+            PROJECT,
+            "- [Jane Doe](../people/jane-doe.md), the carpenter",
+            "",
+        );
+        store.edit("kinds/person.toml", moves, new);
+        let report = store.check();
+        let found: Vec<(&Path, &str)> = report
+            .findings
+            .iter()
+            .map(|f| (f.path.as_path(), f.rule.code()))
+            .collect();
+        assert_eq!(found, [(Path::new("kinds/person.toml"), "K019")], "{new}");
+    }
 }

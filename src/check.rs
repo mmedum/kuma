@@ -14,6 +14,7 @@ use crate::betterleaks;
 use crate::finding::{Finding, Severity};
 use crate::hidden;
 use crate::kinds::{self, KindFile, Kinds};
+use crate::linked;
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
 use crate::rules::{self, Document, Index, RawFile};
@@ -76,8 +77,8 @@ impl std::error::Error for Error {}
 ///
 /// `selected` names the files for the rules that read one file, as paths from the store root;
 /// `None` means every file. A hidden file is read for the never rules only. Paths in fields, the
-/// sources of dated lines and the links between source items and raw files are always checked in the
-/// whole store.
+/// sources of dated lines, the links of linked text and the links between source items and raw files
+/// are always checked in the whole store.
 pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
     let never_settings = never::read(store_dir)
         .map_err(|message| Error::Never(store_dir.join(STORE_FILE), message))?;
@@ -132,6 +133,7 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
         findings.extend(rules::missing_sources(doc, &index));
         findings.extend(rules::claims_without_source(doc, &index));
         findings.extend(rules::missing_note_links(doc, &index));
+        findings.extend(linked::unlinked_text(doc, &index));
         findings.extend(rules::history_origin(doc, &index));
     }
     for raw in raws.iter().filter(|raw| is_selected(&raw.path)) {
@@ -301,6 +303,15 @@ fn index(documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
                 let origin = doc.front_matter.as_ref().ok()?.text("origin")?;
                 Some((doc.path.clone(), origin.to_owned()))
             })
+            .collect(),
+        unconfirmed: documents
+            .iter()
+            .filter(|doc| {
+                let fields = doc.front_matter.as_ref().ok();
+                let status = fields.and_then(|fields| fields.text("status"));
+                matches!(status, Some("proposed" | "set-aside" | "rejected"))
+            })
+            .map(|doc| doc.path.clone())
             .collect(),
         raws: raws
             .iter()

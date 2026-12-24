@@ -5,23 +5,39 @@ use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Parser, Tag, TagEnd};
 
-use crate::body;
+use crate::body::{self, LinkForm};
 use crate::front_matter::{FrontMatter, Value};
-use crate::kinds::{FieldType, Kind, Kinds};
+use crate::kinds::{FieldType, Kind, Kinds, Lines};
 use crate::rules;
 use crate::store::{self, Place};
 
+/// What a block is, where its text alone does not tell.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    #[default]
+    Text,
+    /// A heading of any level.
+    Heading,
+    /// The first row of a table, which names its columns.
+    TableHead,
+    /// A block of code.
+    Code,
+}
+
 /// A paragraph, list item, table row, heading or block of code, as a reader sees it.
 #[derive(Debug, Default)]
-struct Block {
+pub(crate) struct Block {
+    pub(crate) part: Part,
     /// The text without the addresses of links and without emphasis.
-    text: String,
+    pub(crate) text: String,
     /// The line that it starts on, counted from 1.
-    line: usize,
+    pub(crate) line: usize,
+    /// Its links, each with its form and its target as written.
+    pub(crate) links: Vec<(LinkForm, String)>,
     /// Its level when it is a heading outside every list and quote.
     heading: Option<HeadingLevel>,
     /// Whether it holds a letter or a digit outside its links.
-    says: bool,
+    pub(crate) says: bool,
 }
 
 /// Reads markdown into the blocks that a reader sees.
@@ -76,7 +92,11 @@ impl Reading {
 
     fn start(&mut self, tag: &Tag, line: usize) {
         match tag {
-            Tag::Link { .. } | Tag::Image { .. } => self.links += 1,
+            Tag::Link { .. } | Tag::Image { .. } => {
+                self.begin(line);
+                self.now.links.push(body::link_of(tag));
+                self.links += 1;
+            }
             Tag::Strikethrough => self.push(&CowStr::from("~~"), line),
             Tag::Emphasis | Tag::Strong | Tag::TableCell => {}
             Tag::Item => {
@@ -98,7 +118,10 @@ impl Reading {
                 match tag {
                     Tag::List(first) => self.lists.push(*first),
                     Tag::BlockQuote(_) => self.quotes += 1,
-                    Tag::CodeBlock(_) => self.code = true,
+                    Tag::CodeBlock(_) => {
+                        self.code = true;
+                        self.begin(line);
+                    }
                     _ => {}
                 }
             }
@@ -113,8 +136,10 @@ impl Reading {
             TagEnd::TableCell => self.now.text.push_str(" | "),
             TagEnd::Heading(level) => {
                 let outside = self.lists.is_empty() && self.quotes == 0;
-                self.end(outside.then_some(level));
+                let part = if outside { Part::Heading } else { Part::Text };
+                self.end_as(part, outside.then_some(level));
             }
+            TagEnd::TableHead => self.end_as(Part::TableHead, None),
             TagEnd::HtmlBlock => {
                 let html = std::mem::take(&mut self.html);
                 let line = self.now.line;
@@ -149,8 +174,14 @@ impl Reading {
 
     /// Ends the block, and keeps it when it holds any text.
     fn end(&mut self, heading: Option<HeadingLevel>) {
+        let part = if self.code { Part::Code } else { Part::Text };
+        self.end_as(part, heading);
+    }
+
+    fn end_as(&mut self, part: Part, heading: Option<HeadingLevel>) {
         let mut block = std::mem::take(&mut self.now);
         block.heading = heading;
+        block.part = part;
         // The line breaks and the spaces of code are part of it.
         if !self.code {
             block.text = block.text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -337,20 +368,21 @@ impl Words {
     }
 
     fn read_texts(&mut self, text: &str, body_line: usize, dated: &[usize], kind: Option<&Kind>) {
-        let declared = |section: &str| kind.and_then(|kind| kind.section(section));
-        let mut section = String::new();
-        for block in blocks(after_fields(text, body_line)) {
-            let line = block.line + body_line - 1;
+        for (section, block) in sections(text, body_line) {
+            let declared = kind.and_then(|kind| kind.section(&section));
             if block.heading == Some(HeadingLevel::H2) {
-                section.clone_from(&block.text);
                 // A heading that the kind does not name says something itself.
-                if declared(&section).is_none() {
+                if declared.is_none() {
                     self.add_text(&section, format!("## {section}"));
                 }
                 continue;
             }
+            // Linked text says what the linked items say, and is no fact itself.
+            if declared.is_some_and(|section| section.lines == Lines::Linked) {
+                continue;
+            }
             // The dated lines have their own rules, and a link alone is no statement.
-            let is_dated = dated.contains(&line);
+            let is_dated = dated.contains(&block.line);
             if !is_dated && (block.says || block.heading.is_some()) {
                 self.add_text(&section, block.text);
             }
@@ -379,10 +411,31 @@ impl Words {
             })
     }
 
+    /// Whether no text of the version needs a yes.
+    pub(crate) fn has_no_text(&self) -> bool {
+        self.texts.is_empty()
+    }
+
     fn holds(&self, section: &str, text: &str) -> bool {
         let texts = self.texts.get(section);
         texts.is_some_and(|texts| texts.iter().any(|other| other == text))
     }
+}
+
+/// The blocks of a file whose body starts on `body_line`, each with the `##` heading above it. Their
+/// lines count from the start of the file, and such a heading stands in its own section.
+pub(crate) fn sections(text: &str, body_line: usize) -> Vec<(String, Block)> {
+    let mut section = String::new();
+    blocks(after_fields(text, body_line))
+        .into_iter()
+        .map(|mut block| {
+            block.line += body_line - 1;
+            if block.heading == Some(HeadingLevel::H2) {
+                section.clone_from(&block.text);
+            }
+            (section.clone(), block)
+        })
+        .collect()
 }
 
 fn after_fields(text: &str, body_line: usize) -> &str {

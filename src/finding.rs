@@ -70,6 +70,9 @@ pub enum Rule {
     HiddenCharacters,
     /// K027: a link in the notes of a source names a file that the store does not hold.
     MissingNoteLink,
+    /// K028: a paragraph or a list item of linked text links to no other item that can support it,
+    /// or to a file that the store does not hold.
+    UnlinkedText,
 }
 
 impl Rule {
@@ -102,6 +105,7 @@ impl Rule {
             Rule::MissingSource => "K025",
             Rule::HiddenCharacters => "K026",
             Rule::MissingNoteLink => "K027",
+            Rule::UnlinkedText => "K028",
         }
     }
 }

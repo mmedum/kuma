@@ -1,6 +1,6 @@
 # Working new things in
 
-Started 2026-12-23. The first two pull requests of [the order](#order) are built; the others are not.
+Started 2026-12-23. The first three pull requests of [the order](#order) are built; the others are not.
 [Architecture](../architecture.md) describes what the code does.
 
 ## Goal

@@ -95,7 +95,7 @@ impl Document {
         }
     }
 
-    fn finding(&self, line: usize, rule: Rule, message: String) -> Finding {
+    pub(crate) fn finding(&self, line: usize, rule: Rule, message: String) -> Finding {
         finding_at(&self.path, line, rule, message)
     }
 
@@ -1099,6 +1099,8 @@ pub struct Index {
     pub places: BTreeMap<PathBuf, Place>,
     /// The `origin` of every item that has one.
     pub origins: BTreeMap<PathBuf, String>,
+    /// Every item that waits for the owner's answer, or that the owner rejected.
+    pub unconfirmed: BTreeSet<PathBuf>,
     /// Every raw file in `sources/`.
     pub raws: BTreeSet<PathBuf>,
     /// Every file, hidden ones included, which a dated line may name as its source.

@@ -1,0 +1,55 @@
+[stamp]
+default = "person"
+revision = 1
+
+[texts]
+what = "One page per person whom the owner deals with: their role, their context, what was agreed, and how to work with them. Not a fact about the owner; use `fact`."
+when = "The owner names a person who will come up again, or asks Claude to remember something about one."
+name = "first-last, such as `jane-doe`"
+
+[kind]
+folder = "people"
+page = true
+status = true
+verified = false
+file_name = "short-name"
+
+[fields.aliases]
+list = true
+
+[fields.rests_on]
+type = "path"
+list = true
+
+[fields.replaced_by]
+type = "path"
+target = "same"
+
+[[sections]]
+name = "Role"
+lines = "dated"
+about = "One line per statement of what the person does: - YYYY-MM-DD | text | source"
+
+[[sections]]
+name = "Context"
+lines = "dated"
+about = "One line per fact about their situation: - YYYY-MM-DD | text | source"
+
+[[sections]]
+name = "How to work with them"
+lines = "dated"
+about = "One line per preference or habit: - YYYY-MM-DD | text | source"
+
+[[sections]]
+name = "Agreed"
+lines = "dated"
+about = "One line per agreement: - YYYY-MM-DD | what was agreed | source"
+
+[[sections]]
+name = "Topics"
+about = "One link per concept page that this item belongs to."
+
+[[sections]]
+name = "Entries"
+lines = "dated"
+about = "Newest first. One line per change: - YYYY-MM-DD | what changed | source"

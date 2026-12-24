@@ -1,0 +1,66 @@
+[stamp]
+default = "project"
+revision = 1
+
+[texts]
+what = "One page per project: its purpose, its current state, its commitments, and what was tried. Not a single decision in it; use `decision`."
+when = "The owner works on something with a goal that spans more than one session."
+name = "short-name, such as `kitchen-renovation`"
+
+[kind]
+folder = "projects"
+page = true
+status = true
+verified = false
+file_name = "short-name"
+
+[fields.aliases]
+list = true
+
+[fields.rests_on]
+type = "path"
+list = true
+
+[fields.state]
+values = ["active", "paused", "ended"]
+required = true
+
+[fields.replaced_by]
+type = "path"
+target = "same"
+
+[[sections]]
+name = "Purpose"
+about = "What the project is for, in a few lines."
+
+[[sections]]
+name = "Current state"
+lines = "dated"
+about = "One line per statement: - YYYY-MM-DD | statement | source"
+
+[[sections]]
+name = "Commitments"
+lines = "commitments"
+about = "One line per commitment, kept in place when its state changes: - YYYY-MM-DD | open | what | source"
+
+[[sections]]
+name = "People"
+about = "One link per person involved, with their part."
+
+[[sections]]
+name = "Tried and dropped"
+lines = "dated"
+about = "One line per attempt: - YYYY-MM-DD | what, and why it was dropped | source"
+
+[[sections]]
+name = "Where things live"
+about = "Where the files, accounts and places of the project are."
+
+[[sections]]
+name = "Topics"
+about = "One link per concept page that this item belongs to."
+
+[[sections]]
+name = "Entries"
+lines = "dated"
+about = "Newest first. One line per change: - YYYY-MM-DD | what changed | source"

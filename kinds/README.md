@@ -23,7 +23,7 @@ kuma rejects a key that this table does not list.
 | `[texts] when` | When Claude creates one. |
 | `[texts] name` | The file name rule, in words. |
 | `[kind] folder` | The folder of its items: lowercase letters, digits and hyphens. Not `kinds`, and not the folder of another kind. |
-| `[kind] page` | `true` for a page: a short current part on top and dated lines below, with the size limits of a page. |
+| `[kind] page` | `true` for a page: a short current part on top and dated lines below, with the size limits of a page. A page kind with linked text, no free text and no single text or date field holds topic pages, which Claude makes `current` without an answer. |
 | `[kind] status`, `verified` | Whether its items carry `status` and `verified`. `verified` is required when `status` is `current`. |
 | `[kind] file_name` | `short-name`, `dated` or `numbered`. `numbered` is for `history` only. |
 | `[kind] date_field` | For `dated`: `created`, or a required date field of the kind. |
@@ -34,10 +34,11 @@ kuma rejects a key that this table does not list.
 | `values` | For text: the allowed values. |
 | `target` | For a path: `item` (the default), `same` for the same kind, `page`, `raw`, or the name of a kind. |
 | `[[sections]] name` | The text of a `##` heading. |
-| `lines` | `free` (the default), `dated` or `commitments`. |
+| `lines` | `free` (the default), `linked`, `dated` or `commitments`. In `linked` text, each paragraph and list item links to another item or starts with `No source:`. |
+| `moves_to` | For dated lines: the other section of dated lines that takes the ones which are no longer true, such as "Earlier". |
 | `order` | For dated lines and commitments: `newest-first` (the default) or `oldest-first`, by the first date of each line. |
 | `links` | The most links that the section holds. |
-| `lists_rests_on` | `true` for the one section of links that names every path in `rests_on`, such as "Sources" on a concept page. The kind needs a field `rests_on`. |
+| `lists_rests_on` | `true` for the one section of links that names every path in `rests_on`. The kind needs a field `rests_on`. |
 | `about` | What goes in the section, for Claude. |
 
 The common fields `type`, `title`, `summary`, `created`, `updated` and `origin` are on every item, and no kind declares them.

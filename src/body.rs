@@ -248,7 +248,7 @@ fn own_items(
 }
 
 /// The form and the target of a link or an image.
-fn link_of(tag: &Tag<'_>) -> (LinkForm, String) {
+pub(crate) fn link_of(tag: &Tag<'_>) -> (LinkForm, String) {
     match tag {
         Tag::Link {
             link_type: LinkType::WikiLink { .. },
