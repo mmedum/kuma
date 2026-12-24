@@ -53,6 +53,8 @@ pub enum FieldType {
 pub enum Lines {
     /// Any markdown.
     Free,
+    /// Text that links to the items that it rests on, and that states no fact itself.
+    Linked,
     /// Only dated lines.
     Dated,
     /// Only commitments.
@@ -136,6 +138,8 @@ pub struct Section {
     pub about: String,
     /// Whether it links to every path in `rests_on`, such as "Sources" on a concept page.
     pub lists_rests_on: bool,
+    /// The section that a line moves to when it stops being true.
+    pub moves_to: Option<String>,
 }
 
 /// One kind of item, read from its files.
@@ -190,6 +194,19 @@ impl Kind {
     /// The section with this heading, if the kind declares one.
     pub fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|section| section.name == name)
+    }
+
+    /// Whether its items are topic pages: they hold linked text and no free text, so that only
+    /// their dated lines state facts.
+    pub fn is_topic(&self) -> bool {
+        let has = |lines| self.sections.iter().any(|section| section.lines == lines);
+        self.page && has(Lines::Linked) && !has(Lines::Free)
+    }
+
+    /// The sections that take the lines that are no longer true.
+    pub fn earlier(&self) -> BTreeSet<String> {
+        let sections = self.sections.iter();
+        sections.filter_map(|s| s.moves_to.clone()).collect()
     }
 
     /// Whether this is the kind `history`, whose items hold lines moved out of a page.
@@ -291,6 +308,7 @@ struct RawSection {
     about: String,
     #[serde(default)]
     lists_rests_on: bool,
+    moves_to: Option<String>,
 }
 
 fn free() -> Lines {
@@ -604,7 +622,7 @@ fn read_sections(
             problems.push((at, format!("the section `{}` appears twice", section.name)));
         }
         let order = match (section.lines, section.order) {
-            (Lines::Free, Some(_)) => {
+            (Lines::Free | Lines::Linked, Some(_)) => {
                 problems.push((
                     at,
                     "`order` applies only to a section of dated lines or commitments".to_owned(),
@@ -645,7 +663,24 @@ fn read_sections(
             links: section.links,
             about: section.about.clone(),
             lists_rests_on: section.lists_rests_on,
+            moves_to: section.moves_to.clone(),
         });
+    }
+    for (spanned, section) in raw.iter().zip(&sections) {
+        let Some(target) = &section.moves_to else {
+            continue;
+        };
+        let dated = |other: &&Section| other.name == *target && other.lines == Lines::Dated;
+        if section.lines != Lines::Dated
+            || *target == section.name
+            || !sections.iter().any(|other| dated(&other))
+        {
+            problems.push((
+                line(spanned.span()),
+                "`moves_to` names another section of dated lines, and only a section of dated lines has it"
+                    .to_owned(),
+            ));
+        }
     }
     sections
 }

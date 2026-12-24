@@ -12,6 +12,7 @@ mod hidden;
 pub mod items;
 pub mod kind;
 pub mod kinds;
+mod linked;
 pub mod links;
 pub mod location;
 pub mod marks;

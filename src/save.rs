@@ -17,7 +17,8 @@ use crate::answers::{self, Edit, Notes, Version};
 use crate::check;
 use crate::compare;
 use crate::finding::{Finding, Rule, Severity};
-use crate::kinds::{self, Kind};
+use crate::kinds::{self, Kind, Kinds};
+use crate::linked;
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
 use crate::pull::{self, Pull, Sync};
@@ -96,7 +97,8 @@ pub struct Checked {
     /// Where the answers that Claude named disagree with the change, or a change answers a
     /// proposal that no answer names.
     pub answers: Vec<String>,
-    /// Where a text says something else than its sources; this refuses nothing.
+    /// What Claude looks at again, such as where a text says something else than its sources; this
+    /// refuses nothing.
     pub compared: Vec<String>,
 }
 
@@ -206,11 +208,13 @@ pub fn save(
     }
     let mut checked = check_tree(store, snapshot.tree(), &files, confirm)?;
     check_notes(snapshot.tree(), notes)?;
-    checked.answers = answer_disagreements(store, snapshot.tree(), &files, notes)?;
+    let edits = edits(store, snapshot.tree(), &files)?;
+    checked.answers =
+        answers::disagreements(notes, &answers::changes(&edits), answers::forgets(&edits));
     if checked.refuses() {
         return Ok(Outcome::Refused(checked));
     }
-    checked.compared = compared(store, &snapshot, &files);
+    checked.compared = compared(store, &snapshot, &files, &edits);
     if restage {
         stage(store, &files, &begun.lock)?;
     }
@@ -428,66 +432,83 @@ pub(crate) fn check_failed(store: &Path, tree: &Path, error: &check::Error) -> E
     }
 }
 
-/// Checks the answers in `notes` against the change of each markdown file in `tree`, the copy
-/// of what the commit stores. Kind files and hidden files propose nothing.
-fn answer_disagreements(
-    store: &Path,
-    tree: &Path,
-    files: &[PathBuf],
-    notes: &Notes,
-) -> Result<Vec<String>, Error> {
+/// The change of each markdown file in `tree`, the copy of what the commit stores, as the answers
+/// read it. Kind files and hidden files propose nothing.
+fn edits(store: &Path, tree: &Path, files: &[PathBuf]) -> Result<Vec<Edit>, Error> {
     let mut kinds = check::load_kinds(tree).map_err(|error| Error::Check(error.to_string()))?;
-    // The items of a kind that this commit deletes are read as the last commit knew them.
+    // The old version of a file has the kind that the last commit held, and so have the items of a
+    // kind that this commit deletes.
+    let mut earlier = kinds.clone();
     if files.iter().any(|file| store::is_kind_file(file)) {
-        let earlier = kinds::load(&files_at(store, "HEAD", store::is_kind_file)?).kinds;
-        let gone = |kind: &Rc<Kind>| kinds.by_folder(&kind.folder).is_none();
-        let gone: Vec<Rc<Kind>> = earlier.into_iter().filter(gone).collect();
+        earlier = kinds::load(&files_at(store, "HEAD", store::is_kind_file)?);
+        let gone = |kind: &&Rc<Kind>| kinds.by_folder(&kind.folder).is_none();
+        let gone: Vec<Rc<Kind>> = earlier.kinds.iter().filter(gone).cloned().collect();
         kinds.kinds.extend(gone);
     }
     let mut edits = Vec::new();
     for file in files.iter().filter(|file| {
         store::is_markdown(file) && !store::is_kind_file(file) && !store::is_hidden(file)
     }) {
-        let version = |bytes: &[u8]| Version::of_file(file, &text(bytes), Some(&kinds));
+        let version =
+            |bytes: &[u8], kinds: &Kinds| Version::of_file(file, &text(bytes), Some(kinds));
         let mut spec = OsString::from("HEAD:");
         spec.push(file);
         let old = git(store, [OsStr::new("show"), spec.as_os_str()])?;
         let new = match fs::read(tree.join(file)) {
-            Ok(bytes) => Some(version(&bytes)),
+            Ok(bytes) => Some(version(&bytes, &kinds)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(Error::Io(tree.join(file), error)),
         };
         edits.push(Edit {
             path: file.clone(),
-            old: old.status.success().then(|| version(&old.stdout)),
+            old: old.status.success().then(|| version(&old.stdout, &earlier)),
             new,
             earlier: Vec::new(),
         });
     }
-    let mut changes = answers::changes(&edits);
+    let changes = answers::changes(&edits);
     if changes.iter().any(|(_, change)| change.altered > 0) {
         for (edit, (_, change)) in edits.iter_mut().zip(&changes) {
             if change.altered > 0 {
                 edit.earlier = earlier_versions(store, &edit.path)?;
             }
         }
-        changes = answers::changes(&edits);
     }
-    Ok(answers::disagreements(
-        notes,
-        &changes,
-        answers::forgets(&edits),
-    ))
+    Ok(edits)
 }
 
-/// Where the changed texts say something else than their sources.
-fn compared(store: &Path, snapshot: &Snapshot, files: &[PathBuf]) -> Vec<String> {
+/// What Claude looks at again after the save: where the changed texts say something else than
+/// their sources, the sources that a topic page no longer links to, and the lines beside a new one.
+fn compared(store: &Path, snapshot: &Snapshot, files: &[PathBuf], edits: &[Edit]) -> Vec<String> {
     // A secret refuses the save only under these settings, so with others the text can hold one.
     let strictest = never::read(snapshot.tree()).is_ok_and(|settings| {
         settings.secrets == never::Level::Block && settings.allowed.is_empty()
     });
     let before = |file: &Path| last_version(store, file);
-    compare::compare(snapshot.tree(), files, before, !strictest)
+    let mut notes = compare::compare(snapshot.tree(), files, before, !strictest);
+    if let Ok(kinds) = check::load_kinds(snapshot.tree()) {
+        for file in files {
+            let is_topic = matches!(store::place(file, &kinds), Place::Item(index)
+                if kinds.kinds[index].is_topic());
+            let texts = (before(file), fs::read(snapshot.tree().join(file)));
+            if let (true, (Some(old), Ok(new))) = (is_topic, texts) {
+                let left = linked::sources_left(file, &old, &text(&new));
+                notes.extend(
+                    left.iter()
+                        .filter(|source| snapshot.tree().join(source).exists())
+                        .map(|source| {
+                            format!(
+                                "{}: no longer links to {}",
+                                file.display(),
+                                source.display()
+                            )
+                        }),
+                );
+            }
+        }
+    }
+    notes.extend(answers::beside(edits, !strictest));
+    notes
 }
 
 /// The text of a file in the last commit, if it holds one.

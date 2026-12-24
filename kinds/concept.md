@@ -6,17 +6,16 @@ aliases: []
 created:
 updated:
 origin:
-rests_on: []
 status:
 replaced_by:
 ---
 
 ## What it is
 
+## What is known
+
 ## What follows from it
 
-## Sources
+## Open questions
 
 ## Related
-
-## Entries

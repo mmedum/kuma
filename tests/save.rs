@@ -3981,3 +3981,248 @@ fn a_comparison_prints_no_text_that_can_hold_a_secret() {
     );
     assert!(!stdout.contains("four words"), "{stdout}");
 }
+
+/// The page of Jane with these lines under "Role" and under "Earlier".
+fn role(now: &str, earlier: &str) -> String {
+    format!(
+        "---\ntype: person\ntitle: Jane Doe\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n{now}\n## Context\n\n## Earlier\n\n{earlier}"
+    )
+}
+
+const CARPENTER: &str = "- 2026-12-01 | Carpenter at Hill | owner\n";
+const FOREMAN: &str = "- 2026-12-20 | Foreman at Hill | owner\n";
+
+#[test]
+fn a_line_moves_to_earlier_without_a_yes_only_when_a_new_one_takes_its_place() {
+    let both = format!("{FOREMAN}{CARPENTER}");
+    let sings = "- 2026-12-01 | Sings on Sundays | owner\n";
+    for (before, now, earlier, free) in [
+        (CARPENTER, FOREMAN, CARPENTER, true),
+        // A new date of a line that stays takes no place.
+        (
+            &*format!("{CARPENTER}{sings}"),
+            "- 2026-12-20 | Sings on Sundays | owner\n",
+            CARPENTER,
+            false,
+        ),
+        (&both, FOREMAN, CARPENTER, false),
+        (CARPENTER, "", CARPENTER, false),
+        (
+            CARPENTER,
+            "- 2026-12-20 | Foreman at Hill | claude | proposed\n",
+            CARPENTER,
+            false,
+        ),
+    ] {
+        let fixture = Fixture::without_remote();
+        fixture.write(JANE, &role(before, ""));
+        let (code, stdout, stderr) = fixture.save(&[JANE]);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        fixture.write(JANE, &role(now, earlier));
+        let (code, stdout, stderr) = fixture.save(&[JANE]);
+        assert_eq!(code, Some(i32::from(!free)), "{now}: {stdout}{stderr}");
+        if !free {
+            assert_eq!(fixture.save(&[JANE, "--no", JANE]).0, Some(1), "{now}");
+            let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
+            assert_eq!(code, Some(0), "{now}: {stdout}{stderr}");
+            let (_, stdout, _) = fixture.kuma(&["log"]);
+            assert!(
+                stdout.contains(&format!(" | confirmed | {JANE}\n")),
+                "{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_line_that_moves_to_earlier_keeps_its_words() {
+    let fixture = Fixture::without_remote();
+    fixture.write(JANE, &role(CARPENTER, ""));
+    assert_eq!(fixture.save(&[JANE]).0, Some(0));
+    fixture.write(JANE, &role(FOREMAN, "- 2026-12-01 | Carpenter | owner\n"));
+    let (code, stdout, _) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(stdout.contains("the words of a fact"), "{stdout}");
+}
+
+#[test]
+fn a_line_that_is_said_to_be_over_on_a_history_item_needs_a_yes_too() {
+    let history = "history/people-jane-doe-1.md";
+    for (heading, code) in [("Role", 0), ("Earlier", 1)] {
+        let fixture = Fixture::without_remote();
+        fixture.write(JANE, &role(CARPENTER, ""));
+        assert_eq!(fixture.save(&[JANE]).0, Some(0));
+        fixture.write(JANE, &role("", ""));
+        fixture.write(
+            history,
+            &format!(
+                "---\ntype: history\ntitle: Jane Doe, older entries 1\nsummary: Older lines.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\npage: {JANE}\n---\n\n## {heading}\n\n{CARPENTER}"
+            ),
+        );
+        let (found, stdout, stderr) = fixture.save(&[JANE, history]);
+        assert_eq!(found, Some(code), "{heading}: {stdout}{stderr}");
+    }
+}
+
+#[test]
+fn a_save_prints_the_lines_beside_a_new_one() {
+    let fixture = Fixture::without_remote();
+    let sings = "- 2026-12-01 | Sings on Sundays | owner\n";
+    fixture.write(JANE, &role(&format!("{CARPENTER}{sings}"), ""));
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+
+    fixture.write(JANE, &role(&format!("{FOREMAN}{sings}"), CARPENTER));
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "people/jane-doe.md: the section `Role` got a new line and also holds:\n  - 2026-12-01 | Sings on Sundays | owner\n"
+    );
+
+    // A new date, a proposal and a section without "Earlier" replace nothing.
+    let renewed = sings.replace("12-01", "12-20");
+    let proposed = "- 2026-12-20 | Paints | claude | proposed\n";
+    let page = role(&format!("{FOREMAN}{renewed}{proposed}"), CARPENTER);
+    let entries =
+        "## Agreed\n\n- 2026-12-20 | She calls. | owner\n- 2026-12-02 | She waits. | owner\n";
+    fixture.write(
+        JANE,
+        &page.replace("## Earlier", &format!("{entries}\n## Earlier")),
+    );
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+
+    save_secrets_at_warn(&fixture);
+    let text = fixture.read(JANE);
+    fixture.write(
+        JANE,
+        &text.replace("## Role\n\n", "## Role\n\n- 2026-12-20 | Dives | owner\n"),
+    );
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("got a new line and holds 2 other lines"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Sings"), "{stdout}");
+}
+
+/// A topic page of Claude with this text under "What is known" and these dated lines.
+fn topic(known: &str, lines: &str) -> String {
+    format!(
+        "---\ntype: concept\ntitle: Larch\nsummary: Larch as an outdoor wood.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\nstatus: current\nreplaced_by:\n---\n\n## What is known\n\n{known}\n\n## What follows from it\n\n{lines}"
+    )
+}
+
+const TOPIC: &str = "concepts/larch.md";
+
+#[test]
+fn only_the_dated_lines_of_a_topic_page_need_a_yes() {
+    let old = topic(
+        "No source: larch is hard.",
+        "- 2026-12-20 | The shed gets larch. | owner\n",
+    );
+    for (new, free) in [
+        (
+            topic(
+                "No source: larch is soft.",
+                "- 2026-12-20 | The shed gets larch. | owner\n",
+            ),
+            true,
+        ),
+        (
+            topic(
+                "No source: larch is hard.",
+                "- 2026-12-20 | The shed gets oak. | owner\n",
+            ),
+            false,
+        ),
+        (topic("No source: larch is hard.", ""), false),
+        (old.clone() + "\n## Costs\n\nLarch is cheap.\n", false),
+    ] {
+        let fixture = Fixture::without_remote();
+        fixture.write(TOPIC, &old);
+        let (code, stdout, stderr) = fixture.save(&[TOPIC]);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        fixture.write(TOPIC, &new);
+        let (code, stdout, stderr) = fixture.save(&[TOPIC]);
+        assert_eq!(code, Some(i32::from(!free)), "{new}\n{stdout}{stderr}");
+    }
+}
+
+#[test]
+fn a_new_topic_page_needs_a_yes_only_when_it_states_something() {
+    let known = "No source: larch is hard.";
+    let plain = topic(known, "") + "\n## Costs\n\nLarch is cheap.\n";
+    for (page, free) in [
+        (topic(known, ""), true),
+        (
+            topic(
+                known,
+                "- 2026-12-20 | Larch suits the shed. | claude | proposed\n",
+            ),
+            true,
+        ),
+        (
+            topic(known, "- 2026-12-20 | Larch suits the shed. | claude\n"),
+            false,
+        ),
+        (
+            topic(known, "").replace("origin: claude", "origin: external"),
+            false,
+        ),
+        (plain, false),
+    ] {
+        let fixture = Fixture::without_remote();
+        fixture.write(TOPIC, &page);
+        let (code, stdout, stderr) = fixture.save(&[TOPIC]);
+        assert_eq!(code, Some(i32::from(!free)), "{page}\n{stdout}{stderr}");
+    }
+}
+
+#[test]
+fn a_page_loses_no_text_when_its_kind_takes_linked_text() {
+    let fixture = Fixture::without_remote();
+    let (kind, template) = ("kinds/concept.toml", "kinds/concept.md");
+    let latest = (fixture.read(kind), fixture.read(template));
+    fixture.write(kind, include_str!("../kinds/old/concept-1.toml"));
+    fixture.write(template, include_str!("../kinds/old/concept-1.md"));
+    let old = topic("", "")
+        .replace("origin: claude", "origin: owner")
+        .replace(
+            "## What is known\n",
+            "## What it is\n\nThe wood of the owner's boat.\n",
+        );
+    fixture.write(TOPIC, &old);
+    let (code, stdout, stderr) = fixture.save(&[kind, template, TOPIC]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+
+    fixture.write(kind, &latest.0);
+    fixture.write(template, &latest.1);
+    fixture.write(TOPIC, &topic("No source: larch is hard.", ""));
+    let (code, stdout, _) = fixture.save(&[kind, template, TOPIC]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(stdout.contains("the words of a fact"), "{stdout}");
+    let (code, stdout, stderr) = fixture.save(&[kind, template, TOPIC, "--yes", TOPIC]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_save_prints_each_source_that_left_a_topic_page() {
+    let fixture = Fixture::without_remote();
+    let first = fixture.new_item("source", "Letter", &[]);
+    let second = fixture.new_item("source", "Mail", &[]);
+    let third = fixture.new_item("source", "Note", &[]);
+    let link = |path: &str| format!("- Larch is hard, says [it](../{path}).");
+    let all = [&first, &second, &third].map(|path| link(path)).join("\n");
+    fixture.write(TOPIC, &topic(&all, ""));
+    let (code, stdout, stderr) = fixture.save(&[TOPIC, &first, &second, &third]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+    // The deleted one went away on purpose.
+    fs::remove_file(fixture.store().join(&third)).unwrap();
+    fixture.write(TOPIC, &topic(&link(&second), ""));
+    let (code, stdout, stderr) = fixture.save(&[TOPIC, &third]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(stdout, format!("{TOPIC}: no longer links to {first}\n"));
+}

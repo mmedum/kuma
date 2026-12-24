@@ -173,7 +173,9 @@ pub fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewE
         ("origin".to_owned(), request.origin.to_owned()),
     ];
     if kind.status {
-        let status = if origin == Origin::Owner {
+        // A topic page states no fact, so it can be in use without the owner's answer.
+        let states_nothing = kind.is_topic() && origin == Origin::Claude;
+        let status = if origin == Origin::Owner || states_nothing {
             "current"
         } else {
             "proposed"
@@ -936,6 +938,7 @@ pub fn describe(kind: &Kind) -> String {
     for section in &kind.sections {
         let lines = match section.lines {
             Lines::Free => String::new(),
+            Lines::Linked => " (linked text)".to_owned(),
             Lines::Dated => " (dated lines)".to_owned(),
             Lines::Commitments => " (commitments)".to_owned(),
         };

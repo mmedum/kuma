@@ -10,7 +10,7 @@ use regex::Regex;
 use crate::body;
 use crate::front_matter;
 use crate::kind::is_date;
-use crate::kinds::Kinds;
+use crate::kinds::{Kind, Kinds};
 use crate::rules;
 use crate::words::{self, Reader, Words};
 
@@ -229,6 +229,14 @@ pub struct Version {
     title: Option<String>,
     /// Whether `origin` is `claude` or `external`, so that the owner did not state the item.
     inferred: bool,
+    /// Whether it is a topic page of Claude that states nothing outside its dated lines, so that
+    /// it can be `current` without an answer.
+    topic: bool,
+    /// The sections that take the lines which are no longer true; `None` when the kind of the item
+    /// is not known, and any section can be one.
+    earlier: Option<BTreeSet<String>>,
+    /// The sections whose lines move to one of those.
+    replaced: BTreeSet<String>,
     plain: BTreeSet<String>,
     words: Words,
 }
@@ -277,13 +285,31 @@ impl Version {
             // A table border says nothing, and many items hold the same link.
             .filter(|line| LINKS.replace_all(line, "").contains(char::is_alphanumeric))
             .collect();
+        let words = Words::read(text, &front_matter, &dated, reader);
+        let kind = match reader {
+            Reader::Kind(kind) => Some(kind),
+            _ => None,
+        };
+        let replaced = kind.map_or_else(BTreeSet::new, |kind| {
+            let sections = kind.sections.iter();
+            let moves = sections.filter(|section| section.moves_to.is_some());
+            moves.map(|section| section.name.clone()).collect()
+        });
         Version {
             lines,
+            topic: kind.is_some_and(Kind::is_topic)
+                && front_matter.text("origin") == Some("claude")
+                && words.is_empty(),
+            earlier: match reader {
+                Reader::Unknown => None,
+                _ => Some(kind.map_or_else(BTreeSet::new, Kind::earlier)),
+            },
+            replaced,
             status: front_matter.text("status").map(str::to_owned),
             title: front_matter.text("title").map(str::to_owned),
             inferred: matches!(front_matter.text("origin"), Some("claude" | "external")),
             plain,
-            words: Words::read(text, &front_matter, &dated, reader),
+            words,
         }
     }
 
@@ -433,6 +459,9 @@ pub struct Change {
     /// New or changed words of a fact outside the dated lines, a `current` statement that stops
     /// being one, and new lines that can be the changed words of a line that went away.
     pub changed: usize,
+    /// Facts that moved to the section for what is no longer true, without a new fact in the
+    /// section that they left.
+    pub over: usize,
     /// The new `status` when it left `proposed` or `set-aside`. A `status` that went away counts
     /// as `current`, because nothing says any more that the item waits.
     pub status: Option<String>,
@@ -443,16 +472,16 @@ impl Change {
     /// what goes away.
     fn needs_answer(&self, forgets: bool) -> bool {
         let gone = if forgets {
-            self.kept > 0 || self.changed > 0
+            self.kept > 0 || self.changed > 0 || self.over > 0
         } else {
             self.dropped > 0 || self.rewords()
         };
         gone || self.confirmed > 0 || self.altered > 0 || self.stated > 0 || self.status.is_some()
     }
 
-    /// Whether a fact lost or changed its words.
+    /// Whether a fact lost or changed its words, or is said to be over.
     fn rewords(&self) -> bool {
-        self.gone > 0 || self.changed > 0
+        self.gone > 0 || self.changed > 0 || self.over > 0
     }
 
     /// Whether `CHANGED` says what to do about a refused change.
@@ -480,6 +509,7 @@ impl Change {
         let nothing_stated = self.confirmed == 0
             && self.stated == 0
             && self.changed == 0
+            && self.over == 0
             && (self.gone == 0 || forgets);
         self.shows(answer)
             && self.altered == 0
@@ -584,9 +614,95 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
             let words = words::change(&pairs, index);
             change.gone += words.gone;
             change.changed += words.changed;
+            change.over = over(edits, index);
             (edit.path.clone(), change)
         })
         .collect()
+}
+
+/// The facts of the file at `index` that left a section where nothing new takes their place, and
+/// that the commit adds in the section for what is no longer true.
+fn over(edits: &[Edit], index: usize) -> usize {
+    let empty = Version::default();
+    let sides = |edit: &'_ Edit| {
+        [edit.old.clone(), edit.new.clone()].map(|side| side.unwrap_or_else(|| empty.clone()))
+    };
+    let [old, new] = sides(&edits[index]);
+    let earlier = if edits[index].new.is_some() {
+        &new
+    } else {
+        &old
+    };
+    let is_earlier = |section: &str| {
+        let sections = earlier.earlier.as_ref();
+        sections.is_none_or(|sections| sections.contains(section))
+    };
+    let moved: Vec<Line> = edits
+        .iter()
+        .flat_map(|edit| {
+            let [old, new] = sides(edit);
+            minus(&new.lines, &old.lines)
+        })
+        .filter(|line| line.is_fact() && is_earlier(&line.section))
+        .collect();
+    let holds = |version: &Version, section: &str, words: &[String]| {
+        let mut lines = version.lines.iter();
+        lines.any(|line| line.section == section && line.is_fact() && line.words() == words)
+    };
+    minus(&old.lines, &new.lines)
+        .iter()
+        .filter(|line| line.is_fact() && !holds(&new, &line.section, &line.words()))
+        .filter(|line| {
+            let words = line.words();
+            let mut moved = moved.iter();
+            moved.any(|other| other.section != line.section && other.words() == words)
+        })
+        .filter(|line| {
+            !new.lines.iter().any(|other| {
+                other.section == line.section
+                    && other.is_fact()
+                    && !holds(&old, &line.section, &other.words())
+            })
+        })
+        .count()
+}
+
+/// The lines beside each new fact in a section whose lines move away when they are no longer true,
+/// so that Claude sees which of them the new one replaces. With `quiet`, only their number.
+pub fn beside(edits: &[Edit], quiet: bool) -> Vec<String> {
+    let mut messages = Vec::new();
+    for edit in edits {
+        let (Some(old), Some(new)) = (&edit.old, &edit.new) else {
+            continue;
+        };
+        for section in &new.replaced {
+            let facts = |version: &Version| -> Vec<Line> {
+                let lines = version.lines.iter();
+                let here = lines.filter(|line| line.section == *section && line.is_fact());
+                here.cloned().collect()
+            };
+            let before: BTreeSet<Vec<String>> = facts(old).iter().map(Line::words).collect();
+            let (stayed, added): (Vec<Line>, Vec<Line>) = facts(new)
+                .into_iter()
+                .partition(|line| before.contains(&line.words()));
+            if added.is_empty() || stayed.is_empty() {
+                continue;
+            }
+            let lines = if quiet {
+                format!("holds {} other lines", stayed.len())
+            } else {
+                let lines = stayed
+                    .iter()
+                    .map(|line| format!("\n  {}", line.parts.join(" | ")));
+                format!("also holds:{}", lines.collect::<String>())
+            };
+            messages.push(format!(
+                "{}: the section `{section}` got a new line and {lines}",
+                edit.path.display()
+            ));
+        }
+    }
+    messages
 }
 
 fn change_of(edit: &Edit, others: &Others) -> Change {
@@ -606,7 +722,8 @@ fn change_of(edit: &Edit, others: &Others) -> Change {
             result.kept += 1;
         }
     }
-    if edit.old.is_none() && new.inferred && new.status.as_deref() == Some("current") {
+    if edit.old.is_none() && new.inferred && !new.topic && new.status.as_deref() == Some("current")
+    {
         result.stated += 1;
     }
     let refused = matches!(old.status.as_deref(), Some("rejected" | "replaced"));
@@ -872,6 +989,9 @@ const BOTH: &str = "a proposal and the words of a fact go away in one save, and 
 /// The message for a fact that loses or changes its words.
 const REWORDED: &str = "the change takes away or changes the words of a fact, or adds words to one; name the owner's yes with --yes, or put the words back and add what is new as a line of its own. When the words moved, name the other file in the save too";
 
+/// The message for a fact that is said to be over while nothing takes its place.
+const OVER: &str = "a line moves to the section for what is no longer true, and the section that it leaves gets no new line; add the line that takes its place, or name the owner's yes with --yes";
+
 /// What to do about a change that needs an answer and has none.
 fn missing(change: &Change, forgets: bool) -> String {
     if change.changes_commitment() {
@@ -888,7 +1008,8 @@ fn missing(change: &Change, forgets: bool) -> String {
     // A "forget this" frees the proposal that went away, and not the changed words.
     let freed = forgets && change.confirmed == 0 && status.is_none();
     if change.rewords() && (!answers || freed) {
-        return REWORDED.to_owned();
+        let only_over = change.gone == 0 && change.changed == 0;
+        return if only_over { OVER } else { REWORDED }.to_owned();
     }
     if !answers {
         return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it".to_owned();

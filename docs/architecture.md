@@ -120,13 +120,15 @@ It reports when a kind file differs from the default that its stamp names, and i
 |---|---|---|
 | person | `people/` | One page per person: role, context, what was agreed, and how to work with them |
 | project | `projects/` | One page per project |
-| concept | `concepts/` | One page per concept or topic |
+| concept | `concepts/` | One page per topic, which can be a concept, an idea or an answer worth keeping (D-43) |
 | decision | `decisions/` | One item per decision: the decision, the reason, the options rejected, the evidence |
 | fact | `facts/` | One item per fact about the owner that belongs to no single person or project |
 | source | `sources/` | Raw material as the owner added it, with notes of Claude about it |
 | history | `history/` | Older dated lines that were moved out of a page |
 
 A page has a short current part on top and dated lines below.
+The page of a topic explains it in linked text; see [Linked text](#linked-text).
+On the page of a person or a project, the sections on top hold what is true today, one line per subject; see [Lines that are no longer true](#lines-that-are-no-longer-true).
 The other kinds are single items.
 A page carries `status` and no `verified`, because each of its dated lines carries its own confirmation (D-27).
 A single item keeps `verified`.
@@ -144,7 +146,7 @@ A kind is a TOML definition plus a markdown template (D-06).
 | Three texts | What it is, when Claude creates one, and the file name rule. |
 | Fields | For each: its type, one value or a list, required or not, and the allowed values. |
 | Reference fields | A field that holds the path of another item names the kind that it may point to. |
-| Sections | The sections of the body, which of them hold dated lines, and the order of those lines where it is not newest first. Whether an undeclared section is an error is open ([#11](https://github.com/mmedum/kuma/issues/11)). |
+| Sections | The sections of the body, which of them hold dated lines or linked text, the order of dated lines where it is not newest first, and the section that a line moves to when it is no longer true. Whether an undeclared section is an error is open ([#11](https://github.com/mmedum/kuma/issues/11)). |
 | Status | Whether its items carry `status`. |
 | Verified | Whether its items carry `verified`. |
 | Page or single item | Whether its items are pages, which have the size limits of a page. |
@@ -240,7 +242,7 @@ A dated line has one form everywhere, with the date first:
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
 - The source is one of four things: `owner`, `claude`, the path of a file that the store holds, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line names the path of that item.
 - The mark is `proposed`, `set-aside` or `claimed`. A save that removes one of the first two marks needs the owner's answer, unless the line keeps its words and gets another mark, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
-- `claimed` means that the source says so (D-42). That source is a file in `sources/`, an address or a concept page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
+- `claimed` means that the source says so (D-42). That source is a file in `sources/`, an address or a topic page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
 - On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23). A save that changes the state or the text comes after the save with the yes.
 
 A dated section holds only dated lines, and the check rejects a paragraph there.
@@ -261,6 +263,28 @@ A commitment is a dated line with a state after the date:
 - The first date is the day on which the commitment was opened, and it never changes (D-23).
 - The state is `open`, or `done` or `dropped` with the date of that state.
 - Commitments are ordered by their opening date, so a line keeps its place when its state changes.
+
+### Linked text
+
+Linked text is the form of the sections of a topic page that explain the topic (D-43).
+Every paragraph, list item and table row in it links to another item of the store, or starts with `No source:`.
+`No source:` marks general knowledge of Claude, or a plain gap.
+
+- A link counts when it is a markdown link to an item. The page itself, a raw file, an address, an image, and an item whose `status` is `proposed`, `set-aside` or `rejected` do not count.
+- A heading and the first row of a table need no link. A block of code belongs to the text above it.
+- A link to a file that the store does not hold is refused, also beside a good one. `kuma check` reads all linked text at each save, so a "forget this" names every paragraph that used the forgotten item.
+- Linked text is never a fact, so its words change without an answer. A statement about the owner goes into a dated line.
+- Only dated lines can move to a history item. When a topic page reaches its size limit, Claude shortens it or splits it into two topics.
+- `kuma save` prints each source that a topic page no longer links to, because a rewrite can drop a point without a trace.
+
+### Lines that are no longer true
+
+A kind can name the section that takes the lines of another section when they are no longer true (D-44).
+On the page of a person or a project, that section is "Earlier", and it takes the lines of "Role", "Context", "How to work with them" and "Current state".
+
+- Such a line moves word for word, in the save that adds the line which takes its place.
+- When its section gets no new fact in that save, the move needs `--yes`, because it says that something is over. The same holds for a line that moves to "Earlier" from any other section, or to that heading in another file.
+- `kuma save` prints the other lines of the section beside each new fact, so that Claude sees which of them the new one replaces.
 
 ### The running record
 
@@ -308,12 +332,13 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 | A line loses its mark and stays | `--yes` |
 | A line with a mark goes away, or a file with such a line or a waiting `status` is deleted | `--no` or `--withdraw` |
 | `status` goes from `rejected` or `replaced` to `current` | `--yes` |
-| A new item has `status: current`, and its `origin` is `claude` or `external` | `--yes` |
+| A new item has `status: current`, and its `origin` is `claude` or `external`, except a topic page of Claude without other text than linked text | `--yes` |
 | A new dated line without a mark has another source than `owner`, or holds the words of a line that is or was `claimed` in the same commit | `--yes` |
 | A dated line without a mark goes away, gets other words or gets a mark | `--yes` |
+| A dated line without a mark moves to the section for what is no longer true, and the section that it leaves gets no new fact | `--yes` |
 | A `current` item gets another status | `--yes` |
 | A `current` item that is no page, such as a decision or a fact, gets another title, summary or body, or is deleted | `--yes` |
-| The text of a page outside its dated sections changes, or a value such as `state` | `--yes` |
+| The text of a page outside its dated sections and its linked text changes, or a value such as `state` | `--yes` |
 | The raw text or the raw file of a source changes, but not when the source is deleted | `--yes` |
 
 - A line with a mark needs no option when it keeps its mark in its file, as in a fix to fit a kind. The same holds when it leaves its file and another file of the commit adds it with the mark, as in a move to a history item or a merge of duplicates.
@@ -324,6 +349,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - Words stay when they move to another file in the same commit: a dated line anywhere, a text of a `current` page under the same heading, or a whole decision or fact with equal words. A copy is no move, so a fact that stays on its own page does not make the same words a fact on another page.
 - A `current` item becomes `replaced` without an option when `replaced_by` names an item that the same commit holds as `current`, and that item names it in `replaces`. A kind without that field, such as a person, needs only `replaced_by`. The save must name both files, also when only one changed.
 - The words outside the dated lines can change freely while the `status` of an item is not `current`, so that status needs the answer. A dated line without a mark keeps its words there too. The title and the summary of a page can always change, because Claude keeps them in step with the lines.
+- When a save changes a kind, the old version of an item is read with the old kind. So free text that becomes linked text needs a yes when it goes away.
 - The value of each text and date field that a kind declares counts as words. A list, such as `aliases`, and a path do not.
 - What Claude did or checked itself has the source `claude` too, so a line about it needs `--yes` or the mark.
 - A commit that adds a line to `erased.md` is the owner's "forget this". It must add more lines there than it removes, because a corrected topic is a removed line and an added one. It needs no option for what goes away, lines and files. Every other change in the table needs its option there too, such as a sentence that stays without the forgotten word.
@@ -373,9 +399,9 @@ The items form one graph: an item is a node, a reference field is an edge with a
 - A link in the body is a standard relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. The double-bracket form is not used, because no check can verify it (D-10).
 - A path in a field is written from the root of the store, such as `people/jane-doe.md`.
 - Each relation is stored once, in the reference field of one item. The item that it points to holds no list in return: a project page has no list of its decisions.
-- One relation is stored twice. A concept keeps `rests_on` and also links to the same items under "Sources", and the check requires that every path in `rests_on` appears as a link there.
-- The store has no free tags. A topic is a concept page, and an item that belongs to a topic links to that page under "Topics" (D-11).
-- A concept page links to its sources and to at most three related concepts.
+- A kind can name one section that links to every path in `rests_on`, and the check then requires those links. No default kind has such a section.
+- The store has no free tags. A topic is an item of the kind `concept`, and an item that belongs to a topic links to that page under "Topics" (D-11).
+- A topic page links to each item where its text uses it, and to at most three related topics.
 
 `kuma links <path>` computes the relations of one file in both directions, one per line:
 
@@ -527,7 +553,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | Check | Covers |
 |---|---|
 | rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
-| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of a concept to what it rests on, links in double-bracket form, the never rules, hidden characters, raw files, links in the notes of a source, and the size limits. |
+| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of linked text, links in double-bracket form, the never rules, hidden characters, raw files, links in the notes of a source, and the size limits. |
 
 `kuma save` also compares each changed paragraph and line with the sources that it links to, and notes with their own raw file (D-41). It prints what a source does not hold, and refuses nothing.
 
@@ -536,7 +562,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
 - `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
-- Paths in fields, the sources of dated lines and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
+- Paths in fields, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
 - A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. The move itself is planned; see [Checks](plans/2026-12-21-first-build.md#checks) in the plan.
 
@@ -586,6 +612,8 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-40 | [A raw file has any type, up to 50 MiB](#d-40-a-raw-file-has-any-type-up-to-50-mib) | accepted |
 | D-41 | [Notes on a source are compared with the source](#d-41-notes-on-a-source-are-compared-with-the-source) | accepted |
 | D-42 | [A claim is no fact, and a fact keeps its words](#d-42-a-claim-is-no-fact-and-a-fact-keeps-its-words) | accepted |
+| D-43 | [A topic page is text that links to what it rests on](#d-43-a-topic-page-is-text-that-links-to-what-it-rests-on) | accepted |
+| D-44 | [The top of a page holds only what is true](#d-44-the-top-of-a-page-holds-only-what-is-true) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -838,8 +866,7 @@ Status: accepted
 A relation that is written on both items needs a check that the two agree, and every edit has to change two files.
 The reference field is the one home, and `kuma` computes the reverse direction on request.
 Nothing generated is stored, so nothing generated can be stale; a cache that git ignores is added only if a store gets slow.
-A concept is the exception: its "Sources" section says which passage of each source supports what, so it is not a copy of `rests_on`.
-The check requires only that every path in `rests_on` also appears as a link under "Sources".
+A topic page has no `rests_on`, because its text links each item where it uses it (D-43).
 
 Rejected: reverse lists on pages; a stored index.
 
@@ -1091,10 +1118,54 @@ Rejected:
 
 Cost: a corrected typing error in a fact needs a yes too, and a line that one page of two loses needs one when the save does not name the other page.
 
+### D-43: A topic page is text that links to what it rests on
+
+Status: accepted
+
+Changes D-37 for topic pages.
+
+The page of a topic has to explain it, by theme and not by date, and Claude rewrites it when something is added.
+Dated lines alone make a log, which the reader has to put together again at every visit.
+Free text loses its sources: nobody can tell where a sentence comes from, or check a number in it.
+So each paragraph links to the item that it rests on, or says that it has none.
+
+Such text says what the linked items say, and it is never a fact about the owner. So Claude writes and changes it without an answer, and a new topic page of Claude is `current` at once.
+`current` then means that the page is in use, and not that the owner confirmed it.
+The title and the summary name the subject and make no claim, because every session reads them.
+This holds only for a page kind that has linked text and no free text. Text under a heading that the kind does not name needs a yes, as on every page.
+
+Rejected:
+
+- Dated lines only: the page becomes a log.
+- Free text without links: a wrong claim cannot be traced.
+- A kind of its own for articles, ideas or answers: kinds that overlap are chosen inconsistently.
+
+Cost: `kuma check` sees that a link is there, and not that the linked item says the same.
+
+### D-44: The top of a page holds only what is true
+
+Status: accepted
+
+Adds to D-37 and D-42.
+
+A page that only gets lines becomes a log, in which a reader has to find out which line still holds.
+So a line that is no longer true moves, word for word, below the rest of the page. No word is lost, and the top holds one line per subject.
+The new line of the owner is the reason for the move, so it needs no answer. Without a new line, the move itself says that something is over, and only the owner can say that.
+
+`kuma` does not decide which line a new one replaces, because that needs the meaning of both. It prints the lines beside the new one, and Claude decides.
+
+Rejected:
+
+- Flowing text on the page of a person or a project: a summary of dated lines is a second copy, and it stays old when a line changes.
+- A mark for a line that is over: the line stays on top, where every reader has to skip it.
+
+Cost: one new line frees the move of every line of its section in that save.
+
 ## Known weak points
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
 
+- A line can move back from "Earlier" to its section without an answer.
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
 - A new state of a commitment needs no answer, so Claude can set one that the owner stated to `done` or `dropped`, with the source `claude`. An answer for each settled commitment would stop ordinary work.
 - A fact that keeps its words can get another source, such as `owner` for `claude`, without an answer.

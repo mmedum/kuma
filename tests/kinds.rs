@@ -180,7 +180,7 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
     store.edit("kinds/fact.toml", "\nrevision = ", "\nrevision = 9");
     store.edit(
         "kinds/concept.toml",
-        "[stamp]\ndefault = \"concept\"\nrevision = 1\n",
+        "[stamp]\ndefault = \"concept\"\nrevision = 2\n",
         "",
     );
     assert_eq!(store.kuma(&["kinds"]).0, Some(0));
@@ -225,6 +225,35 @@ fn kinds_names_the_newer_revision_of_an_unedited_default() {
             "- Default: default revision {revision}, unedited; revision 3 is newer, so propose the update to the owner\n"
         );
         assert!(stdout.contains(&expected), "{stdout}");
+    }
+}
+
+#[test]
+fn the_first_revisions_of_the_pages_are_unedited_defaults() {
+    let store = Store::new();
+    for (name, definition, template) in [
+        (
+            "concept",
+            include_str!("../kinds/old/concept-1.toml"),
+            include_str!("../kinds/old/concept-1.md"),
+        ),
+        (
+            "person",
+            include_str!("../kinds/old/person-1.toml"),
+            include_str!("../kinds/old/person-1.md"),
+        ),
+        (
+            "project",
+            include_str!("../kinds/old/project-1.toml"),
+            include_str!("../kinds/old/project-1.md"),
+        ),
+    ] {
+        fs::write(store.root().join(format!("kinds/{name}.toml")), definition).unwrap();
+        fs::write(store.root().join(format!("kinds/{name}.md")), template).unwrap();
+        assert_eq!(
+            store.default_line(name),
+            "- Default: default revision 1, unedited; revision 2 is newer, so propose the update to the owner"
+        );
     }
 }
 
@@ -397,6 +426,18 @@ fn new_proposes_what_claude_inferred_and_verifies_what_the_owner_stated() {
         text.contains("status: current\n") && text.contains("verified: 2026-12-20\n"),
         "{text}"
     );
+    assert_eq!(store.kuma(&["check"]).0, Some(0));
+}
+
+#[test]
+fn a_topic_page_of_claude_is_in_use_at_once_and_one_from_outside_waits() {
+    let store = Store::new();
+    for (origin, status) in [("claude", "current"), ("external", "proposed")] {
+        let options = ["--summary", "Wood.", "--origin", origin];
+        let path = store.new_item(&[&["concept", "--title", "Timber"][..], &options].concat());
+        let text = store.read(&path);
+        assert!(text.contains(&format!("\nstatus: {status}\n")), "{text}");
+    }
     assert_eq!(store.kuma(&["check"]).0, Some(0));
 }
 

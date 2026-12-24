@@ -27,6 +27,9 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` asks for your yes before a rejected or replaced item is current again.
 - A dated line takes an address such as `<https://example.com/page>` as its source.
 - `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines; until then every save is refused.
+- A topic page explains its topic in text that links to its sources (K028), and Claude writes it without your answer. A store made earlier needs revision 2 of the kind `concept`, and every machine needs this `kuma` first.
+- A line that is no longer true moves to "Earlier" on the page of a person or a project. A store made earlier needs revision 2 of both kinds.
+- `kuma save` prints the lines beside a new one, and each source that left a topic page.
 - `kuma links` prints what points to an item and what it points to.
 - `kuma log` prints the running record, derived from the git history. It shows an answer only when the change of its commit agrees.
 - `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages with their summaries. It only counts items from outside that you have not confirmed.
