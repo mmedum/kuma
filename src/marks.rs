@@ -32,7 +32,7 @@ pub(crate) fn unsettled(store: &Path, sides: &Sides, tree: &str) -> Result<Vec<S
     let (this_commits, other_commits) = (commits(&sides.this)?, commits(&sides.other)?);
 
     let mut found = wrong_marks(&ancestor, &this, &other, &merged);
-    found.extend(returning_facts(&ancestor, [&this, &other], &merged));
+    found.extend(changed_facts(&ancestor, [&this, &other], &merged));
     found.extend(opposite_answers(&this_commits, &other_commits));
     for (commits, id, side, others) in [
         (&this_commits, &sides.this, &this, &by_other),
@@ -137,39 +137,44 @@ fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) ->
 }
 
 /// The files in which the merge brings back a fact that one side took away, because the other side
-/// moved it to another file. The same words on a new date are another fact, unless they moved.
-fn returning_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeSet<String> {
+/// moved it or gave it a new date, and the files from which it drops a fact that both sides keep,
+/// each on another page. The same words that a side adds on another date are another fact.
+fn changed_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeSet<String> {
     let facts =
         |files: &Files| -> BTreeSet<Fact> { files.values().flat_map(Version::facts).collect() };
-    let words = |files: &Files, path: &Path| {
-        let facts = files.get(path).map(Version::facts);
-        words_of(&facts.unwrap_or_default())
-    };
     let old = facts(ancestor);
+    let result = words_of(&facts(merged));
     let held = sides.map(|side| words_of(&facts(side)));
-    let moved = |fact: &Vec<String>| {
+    let moved = |words: &Vec<String>| {
         sides.iter().zip(&held).any(|(side, held)| {
-            held.contains(fact)
-                && ancestor.keys().any(|path| {
-                    words(ancestor, path).contains(fact) && !words(side, path).contains(fact)
+            held.contains(words)
+                && ancestor.iter().any(|(path, version)| {
+                    let here = side.get(path).map_or_default(Version::facts);
+                    let mut lost = version.facts().into_iter();
+                    lost.any(|fact| fact.0 == *words && !here.contains(&fact))
                 })
         })
     };
-    merged
-        .iter()
-        .filter(|(_, version)| {
-            version.facts().iter().any(|fact| {
-                (old.contains(fact) || moved(&fact.0))
-                    && held.iter().any(|side| !side.contains(&fact.0))
-            })
-        })
-        .map(|(path, _)| {
-            format!(
-                "{}: the merge would bring back a fact that one machine took away or changed",
-                path.display()
-            )
-        })
-        .collect()
+    let returns = |fact: &Fact| {
+        (old.contains(fact) || moved(&fact.0)) && held.iter().any(|side| !side.contains(&fact.0))
+    };
+    let vanishes =
+        |fact: &Fact| !result.contains(&fact.0) && held.iter().all(|side| side.contains(&fact.0));
+    let named = |files: &Files, wrong: &dyn Fn(&Fact) -> bool, what: &str| -> Vec<String> {
+        files
+            .iter()
+            .filter(|(_, version)| version.facts().iter().any(wrong))
+            .map(|(path, _)| format!("{}: the merge would {what}", path.display()))
+            .collect()
+    };
+    let back = "bring back a fact that one machine took away or changed";
+    let mut found = named(merged, &returns, back);
+    found.extend(named(
+        ancestor,
+        &vanishes,
+        "drop a fact that both machines keep",
+    ));
+    found.into_iter().collect()
 }
 
 /// The items for which one machine saved the owner's yes and the other the no. Git can join the

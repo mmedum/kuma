@@ -559,7 +559,8 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
             let mut present = words_of(after);
             present.retain(|words| dates(after, words) >= dates(before, words));
             for (other, (old, new)) in facts.iter().enumerate() {
-                known.extend(words_of(old).difference(&words_of(new)).cloned());
+                let lost = words_of(old).into_iter();
+                known.extend(lost.filter(|words| dates(new, words) < dates(old, words)));
                 if other != index {
                     present.extend(words_of(new));
                 }

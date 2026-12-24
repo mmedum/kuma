@@ -2211,8 +2211,17 @@ fn the_same_words_on_another_date_are_another_fact() {
         assert_eq!(code, Some(0), "{renews}: {stdout}{stderr}");
     }
 
-    // Claude can renew the date of its line, and a second one is a new fact.
+    // One of two lines of Claude moves to the history item.
     let [new, old] = ["2026-12-10", "2026-11-10"].map(|date| paid(date, "claude"));
+    let fixture = Fixture::without_remote();
+    fixture.write(JANE, &jane(&[&new, &old], "current"));
+    assert_eq!(fixture.save(&[JANE, "--yes", JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[&new], "current"));
+    fixture.write(HISTORY, &history(&[&old]));
+    let (code, stdout, stderr) = fixture.save(&[JANE, HISTORY]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+
+    // Claude can renew the date of its line, and a second one is a new fact.
     for (lines, expected) in [(&[&*new][..], 0), (&[&*new, &*old], 1)] {
         let fixture = Fixture::without_remote();
         fixture.write(JANE, &jane(&[&old], "current"));

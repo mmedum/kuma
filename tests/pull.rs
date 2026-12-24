@@ -884,6 +884,14 @@ fn a_fact_that_one_machine_took_away_does_not_come_back_through_a_move() {
             .is(3);
     }
 
+    // The other machine took the fact away, and this one gives it a new date on its page.
+    let m = Machines::with(&start);
+    m.save("two", &[(JANE, &sheds(&[], &[]))], &["--yes", JANE])
+        .is(0);
+    let renewed = fact.replace("2030-01-03", "2030-01-09");
+    m.save("one", &[(JANE, &sheds(&[&renewed], &[]))], &[])
+        .is(3);
+
     // A new line with the same words on another date is another fact.
     let m = Machines::with(&start);
     m.save("two", &[(JANE, &sheds(&[], &[]))], &["--yes", JANE])
@@ -891,6 +899,32 @@ fn a_fact_that_one_machine_took_away_does_not_come_back_through_a_move() {
     let again = fact.replace("2030-01-03", "2030-01-09");
     m.save("one", &[(JOHN, &page("John Roe", &[&again], &[]))], &[])
         .is(0);
+}
+
+#[test]
+fn a_fact_that_each_machine_keeps_on_another_page_does_not_go_away() {
+    let fact = "- 2030-01-03 | Lives in Oslo. | owner";
+    let with = page("John Roe", &[fact], &[]);
+    let touched = |page: String| page.replace("aliases: []", "aliases: [Bee]");
+    let m = Machines::with(&[(JANE, &sheds(&[], &[fact])), (JOHN, &with)]);
+    m.save(
+        "two",
+        &[(JANE, &sheds(&[], &[])), (JOHN, &touched(with.clone()))],
+        &[],
+    )
+    .is(0);
+    let remote = m.remote();
+    m.save(
+        "one",
+        &[
+            (JANE, &touched(sheds(&[], &[fact]))),
+            (JOHN, &page("John Roe", &[], &[])),
+        ],
+        &[],
+    )
+    .is(3)
+    .prints("people/jane-doe.md: the merge would drop a fact that both machines keep\npeople/john-roe.md: the merge would drop a fact that both machines keep\n");
+    m.only_saved(&remote);
 }
 
 #[test]
