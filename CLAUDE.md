@@ -62,11 +62,12 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 - Each rule of `kuma check` has a code from K001 in `src/finding.rs`. A code never changes meaning, so a new rule gets the next free code.
 - Each rule has a test in `tests/check.rs` that breaks one valid store minimally and expects exactly one finding.
   The valid store itself must pass with no finding, so every rule has an accepted input and a rejected one.
-- Watch each new test fail once, on the unfixed code or on a scratch copy with one planted fault.
+- Watch each test or case that you add fail once, on the unfixed code or on a scratch copy with one planted fault.
 - In each pull request's review, one reviewer plants about one fault per behavior that the change claims, at its guard or boundary, in the changed lines or the code they call.
   For a deleted check, the fault puts the check back. A review of fixes plants no faults.
-- A surviving fault that a caller could observe gets a test, or a case in an existing test.
-  It gets none only when it behaves the same (say why), is unreachable, or changes wording outside the contract, log text or speed.
+- When a caller could observe a surviving fault, test the behavior that the fault broke, not the fault itself, and check that the test fails on that fault.
+  The fault gets no test only when it behaves the same (say why), is unreachable, or changes wording outside the contract, log text or speed that the change does not claim.
+  Add a case to an existing test when only the input and its expected value differ and the cases share no state.
 - The reviewer tags each surviving fault; the builder follows the tag and brings a disagreement to the owner.
   The review report lists every surviving fault left without a test.
 - Set no coverage or mutation-score target.
