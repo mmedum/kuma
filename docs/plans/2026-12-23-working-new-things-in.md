@@ -1,6 +1,6 @@
 # Working new things in
 
-Started 2026-12-23. The first pull request of [the order](#order) is built; the others are not.
+Started 2026-12-23. The first two pull requests of [the order](#order) are built; the others are not.
 [Architecture](../architecture.md) describes what the code does.
 
 ## Goal
@@ -39,7 +39,7 @@ These changes need `--yes`:
 - other words in a dated line without a mark, whoever its source is, a mark added to it, or its removal;
 - other words in the title, the summary or the body of a `current` decision or fact, or its deletion;
 - another status of a `current` decision or fact, unless the item that replaces it is `current` in the same save;
-- new or other words in the plain sections of a person or a project, such as "Purpose", and another `state`;
+- new or other words in the plain sections of a page, such as "Purpose" of a project, and another `state`. Linked text on a topic page gets its own rule with the third pull request;
 - a change to the bytes of a raw file, or to the body of a source item without a `file`.
 
 These need none:

@@ -9,8 +9,10 @@ use regex::Regex;
 
 use crate::body;
 use crate::front_matter;
-use crate::kind::{CommitmentState, is_date};
+use crate::kind::is_date;
+use crate::kinds::Kinds;
 use crate::rules;
+use crate::words::{self, Reader, Words};
 
 /// An answer that Claude names for an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,13 +83,6 @@ impl Notes {
     clippy::expect_used,
     reason = "the pattern is a literal, and the tests run it"
 )]
-static COMMENTS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").expect("a valid pattern"));
-
-#[expect(
-    clippy::expect_used,
-    reason = "the pattern is a literal, and the tests run it"
-)]
 static LINKS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)").expect("a valid pattern"));
 
@@ -100,10 +95,10 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:> ?|[-*+] |[0-9]{1,9}[.)] |\[[ xX]\] )+").expect("a valid pattern")
 });
 
-/// The marks that may end a dated line.
-const MARKS: [&str; 2] = ["proposed", "set-aside"];
+/// The mark of a line that only says what its source says, and waits for no answer.
+const CLAIMED: &str = "claimed";
 
-/// The values of `status` that wait for an answer.
+/// The marks of a line and the values of `status` that wait for an answer.
 const WAITING: [&str; 2] = ["proposed", "set-aside"];
 
 /// What stands for the `status` of an item in [`Version::waiting`]. A line has more parts.
@@ -116,26 +111,27 @@ struct Line {
     /// The parts between the `|` separators with comments removed and runs of whitespace read
     /// as one, the mark included. An address as the source has no `<` and `>` around it.
     parts: Vec<String>,
+    /// Whether the line has a mark that waits for an answer.
     mark: bool,
+    /// Whether the line has the mark `claimed`.
+    claimed: bool,
 }
 
 impl Line {
     fn read(section: &str, text: &str) -> Option<Line> {
-        let mut parts: Vec<String> = COMMENTS
-            .replace_all(text, "")
+        let mut parts: Vec<String> = words::without_comments(text)
             .split('|')
             .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
             .collect();
         if parts.len() < 3 {
             return None;
         }
-        let mark = parts
-            .last()
-            .is_some_and(|last| MARKS.contains(&last.as_str()));
-        if mark && parts.len() < 4 {
+        let last = parts.last().map_or("", String::as_str);
+        let (mark, claimed) = (WAITING.contains(&last), last == CLAIMED);
+        if (mark || claimed) && parts.len() < 4 {
             return None;
         }
-        let source = parts.len() - 1 - usize::from(mark);
+        let source = parts.len() - 1 - usize::from(mark || claimed);
         let address = rules::address(&parts[source]).map(str::to_owned);
         if let Some(address) = address {
             parts[source] = address;
@@ -144,12 +140,17 @@ impl Line {
             section: section.to_owned(),
             parts,
             mark,
+            claimed,
         })
+    }
+
+    fn is_unmarked(&self) -> bool {
+        !self.mark && !self.claimed
     }
 
     /// The parts without the mark.
     fn unmarked(&self) -> &[String] {
-        let end = self.parts.len() - usize::from(self.mark);
+        let end = self.parts.len() - usize::from(!self.is_unmarked());
         &self.parts[..end]
     }
 
@@ -171,19 +172,31 @@ impl Line {
             .map_or_else(|| self.says(), |(_, _, what)| what)
     }
 
-    /// Whether the line states a fact: it has no mark, and it starts with a valid date.
-    fn is_fact(&self) -> bool {
-        !self.mark && self.parts[0].strip_prefix("- ").is_some_and(is_date)
+    fn fact(&self) -> Fact {
+        (self.words(), self.date().to_owned())
     }
 
-    /// Whether the line states as a fact what Claude inferred or took from outside: its source is
-    /// `claude`, an address or a file in `sources/`.
-    fn is_unconfirmed(&self) -> bool {
+    /// The words of [`Line::about`] as a reader sees them.
+    fn words(&self) -> Vec<String> {
+        let about = self.about().iter();
+        about.map(|part| words::visible(part)).collect()
+    }
+
+    fn date(&self) -> &str {
+        self.parts[0].strip_prefix("- ").unwrap_or("")
+    }
+
+    /// Whether the line is a dated one: a section of free text can hold others that look alike.
+    fn is_dated(&self) -> bool {
         let source = self.source();
-        self.is_fact()
-            && (source == "claude"
-                || rules::address(source).is_some()
-                || source.starts_with("sources/"))
+        is_date(self.date())
+            && rules::is_source(source)
+            && !(self.claimed && matches!(source, "owner" | "claude"))
+    }
+
+    /// Whether the line states a fact: a dated line without a mark.
+    fn is_fact(&self) -> bool {
+        self.is_unmarked() && self.is_dated()
     }
 
     /// The opening date, the state and the text of a commitment.
@@ -193,10 +206,19 @@ impl Line {
             return None;
         }
         let state = parts[1].as_str();
-        let word = state.split(' ').next().unwrap_or("");
-        CommitmentState::parse(word)?;
+        // Another text can start with the word of a state, such as "open house".
+        rules::read_state(state)?.ok()?;
         Some((parts[0].as_str(), state, &parts[2..parts.len() - 1]))
     }
+}
+
+/// The words of a dated line and its first date. The same words on another date are another fact,
+/// such as a rent that is paid each month.
+pub(crate) type Fact = (Vec<String>, String);
+
+/// The words of `facts`.
+pub(crate) fn words_of(facts: &BTreeSet<Fact>) -> BTreeSet<Vec<String>> {
+    facts.iter().map(|(words, _)| words.clone()).collect()
 }
 
 /// One version of a file, as the answers read it.
@@ -208,11 +230,17 @@ pub struct Version {
     /// Whether `origin` is `claude` or `external`, so that the owner did not state the item.
     inferred: bool,
     plain: BTreeSet<String>,
+    words: Words,
 }
 
 impl Version {
     /// Reads the dated lines, the plain lines and the `status` of a markdown file.
     pub fn read(text: &str) -> Version {
+        Version::read_as(text, Reader::Nothing)
+    }
+
+    /// Reads the file and the words that `reader` finds in it.
+    fn read_as(text: &str, reader: Reader) -> Version {
         let Ok(front_matter) = front_matter::parse(text) else {
             return Version::default();
         };
@@ -223,9 +251,14 @@ impl Version {
             .sum();
         let body = body::read(text, start);
         let mut lines = Vec::new();
+        let mut dated = Vec::new();
         let mut read: BTreeSet<usize> = body.headings.iter().map(|found| found.line).collect();
         for item in &body.items {
             if let Some(line) = Line::read(&item.section, &item.text) {
+                // A line that waits has an answer of its own, also without a valid source.
+                if line.mark || line.is_dated() {
+                    dated.push(item.line);
+                }
                 lines.push(line);
                 read.extend(item.line..=item.last_line);
             }
@@ -250,7 +283,22 @@ impl Version {
             title: front_matter.text("title").map(str::to_owned),
             inferred: matches!(front_matter.text("origin"), Some("claude" | "external")),
             plain,
+            words: Words::read(text, &front_matter, &dated, reader),
         }
+    }
+
+    /// Reads the file at this path from the store root, with the words that are facts in its kind.
+    /// Without the kinds, all words count.
+    pub(crate) fn of_file(path: &Path, text: &str, kinds: Option<&Kinds>) -> Version {
+        let version = Version::read_as(text, Reader::of(path, kinds));
+        // The text of a source item proposes and states nothing.
+        if path.starts_with("sources") {
+            return Version {
+                words: version.words,
+                ..Version::default()
+            };
+        }
+        version
     }
 
     /// The other text that a "forget this" can take away: each line of the body that is neither
@@ -289,6 +337,12 @@ impl Version {
             .collect()
     }
 
+    /// Each line that states a fact.
+    pub(crate) fn facts(&self) -> BTreeSet<Fact> {
+        let facts = self.lines.iter().filter(|line| line.is_fact());
+        facts.map(Line::fact).collect()
+    }
+
     fn status_waits(&self) -> bool {
         self.status
             .as_deref()
@@ -317,10 +371,25 @@ struct Others {
     moved: BTreeSet<Vec<String>>,
     /// What the lines without a mark say that they add.
     said: BTreeSet<Vec<String>>,
+    /// The words of the facts that the file holds on as many dates as before, or that another file
+    /// of the commit holds after it.
+    present: BTreeSet<Vec<String>>,
+    /// The words of the lines with the mark `claimed` that any file held before or holds after.
+    claims: BTreeSet<Vec<String>>,
     /// The titles of the new items with the status `current`.
     titles: BTreeSet<String>,
-    /// What the facts are about that any file of the commit held before.
+    /// The words of the facts that the file held before, on as many dates or more, or that another
+    /// file of the commit lost.
     known: BTreeSet<Vec<String>>,
+    /// The facts that the file held before.
+    held: BTreeSet<Fact>,
+}
+
+impl Others {
+    /// Whether a fact of the commit had the words of `line` before.
+    fn knows(&self, line: &Line) -> bool {
+        self.known.contains(&line.words()) || self.held.contains(&line.fact())
+    }
 }
 
 /// The lines of `a` that `b` lacks, each counted as often as it appears.
@@ -343,9 +412,6 @@ fn minus(a: &[Line], b: &[Line]) -> Vec<Line> {
 pub struct Change {
     /// Proposed or set-aside lines that lost their mark.
     pub confirmed: usize,
-    /// The ones among `confirmed` that can also be lines that went away beside another line that
-    /// was edited, which the edit resembles more.
-    pub unclear: usize,
     /// Proposed or set-aside lines that went away, commitments put back to the line that the store
     /// held before the proposal, and the `status` of a deleted item that waited.
     pub dropped: usize,
@@ -358,10 +424,15 @@ pub struct Change {
     /// The ones among `dropped` whose text the commit states without a mark elsewhere: in another
     /// section or file, or with another date.
     pub kept: usize,
-    /// What the change states as a fact that no proposal held: new lines without a mark and a new
-    /// `current` item that Claude inferred or took from outside, and a `rejected` or `replaced`
-    /// item that is `current` again.
+    /// What the change states as a fact that no proposal held: new lines without a mark that name
+    /// another source than the owner or that a claim held, a new `current` item that Claude
+    /// inferred or took from outside, and a `rejected` or `replaced` item that is `current` again.
     pub stated: usize,
+    /// Facts whose words went away: lines without a mark, and words outside the dated lines.
+    pub gone: usize,
+    /// New or changed words of a fact outside the dated lines, a `current` statement that stops
+    /// being one, and new lines that can be the changed words of a line that went away.
+    pub changed: usize,
     /// The new `status` when it left `proposed` or `set-aside`. A `status` that went away counts
     /// as `current`, because nothing says any more that the item waits.
     pub status: Option<String>,
@@ -372,11 +443,16 @@ impl Change {
     /// what goes away.
     fn needs_answer(&self, forgets: bool) -> bool {
         let gone = if forgets {
-            self.kept > 0 || self.confirmed > self.unclear
+            self.kept > 0 || self.changed > 0
         } else {
-            self.dropped > 0 || self.confirmed > 0
+            self.dropped > 0 || self.rewords()
         };
-        gone || self.altered > 0 || self.stated > 0 || self.status.is_some()
+        gone || self.confirmed > 0 || self.altered > 0 || self.stated > 0 || self.status.is_some()
+    }
+
+    /// Whether a fact lost or changed its words.
+    fn rewords(&self) -> bool {
+        self.gone > 0 || self.changed > 0
     }
 
     /// Whether `CHANGED` says what to do about a refused change.
@@ -389,7 +465,9 @@ impl Change {
     pub(crate) fn shows(&self, answer: Answer) -> bool {
         let status = self.status.as_deref();
         match answer {
-            Answer::Yes => self.confirmed > 0 || self.stated > 0 || status == Some("current"),
+            Answer::Yes => {
+                self.confirmed > 0 || self.stated > 0 || self.rewords() || status == Some("current")
+            }
             Answer::No => self.dropped + self.altered > 0 || status == Some("rejected"),
             Answer::Withdraw => self.dropped + self.altered > 0 || status == Some("replaced"),
         }
@@ -399,7 +477,10 @@ impl Change {
     fn agrees(&self, answer: Answer, forgets: bool) -> bool {
         let status = self.status.as_deref();
         let only = |wanted: &str| status.is_none_or(|status| status == wanted);
-        let nothing_stated = self.confirmed == 0 && self.stated == 0;
+        let nothing_stated = self.confirmed == 0
+            && self.stated == 0
+            && self.changed == 0
+            && (self.gone == 0 || forgets);
         self.shows(answer)
             && self.altered == 0
             && match answer {
@@ -435,24 +516,55 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
             minus(&new.lines, &old.lines)
         })
         .collect();
-    let known: BTreeSet<Vec<String>> = edits
+    let versions = || {
+        edits
+            .iter()
+            .flat_map(|edit| edit.old.iter().chain(&edit.new))
+    };
+    let facts = |side: &Option<Version>| side.as_ref().map_or_default(Version::facts);
+    let facts: Vec<_> = edits
         .iter()
-        .filter_map(|edit| edit.old.as_ref())
-        .flat_map(|old| old.lines.iter().filter(|line| line.is_fact()))
-        .map(|line| line.about().to_vec())
+        .map(|edit| (facts(&edit.old), facts(&edit.new)))
+        .collect();
+    let dates = |facts: &BTreeSet<Fact>, words: &Vec<String>| {
+        facts.iter().filter(|(other, _)| other == words).count()
+    };
+    let claims: BTreeSet<Vec<String>> = versions()
+        .flat_map(|version| version.lines.iter().filter(|line| line.claimed))
+        .map(Line::words)
+        .collect();
+    let pairs: Vec<words::Pair> = edits
+        .iter()
+        .map(|edit| {
+            let [old, new] = [&edit.old, &edit.new].map(|side| side.as_ref().map(|v| &v.words));
+            (edit.path.as_path(), old, new)
+        })
         .collect();
     edits
         .iter()
         .enumerate()
         .map(|(index, edit)| {
-            let lines = |mark: bool| {
+            let lines = |waits: bool| {
                 added
                     .iter()
                     .enumerate()
                     .filter(move |(other, _)| *other != index)
                     .flat_map(|(_, lines)| lines)
-                    .filter(move |line| line.mark == mark)
+                    .filter(move |line| if waits { line.mark } else { line.is_unmarked() })
             };
+            // A fact of this file, or one that moved here because its own file lost it.
+            let (before, after) = &facts[index];
+            let mut known = words_of(before);
+            known.retain(|words| dates(after, words) <= dates(before, words));
+            let mut present = words_of(after);
+            present.retain(|words| dates(after, words) >= dates(before, words));
+            for (other, (old, new)) in facts.iter().enumerate() {
+                let lost = words_of(old).into_iter();
+                known.extend(lost.filter(|words| dates(new, words) < dates(old, words)));
+                if other != index {
+                    present.extend(words_of(new));
+                }
+            }
             let others = Others {
                 moved: lines(true).map(|line| line.parts.clone()).collect(),
                 said: lines(false).map(|line| line.says().to_vec()).collect(),
@@ -463,9 +575,16 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
                     .filter(|new| new.status.as_deref() == Some("current"))
                     .filter_map(|new| new.title.clone())
                     .collect(),
-                known: known.clone(),
+                known,
+                held: before.clone(),
+                present,
+                claims: claims.clone(),
             };
-            (edit.path.clone(), change_of(edit, &others))
+            let mut change = change_of(edit, &others);
+            let words = words::change(&pairs, index);
+            change.gone += words.gone;
+            change.changed += words.changed;
+            (edit.path.clone(), change)
         })
         .collect()
 }
@@ -510,11 +629,11 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
         .filter(|line| line.mark)
         .partition(|line| others.moved.contains(&line.parts));
     for line in stayed {
-        // The same line with a mark, in any section, is no answer: it was set aside, or a fix
-        // to fit a kind moved it.
+        // The same line with a mark, in any section, is no answer: it was set aside, it became a
+        // claim of its source, or a fix to fit a kind moved it.
         if let Some(index) = added
             .iter()
-            .position(|other| other.mark && other.unmarked() == line.unmarked())
+            .position(|other| !other.is_unmarked() && other.unmarked() == line.unmarked())
         {
             added.remove(index);
             continue;
@@ -530,8 +649,8 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
             None => gone.push(line),
         }
     }
-    let mut edited: Vec<&Line> = removed.iter().filter(|line| line.is_fact()).collect();
-    gone.extend(confirm(plain, &mut added, &mut edited, &mut result));
+    count_words(&added, &removed, others, &mut result);
+    gone.extend(confirm(plain, &mut added, others, &mut result));
     // A line that another file takes over with its mark waits there, unless it also stays here
     // without the mark.
     let (commitments, plain): (Vec<&Line>, Vec<&Line>) = moved
@@ -545,13 +664,13 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
             Some(Stays::PutBack) | None => {}
         }
     }
-    confirm(plain, &mut added, &mut edited, &mut result);
+    confirm(plain, &mut added, others, &mut result);
 
     for line in gone {
         result.dropped += 1;
         let here = added
             .iter()
-            .position(|other| !other.mark && other.says() == line.says());
+            .position(|other| other.is_unmarked() && other.says() == line.says());
         if let Some(index) = here {
             added.remove(index);
         }
@@ -560,10 +679,17 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
         }
         result.reworded |= line.commitment().is_some()
             && added.iter().any(|other| {
-                !other.mark && other.section == line.section && other.commitment().is_some()
+                other.is_unmarked() && other.section == line.section && other.commitment().is_some()
             });
     }
-    result.stated = unconfirmed(&added, &removed, &others.known, &others.said);
+    // A line is not new when a fact of the commit had its words before, as for a new date, a new
+    // state of a commitment or a move.
+    let news = added.iter().filter(|line| {
+        line.is_fact()
+            && !others.knows(line)
+            && (line.source() != "owner" || others.claims.contains(&line.words()))
+    });
+    result.stated = news.count();
     if old.status_waits() && !new.status_waits() {
         let status = new.status.as_deref().unwrap_or("current");
         result.status = Some(status.to_owned());
@@ -586,7 +712,7 @@ enum Stays {
 fn take_commitment(added: &mut Vec<Line>, line: &Line, earlier: &[Version]) -> Option<Stays> {
     let (date, state, what) = line.commitment()?;
     let same = |other: &Line| {
-        !other.mark
+        other.is_unmarked()
             && other.section == line.section
             && other
                 .commitment()
@@ -609,11 +735,12 @@ fn take_commitment(added: &mut Vec<Line>, line: &Line, earlier: &[Version]) -> O
 /// returns the ones without one.
 ///
 /// A confirmed line keeps its date and text when the owner restated it, or keeps its source when it
-/// was edited. All restated lines pair first, so an edit cannot take a restated line.
+/// was edited. All restated lines pair first, so an edit cannot take a restated line. A fact that
+/// got another date or form is no edited proposal.
 fn confirm<'a>(
     mut lines: Vec<&'a Line>,
     added: &mut Vec<Line>,
-    edited: &mut Vec<&Line>,
+    others: &Others,
     result: &mut Change,
 ) -> Vec<&'a Line> {
     let without_source = |line: &Line| {
@@ -624,75 +751,40 @@ fn confirm<'a>(
         let mut unpaired = Vec::new();
         for line in lines {
             let found = added.iter().position(|other| {
-                !other.mark
+                other.is_unmarked()
                     && other.section == line.section
                     && other.commitment().is_none()
                     && if restated {
                         without_source(other) == without_source(line)
                     } else {
-                        other.source() == line.source()
+                        other.source() == line.source() && !others.knows(other)
                     }
             });
             let Some(index) = found else {
                 unpaired.push(line);
                 continue;
             };
-            let taken = added.remove(index);
+            added.remove(index);
             result.confirmed += 1;
-            let closer = edited.iter().position(|other| {
-                other.section == taken.section
-                    && other.source() == taken.source()
-                    && shared_words(other, &taken) > shared_words(line, &taken)
-            });
-            if let Some(index) = closer
-                && !restated
-            {
-                edited.remove(index);
-                result.unclear += 1;
-            }
         }
         lines = unpaired;
     }
     lines
 }
 
-/// How many different words two lines share in what they say.
-fn shared_words(a: &Line, b: &Line) -> usize {
-    let words = |line: &Line| -> BTreeSet<String> {
-        let words = line.says().iter().flat_map(|part| part.split(' '));
-        words.map(str::to_owned).collect()
-    };
-    words(a).intersection(&words(b)).count()
-}
-
-/// How many of the `added` lines state as a fact something new that the owner did not say.
-///
-/// A line is not new when a fact of the commit was about the same before, as for a new date, a new
-/// state of a commitment or a move, or when it keeps the source of a removed line, as for an edit.
-fn unconfirmed(
-    added: &[Line],
-    removed: &[Line],
-    known: &BTreeSet<Vec<String>>,
-    said: &BTreeSet<Vec<String>>,
-) -> usize {
-    let mut edited: Vec<&Line> = removed
+/// Counts the facts among the `removed` lines whose words no fact of the commit holds any more, and
+/// the new facts of the same section, which can be their changed words.
+fn count_words(added: &[Line], removed: &[Line], others: &Others, result: &mut Change) {
+    let gone: Vec<&Line> = removed
         .iter()
-        .filter(|line| line.is_fact())
-        // A line that is still stated somewhere was not edited into another one.
-        .filter(|line| {
-            !said.contains(line.says()) && !added.iter().any(|other| other.about() == line.about())
-        })
+        .filter(|line| line.is_fact() && !others.present.contains(&line.words()))
         .collect();
-    added
+    result.gone = gone.len();
+    let new = added
         .iter()
-        .filter(|line| line.is_unconfirmed() && !known.contains(line.about()))
-        .filter(|line| {
-            let found = edited
-                .iter()
-                .position(|other| other.source() == line.source());
-            found.map(|index| edited.remove(index)).is_none()
-        })
-        .count()
+        .filter(|line| line.is_fact() && !others.knows(line));
+    let changed = new.filter(|line| gone.iter().any(|other| other.section == line.section));
+    result.changed = changed.count();
 }
 
 /// Why the answers disagree with the changes, one message per item. `forgets` says that the commit
@@ -730,14 +822,16 @@ pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool
         if change.kept == 0 && change.agrees(*answer, forgets) {
             continue;
         }
-        if change.changes_commitment() || (change.reworded && *answer == Answer::Yes) {
+        if change.kept == 0 && change.dropped > 0 && change.rewords() {
+            messages.push(format!("{}: {BOTH}", path.display()));
+        } else if change.changes_commitment() || (change.reworded && *answer == Answer::Yes) {
             messages.push(format!("{}: {CHANGED}", path.display()));
         } else if change.kept > 0 {
             messages.push(format!("{}: {KEPT}", path.display()));
         } else {
             let needs = match answer {
                 Answer::Yes => {
-                    "a proposed or set-aside line that lost its mark, `status` going to `current`, or a fact that the owner did not state, and no proposed line that went away"
+                    "a proposed or set-aside line that lost its mark, `status` going to `current`, a fact that the owner did not state, or changed words of a fact, and no proposed line that went away"
                 }
                 Answer::No => {
                     "a proposed or set-aside line or item that went away, or `status` going to `rejected`, and nothing in the same file that needs --yes"
@@ -746,8 +840,13 @@ pub fn disagreements(notes: &Notes, changes: &[(PathBuf, Change)], forgets: bool
                     "a proposed or set-aside line or item that went away, or `status` going to `replaced`, and no other answer in the same file"
                 }
             };
+            let free = if change.needs_answer(forgets) {
+                ""
+            } else {
+                ". It needs no answer, so save it without the option"
+            };
             messages.push(format!(
-                "{}: {} needs {needs}; the change of the file does not show that",
+                "{}: {} needs {needs}; the change of the file does not show that{free}",
                 path.display(),
                 answer.option()
             ));
@@ -767,6 +866,12 @@ const KEPT: &str = "a proposal goes away here, and the same save states it as a 
 /// The message for a commitment that loses its mark and changes in the same save.
 const CHANGED: &str = "a proposed commitment loses its mark and changes its state or text in one save; for the owner's yes, remove only the mark and save with --yes, then change the state or the text in a later save; for a no, delete the line or put back the exact line from before the proposal, and save with --no";
 
+/// The message for a file that loses a proposal and the words of a fact in one save.
+const BOTH: &str = "a proposal and the words of a fact go away in one save, and one save takes one kind of answer for a file. When they moved, name the other file in the save too. Otherwise first take away only the proposal and save with --no or --withdraw, then change or delete the fact and save with --yes. When the item itself waits, start with the fact";
+
+/// The message for a fact that loses or changes its words.
+const REWORDED: &str = "the change takes away or changes the words of a fact, or adds words to one; name the owner's yes with --yes, or put the words back and add what is new as a line of its own. When the words moved, name the other file in the save too";
+
 /// What to do about a change that needs an answer and has none.
 fn missing(change: &Change, forgets: bool) -> String {
     if change.changes_commitment() {
@@ -776,8 +881,17 @@ fn missing(change: &Change, forgets: bool) -> String {
         return KEPT.to_owned();
     }
     let status = change.status.as_deref();
-    if change.confirmed == 0 && change.dropped == 0 && status.is_none() {
-        return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`".to_owned();
+    let answers = change.confirmed > 0 || change.dropped > 0 || status.is_some();
+    if change.dropped > 0 && change.rewords() && !forgets {
+        return BOTH.to_owned();
+    }
+    // A "forget this" frees the proposal that went away, and not the changed words.
+    let freed = forgets && change.confirmed == 0 && status.is_none();
+    if change.rewords() && (!answers || freed) {
+        return REWORDED.to_owned();
+    }
+    if !answers {
+        return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it".to_owned();
     }
     let forgets = if forgets {
         "; a new line in `erased.md` frees only what goes away"
@@ -989,26 +1103,121 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_line_beside_an_edited_one_is_unclear() {
-        let fact = "- 2026-12-10 | Jane likes oak and beech and Ann. | claude";
-        let edited = "- 2026-12-10 | Jane likes oak and beech. | claude";
-        let both = format!("{P}\n{fact}");
-        let result = commit(&[("a.md", Some(&both), Some(edited))]).remove(0);
-        assert_eq!((result.confirmed, result.unclear), (1, 1));
-        let reworded = "- 2026-12-20 | Builds the red shed. | claude";
-        let result = commit(&[("a.md", Some(&both), Some(reworded))]).remove(0);
-        assert_eq!((result.confirmed, result.unclear), (1, 0));
-        // The other line resembles the edit as much, or has another source, section or no date.
-        let paints = "- 2026-12-20 | Paints the red shed. | claude";
-        for other in [
-            "- 2026-12-10 | Sells the shed. | claude",
-            "- 2026-12-10 | Paints the red shed. | owner",
-            "\n\n## B\n\n- 2026-12-10 | Paints the red shed. | claude",
-            "- Ann | Paints the red shed. | claude",
+    fn a_fact_keeps_its_words_until_a_yes() {
+        let tea = "- 2026-12-10 | Likes [tea](../a.md). | owner";
+        let coffee = "- 2026-12-10 | Likes coffee. | owner";
+        let open = "- 2026-12-10 | open | Pay Ann | owner";
+        let of = |old: &str, new: &str| {
+            let result = commit(&[("a.md", Some(old), Some(new))]).remove(0);
+            (result.gone, result.changed)
+        };
+        for (old, new, expected) in [
+            (tea, coffee, (1, 1)),
+            (tea, "", (1, 0)),
+            (tea, "- 2026-12-10 | Likes tea. | owner | proposed", (1, 0)),
+            (
+                tea,
+                "- 2026-12-10 | Likes tea. | sources/a.md | claimed",
+                (1, 0),
+            ),
+            (&format!("{tea}\n{coffee}"), tea, (1, 0)),
+            (
+                tea,
+                "- 2026-12-11 | Likes [coffee](../a.md). | owner",
+                (1, 1),
+            ),
+            (open, &open.replace("Ann", "Bo"), (1, 1)),
+            // The line that is new stands in another section.
+            (tea, &format!("\n\n## B\n\n{coffee}"), (1, 0)),
+            // The same words: another date, state, source, link, place, or one of two copies.
+            (tea, &tea.replace("12-10", "12-12"), (0, 0)),
+            (tea, "- 2026-12-10 | Likes tea. | claude", (0, 0)),
+            (tea, &format!("\n\n## B\n\n{tea}"), (0, 0)),
+            (&format!("{tea}\n{tea}"), tea, (0, 0)),
+            (open, &open.replace("open", "done 2026-12-12"), (0, 0)),
+            // A line beside it, and a line with a mark or without a date.
+            (tea, &format!("{coffee}\n{tea}"), (0, 0)),
+            (P, T, (0, 0)),
+            ("- Ann | Likes tea. | owner", "", (0, 0)),
         ] {
-            let both = format!("{P}\n{other}");
-            let result = commit(&[("a.md", Some(&both), Some(paints))]).remove(0);
-            assert_eq!((result.confirmed, result.unclear), (1, 0), "{other}");
+            assert_eq!(of(old, new), expected, "{old:?} -> {new:?}");
+        }
+        // A "forget this" that takes one line away and renews the date of another.
+        let both = format!("{tea}\n{coffee}");
+        assert_eq!(of(&both, &tea.replace("12-10", "12-12")), (1, 0));
+        // The words move to another file, or stay in one of two.
+        for (old, new) in [(None, Some(tea)), (Some(tea), Some(tea))] {
+            let result = commit(&[("a.md", Some(tea), None), ("b.md", old, new)]);
+            assert_eq!((result[0].gone, result[0].changed), (0, 0));
+        }
+    }
+
+    #[test]
+    fn a_claim_becomes_a_fact_only_with_a_yes() {
+        let claim = "- 2026-12-10 | Prices rise. | sources/a.md | claimed";
+        let fact = "- 2026-12-10 | Prices rise. | sources/a.md";
+        let owner = "- 2026-12-11 | Prices rise. | owner";
+        let none = Change::default();
+        let stated = Change {
+            stated: 1,
+            ..Change::default()
+        };
+        for (old, new, expected) in [
+            ("", claim, &none),
+            (claim, "", &none),
+            (
+                claim,
+                "- 2026-12-10 | Prices may rise. | sources/a.md | claimed",
+                &none,
+            ),
+            (
+                claim,
+                "- 2026-12-10 | Prices rise. | claude | proposed",
+                &none,
+            ),
+            (claim, fact, &stated),
+            (claim, owner, &stated),
+            (claim, &format!("{claim}\n{owner}"), &stated),
+            (fact, &format!("{claim}\n{fact}"), &none),
+            // An address reads the same with and without `<` and `>`, under each mark.
+            (
+                "- 2026-12-10 | Prices rise. | https://example.org/a | proposed",
+                "- 2026-12-10 | Prices rise. | <https://example.org/a> | claimed",
+                &none,
+            ),
+            // A proposal that turns out to be a claim of its source stays open to the owner's yes.
+            (&format!("{fact} | proposed"), claim, &none),
+        ] {
+            let result = commit(&[("a.md", Some(old), Some(new))]).remove(0);
+            assert_eq!(&result, expected, "{old:?} -> {new:?}");
+        }
+        let result = commit(&[
+            ("a.md", Some(claim), Some(claim)),
+            ("b.md", None, Some(owner)),
+        ]);
+        assert_eq!((&result[0], &result[1]), (&none, &stated));
+        // The claim is as new as the fact that repeats it.
+        let result = commit(&[("a.md", None, Some(claim)), ("b.md", None, Some(owner))]);
+        assert_eq!((&result[0], &result[1]), (&none, &stated));
+        // A proposal goes away when only a claim says the same, here or on another page.
+        let dropped = Change {
+            dropped: 1,
+            ..Change::default()
+        };
+        let proposed = "- 2026-12-10 | Prices rise. | claude | proposed";
+        let result = commit(&[
+            ("a.md", Some(proposed), Some("")),
+            ("b.md", None, Some(claim)),
+        ]);
+        assert_eq!((&result[0], &result[1]), (&dropped, &none));
+        for new in [
+            claim.to_owned(),
+            claim
+                .replace("rise", "may rise")
+                .replace("sources/a.md", "claude"),
+        ] {
+            let result = commit(&[("a.md", Some(proposed), Some(&new))]).remove(0);
+            assert_eq!(result, dropped, "{new}");
         }
     }
 
@@ -1044,23 +1253,24 @@ mod tests {
             // From the owner, or not stated as a fact.
             ("", &format!("{guess} | proposed"), 0),
             ("", "- 2026-12-10 | Pay 10 euro. | owner", 0),
-            ("", "- 2026-12-10 | Pay 10 euro. | people/ann.md", 0),
+            ("", "- 2026-12-10 | Pay 10 euro. | people/ann.md", 1),
             ("", &format!("{mail} | proposed"), 0),
             ("", "- a note | with bars | https://example.org/a", 0),
-            // A line that exists: renewed, edited, reordered, or with another source.
-            (mail, &mail.replace("12-10", "12-12"), 0),
-            (guess, &guess.replace("12-10", "12-12"), 0),
-            (guess, &guess.replace("10 euro", "12 euro"), 0),
-            ("- 2026-12-10 | Pay 10 euro. | owner", guess, 0),
-            (mail, &mail.replace("10 euro", "10 euro in May"), 0),
-            (&format!("{mail}\n{other}"), &format!("{other}\n{mail}"), 0),
-            ("- 2026-12-10 | Pay 10 euro. | owner", mail, 0),
-            (mail, &mail.replace(['<', '>'], ""), 0),
+            // Other words, also with the source of the line that they take the place of.
+            (guess, &guess.replace("10 euro", "12 euro"), 1),
+            (mail, &mail.replace("10 euro", "10 euro in May"), 1),
             (
                 mail,
                 &mail.replace(['<', '>'], "").replace("10 euro", "12 euro"),
-                0,
+                1,
             ),
+            // A line that exists: renewed, reordered, or with another source.
+            (mail, &mail.replace("12-10", "12-12"), 0),
+            (guess, &guess.replace("12-10", "12-12"), 0),
+            ("- 2026-12-10 | Pay 10 euro. | owner", guess, 0),
+            (&format!("{mail}\n{other}"), &format!("{other}\n{mail}"), 0),
+            ("- 2026-12-10 | Pay 10 euro. | owner", mail, 0),
+            (mail, &mail.replace(['<', '>'], ""), 0),
             // A commitment that changes its state, also with another source.
             (bill, &bill.replace("open", "done 2026-12-12"), 0),
             (
@@ -1068,8 +1278,7 @@ mod tests {
                 &bill.replace("open", "done 2026-12-12"),
                 0,
             ),
-            // Two new lines are no edit of one.
-            (mail, &format!("{other}\n{other}"), 1),
+            (mail, &format!("{other}\n{other}"), 2),
         ] {
             assert_eq!(count(old, new), expected, "{old:?} -> {new:?}");
         }
@@ -1150,6 +1359,16 @@ mod tests {
             stated: 1,
             ..change
         };
+        // Beside a proposal that went away or that the owner confirmed.
+        let reworded = |gone: usize, changed: usize| Change {
+            gone,
+            changed,
+            ..Change::default()
+        };
+        let beside = |gone: usize, changed: usize| Change {
+            dropped: 1,
+            ..reworded(gone, changed)
+        };
         let kept = |change: Change| Change { kept: 1, ..change };
         let altered = |change: Change| Change {
             altered: 1,
@@ -1178,6 +1397,15 @@ mod tests {
             (Answer::Yes, stated(of(1, 0, None)), true),
             (Answer::No, stated(of(0, 1, None)), false),
             (Answer::Withdraw, stated(of(0, 1, None)), false),
+            (Answer::Yes, reworded(1, 0), true),
+            (Answer::Yes, reworded(0, 1), true),
+            (Answer::No, reworded(1, 0), false),
+            (Answer::Withdraw, reworded(0, 1), false),
+            (Answer::No, beside(1, 0), false),
+            (Answer::No, beside(0, 1), false),
+            (Answer::Withdraw, beside(1, 0), false),
+            (Answer::Withdraw, beside(0, 1), false),
+            (Answer::Yes, beside(1, 0), false),
             (Answer::Yes, kept(of(0, 1, None)), false),
             (Answer::No, kept(of(0, 1, None)), false),
             (Answer::Withdraw, kept(of(0, 1, None)), false),
@@ -1193,6 +1421,21 @@ mod tests {
             let messages = disagreements(&notes, &[(item.clone(), found)], false);
             assert_eq!(messages.is_empty(), agrees, "{answer:?}: {messages:?}");
         }
+        // A "forget this" frees what goes away, so a no covers the proposal beside it.
+        for (found, agrees) in [(beside(1, 0), true), (beside(0, 1), false)] {
+            let notes = Notes {
+                answers: vec![(Answer::No, item.clone())],
+                ..Notes::default()
+            };
+            let messages = disagreements(&notes, &[(item.clone(), found)], true);
+            assert_eq!(messages.is_empty(), agrees, "{messages:?}");
+        }
+        // The message for changed words in a "forget this" names the one answer that works.
+        let messages = disagreements(&Notes::default(), &[(item, beside(0, 1))], true);
+        assert!(
+            messages[0].contains("changes the words of a fact"),
+            "{messages:?}"
+        );
     }
 
     #[test]
@@ -1227,14 +1470,14 @@ mod tests {
                 true,
                 true,
             ),
+            (Change { gone: 1, ..none() }, true, false),
             (
                 Change {
-                    confirmed: 1,
-                    unclear: 1,
+                    changed: 1,
                     ..none()
                 },
                 true,
-                false,
+                true,
             ),
             (
                 Change {

@@ -149,16 +149,20 @@ fn drop_unproven_answers(store: &Path, commits: &mut [Commit]) -> Result<(), Err
             }
         }
     }
-    let mut versions = save::blobs(store, &objects)?
-        .into_iter()
-        .map(|bytes| bytes.map(|bytes| Version::read(&save::text(&bytes))));
+    let mut blobs = save::blobs(store, &objects)?.into_iter();
+    // The kinds can have changed since the commit, so every word of an item counts.
+    let mut version = |file: &str| {
+        let bytes = blobs.next()??;
+        let text = save::text(&bytes);
+        Some(Version::of_file(Path::new(file), &text, None))
+    };
     for commit in commits {
         let mut edits: Vec<Vec<Edit>> = Vec::new();
         edits.resize_with(commit.parents.len().max(1), Vec::new);
         for file in files_of(commit) {
-            let new = versions.next().flatten();
+            let new = version(&file);
             for (index, against) in edits.iter_mut().enumerate() {
-                let old = commit.parents.get(index).and_then(|_| versions.next()?);
+                let old = commit.parents.get(index).and_then(|_| version(&file));
                 against.push(Edit {
                     path: PathBuf::from(&file),
                     old,

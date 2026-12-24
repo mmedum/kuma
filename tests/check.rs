@@ -627,6 +627,68 @@ fn k009_accepts_the_proposed_mark() {
 }
 
 #[test]
+fn k009_takes_the_mark_claimed_only_with_a_source_that_claims() {
+    let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    for (source, valid) in [
+        (SOURCE, true),
+        (PLAN_PDF, true),
+        ("concepts/timber.md", true),
+        ("<https://example.com/a>", true),
+        ("owner", false),
+        ("claude", false),
+        (PROJECT, false),
+        (FACT, false),
+    ] {
+        let store = Store::valid();
+        let number = store.line_of(PERSON, line);
+        store.edit(
+            PERSON,
+            line,
+            &line.replace("owner", &format!("{source} | claimed")),
+        );
+        let expected: &[(&str, usize, &str)] = if valid {
+            &[]
+        } else {
+            &[(PERSON, number, "K009")]
+        };
+        assert_findings(&store.check(), expected);
+    }
+    for (path, from, to, code) in [
+        (
+            PROJECT,
+            "- 2026-12-01 | open | Order the larch boards | owner",
+            format!("- 2026-12-01 | open | Order the larch boards | {SOURCE} | claimed"),
+            "K009",
+        ),
+        (
+            PROJECT,
+            "- 2026-12-01 | open | Order the larch boards | owner",
+            format!("- 2026-12-01 | done 2026-12-05 | Order the larch boards | {SOURCE} | claimed"),
+            "K009",
+        ),
+        (
+            PERSON,
+            line,
+            format!(
+                "- 2026-12-01 | She builds the shed in March. | {PROJECT} | claimed <!-- x -->"
+            ),
+            "K009",
+        ),
+        (
+            PERSON,
+            line,
+            "- 2026-12-01 | She builds the shed in March. | concepts/none.md | claimed".to_owned(),
+            "K025",
+        ),
+    ] {
+        let store = Store::valid();
+        let number = store.line_of(path, from);
+        store.edit(path, from, &to);
+        assert_findings(&store.check(), &[(path, number, code)]);
+    }
+}
+
+#[test]
 fn k009_rejects_a_commitment_with_an_unknown_state() {
     let store = Store::valid();
     store.edit(PROJECT, "| open |", "| maybe |");

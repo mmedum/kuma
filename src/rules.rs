@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use pulldown_cmark::HeadingLevel;
 use regex::Regex;
 
-use crate::body::{self, Body, LinkForm};
+use crate::body::{self, Body, COMMENTS, LinkForm};
 use crate::check;
 use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter::{self, FrontMatter, ParseError, Value};
@@ -564,13 +564,6 @@ pub fn too_many_related(doc: &Document) -> Vec<Finding> {
         .collect()
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "the pattern is a literal, and the tests run it"
-)]
-static COMMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"<!--.*?-->").expect("a valid pattern"));
-
 /// The form that a dated line must have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LineForm {
@@ -583,7 +576,7 @@ enum LineForm {
 }
 
 /// The marks that may end a dated line.
-const MARKS: [&str; 2] = ["proposed", "set-aside"];
+const MARKS: [&str; 3] = ["proposed", "set-aside", "claimed"];
 
 #[expect(
     clippy::expect_used,
@@ -626,7 +619,7 @@ pub fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
         .iter()
         .filter_map(|item| {
             let form = line_form(doc, &item.section)?;
-            dated_line_error(&COMMENT.replace_all(&item.text, ""), form)
+            dated_line_error(&COMMENTS.replace_all(&item.text, ""), form)
                 .map(|message| doc.finding(item.line, Rule::InvalidDatedLine, message))
         })
         .collect()
@@ -722,7 +715,7 @@ pub fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
         .filter(|item| line_form(doc, &item.section).is_some())
         .filter_map(|item| {
             // Each part with comments removed and runs of whitespace read as one.
-            let parts: Vec<String> = COMMENT
+            let parts: Vec<String> = COMMENTS
                 .replace_all(&item.text, "")
                 .split('|')
                 .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -772,13 +765,13 @@ pub(crate) fn address(source: &str) -> Option<&str> {
 
 /// Whether `value` is a source of a dated line: `owner`, `claude`, a path in the store, or an
 /// address (D-22).
-fn is_source(value: &str) -> bool {
+pub(crate) fn is_source(value: &str) -> bool {
     value == "owner" || value == "claude" || address(value).is_some() || is_store_path(value)
 }
 
 /// The state of a commitment, or why the text is not a state; `None` for text that is not
 /// written as a state, such as "open house", which a plain line may hold.
-fn read_state(text: &str) -> Option<Result<CommitmentState, ()>> {
+pub(crate) fn read_state(text: &str) -> Option<Result<CommitmentState, ()>> {
     let (word, date) = text
         .split_once(' ')
         .map_or((text, None), |(word, date)| (word, Some(date.trim())));
@@ -819,6 +812,7 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
         ));
     }
     let write = Some(format!("write the line as {expected}"));
+    let claimed = parts.last() == Some(&"claimed");
     if parts.iter().any(|part| part.is_empty()) {
         return write;
     }
@@ -833,6 +827,9 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
             "the source is `owner`, `claude`, the path of a file in the store, or an address such as `<https://example.com/page>`: {expected}"
         ));
     }
+    if claimed && matches!(parts.last(), Some(&("owner" | "claude"))) {
+        return Some(CLAIM.to_owned());
+    }
     let middle = &parts[1..parts.len() - 1];
     let state = if middle.len() > 1 {
         read_state(middle[0])
@@ -844,7 +841,45 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
         (LineForm::Either, Some(Ok(state))) => state != CommitmentState::Open,
         _ => false,
     };
+    if claimed && valid && matches!(state, Some(Ok(_))) {
+        return Some(
+            "a commitment cannot carry the mark `claimed`; write what the source says as a line without a state in another section".to_owned(),
+        );
+    }
     if valid { None } else { write }
+}
+
+/// The message for a claim whose source is nothing that claims.
+const CLAIM: &str = "the source of a line with the mark `claimed` is a file in `sources/`, an address or a concept page; mark what Claude infers `proposed`";
+
+/// K009: the source of a line with the mark `claimed` is a page that is no topic.
+pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
+    let Some(body) = doc.readable_body() else {
+        return Vec::new();
+    };
+    let is_topic = |source: &str| match index.places.get(Path::new(source)) {
+        Some(Place::Item(kind)) => index.kinds[*kind].name == "concept",
+        _ => false,
+    };
+    body.items
+        .iter()
+        .filter_map(|item| {
+            let form = line_form(doc, &item.section)?;
+            let line = COMMENTS.replace_all(&item.text, "");
+            if dated_line_error(&line, form).is_some() {
+                return None;
+            }
+            let mut parts = line.rsplit('|').map(str::trim);
+            let claimed = parts.next() == Some("claimed");
+            let source = parts.next()?;
+            // A path that names no file is K025's.
+            let wrong = index.files.contains(Path::new(source))
+                && !source.starts_with("sources/")
+                && !is_topic(source);
+            (claimed && wrong)
+                .then(|| doc.finding(item.line, Rule::InvalidDatedLine, CLAIM.to_owned()))
+        })
+        .collect()
 }
 
 /// The files of the store that the dated lines of `body` name as their source.
@@ -855,7 +890,7 @@ pub(crate) fn sources(body: &Body) -> Vec<PathBuf> {
     body.items
         .iter()
         .filter_map(|item| {
-            let line = COMMENT.replace_all(&item.text, "");
+            let line = COMMENTS.replace_all(&item.text, "");
             let (_, line) = line.split_once(' ')?;
             let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
             while parts.last().is_some_and(|last| MARKS.contains(last)) {
@@ -1239,7 +1274,7 @@ pub fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
         .iter()
         .filter_map(|item| {
             let form = line_form(doc, &item.section)?;
-            let line = COMMENT.replace_all(&item.text, "");
+            let line = COMMENTS.replace_all(&item.text, "");
             // A line that K009 rejects gets no second finding here.
             if dated_line_error(&line, form).is_some() {
                 return None;

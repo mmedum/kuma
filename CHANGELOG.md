@@ -14,6 +14,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma new source --web-page <path>` keeps the text of a web page that Claude downloaded, without its code.
 - A source item holds notes of Claude beside its raw file, and names the source that replaces it. A store made earlier needs revision 3 of the kind `source`, which `kuma kinds` reports.
 - `kuma save` prints each quote, date and number that the named source does not hold. It refuses nothing. Install `pdftotext` to compare PDF files too.
+- A dated line can end in `claimed`, which says that its source says so. It needs no answer and is never a fact.
+- `kuma save` refuses other words in a fact, such as a dated line, a decision or the purpose of a project, unless `--yes` names the file.
 - `kuma check` finds a link in the notes of a source that names no file (K027).
 - `kuma check` checks the items against Kuma's rules, and finds secrets, also in hidden files.
 - `kuma check` finds hidden characters, which can carry an instruction that you do not see (K026). They refuse a page and only warn in a file that you handed over.
