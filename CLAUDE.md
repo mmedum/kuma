@@ -66,7 +66,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 - In each pull request's review, one reviewer plants about one fault per behavior that the change claims, at its guard or boundary, in the changed lines or the code they call.
   For a deleted check, the fault puts the check back. A review of fixes plants no faults.
 - When a caller could observe a surviving fault, test the behavior that the fault broke, not the fault itself, and check that the test fails on that fault.
-  It gets none only when it behaves the same (say why), is unreachable, or changes wording outside the contract, log text or speed.
+  The fault gets no test only when it behaves the same (say why), is unreachable, or changes wording outside the contract, log text or speed that the change does not claim.
   Add a case to an existing test when only the input and its expected value differ and the cases share no state.
 - The reviewer tags each surviving fault; the builder follows the tag and brings a disagreement to the owner.
   The review report lists every surviving fault left without a test.
