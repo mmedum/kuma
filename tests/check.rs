@@ -1261,17 +1261,6 @@ fn k001_rejects_a_value_that_yaml_reads_as_null() {
 }
 
 #[test]
-fn k014_rejects_status_on_a_source() {
-    let store = Store::valid();
-    store.edit(SOURCE, "origin: owner", "origin: owner\nstatus: proposed");
-    let line = store.line_of(SOURCE, "status: proposed");
-    assert_findings(
-        &store.check(),
-        &[("sources/2026-12-01-larch-article.md", line, "K014")],
-    );
-}
-
-#[test]
 fn k012_counts_characters_not_bytes() {
     let store = Store::valid();
     let used = fs::read_to_string(store.file(PERSON))
@@ -1314,13 +1303,6 @@ fn k010_reads_the_field_block_and_misplaced_files() {
 fn the_command_exits_2_for_a_file_that_does_not_exist() {
     let store = Store::valid();
     let (code, _, stderr) = store.kuma(store.root(), &["check", "people/jane-deo.md"]);
-    assert_eq!(code, Some(2), "stderr: {stderr}");
-}
-
-#[test]
-fn the_command_exits_2_for_a_hidden_file() {
-    let store = Store::valid();
-    let (code, _, stderr) = store.kuma(store.root(), &["check", ".kuma.toml"]);
     assert_eq!(code, Some(2), "stderr: {stderr}");
 }
 
@@ -1903,6 +1885,7 @@ fn k010_scans_a_utf16_raw_text_file() {
 #[test]
 fn k014_rejects_the_fields_of_other_kinds() {
     let cases = [
+        (SOURCE, "status: proposed"),
         (SOURCE, "verified: 2026-12-01"),
         (SOURCE, "rests_on: []"),
         (HISTORY, "status: current"),

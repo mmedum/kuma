@@ -90,8 +90,16 @@ impl Store {
     fn default_line(&self, kind: &str) -> String {
         let (_, stdout, _) = self.kuma(&["kinds"]);
         let (_, text) = stdout.split_once(&format!("## {kind}\n")).unwrap();
-        let line = text.lines().find(|line| line.starts_with("- Default: "));
-        line.unwrap().to_owned()
+        let mut lines = text.lines().take_while(|line| !line.starts_with("## "));
+        let line = lines.find(|line| line.starts_with("- Default: "));
+        line.unwrap_or_else(|| panic!("no default of {kind} in: {stdout}"))
+            .to_owned()
+    }
+
+    /// Asserts that `kuma kinds` calls the kind an edited default.
+    fn is_edited(&self, kind: &str) {
+        let line = self.default_line(kind);
+        assert!(line.starts_with("- Default: edited from "), "{line}");
     }
 
     /// The first line of stdout of a successful `kuma new`.
@@ -176,8 +184,16 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
         "",
     );
     assert_eq!(store.kuma(&["kinds"]).0, Some(0));
+    let definition = store.read("kinds/person.toml");
+    let stamp = definition
+        .lines()
+        .find(|line| line.starts_with("revision = "));
+    let revision = stamp.unwrap().replace("revision = ", "");
+    assert_eq!(
+        store.default_line("person"),
+        format!("- Default: edited from default revision {revision}")
+    );
     for (kind, expected) in [
-        ("person", "edited from default revision "),
         ("concept", "made in this store"),
         (
             "fact",
@@ -218,21 +234,20 @@ fn kinds_reports_an_edit_of_the_template_alone() {
     let unedited = store.default_line("fact");
     store.edit("kinds/fact.md", "aliases: []\n", "");
     assert_eq!(store.kuma(&["kinds"]).0, Some(0));
-    assert_ne!(store.default_line("fact"), unedited);
+    store.is_edited("fact");
     assert_eq!(store.default_line("person"), unedited);
 }
 
 #[test]
 fn kinds_reports_an_edit_of_the_definition_alone() {
     let store = Store::new();
-    let unedited = store.default_line("fact");
     store.edit(
         "kinds/fact.toml",
         "what = \"One item",
         "what = \"One small item",
     );
     assert_eq!(store.kuma(&["kinds"]).0, Some(0));
-    assert_ne!(store.default_line("fact"), unedited);
+    store.is_edited("fact");
 }
 
 #[test]
@@ -930,7 +945,11 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
             &[],
             "over the limit of 52428800 bytes; keep its text instead",
         ),
-        ("again.csv", &[], "sources/2026-12-20-letter-from-ann.txt"),
+        (
+            "again.csv",
+            &[],
+            "the store already holds this file as sources/2026-12-20-letter-from-ann.txt",
+        ),
         ("ok.txt", &["--field", "sha256=0"], "`--file` sets `sha256`"),
         ("ok.txt", &["--field", "file=x"], "`--file` sets `file`"),
     ] {
@@ -1218,7 +1237,7 @@ fn kinds_ignores_layout_in_a_template_and_reads_a_missing_one_as_an_edit() {
     assert_eq!(store.default_line("fact"), unedited);
     fs::remove_file(store.root().join("kinds/fact.md")).unwrap();
     assert_eq!(store.kuma(&["kinds"]).0, Some(1));
-    assert_ne!(store.default_line("fact"), unedited);
+    store.is_edited("fact");
 }
 
 #[test]

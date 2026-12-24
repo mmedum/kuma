@@ -188,7 +188,10 @@ fn use_refuses_a_folder_that_is_no_store_and_a_missing_one() {
     fs::create_dir_all(home.path().join("plain")).unwrap();
     let (code, _, stderr) = home.kuma(&["use", "plain"]);
     assert_eq!(code, Some(2));
-    assert!(stderr.contains(".kuma.toml"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("is not a Kuma store: it holds no .kuma.toml"),
+        "stderr: {stderr}"
+    );
     let (code, _, stderr) = home.kuma(&["use", "missing"]);
     assert_eq!(code, Some(2));
     assert!(stderr.contains("missing"), "stderr: {stderr}");
@@ -552,7 +555,12 @@ fn check_refuses_a_nested_hidden_path_and_an_existing_file_outside_the_store() {
     fs::create_dir_all(store.join("people")).unwrap();
     fs::write(store.join("people/.gitkeep"), "").unwrap();
     fs::write(home.path().join("outside.md"), "---\ntitle: x\n---\n").unwrap();
-    for path in ["people/.gitkeep", ".git/config", "../../../outside.md"] {
+    for path in [
+        ".kuma.toml",
+        "people/.gitkeep",
+        ".git/config",
+        "../../../outside.md",
+    ] {
         let (code, _, stderr) = home.kuma_with(&store, &[], &["check", path]);
         assert_eq!(code, Some(2), "{path}: {stderr}");
         assert!(

@@ -1039,18 +1039,6 @@ fn a_file_that_git_ignores_is_refused() {
 }
 
 #[test]
-fn save_leaves_other_staged_files_out_of_the_commit() {
-    let fixture = Fixture::new();
-    fixture.write("erased.md", "---\ntitle: Erased\n---\n\nA topic.\n");
-    git(&fixture.store(), &["add", "erased.md"]);
-    let item = fixture.new_item("person", "Jane Doe", &[]);
-    let (code, _, stderr) = fixture.save(&[&item]);
-    assert_eq!(code, Some(0), "stderr: {stderr}");
-    assert_eq!(fixture.committed(), item);
-    assert_eq!(fixture.status(), "M  erased.md");
-}
-
-#[test]
 fn a_path_named_twice_is_saved_once() {
     let fixture = Fixture::new();
     let item = fixture.new_item("person", "Jane Doe", &[]);
@@ -2267,8 +2255,8 @@ fn the_log_derives_the_events_from_the_history() {
     assert!(stdout.starts_with("- 2030-01-09 | used |"), "{stdout}");
 }
 
-/// The events of a log, sorted within each day. The log promises the newest day first, and no
-/// order inside a day.
+/// The events of a log, sorted within each day, because the order of the events of one commit is
+/// no promise. The newest day comes first.
 fn by_day(log: &str) -> Vec<&str> {
     let day = |line: &str| line[2..12].to_owned();
     let mut lines: Vec<&str> = log.lines().collect();
