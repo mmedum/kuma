@@ -1,7 +1,6 @@
 //! The words of the facts outside the dated lines, which change only with the owner's yes (D-42).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -171,9 +170,12 @@ impl Reading {
     }
 }
 
-/// The text as a reader sees it, so that a link or an emphasis that is added changes no word.
-pub(crate) fn visible(text: &str) -> String {
-    let texts: Vec<String> = blocks(text).into_iter().map(|block| block.text).collect();
+/// A part of a dated line as a reader sees it, so that a link or an emphasis that is added changes
+/// no word.
+pub(crate) fn visible(part: &str) -> String {
+    // Inside its line, a part that starts with `-` or `#` is no list item and no heading.
+    let blocks = blocks(&format!("| {part}"));
+    let texts: Vec<String> = blocks.into_iter().map(|block| block.text).collect();
     texts.join(" ")
 }
 
@@ -270,11 +272,11 @@ const NO_WORDS: [&str; 7] = [
 ];
 
 impl Words {
-    /// Reads the words of a file, in which `dated` holds where the dated lines stand.
+    /// Reads the words of a file, in which `dated` holds the line that each dated line starts on.
     pub(crate) fn read(
         text: &str,
         front_matter: &FrontMatter,
-        dated: &[RangeInclusive<usize>],
+        dated: &[usize],
         reader: Reader,
     ) -> Words {
         let (guard, kind) = match reader {
@@ -343,13 +345,7 @@ impl Words {
         }
     }
 
-    fn read_texts(
-        &mut self,
-        text: &str,
-        body_line: usize,
-        dated: &[RangeInclusive<usize>],
-        kind: Option<&Kind>,
-    ) {
+    fn read_texts(&mut self, text: &str, body_line: usize, dated: &[usize], kind: Option<&Kind>) {
         let declared = |section: &str| kind.and_then(|kind| kind.section(section));
         let mut section = String::new();
         for block in blocks(after_fields(text, body_line)) {
@@ -366,7 +362,7 @@ impl Words {
                 continue;
             }
             // The dated lines have their own rules, and a link alone is no statement.
-            let is_dated = dated.iter().any(|lines| lines.contains(&line));
+            let is_dated = dated.contains(&line);
             if !is_dated && (block.says || block.heading.is_some()) {
                 self.add_text(&section, block.text);
             }

@@ -319,6 +319,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - A line with a mark needs no option when it keeps its mark in its file, as in a fix to fit a kind. The same holds when it leaves its file and another file of the commit adds it with the mark, as in a move to a history item or a merge of duplicates.
 - A line that the owner did not state is not new when a dated line without a mark, in a file of the same commit, held its text before, as for a new date, a new state of a commitment or a move. The raw text of a source item states nothing.
 - The words of a fact are what a reader sees, in the order in which they stand. The address of a link, emphasis, a date of a dated line, a line break in a paragraph and a comment are no words. A line that holds only links is none either.
+- A list item in a section of free text is a dated line only when its last part, before a mark, is a valid source. Otherwise all of it counts as words.
 - Words stay when they move to another file in the same commit: a dated line anywhere, a text of a `current` page under the same heading, or a whole decision or fact with equal words. A copy is no move, so a fact that stays on its own page does not make the same words a fact on another page.
 - A `current` item becomes `replaced` without an option when `replaced_by` names an item that the same commit holds as `current`, and that item names it in `replaces`.
 - What an item says can change freely while its `status` is not `current`, so that status needs the answer. The title and the summary of a page can always change, because Claude keeps them in step with the lines.
@@ -1096,6 +1097,7 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - A new state of a commitment needs no answer, so Claude can set one that the owner stated to `done` or `dropped`, with the source `claude`. An answer for each settled commitment would stop ordinary work.
 - A fact that keeps its words can get another source, such as `owner` for `claude`, without an answer.
 - A claim that a later save states with the source `owner` passes, because `kuma` compares the files of one commit. So does a claim that one save replaces with other words of the source `owner`, because `kuma` compares no meaning.
+- Texts that move to another page can change their order there, so an item can end up below another heading or list item without an answer. A check of the order would ask about most merges of two pages.
 - A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count.
 - `kuma` does not protect the words of the core. The skill tells Claude to ask before it changes them.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.

@@ -230,8 +230,10 @@ impl Version {
         let mut read: BTreeSet<usize> = body.headings.iter().map(|found| found.line).collect();
         for item in &body.items {
             if let Some(line) = Line::read(&item.section, &item.text) {
-                if line.is_fact() || !line.is_unmarked() {
-                    dated.push(item.line..=item.last_line);
+                // Without a source, all of a line in a free section is plain text.
+                let is_dated = line.is_fact() && rules::is_source(line.source());
+                if is_dated || !line.is_unmarked() {
+                    dated.push(item.line);
                 }
                 lines.push(line);
                 read.extend(item.line..=item.last_line);

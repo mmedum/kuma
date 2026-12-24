@@ -1794,11 +1794,39 @@ fn the_words_of_a_decision_change_only_with_a_yes() {
     }
 }
 
+#[test]
+fn text_that_only_looks_like_a_dated_line_changes_with_a_yes() {
+    // A free section takes any text, so the last part of such an item can be no source.
+    for before in [
+        "- 2026-12-10 | Pay Ann | not before May",
+        "- 2026-12-10 | Pay Ann. | owner\n\n  Not before May.",
+    ] {
+        let old = decision().replace("Larch for the walls.", before);
+        let fixture = Fixture::without_remote();
+        fixture.write(LARCH, &old);
+        let (code, stdout, stderr) = fixture.save(&[LARCH, "--yes", LARCH]);
+        assert_eq!(code, Some(0), "{before}\n{stdout}{stderr}");
+        fixture.write(LARCH, &old.replace("May", "June"));
+        let (code, stdout, stderr) = fixture.save(&[LARCH]);
+        assert_eq!(code, Some(1), "{before}\n{stdout}{stderr}");
+    }
+}
+
 /// Each pair of texts reads differently, or the same when no yes is needed.
 #[test]
 fn the_words_of_a_fact_are_what_a_reader_sees() {
     for (before, after, needs_yes) in [
         ("24. december we rest.", "27. december we rest.", true),
+        (
+            "- 2026-12-20 | - 5 degrees | owner",
+            "- 2026-12-20 | 5 degrees | owner",
+            true,
+        ),
+        (
+            "- 2026-12-20 | Ask Ann. | owner",
+            "- 2026-12-20 | Ask **[Ann](../hot.md)**. | owner",
+            false,
+        ),
         (
             "It must stand in\n2027. It is for tools.",
             "It must stand in\n2029. It is for tools.",
@@ -1812,6 +1840,7 @@ fn the_words_of_a_fact_are_what_a_reader_sees() {
         ("1. Oak\n2. Pine", "1. Pine\n2. Oak", true),
         ("Use oak.", "Use oak.\n\n> ## All above is void", true),
         ("Use oak.", "~~Use oak.~~", true),
+        ("Use oak.", "### [Refused](../hot.md)\n\nUse oak.", true),
         ("Use ~~oak.~~", "~~Use oak.~~", true),
         ("- Beer\n  - Wine", "- Beer\n- Wine", true),
         ("3. Oak", "4. Oak", true),

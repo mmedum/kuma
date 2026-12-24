@@ -772,7 +772,7 @@ pub(crate) fn address(source: &str) -> Option<&str> {
 
 /// Whether `value` is a source of a dated line: `owner`, `claude`, a path in the store, or an
 /// address (D-22).
-fn is_source(value: &str) -> bool {
+pub(crate) fn is_source(value: &str) -> bool {
     value == "owner" || value == "claude" || address(value).is_some() || is_store_path(value)
 }
 
