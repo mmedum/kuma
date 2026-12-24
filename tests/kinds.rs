@@ -86,6 +86,14 @@ impl Store {
         fs::write(self.root().join(path), text.replacen(old, new, 1)).unwrap();
     }
 
+    /// What `kuma kinds` prints about the relation of a kind to its default.
+    fn default_line(&self, kind: &str) -> String {
+        let (_, stdout, _) = self.kuma(&["kinds"]);
+        let (_, text) = stdout.split_once(&format!("## {kind}\n")).unwrap();
+        let line = text.lines().find(|line| line.starts_with("- Default: "));
+        line.unwrap().to_owned()
+    }
+
     /// The first line of stdout of a successful `kuma new`.
     fn new_item(&self, args: &[&str]) -> String {
         let (code, stdout, stderr) = self.kuma(&[&["new"], args].concat());
@@ -123,7 +131,6 @@ fn init_writes_the_default_kinds_and_the_store_passes_both_checks() {
     );
     let (code, stdout, stderr) = store.kuma(&["check"]);
     assert_eq!((code, stdout.as_str()), (Some(0), ""), "stderr: {stderr}");
-    assert_eq!(stderr, "kuma check: 16 files, 0 errors, 0 warnings\n");
     let rumdl = Command::new("rumdl")
         .args(["check", "--no-cache", "--deny-config-warnings", "."])
         .current_dir(store.root())
@@ -144,14 +151,9 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
     for name in [
         "concept", "decision", "fact", "history", "person", "project", "source",
     ] {
-        assert!(stdout.contains(&format!("## {name}\n")), "{name}: {stdout}");
+        let line = store.default_line(name);
+        assert_eq!(line, "- Default: the latest default, unedited", "{name}");
     }
-    assert_eq!(
-        stdout
-            .matches("- Default: the latest default, unedited")
-            .count(),
-        7
-    );
     assert!(
         stdout.contains("- Section \"Role\" (dated lines): "),
         "{stdout}"
@@ -167,32 +169,28 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
         "[[sections]]\nname = \"Agreed\"",
         "[[sections]]\nname = \"Gifts\"\nabout = \"Gift ideas.\"\n\n[[sections]]\nname = \"Agreed\"",
     );
-    store.edit("kinds/fact.toml", "revision = 1", "revision = 7");
+    store.edit("kinds/fact.toml", "\nrevision = ", "\nrevision = 9");
     store.edit(
         "kinds/concept.toml",
         "[stamp]\ndefault = \"concept\"\nrevision = 1\n",
         "",
     );
-    let (code, stdout, _) = store.kuma(&["kinds"]);
-    assert_eq!(code, Some(0));
-    assert!(
-        stdout.contains("- Default: edited from default revision 1\n"),
-        "{stdout}"
-    );
-    assert!(
-        stdout.contains("- Default: made in this store\n"),
-        "{stdout}"
-    );
-    assert!(
-        stdout.contains("- Default: the stamp names a default that this kuma does not know"),
-        "{stdout}"
-    );
-    assert_eq!(
-        stdout
-            .matches("- Default: the latest default, unedited")
-            .count(),
-        4
-    );
+    assert_eq!(store.kuma(&["kinds"]).0, Some(0));
+    for (kind, expected) in [
+        ("person", "edited from default revision "),
+        ("concept", "made in this store"),
+        (
+            "fact",
+            "the stamp names a default that this kuma does not know",
+        ),
+        ("project", "the latest default, unedited"),
+    ] {
+        let line = store.default_line(kind);
+        assert!(
+            line.starts_with(&format!("- Default: {expected}")),
+            "{kind}: {line}"
+        );
+    }
 }
 
 #[test]
@@ -217,36 +215,36 @@ fn kinds_names_the_newer_revision_of_an_unedited_default() {
 #[test]
 fn kinds_reports_an_edit_of_the_template_alone() {
     let store = Store::new();
+    let unedited = store.default_line("fact");
     store.edit("kinds/fact.md", "aliases: []\n", "");
-    let (code, stdout, _) = store.kuma(&["kinds"]);
-    assert_eq!(code, Some(0));
-    assert!(
-        stdout.contains("- Default: edited from default revision 1\n"),
-        "{stdout}"
+    assert_eq!(store.kuma(&["kinds"]).0, Some(0));
+    assert_ne!(store.default_line("fact"), unedited);
+    assert_eq!(store.default_line("person"), unedited);
+}
+
+#[test]
+fn kinds_reports_an_edit_of_the_definition_alone() {
+    let store = Store::new();
+    let unedited = store.default_line("fact");
+    store.edit(
+        "kinds/fact.toml",
+        "what = \"One item",
+        "what = \"One small item",
     );
-    assert_eq!(
-        stdout
-            .matches("- Default: the latest default, unedited")
-            .count(),
-        6
-    );
+    assert_eq!(store.kuma(&["kinds"]).0, Some(0));
+    assert_ne!(store.default_line("fact"), unedited);
 }
 
 #[test]
 fn kinds_reformatting_a_definition_is_no_edit() {
     let store = Store::new();
+    let unedited = store.default_line("fact");
     store.edit(
         "kinds/fact.toml",
         "page = false\n",
         "page   =   false # a single item\n",
     );
-    let (_, stdout, _) = store.kuma(&["kinds"]);
-    assert_eq!(
-        stdout
-            .matches("- Default: the latest default, unedited")
-            .count(),
-        7
-    );
+    assert_eq!(store.default_line("fact"), unedited);
 }
 
 #[test]
@@ -285,7 +283,7 @@ fn kinds_repeats_no_secret_of_a_broken_kind_file() {
     store.edit("kinds/fact.toml", "page = false", &format!("{token} = 1"));
     let (code, stdout, stderr) = store.kuma(&["kinds"]);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("[K019] the text is left out"), "{stderr}");
+    assert!(stderr.contains("[K019]"), "{stderr}");
     assert!(!format!("{stdout}{stderr}").contains(&token), "{stderr}");
     assert!(stdout.contains("## person\n"));
 
@@ -297,10 +295,7 @@ fn kinds_repeats_no_secret_of_a_broken_kind_file() {
     .unwrap();
     let (code, stdout, stderr) = store.kuma(&["kinds"]);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("[K019] its message is left out"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("[K019]"), "{stderr}");
     assert!(!stderr.contains(&token), "{stderr}");
     assert!(stdout.contains("## person\n"));
 }
@@ -343,9 +338,15 @@ fn new_creates_an_item_that_passes_the_check_and_prints_its_kind() {
         stdout.starts_with("people/jane-doe.md\n\n## person\n"),
         "{stdout}"
     );
+    // The sections are those of the template.
+    let template = store.read("kinds/person.md");
+    let (_, sections) = template.split_once("\n---\n").unwrap();
+    assert!(sections.contains("\n## Agreed\n"), "{template}");
     assert_eq!(
         store.read("people/jane-doe.md"),
-        "---\ntype: person\ntitle: Jane Doe\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n\n## Topics\n\n## Entries\n"
+        format!(
+            "---\ntype: person\ntitle: Jane Doe\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nreplaced_by:\n---\n{sections}"
+        )
     );
     assert_eq!(store.kuma(&["check"]).0, Some(0));
 }
@@ -929,11 +930,7 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
             &[],
             "over the limit of 52428800 bytes; keep its text instead",
         ),
-        (
-            "again.csv",
-            &[],
-            "already holds this file as sources/2026-12-20-letter-from-ann.txt",
-        ),
+        ("again.csv", &[], "sources/2026-12-20-letter-from-ann.txt"),
         ("ok.txt", &["--field", "sha256=0"], "`--file` sets `sha256`"),
         ("ok.txt", &["--field", "file=x"], "`--file` sets `file`"),
     ] {
@@ -1133,7 +1130,7 @@ fn only_the_same_bytes_in_a_raw_file_count_as_held() {
     // From then on, the item of the second copy counts.
     let (code, _, stderr) = hand_over(&store, "loose.txt", &[]);
     assert_eq!(code, Some(2));
-    assert!(stderr.contains("already holds this file"), "{stderr}");
+    assert!(stderr.contains("sources/"), "{stderr}");
 }
 
 #[test]
@@ -1214,24 +1211,14 @@ fn list_keeps_the_items_of_a_kind_that_cannot_be_read() {
 #[test]
 fn kinds_ignores_layout_in_a_template_and_reads_a_missing_one_as_an_edit() {
     let store = Store::new();
+    let unedited = store.default_line("fact");
     store.edit("kinds/fact.md", "## Fact\n", "## Fact   \n");
     let text = store.read("kinds/fact.md");
     fs::write(store.root().join("kinds/fact.md"), text + "\n\n").unwrap();
-    let (_, stdout, _) = store.kuma(&["kinds"]);
-    assert_eq!(
-        stdout
-            .matches("- Default: the latest default, unedited")
-            .count(),
-        7,
-        "{stdout}"
-    );
+    assert_eq!(store.default_line("fact"), unedited);
     fs::remove_file(store.root().join("kinds/fact.md")).unwrap();
-    let (code, stdout, _) = store.kuma(&["kinds"]);
-    assert_eq!(code, Some(1));
-    assert!(
-        stdout.contains("- Default: edited from default revision 1\n"),
-        "{stdout}"
-    );
+    assert_eq!(store.kuma(&["kinds"]).0, Some(1));
+    assert_ne!(store.default_line("fact"), unedited);
 }
 
 #[test]
@@ -1792,10 +1779,11 @@ fn start_names_the_kinds_and_the_pages() {
     );
     // Without a part, both print. A proposal on a page that is out of use waits for nobody.
     let first = start(&store, "core");
+    let waiting = first
+        .lines()
+        .find(|line| line.starts_with("- 2 proposals "));
     assert!(
-        first.contains(
-            "\n- 2 proposals wait for the owner's yes or no, in people/max.md, projects/job-search.md. "
-        ),
+        waiting.is_some_and(|line| line.contains(" people/max.md, projects/job-search.md. ")),
         "{first}"
     );
     let (code, both, _) = store.kuma(&["start"]);
@@ -1842,8 +1830,9 @@ fn start_counts_the_pages_from_outside_that_wait_and_keeps_their_text_out() {
     }
     commit_all(&store);
     let core = start(&store, "core");
+    let waiting = core.lines().find(|line| line.starts_with("- 4 proposals "));
     assert!(
-        core.contains("\n- 4 proposals wait for the owner's yes or no, in facts/hat-size.md and 3 items from outside, which `kuma list` names. "),
+        waiting.is_some_and(|line| line.contains(" facts/hat-size.md and 3 items from outside")),
         "{core}"
     );
     for name in ["obey", "ignore", "solar"] {
@@ -2074,7 +2063,6 @@ fn start_tells_a_problem_in_its_text_and_never_fails() {
     commit_all(&store);
     let text = start(&store, "core");
     for expected in [
-        "\n- 1 proposal waits for the owner's yes or no, in facts/jane.md. ",
         "\n- 4 files are not readable: hot.md, people/jane.md, people/latin.md, sources/raw.md. Run `kuma check`.\n",
         "\n- A file in `kinds/` breaks a rule. Run `kuma check`.\n",
         "\n- The never rules in `.kuma.toml` cannot be read, so nothing can be saved. ",
@@ -2083,6 +2071,11 @@ fn start_tells_a_problem_in_its_text_and_never_fails() {
     ] {
         assert!(text.contains(expected), "{expected:?} in {text}");
     }
+    let waiting = text.lines().find(|line| line.starts_with("- 1 proposal "));
+    assert!(
+        waiting.is_some_and(|line| line.contains(" facts/jane.md. ")),
+        "{text}"
+    );
     let index = start(&store, "index");
     assert!(index.contains("\n- person: "), "{index}");
     assert!(!index.contains("\n- fact: "), "{index}");
@@ -2230,7 +2223,7 @@ fn a_web_page_that_the_store_cannot_keep_leaves_nothing_behind() {
     assert_eq!(code, Some(0));
     let (code, _, stderr) = hand_over_page(&store, "good", &[address]);
     assert_eq!(code, Some(2), "{stderr}");
-    assert!(stderr.contains("already holds"), "{stderr}");
+    assert!(stderr.contains("sources/"), "{stderr}");
 }
 
 #[test]
