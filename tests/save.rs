@@ -2267,6 +2267,16 @@ fn the_log_derives_the_events_from_the_history() {
     assert!(stdout.starts_with("- 2030-01-09 | used |"), "{stdout}");
 }
 
+/// The events of a log, sorted within each day, because the order of the events of one commit is
+/// no promise. The newest day comes first.
+fn by_day(log: &str) -> Vec<&str> {
+    let day = |line: &str| line[2..12].to_owned();
+    let mut lines: Vec<&str> = log.lines().collect();
+    assert!(lines.is_sorted_by(|a, b| day(a) >= day(b)), "{log}");
+    lines.sort_by(|a, b| day(b).cmp(&day(a)).then(a.cmp(b)));
+    lines
+}
+
 #[test]
 fn the_log_names_an_item_once_per_event_and_commit() {
     let fixture = with_jane(&[SHED]);
@@ -2284,11 +2294,13 @@ fn the_log_names_an_item_once_per_event_and_commit() {
     let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "2"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
-        stdout,
-        "- 2030-01-09 | missed | people/jane-doe.md\n\
-         - 2030-01-09 | changed | people/jane-doe.md\n\
-         - 2030-01-09 | confirmed | people/jane-doe.md\n\
-         - 2030-01-09 | missed | people/jane-doe.md\n"
+        by_day(&stdout),
+        [
+            "- 2030-01-09 | changed | people/jane-doe.md",
+            "- 2030-01-09 | confirmed | people/jane-doe.md",
+            "- 2030-01-09 | missed | people/jane-doe.md",
+            "- 2030-01-09 | missed | people/jane-doe.md",
+        ]
     );
 }
 
@@ -2406,20 +2418,22 @@ fn the_log_names_each_kind_of_event() {
     let (code, stdout, stderr) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "7"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
-        stdout,
-        "- 2030-01-07 | changed | erased.md\n\
-         - 2030-01-07 | added | people/ann-b.md\n\
-         - 2030-01-07 | removed | people/ann-bee.md\n\
-         - 2030-01-06 | added | people/ann-bee.md\n\
-         - 2030-01-06 | changed | people/jane-doe.md\n\
-         - 2030-01-06 | withdrawn | people/jane-doe.md\n\
-         - 2030-01-06 | used | people/jane-doe.md\n\
-         - 2030-01-06 | used | people/ann-bee.md\n\
-         - 2030-01-05 | changed | people/jane-doe.md\n\
-         - 2030-01-05 | proposed | people/jane-doe.md\n\
-         - 2030-01-05 | used | people/jane-doe.md\n\
-         - 2030-01-04 | added | people/jane-doe.md\n\
-         - 2030-01-04 | proposed | people/jane-doe.md\n"
+        by_day(&stdout),
+        [
+            "- 2030-01-07 | added | people/ann-b.md",
+            "- 2030-01-07 | changed | erased.md",
+            "- 2030-01-07 | removed | people/ann-bee.md",
+            "- 2030-01-06 | added | people/ann-bee.md",
+            "- 2030-01-06 | changed | people/jane-doe.md",
+            "- 2030-01-06 | used | people/ann-bee.md",
+            "- 2030-01-06 | used | people/jane-doe.md",
+            "- 2030-01-06 | withdrawn | people/jane-doe.md",
+            "- 2030-01-05 | changed | people/jane-doe.md",
+            "- 2030-01-05 | proposed | people/jane-doe.md",
+            "- 2030-01-05 | used | people/jane-doe.md",
+            "- 2030-01-04 | added | people/jane-doe.md",
+            "- 2030-01-04 | proposed | people/jane-doe.md",
+        ]
     );
 }
 

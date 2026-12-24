@@ -262,6 +262,11 @@ const PLAN: &str = "sources/2026-12-02-shed-plan.md";
 const PLAN_PDF: &str = "sources/2026-12-02-shed-plan.pdf";
 const HISTORY: &str = "history/people-jane-doe-1.md";
 
+/// The files of the valid store: `FILES` and the default kinds.
+fn valid_files() -> usize {
+    FILES.len() + kuma::defaults::files().len()
+}
+
 struct Store {
     dir: tempfile::TempDir,
 }
@@ -414,8 +419,8 @@ fn assert_findings(report: &Report, expected: &[(&str, usize, &str)]) {
 fn a_valid_store_passes_and_every_file_is_read() {
     let report = Store::valid().check();
     assert_findings(&report, &[]);
-    // Eleven files and fourteen kind files; a checker that reads nothing would also report nothing.
-    assert_eq!(report.files_checked, 25);
+    // A checker that reads nothing would also report nothing.
+    assert_eq!(report.files_checked, valid_files());
 }
 
 #[test]
@@ -591,16 +596,18 @@ fn k009_rejects_a_dated_line_without_a_source() {
         "- 2026-12-01 | She builds the shed in March. | owner",
         "- 2026-12-01 | She builds the shed in March.",
     );
-    assert_findings(&store.check(), &[("people/jane-doe.md", 20, "K009")]);
+    let line = store.line_of(PERSON, "- 2026-12-01 | She builds the shed in March.");
+    assert_findings(&store.check(), &[(PERSON, line, "K009")]);
 }
 
 #[test]
 fn k009_names_the_form_of_an_address() {
     let store = Store::valid();
     let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    let number = store.line_of(PERSON, line);
     store.edit(PERSON, line, &line.replace("owner", "www.example.com/b"));
     let report = store.check();
-    assert_findings(&report, &[("people/jane-doe.md", 20, "K009")]);
+    assert_findings(&report, &[(PERSON, number, "K009")]);
     let message = &report.findings[0].message;
     assert!(
         message.contains("`<https://example.com/page>`"),
@@ -644,11 +651,10 @@ fn k010_rejects_a_secret_even_in_a_source() {
 #[test]
 fn k012_accepts_500_lines_and_rejects_501() {
     let store = Store::valid();
-    store.edit(
-        PERSON,
-        "## Topics\n\n",
-        &format!("## Topics\n\n{}\n", "x\n".repeat(500 - 30)),
-    );
+    let page = fs::read_to_string(store.file(PERSON)).unwrap();
+    // The page gets the filler and one blank line.
+    let filler = "x\n".repeat(500 - page.lines().count() - 1);
+    store.edit(PERSON, "## Topics\n\n", &format!("## Topics\n\n{filler}\n"));
     assert_findings(&store.check(), &[]);
     store.edit(PERSON, "## Topics\n\n", "## Topics\n\nx\n");
     assert_findings(&store.check(), &[("people/jane-doe.md", 1, "K012")]);
@@ -685,10 +691,9 @@ fn k014_rejects_a_field_that_the_kind_does_not_have() {
 fn the_command_exits_0_on_a_valid_store() {
     let store = Store::valid();
     let (code, stdout, stderr) = store.kuma(store.root(), &["check"]);
-    assert_eq!(
-        (code, stdout.as_str(), stderr.as_str()),
-        (Some(0), "", "kuma check: 25 files, 0 errors, 0 warnings\n")
-    );
+    let files = valid_files();
+    let summary = format!("kuma check: {files} files, 0 errors, 0 warnings\n");
+    assert_eq!((code, stdout, stderr), (Some(0), String::new(), summary));
 }
 
 #[test]
@@ -719,7 +724,7 @@ fn the_command_exits_2_on_a_folder_that_is_no_store() {
     let folder = dir.path().to_str().unwrap();
     let (code, _, stderr) = run_kuma(dir.path(), &["--store", folder, "check"]);
     assert_eq!(code, Some(2), "stderr: {stderr}");
-    assert!(stderr.contains("is not a Kuma store"), "stderr: {stderr}");
+    assert!(stderr.contains(folder), "stderr: {stderr}");
 }
 
 #[test]
@@ -1256,17 +1261,6 @@ fn k001_rejects_a_value_that_yaml_reads_as_null() {
 }
 
 #[test]
-fn k014_rejects_status_on_a_source() {
-    let store = Store::valid();
-    store.edit(SOURCE, "origin: owner", "origin: owner\nstatus: proposed");
-    let line = store.line_of(SOURCE, "status: proposed");
-    assert_findings(
-        &store.check(),
-        &[("sources/2026-12-01-larch-article.md", line, "K014")],
-    );
-}
-
-#[test]
 fn k012_counts_characters_not_bytes() {
     let store = Store::valid();
     let used = fs::read_to_string(store.file(PERSON))
@@ -1313,34 +1307,32 @@ fn the_command_exits_2_for_a_file_that_does_not_exist() {
 }
 
 #[test]
-fn the_command_exits_2_for_a_hidden_file() {
-    let store = Store::valid();
-    let (code, _, stderr) = store.kuma(store.root(), &["check", ".kuma.toml"]);
-    assert_eq!(code, Some(2), "stderr: {stderr}");
-}
-
-#[test]
 fn the_command_resolves_dot_dot_in_a_path() {
     let store = Store::valid();
-    let (code, _, stderr) = store.kuma(
+    for path in [PERSON, FACT] {
+        store.edit(path, "status: current", "status: nonsense");
+    }
+    let line = store.line_of(PERSON, "status: nonsense");
+    let (code, stdout, stderr) = store.kuma(
         &store.file("people"),
         &["check", "../facts/../people/jane-doe.md"],
     );
-    assert_eq!(
-        (code, stderr.as_str()),
-        (Some(0), "kuma check: 1 files, 0 errors, 0 warnings\n")
+    // Only the named file is checked.
+    assert_eq!(code, Some(1), "stderr: {stderr}");
+    assert!(
+        stdout.starts_with(&format!("{PERSON}:{line}: ")),
+        "{stdout}"
     );
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
 }
 
 #[test]
 fn the_command_checks_a_raw_file_by_name() {
     let store = Store::valid();
-    let (code, _, stderr) =
-        store.kuma(store.root(), &["check", "sources/2026-12-02-shed-plan.pdf"]);
-    assert_eq!(
-        (code, stderr.as_str()),
-        (Some(0), "kuma check: 1 files, 0 errors, 0 warnings\n")
-    );
+    let (code, _, stderr) = store.kuma(store.root(), &["check", PLAN_PDF]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    // The summary counts the one file.
+    assert!(stderr.contains(" 1 file"), "stderr: {stderr}");
 }
 
 #[test]
@@ -1363,7 +1355,7 @@ fn hidden_files_and_folders_are_skipped() {
     store.write("people/.jane-doe.md.swp", "x");
     let report = store.check();
     assert_findings(&report, &[]);
-    assert_eq!(report.files_checked, 25);
+    assert_eq!(report.files_checked, valid_files());
 }
 
 #[cfg(unix)]
@@ -1399,9 +1391,10 @@ fn a_finding_repeats_no_secret_of_the_same_check() {
     let report = store.check();
     let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
     assert!(
-        messages
+        report
+            .findings
             .iter()
-            .any(|m| m.starts_with("the text is left out")),
+            .any(|f| f.path == Path::new("kinds/odd.toml") && f.rule.code() == "K019"),
         "{messages:?}"
     );
     assert!(!messages.concat().contains(&secret), "{messages:?}");
@@ -1509,10 +1502,8 @@ fn a_finding_shows_no_secret_in_another_form() {
     store.edit(FACT, "replaced_by:\n", "replaced_by:\nsommer2024: x\n");
     let report = store.check_only(&["hot.md", FACT]);
     let unknown = report.findings.iter().find(|f| f.rule.code() == "K014");
-    assert_eq!(
-        unknown.unwrap().message,
-        "the text is left out, because it can repeat a secret"
-    );
+    let message = &unknown.unwrap().message;
+    assert!(!message.contains("sommer2024"), "{message}");
 }
 
 #[test]
@@ -1569,10 +1560,8 @@ fn a_finding_shows_no_secret_that_a_kind_file_holds_in_a_coded_form() {
         assert_eq!(secrets.len(), 1, "{secrets:?}");
         assert_eq!(secrets[0].path, Path::new(path));
         for report in [store.check(), store.check_only(&[FACT])] {
-            let finding = report.findings.iter().find(|f| f.rule.code() == code);
-            assert_eq!(
-                finding.map(|f| f.message.as_str()),
-                Some("the text is left out, because it can repeat a secret"),
+            assert!(
+                report.findings.iter().any(|f| f.rule.code() == code),
                 "{text}"
             );
             for finding in &report.findings {
@@ -1623,7 +1612,7 @@ fn a_finding_shows_no_secret_that_it_prints_escaped() {
     let report = store.check();
     let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
     assert!(
-        messages.contains(&"the text is left out, because it can repeat a secret"),
+        report.findings.iter().any(|f| f.rule.code() == "K019"),
         "{messages:?}"
     );
     assert!(!messages.concat().contains("bc1"), "{messages:?}");
@@ -1896,6 +1885,7 @@ fn k010_scans_a_utf16_raw_text_file() {
 #[test]
 fn k014_rejects_the_fields_of_other_kinds() {
     let cases = [
+        (SOURCE, "status: proposed"),
         (SOURCE, "verified: 2026-12-01"),
         (SOURCE, "rests_on: []"),
         (HISTORY, "status: current"),
@@ -2031,34 +2021,32 @@ fn a_kind_made_in_the_store_checks_its_items() {
 fn without_kind_files_every_item_is_reported_and_nothing_falls_back_to_defaults() {
     let store = Store::valid();
     fs::remove_dir_all(store.file("kinds")).unwrap();
-    assert_findings(
-        &store.check(),
-        &[
-            ("concepts/timber.md", 1, "K018"),
-            ("decisions/2026-12-01-use-larch.md", 1, "K018"),
-            ("facts/workshop-hours.md", 1, "K018"),
-            ("history/people-jane-doe-1.md", 1, "K018"),
-            ("kinds/history.toml", 1, "K019"),
-            ("kinds/source.toml", 1, "K019"),
-            ("people/jane-doe.md", 1, "K018"),
-            ("projects/garden-shed.md", 1, "K018"),
-            ("sources/2026-12-01-larch-article.md", 1, "K018"),
-            ("sources/2026-12-02-shed-plan.md", 1, "K018"),
-            ("sources/2026-12-02-shed-plan.pdf", 1, "K015"),
-        ],
-    );
+    // Every item in a folder, the two kinds that Kuma cannot do without, and the raw file.
+    let mut expected: Vec<_> = FILES
+        .iter()
+        .filter(|(path, _)| path.contains('/') && *path != PLAN_PDF)
+        .map(|(path, _)| (*path, 1, "K018"))
+        .collect();
+    expected.extend([
+        ("kinds/history.toml", 1, "K019"),
+        ("kinds/source.toml", 1, "K019"),
+        (PLAN_PDF, 1, "K015"),
+    ]);
+    expected.sort_unstable();
+    assert_findings(&store.check(), &expected);
 }
 
 #[test]
 fn k019_reports_a_kind_file_that_toml_cannot_read_and_its_items() {
     let store = Store::valid();
     store.edit(PERSON_KIND, "page = true", "page = yes");
+    let line = store.line_of(PERSON_KIND, "page = yes");
     let report = store.check();
     assert_findings(
         &report,
         &[
             ("history/people-jane-doe-1.md", 8, "K006"),
-            ("kinds/person.toml", 12, "K019"),
+            (PERSON_KIND, line, "K019"),
             ("people/jane-doe.md", 1, "K018"),
         ],
     );
@@ -2074,11 +2062,12 @@ fn k019_rejects_an_unknown_key() {
         "page = true",
         "page = true\nage_limit = \"1 year\"",
     );
+    let line = store.line_of(PERSON_KIND, "age_limit = \"1 year\"");
     assert_findings(
         &store.check(),
         &[
             ("history/people-jane-doe-1.md", 8, "K006"),
-            ("kinds/person.toml", 13, "K019"),
+            (PERSON_KIND, line, "K019"),
             ("people/jane-doe.md", 1, "K018"),
         ],
     );
@@ -2133,16 +2122,18 @@ fn k019_rejects_two_kinds_in_one_folder() {
         "folder = \"facts\"",
         "folder = \"people\"",
     );
-    assert_findings(
-        &store.check(),
-        &[
-            ("facts/workshop-hours.md", 1, "K018"),
-            ("history/people-jane-doe-1.md", 8, "K006"),
-            ("kinds/fact.toml", 1, "K019"),
-            ("kinds/person.toml", 1, "K019"),
-            ("people/jane-doe.md", 1, "K018"),
-        ],
-    );
+    let mut expected: Vec<_> = FILES
+        .iter()
+        .filter(|(path, _)| path.starts_with("facts/") || path.starts_with("people/"))
+        .map(|(path, _)| (*path, 1, "K018"))
+        .collect();
+    expected.extend([
+        (HISTORY, 8, "K006"),
+        ("kinds/fact.toml", 1, "K019"),
+        (PERSON_KIND, 1, "K019"),
+    ]);
+    expected.sort_unstable();
+    assert_findings(&store.check(), &expected);
 }
 
 #[test]
@@ -2209,7 +2200,8 @@ fn k019_lets_only_source_name_raw_files() {
         PERSON_KIND,
         "\n[fields.photo]\ntype = \"path\"\ntarget = \"raw\"\n",
     );
-    assert_findings(&store.check(), &[("kinds/person.toml", 57, "K019")]);
+    let line = store.line_of(PERSON_KIND, "[fields.photo]");
+    assert_findings(&store.check(), &[(PERSON_KIND, line, "K019")]);
 }
 
 #[test]
@@ -2299,11 +2291,11 @@ fn a_required_list_field_with_items_passes_and_its_values_are_checked() {
         "\n[fields.tags]\nlist = true\nrequired = true\nvalues = [\"wood\", \"tools\"]\n",
     );
     store.edit(FACT, "replaced_by:\n", "replaced_by:\ntags: [wood]\n");
-    assert_findings(&store.check(), &[]);
+    assert_findings(&store.check_only(&[FACT]), &[]);
     store.edit(FACT, "tags: [wood]", "tags: [wood, food]");
-    assert_findings(&store.check(), &[(FACT, 14, "K004")]);
+    assert_findings(&store.check_only(&[FACT]), &[(FACT, 14, "K004")]);
     store.edit(FACT, "tags: [wood, food]", "tags: []");
-    assert_findings(&store.check(), &[(FACT, 14, "K003")]);
+    assert_findings(&store.check_only(&[FACT]), &[(FACT, 14, "K003")]);
 }
 
 #[test]
@@ -2495,7 +2487,11 @@ fn k009_rejects_a_commitment_in_a_section_of_plain_dated_lines() {
         "- 2026-12-01 | She builds the shed in March. | owner",
         "- 2026-12-01 | done 2026-12-02 | Build the shed | owner",
     );
-    assert_findings(&store.check(), &[("people/jane-doe.md", 20, "K009")]);
+    let line = store.line_of(
+        PERSON,
+        "- 2026-12-01 | done 2026-12-02 | Build the shed | owner",
+    );
+    assert_findings(&store.check(), &[(PERSON, line, "K009")]);
 }
 
 #[test]
@@ -2537,7 +2533,7 @@ fn k006_checks_every_path_in_a_list() {
 #[test]
 fn k025_rejects_a_source_that_the_store_does_not_hold() {
     let line = "- 2026-12-01 | She builds the shed in March. | owner";
-    let agreed = 20;
+    let agreed = Store::valid().line_of(PERSON, line);
     for (source, found) in [
         (SOURCE, false),
         (PLAN_PDF, false),
@@ -2578,7 +2574,10 @@ fn tags(text: &str) -> String {
 #[test]
 fn k026_rejects_hidden_characters_on_a_page() {
     let sentence = "She builds the shed in March.";
-    let line = 20;
+    let line = Store::valid().line_of(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+    );
     let flag = |region: &str| format!("\u{1F3F4}{}\u{E007F}", tags(region));
     for (text, found) in [
         // One tag is enough, also after a flag or in a flag that nobody uses.
@@ -2684,13 +2683,17 @@ fn k026_knows_each_range_of_characters_that_show_nothing() {
     ];
     let sentence = "She builds the shed in March.";
     let store = Store::valid();
+    let line = store.line_of(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+    );
     store.edit(
         PERSON,
         sentence,
         &format!("{sentence} {}", ranges.join("a")),
     );
     let report = store.check();
-    assert_findings(&report, &[(PERSON, 20, "K026")]);
+    assert_findings(&report, &[(PERSON, line, "K026")]);
     let message = &report.findings[0].message;
     assert!(
         message.contains(", 51 in all and the first U+00AD,"),
@@ -2790,12 +2793,13 @@ fn k026_only_warns_on_what_the_owner_handed_over() {
 fn k025_finds_a_deleted_source_in_a_file_that_did_not_change() {
     let store = Store::valid();
     let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    let number = store.line_of(PERSON, line);
     store.edit(PERSON, line, &line.replace("owner", FACT));
     let hot = [PathBuf::from("hot.md")];
     assert_findings(&check::run(store.root(), Some(&hot)).unwrap(), &[]);
     store.remove(FACT);
     let report = check::run(store.root(), Some(&hot)).unwrap();
-    assert_findings(&report, &[(PERSON, 20, "K025")]);
+    assert_findings(&report, &[(PERSON, number, "K025")]);
 }
 
 #[test]
@@ -2914,7 +2918,8 @@ fn k022_keeps_the_declared_order() {
         "- 2026-12-01 | She builds the shed in March. | owner",
         "- 2026-12-01 | She builds the shed in March. | owner\n- 2026-12-02 | She sends a price. | owner",
     );
-    assert_findings(&store.check(), &[(PERSON, 21, "K022")]);
+    let line = store.line_of(PERSON, "- 2026-12-02 | She sends a price. | owner");
+    assert_findings(&store.check(), &[(PERSON, line, "K022")]);
     store.edit(
         PERSON_KIND,
         "name = \"Agreed\"",

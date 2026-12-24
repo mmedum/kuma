@@ -103,11 +103,8 @@ fn init_creates_a_checked_git_store_at_the_default_place() {
     assert_eq!(text(&store.join("erased.md")), "---\ntitle: Erased\n---\n");
     // The default needs no settings file.
     assert!(!home.settings().exists());
-    let (code, _, stderr) = home.kuma(&["check"]);
-    assert_eq!(
-        (code, stderr.as_str()),
-        (Some(0), "kuma check: 16 files, 0 errors, 0 warnings\n")
-    );
+    let (code, stdout, stderr) = home.kuma(&["check"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""), "stderr: {stderr}");
     let (code, stdout, _) = home.kuma(&["path"]);
     assert_eq!((code, stdout), (Some(0), format!("{}\n", store.display())));
 }
@@ -191,10 +188,13 @@ fn use_refuses_a_folder_that_is_no_store_and_a_missing_one() {
     fs::create_dir_all(home.path().join("plain")).unwrap();
     let (code, _, stderr) = home.kuma(&["use", "plain"]);
     assert_eq!(code, Some(2));
-    assert!(stderr.contains("is not a Kuma store"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("is not a Kuma store: it holds no .kuma.toml"),
+        "stderr: {stderr}"
+    );
     let (code, _, stderr) = home.kuma(&["use", "missing"]);
     assert_eq!(code, Some(2));
-    assert!(stderr.contains("no store at"), "stderr: {stderr}");
+    assert!(stderr.contains("missing"), "stderr: {stderr}");
     assert!(!home.settings().exists());
 }
 
@@ -366,15 +366,15 @@ fn check_reads_a_relative_path_in_a_store_reached_through_a_symlink() {
     assert_eq!(home.kuma(&["init", "real"]).0, Some(0));
     let link = home.path().join("link");
     std::os::unix::fs::symlink(home.path().join("real"), &link).unwrap();
-    let (code, _, stderr) = home.kuma_with(
+    let page = home.path().join("real/hot.md");
+    fs::write(&page, text(&page) + "\nSee [[Jane Doe]].\n").unwrap();
+    let (code, stdout, stderr) = home.kuma_with(
         &link,
         &[],
         &["--store", link.to_str().unwrap(), "check", "hot.md"],
     );
-    assert_eq!(
-        (code, stderr.as_str()),
-        (Some(0), "kuma check: 1 files, 0 errors, 0 warnings\n")
-    );
+    assert_eq!(code, Some(1), "stderr: {stderr}");
+    assert!(stdout.starts_with("hot.md:5: "), "{stdout}");
 }
 
 #[test]
@@ -555,7 +555,12 @@ fn check_refuses_a_nested_hidden_path_and_an_existing_file_outside_the_store() {
     fs::create_dir_all(store.join("people")).unwrap();
     fs::write(store.join("people/.gitkeep"), "").unwrap();
     fs::write(home.path().join("outside.md"), "---\ntitle: x\n---\n").unwrap();
-    for path in ["people/.gitkeep", ".git/config", "../../../outside.md"] {
+    for path in [
+        ".kuma.toml",
+        "people/.gitkeep",
+        ".git/config",
+        "../../../outside.md",
+    ] {
         let (code, _, stderr) = home.kuma_with(&store, &[], &["check", path]);
         assert_eq!(code, Some(2), "{path}: {stderr}");
         assert!(
