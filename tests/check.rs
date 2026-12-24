@@ -640,41 +640,51 @@ fn k009_takes_the_mark_claimed_only_with_a_source_that_claims() {
         (FACT, false),
     ] {
         let store = Store::valid();
+        let number = store.line_of(PERSON, line);
         store.edit(
             PERSON,
             line,
             &line.replace("owner", &format!("{source} | claimed")),
         );
-        let expected: &[(&str, usize, &str)] = if valid { &[] } else { &[(PERSON, 20, "K009")] };
+        let expected: &[(&str, usize, &str)] = if valid {
+            &[]
+        } else {
+            &[(PERSON, number, "K009")]
+        };
         assert_findings(&store.check(), expected);
     }
-    let store = Store::valid();
-    store.edit(
-        PROJECT,
-        "| open | Order the larch boards | owner",
-        &format!("| open | Order the larch boards | {SOURCE} | claimed"),
-    );
-    assert_findings(&store.check(), &[(PROJECT, 25, "K009")]);
-    for (from, to, expected) in [
+    for (path, from, to, code) in [
         (
-            "| open | Order the larch boards | owner",
-            format!("| done 2026-12-05 | Order the larch boards | {SOURCE} | claimed"),
-            (PROJECT, 25, "K009"),
+            PROJECT,
+            "- 2026-12-01 | open | Order the larch boards | owner",
+            format!("- 2026-12-01 | open | Order the larch boards | {SOURCE} | claimed"),
+            "K009",
         ),
         (
-            "She builds the shed in March. | owner",
-            format!("She builds the shed in March. | {PROJECT} | claimed <!-- x -->"),
-            (PERSON, 20, "K009"),
+            PROJECT,
+            "- 2026-12-01 | open | Order the larch boards | owner",
+            format!("- 2026-12-01 | done 2026-12-05 | Order the larch boards | {SOURCE} | claimed"),
+            "K009",
         ),
         (
-            "She builds the shed in March. | owner",
-            "She builds the shed in March. | concepts/none.md | claimed".to_owned(),
-            (PERSON, 20, "K025"),
+            PERSON,
+            line,
+            format!(
+                "- 2026-12-01 | She builds the shed in March. | {PROJECT} | claimed <!-- x -->"
+            ),
+            "K009",
+        ),
+        (
+            PERSON,
+            line,
+            "- 2026-12-01 | She builds the shed in March. | concepts/none.md | claimed".to_owned(),
+            "K025",
         ),
     ] {
         let store = Store::valid();
-        store.edit(expected.0, from, &to);
-        assert_findings(&store.check(), &[expected]);
+        let number = store.line_of(path, from);
+        store.edit(path, from, &to);
+        assert_findings(&store.check(), &[(path, number, code)]);
     }
 }
 
