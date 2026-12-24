@@ -101,12 +101,13 @@ pub struct Body {
 static HTML_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<a\s[^>]*\bhref\s*=").expect("a valid pattern"));
 
+/// A comment. `<!-->` and `<!--->` are whole ones.
 #[expect(
     clippy::expect_used,
     reason = "the pattern is a literal, and the tests run it"
 )]
-static COMMENTS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").expect("a valid pattern"));
+pub(crate) static COMMENTS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)<!--(?:-?>|.*?-->)").expect("a valid pattern"));
 
 /// The markdown that a store holds beyond `CommonMark`.
 pub(crate) fn options() -> Options {

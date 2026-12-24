@@ -872,6 +872,23 @@ fn a_fact_that_one_machine_took_away_does_not_come_back_through_a_move() {
             last.is(3).prints("people/john-roe.md: the merge would bring back a fact that one machine took away or changed\n");
         }
     }
+
+    // The other machine took the fact away, and this one moves it.
+    let start = [(JANE, &*sheds(&[], &[fact])), (JOHN, &*john)];
+    let m = Machines::with(&start);
+    m.save("two", &[(JANE, &sheds(&[], &[]))], &["--yes", JANE])
+        .is(0);
+    let moved = page("John Roe", &[fact], &[]);
+    m.save("one", &[(JANE, &sheds(&[], &[])), (JOHN, &moved)], &[])
+        .is(3);
+
+    // A new line with the same words on another date is another fact.
+    let m = Machines::with(&start);
+    m.save("two", &[(JANE, &sheds(&[], &[]))], &["--yes", JANE])
+        .is(0);
+    let again = fact.replace("2030-01-03", "2030-01-09");
+    m.save("one", &[(JOHN, &page("John Roe", &[&again], &[]))], &[])
+        .is(0);
 }
 
 #[test]

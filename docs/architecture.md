@@ -314,15 +314,16 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 | A `current` item gets another status | `--yes` |
 | A `current` item that is no page, such as a decision or a fact, gets another title, summary or body, or is deleted | `--yes` |
 | The text of a page outside its dated sections changes, or a value such as `state` | `--yes` |
-| The raw text or the raw file of a source changes | `--yes` |
+| The raw text or the raw file of a source changes, but not when the source is deleted | `--yes` |
 
 - A line with a mark needs no option when it keeps its mark in its file, as in a fix to fit a kind. The same holds when it leaves its file and another file of the commit adds it with the mark, as in a move to a history item or a merge of duplicates.
-- A line that the owner did not state is not new when a dated line without a mark, in a file of the same commit, held its text before, as for a new date, a new state of a commitment or a move. The raw text of a source item states nothing.
+- A line that the owner did not state is not new when a dated line without a mark held its words before, in the same file or in a file of the commit that loses it. That covers a new date, a new state of a commitment and a move. The raw text of a source item states nothing.
+- The same words on two dates are two facts, such as a rent that is paid each month. So a line whose words stay on fewer dates than before went away, and one that Claude adds on another date is new.
 - The words of a fact are what a reader sees, in the order in which they stand. The address of a link, emphasis, a date of a dated line, a line break in a paragraph and a comment are no words. A line that holds only links is none either.
-- A list item in a section of free text is a dated line only when its last part, before a mark, is a valid source. Otherwise all of it counts as words.
+- A list item in a section of free text is a dated line only when it starts with a date and its last part, before a mark, is a valid source. A line with the mark `claimed` needs another source than `owner` and `claude`. Otherwise all of the item counts as words.
 - Words stay when they move to another file in the same commit: a dated line anywhere, a text of a `current` page under the same heading, or a whole decision or fact with equal words. A copy is no move, so a fact that stays on its own page does not make the same words a fact on another page.
-- A `current` item becomes `replaced` without an option when `replaced_by` names an item that the same commit holds as `current`, and that item names it in `replaces`.
-- What an item says can change freely while its `status` is not `current`, so that status needs the answer. The title and the summary of a page can always change, because Claude keeps them in step with the lines.
+- A `current` item becomes `replaced` without an option when `replaced_by` names an item that the same commit holds as `current`, and that item names it in `replaces`. A kind without that field, such as a person, needs only `replaced_by`. The save must name both files, also when only one changed.
+- The words outside the dated lines can change freely while the `status` of an item is not `current`, so that status needs the answer. A dated line without a mark keeps its words there too. The title and the summary of a page can always change, because Claude keeps them in step with the lines.
 - The value of each text and date field that a kind declares counts as words. A list, such as `aliases`, and a path do not.
 - What Claude did or checked itself has the source `claude` too, so a line about it needs `--yes` or the mark.
 - A commit that adds a line to `erased.md` is the owner's "forget this". It must add more lines there than it removes, because a corrected topic is a removed line and an added one. It needs no option for what goes away, lines and files. Every other change in the table needs its option there too, such as a sentence that stays without the forgotten word.
@@ -491,7 +492,7 @@ A line is known by its file and its whole text without the mark, with the date a
 The merge stops when one of these is true:
 
 - **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing here, also with a `--no`, so a line of it that the other side moved away waits again. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
-- **A fact would come back.** One side took a dated line away or changed its words, and the other side moved it to another file. The plain text of a page is not compared here.
+- **A fact would come back.** One side took a dated line away or changed its words, and the other side moved it to another file with its date. The plain text of a page is not compared here.
 - **A yes meets a no.** The commits of one side since the ancestor carry `Yes:` for an item, and those of the other carry `No:` for it. The trailer names the item and not the line, so a yes and a no for two different proposals of one item stop the merge too.
 - **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
 - **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and the marker of a list item, a task or a quote does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
@@ -1097,7 +1098,7 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - A new state of a commitment needs no answer, so Claude can set one that the owner stated to `done` or `dropped`, with the source `claude`. An answer for each settled commitment would stop ordinary work.
 - A fact that keeps its words can get another source, such as `owner` for `claude`, without an answer.
 - A claim that a later save states with the source `owner` passes, because `kuma` compares the files of one commit. So does a claim that one save replaces with other words of the source `owner`, because `kuma` compares no meaning.
-- Texts that move to another page can change their order there, so an item can end up below another heading or list item without an answer. A check of the order would ask about most merges of two pages.
+- Texts that move to another page can change their order there, and a dated line can move to any place, also on its own page. So either can end up below another heading or list item without an answer, or a dated line on a page that is not `current`. A check of the order would ask about most merges of two pages.
 - A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count.
 - `kuma` does not protect the words of the core. The skill tells Claude to ask before it changes them.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.

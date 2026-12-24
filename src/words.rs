@@ -2,23 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Parser, Tag, TagEnd};
-use regex::Regex;
 
 use crate::body;
 use crate::front_matter::{FrontMatter, Value};
-use crate::kinds::{FieldType, Kind, Kinds, Lines};
+use crate::kinds::{FieldType, Kind, Kinds};
 use crate::rules;
 use crate::store::{self, Place};
-
-#[expect(
-    clippy::expect_used,
-    reason = "the pattern is a literal, and the tests run it"
-)]
-static COMMENTS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").expect("a valid pattern"));
 
 /// A paragraph, list item, table row, heading or block of code, as a reader sees it.
 #[derive(Debug, Default)]
@@ -127,7 +118,7 @@ impl Reading {
             TagEnd::HtmlBlock => {
                 let html = std::mem::take(&mut self.html);
                 let line = self.now.line;
-                self.push(&COMMENTS.replace_all(&html, ""), line);
+                self.push(&body::COMMENTS.replace_all(&html, ""), line);
                 self.end(None);
             }
             tag => {
@@ -190,7 +181,7 @@ pub(crate) fn without_comments(text: &str) -> String {
             kept.push_str(&text[at..range.start]);
             // The rest of the line can follow a comment in the same piece of HTML.
             let html = &text[range.clone()];
-            kept.push_str(&COMMENTS.replace_all(html, ""));
+            kept.push_str(&body::COMMENTS.replace_all(html, ""));
             at = range.end;
         }
     }
@@ -249,7 +240,7 @@ pub(crate) struct Words {
     replaced_by: Option<PathBuf>,
     /// What the item replaces.
     replaces: Option<PathBuf>,
-    /// Whether its kind has a field for what the item replaces.
+    /// Whether its kind has a field for what the item replaces, or is not known.
     names_replaced: bool,
     /// The values of the fields, each with its key.
     fields: BTreeSet<(String, String)>,
@@ -292,7 +283,7 @@ impl Words {
             status: front_matter.text("status").map(str::to_owned),
             replaced_by: path("replaced_by"),
             replaces: path("replaces"),
-            names_replaced: kind.is_some_and(|kind| kind.field("replaces").is_some()),
+            names_replaced: kind.is_none_or(|kind| kind.field("replaces").is_some()),
             ..Words::default()
         };
         match guard {
@@ -356,9 +347,6 @@ impl Words {
                 if declared(&section).is_none() {
                     self.add_text(&section, format!("## {section}"));
                 }
-                continue;
-            }
-            if declared(&section).is_some_and(|section| section.lines != Lines::Free) {
                 continue;
             }
             // The dated lines have their own rules, and a link alone is no statement.

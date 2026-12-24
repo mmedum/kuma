@@ -9,7 +9,7 @@ use regex::Regex;
 
 use crate::body;
 use crate::front_matter;
-use crate::kind::{CommitmentState, is_date};
+use crate::kind::is_date;
 use crate::kinds::Kinds;
 use crate::rules;
 use crate::words::{self, Reader, Words};
@@ -178,9 +178,21 @@ impl Line {
         about.map(|part| words::visible(part)).collect()
     }
 
-    /// Whether the line states a fact: it has no mark, and it starts with a valid date.
+    fn date(&self) -> &str {
+        self.parts[0].strip_prefix("- ").unwrap_or("")
+    }
+
+    /// Whether the line is a dated one: a section of free text can hold others that look alike.
+    fn is_dated(&self) -> bool {
+        let source = self.source();
+        is_date(self.date())
+            && rules::is_source(source)
+            && !(self.claimed && matches!(source, "owner" | "claude"))
+    }
+
+    /// Whether the line states a fact: a dated line without a mark.
     fn is_fact(&self) -> bool {
-        self.is_unmarked() && self.parts[0].strip_prefix("- ").is_some_and(is_date)
+        self.is_unmarked() && self.is_dated()
     }
 
     /// The opening date, the state and the text of a commitment.
@@ -190,10 +202,19 @@ impl Line {
             return None;
         }
         let state = parts[1].as_str();
-        let word = state.split(' ').next().unwrap_or("");
-        CommitmentState::parse(word)?;
+        // Another text can start with the word of a state, such as "open house".
+        rules::read_state(state)?.ok()?;
         Some((parts[0].as_str(), state, &parts[2..parts.len() - 1]))
     }
+}
+
+/// The words of a dated line and its first date. The same words on another date are another fact,
+/// such as a rent that is paid each month.
+pub(crate) type Fact = (Vec<String>, String);
+
+/// The words of `facts`.
+pub(crate) fn words_of(facts: &BTreeSet<Fact>) -> BTreeSet<Vec<String>> {
+    facts.iter().map(|(words, _)| words.clone()).collect()
 }
 
 /// One version of a file, as the answers read it.
@@ -230,9 +251,7 @@ impl Version {
         let mut read: BTreeSet<usize> = body.headings.iter().map(|found| found.line).collect();
         for item in &body.items {
             if let Some(line) = Line::read(&item.section, &item.text) {
-                // Without a source, all of a line in a free section is plain text.
-                let is_dated = line.is_fact() && rules::is_source(line.source());
-                if is_dated || !line.is_unmarked() {
+                if line.is_dated() {
                     dated.push(item.line);
                 }
                 lines.push(line);
@@ -313,10 +332,12 @@ impl Version {
             .collect()
     }
 
-    /// The words of each line that states a fact.
-    pub(crate) fn facts(&self) -> BTreeSet<Vec<String>> {
+    /// Each line that states a fact.
+    pub(crate) fn facts(&self) -> BTreeSet<Fact> {
         let facts = self.lines.iter().filter(|line| line.is_fact());
-        facts.map(Line::words).collect()
+        facts
+            .map(|line| (line.words(), line.date().to_owned()))
+            .collect()
     }
 
     fn status_waits(&self) -> bool {
@@ -347,13 +368,14 @@ struct Others {
     moved: BTreeSet<Vec<String>>,
     /// What the lines without a mark say that they add.
     said: BTreeSet<Vec<String>>,
-    /// The words of the facts that any file of the commit holds after it.
+    /// The words of the facts that the files of the commit hold on as many dates as before it.
     present: BTreeSet<Vec<String>>,
     /// The words of the lines with the mark `claimed` that any file held before or holds after.
     claims: BTreeSet<Vec<String>>,
     /// The titles of the new items with the status `current`.
     titles: BTreeSet<String>,
-    /// The words of the facts that the file held before, or that another file of the commit lost.
+    /// The words of the facts that the file held before, or that another file of the commit lost,
+    /// without those that stand on more dates than before.
     known: BTreeSet<Vec<String>>,
 }
 
@@ -491,7 +513,13 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
         .iter()
         .map(|edit| (facts(&edit.old), facts(&edit.new)))
         .collect();
-    let present: BTreeSet<Vec<String>> = facts.iter().flat_map(|(_, new)| new).cloned().collect();
+    let before: BTreeSet<Fact> = facts.iter().flat_map(|(old, _)| old).cloned().collect();
+    let after: BTreeSet<Fact> = facts.iter().flat_map(|(_, new)| new).cloned().collect();
+    let dates = |facts: &BTreeSet<Fact>, words: &Vec<String>| {
+        facts.iter().filter(|(other, _)| other == words).count()
+    };
+    let mut present = words_of(&after);
+    present.retain(|words| dates(&after, words) >= dates(&before, words));
     let claims: BTreeSet<Vec<String>> = versions()
         .flat_map(|version| version.lines.iter().filter(|line| line.claimed))
         .map(Line::words)
@@ -516,10 +544,11 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
                     .filter(move |line| if waits { line.mark } else { line.is_unmarked() })
             };
             // A fact of this file, or one that moved here because its own file lost it.
-            let mut known = facts[index].0.clone();
+            let mut known = words_of(&facts[index].0);
             for (old, new) in &facts {
-                known.extend(old.difference(new).cloned());
+                known.extend(words_of(old).difference(&words_of(new)).cloned());
             }
+            known.retain(|words| dates(&after, words) <= dates(&before, words));
             let others = Others {
                 moved: lines(true).map(|line| line.parts.clone()).collect(),
                 said: lines(false).map(|line| line.says().to_vec()).collect(),
@@ -604,7 +633,7 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
         }
     }
     count_words(&added, &removed, others, &mut result);
-    gone.extend(confirm(plain, &mut added, &mut result));
+    gone.extend(confirm(plain, &mut added, others, &mut result));
     // A line that another file takes over with its mark waits there, unless it also stays here
     // without the mark.
     let (commitments, plain): (Vec<&Line>, Vec<&Line>) = moved
@@ -618,7 +647,7 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
             Some(Stays::PutBack) | None => {}
         }
     }
-    confirm(plain, &mut added, &mut result);
+    confirm(plain, &mut added, others, &mut result);
 
     for line in gone {
         result.dropped += 1;
@@ -689,10 +718,12 @@ fn take_commitment(added: &mut Vec<Line>, line: &Line, earlier: &[Version]) -> O
 /// returns the ones without one.
 ///
 /// A confirmed line keeps its date and text when the owner restated it, or keeps its source when it
-/// was edited. All restated lines pair first, so an edit cannot take a restated line.
+/// was edited. All restated lines pair first, so an edit cannot take a restated line. A fact that
+/// got another date or form is no edited proposal.
 fn confirm<'a>(
     mut lines: Vec<&'a Line>,
     added: &mut Vec<Line>,
+    others: &Others,
     result: &mut Change,
 ) -> Vec<&'a Line> {
     let without_source = |line: &Line| {
@@ -709,7 +740,7 @@ fn confirm<'a>(
                     && if restated {
                         without_source(other) == without_source(line)
                     } else {
-                        other.source() == line.source()
+                        other.source() == line.source() && !others.known.contains(&other.words())
                     }
             });
             let Some(index) = found else {
@@ -823,10 +854,10 @@ const KEPT: &str = "a proposal goes away here, and the same save states it as a 
 const CHANGED: &str = "a proposed commitment loses its mark and changes its state or text in one save; for the owner's yes, remove only the mark and save with --yes, then change the state or the text in a later save; for a no, delete the line or put back the exact line from before the proposal, and save with --no";
 
 /// The message for a file that loses a proposal and the words of a fact in one save.
-const BOTH: &str = "a proposal and the words of a fact go away in one save, and one save takes one kind of answer for a file; first take away only the proposal and save with --no or --withdraw, then change or delete the fact and save with --yes. When the item itself waits, start with the fact";
+const BOTH: &str = "a proposal and the words of a fact go away in one save, and one save takes one kind of answer for a file. When they moved, name the other file in the save too. Otherwise first take away only the proposal and save with --no or --withdraw, then change or delete the fact and save with --yes. When the item itself waits, start with the fact";
 
 /// The message for a fact that loses or changes its words.
-const REWORDED: &str = "the change takes away or changes the words of a fact, or adds words to one; name the owner's yes with --yes, or put the words back and add what is new as a line of its own";
+const REWORDED: &str = "the change takes away or changes the words of a fact, or adds words to one; name the owner's yes with --yes, or put the words back and add what is new as a line of its own. When the words moved, name the other file in the save too";
 
 /// What to do about a change that needs an answer and has none.
 fn missing(change: &Change, forgets: bool) -> String {

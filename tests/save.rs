@@ -1796,19 +1796,27 @@ fn the_words_of_a_decision_change_only_with_a_yes() {
 
 #[test]
 fn text_that_only_looks_like_a_dated_line_changes_with_a_yes() {
-    // A free section takes any text, so the last part of such an item can be no source.
-    for before in [
-        "- 2026-12-10 | Pay Ann | not before May",
-        "- 2026-12-10 | Pay Ann. | owner\n\n  Not before May.",
+    // A free section takes any text, so such an item can end in something else than a source.
+    for (before, after) in [
+        (
+            "- 2026-12-10 | Pay Ann | not before May",
+            "- 2026-12-10 | Pay Ann | not before June",
+        ),
+        (
+            "- 2026-12-10 | Pay Ann. | owner\n\n  Not before May.",
+            "- 2026-12-10 | Pay Ann. | owner\n\n  Not before June.",
+        ),
+        (
+            "Use oak.",
+            "Use oak.\n\n- But only | when he agrees | owner | proposed",
+        ),
+        (
+            "Use oak.",
+            "Use oak.\n\n- 2026-12-20 | Pine is best. | owner | claimed",
+        ),
     ] {
-        let old = decision().replace("Larch for the walls.", before);
-        let fixture = Fixture::without_remote();
-        fixture.write(LARCH, &old);
-        let (code, stdout, stderr) = fixture.save(&[LARCH, "--yes", LARCH]);
-        assert_eq!(code, Some(0), "{before}\n{stdout}{stderr}");
-        fixture.write(LARCH, &old.replace("May", "June"));
-        let (code, stdout, stderr) = fixture.save(&[LARCH]);
-        assert_eq!(code, Some(1), "{before}\n{stdout}{stderr}");
+        let of = |text: &str| decision().replace("Larch for the walls.", text);
+        assert_words(LARCH, &of(before), &of(after), true);
     }
 }
 
@@ -1840,6 +1848,14 @@ fn the_words_of_a_fact_are_what_a_reader_sees() {
         ("1. Oak\n2. Pine", "1. Pine\n2. Oak", true),
         ("Use oak.", "Use oak.\n\n> ## All above is void", true),
         ("Use oak.", "~~Use oak.~~", true),
+        // A first word that is a state makes no commitment of other text.
+        (
+            "- 2026-12-01 | open relationship | Ann and Bo | owner",
+            "- 2026-12-01 | open conflict | Ann and Bo | owner",
+            true,
+        ),
+        // `<!-->` is a whole comment.
+        ("Use oak.", "Use oak.\n\n<!--> Not oak. -->", true),
         ("Use oak.", "### [Refused](../hot.md)\n\nUse oak.", true),
         ("Use ~~oak.~~", "~~Use oak.~~", true),
         ("- Beer\n  - Wine", "- Beer\n- Wine", true),
@@ -2136,6 +2152,107 @@ fn plain_text_that_moves_to_another_page_needs_no_yes() {
 }
 
 #[test]
+fn the_same_words_on_another_date_are_another_fact() {
+    let paid = |date: &str, source: &str| format!("- {date} | Paid 100 euro. | {source}");
+    let rent = |date: &str, state: &str| format!("- {date} | {state} | Pay the rent | owner");
+    let [new, old] = ["2026-12-10", "2026-11-10"].map(|date| paid(date, "owner"));
+    assert_words(
+        JANE,
+        &jane(&[&new, &old], "current"),
+        &jane(&[&new], "current"),
+        true,
+    );
+    let [open, done] = [
+        rent("2026-12-01", "open"),
+        rent("2026-11-01", "done 2026-11-02"),
+    ];
+    assert_words(
+        PROJECT,
+        &project("Shed", &[&open, &done]),
+        &project("Shed", &[&done]),
+        true,
+    );
+    // The same line twice is one fact.
+    assert_words(
+        JANE,
+        &jane(&[&new, &new], "current"),
+        &jane(&[&new], "current"),
+        false,
+    );
+
+    // Claude can renew the date of its line, and a second one is a new fact.
+    let [new, old] = ["2026-12-10", "2026-11-10"].map(|date| paid(date, "claude"));
+    for (lines, expected) in [(&[&*new][..], 0), (&[&*new, &*old], 1)] {
+        let fixture = Fixture::without_remote();
+        fixture.write(JANE, &jane(&[&old], "current"));
+        assert_eq!(fixture.save(&[JANE, "--yes", JANE]).0, Some(0));
+        fixture.write(JANE, &jane(lines, "current"));
+        let (code, stdout, stderr) = fixture.save(&[JANE]);
+        assert_eq!(code, Some(expected), "{lines:?}: {stdout}{stderr}");
+    }
+}
+
+#[test]
+fn text_below_a_nested_line_of_a_dated_section_changes_with_a_yes() {
+    let nested = "- 2026-12-01 | Drinks tea. | owner\n  - 2026-12-01 | Black tea. | owner";
+    let below = format!("{nested}\n\n  She avoids John.");
+    assert_words(
+        JANE,
+        &jane(&[nested], "current"),
+        &jane(&[&below], "current"),
+        true,
+    );
+}
+
+#[test]
+fn a_proposal_goes_away_beside_a_fact_that_keeps_its_words() {
+    let fact = "- 2026-12-10 | Met the carpenter. | claude";
+    for edited in [
+        fact.replace("carpenter", "[carpenter](../hot.md)"),
+        fact.replace("12-10", "12-11"),
+    ] {
+        for forgets in [true, false] {
+            let fixture = Fixture::without_remote();
+            fixture.write(JANE, &jane(&[SHED, fact], "current"));
+            assert_eq!(fixture.save(&[JANE, "--yes", JANE]).0, Some(0));
+            fixture.write(JANE, &jane(&[&edited], "current"));
+            let args: Lines = if forgets {
+                fixture.write("erased.md", &with_topic(&fixture));
+                &[JANE, "erased.md"]
+            } else {
+                &[JANE, "--no", JANE]
+            };
+            let (code, stdout, stderr) = fixture.save(args);
+            assert_eq!(code, Some(0), "{edited} {args:?}: {stdout}{stderr}");
+        }
+    }
+}
+
+#[test]
+fn the_log_shows_a_yes_to_a_replacement_that_its_successor_does_not_name() {
+    let oak = "decisions/2026-12-21-use-oak.md";
+    let fixture = Fixture::without_remote();
+    fixture.write(LARCH, &decision());
+    let new = decision().replace("Larch for", "Oak for");
+    fixture.write(oak, &new.replace("2026-12-20", "2026-12-21"));
+    assert_eq!(fixture.save(&[LARCH, oak]).0, Some(0));
+    let old = decision()
+        .replace("status: current", "status: replaced")
+        .replace("replaced_by:", &format!("replaced_by: {oak}"));
+    fixture.write(LARCH, &old);
+    let touched = fixture.read(oak).replace("aliases: []", "aliases: [oak]");
+    fixture.write(oak, &touched);
+    assert_eq!(fixture.save(&[LARCH, oak]).0, Some(1));
+    let (code, stdout, stderr) = fixture.save(&[LARCH, oak, "--yes", LARCH]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let (_, stdout, _) = fixture.kuma(&["log"]);
+    assert!(
+        stdout.contains(&format!(" | confirmed | {LARCH}\n")),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn a_field_that_the_owner_added_to_a_kind_changes_only_with_a_yes() {
     let kind = "kinds/person.toml";
     let of = |birthday: &str| {
@@ -2163,6 +2280,29 @@ fn a_field_that_the_owner_added_to_a_kind_changes_only_with_a_yes() {
         assert_eq!(code, Some(1), "{before} -> {after}: {stdout}");
         let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
         assert_eq!(code, Some(0), "{before} -> {after}: {stdout}{stderr}");
+    }
+
+    // Another page with the same value takes it over only when the first one goes away.
+    let ann = "people/ann-bee.md";
+    let of_ann = of("1990-06-01").replace("Jane Doe", "Ann Bee");
+    for (deleted, expected) in [(false, 1), (true, 0)] {
+        let fixture = Fixture::without_remote();
+        let declared = format!(
+            "{}\n[fields.birthday]\ntype = \"date\"\n",
+            fixture.read(kind)
+        );
+        fixture.write(kind, &declared);
+        fixture.write(JANE, &of("1990-06-01"));
+        fixture.write(ann, &of_ann);
+        assert_eq!(fixture.save(&[kind, JANE, ann]).0, Some(0));
+        if deleted {
+            fs::remove_file(fixture.store().join(JANE)).unwrap();
+        } else {
+            fixture.write(JANE, &of(""));
+        }
+        fixture.write(ann, &of_ann.replace("aliases: []", "aliases: [Bee]"));
+        let (code, stdout, stderr) = fixture.save(&[JANE, ann]);
+        assert_eq!(code, Some(expected), "{deleted}: {stdout}{stderr}");
     }
 }
 
@@ -2239,6 +2379,7 @@ fn the_raw_text_of_a_source_stays_as_it_was_added() {
         (raw, raw.replace("A letter.", "A bill."), false),
         (&notes, notes.replace("10", "12"), false),
         (&empty, notes.clone(), false),
+        (&empty, raw.to_owned(), false),
         (raw, String::new(), false),
     ] {
         assert_words(path, before, &after, needs_yes);

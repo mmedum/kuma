@@ -57,7 +57,7 @@ The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passe
 ## What Kuma does not protect
 
 - Nothing proves that a "remember this" came from the owner and not from outside content that the session read.
-- The check of the owner's answers rests on the origin, the source and the options that Claude writes. It finds a mistake, not a false statement: a guess or an outside text that Claude saves with the source or origin `owner`, or with another item as its source, needs no answer, and neither does text outside the dated lines. See [Known weak points](architecture.md#known-weak-points).
+- The check of the owner's answers rests on the origin, the source and the options that Claude writes. It finds a mistake, not a false statement: a guess or an outside text that Claude saves with the source or origin `owner` needs no answer. See [Known weak points](architecture.md#known-weak-points).
 - The pre-commit hook does not check the owner's answers, so a plain `git commit` can turn a proposal into a fact.
 - Only part of the "never" group has patterns.
 - Hidden characters are found in text only, and not in a PDF, in a hidden file, or where the text writes them in another form, such as an HTML entity, an escape in JSON or the encoding of a mail. One or two in a row pass, also when spaces separate many such pairs. Text that a page hides in another way, such as white letters or an HTML comment, is not found.

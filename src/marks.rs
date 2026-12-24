@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::answers::{STATUS, Version};
+use crate::answers::{Fact, STATUS, Version, words_of};
 use crate::pull::{self, Sides};
 use crate::record::{self, Commit};
 use crate::save::{self, Error};
@@ -139,17 +139,16 @@ fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) ->
 /// The files in which the merge brings back a fact that one side took away, because the other side
 /// moved it to another file.
 fn returning_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeSet<String> {
-    let facts = |files: &Files| -> BTreeSet<Vec<String>> {
-        files.values().flat_map(Version::facts).collect()
-    };
+    let facts =
+        |files: &Files| -> BTreeSet<Fact> { files.values().flat_map(Version::facts).collect() };
     let old = facts(ancestor);
-    let sides = sides.map(facts);
+    let sides = sides.map(|files| words_of(&facts(files)));
     merged
         .iter()
         .filter(|(_, version)| {
             let facts = version.facts();
             let mut gone = facts.iter().filter(|fact| old.contains(*fact));
-            gone.any(|fact| sides.iter().any(|side| !side.contains(fact)))
+            gone.any(|fact| sides.iter().any(|side| !side.contains(&fact.0)))
         })
         .map(|(path, _)| {
             format!(

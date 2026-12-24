@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use pulldown_cmark::HeadingLevel;
 use regex::Regex;
 
-use crate::body::{self, Body, LinkForm};
+use crate::body::{self, Body, COMMENTS, LinkForm};
 use crate::check;
 use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter::{self, FrontMatter, ParseError, Value};
@@ -564,13 +564,6 @@ pub fn too_many_related(doc: &Document) -> Vec<Finding> {
         .collect()
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "the pattern is a literal, and the tests run it"
-)]
-static COMMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"<!--.*?-->").expect("a valid pattern"));
-
 /// The form that a dated line must have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LineForm {
@@ -626,7 +619,7 @@ pub fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
         .iter()
         .filter_map(|item| {
             let form = line_form(doc, &item.section)?;
-            dated_line_error(&COMMENT.replace_all(&item.text, ""), form)
+            dated_line_error(&COMMENTS.replace_all(&item.text, ""), form)
                 .map(|message| doc.finding(item.line, Rule::InvalidDatedLine, message))
         })
         .collect()
@@ -722,7 +715,7 @@ pub fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
         .filter(|item| line_form(doc, &item.section).is_some())
         .filter_map(|item| {
             // Each part with comments removed and runs of whitespace read as one.
-            let parts: Vec<String> = COMMENT
+            let parts: Vec<String> = COMMENTS
                 .replace_all(&item.text, "")
                 .split('|')
                 .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -778,7 +771,7 @@ pub(crate) fn is_source(value: &str) -> bool {
 
 /// The state of a commitment, or why the text is not a state; `None` for text that is not
 /// written as a state, such as "open house", which a plain line may hold.
-fn read_state(text: &str) -> Option<Result<CommitmentState, ()>> {
+pub(crate) fn read_state(text: &str) -> Option<Result<CommitmentState, ()>> {
     let (word, date) = text
         .split_once(' ')
         .map_or((text, None), |(word, date)| (word, Some(date.trim())));
@@ -872,7 +865,7 @@ pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
         .iter()
         .filter_map(|item| {
             let form = line_form(doc, &item.section)?;
-            let line = COMMENT.replace_all(&item.text, "");
+            let line = COMMENTS.replace_all(&item.text, "");
             if dated_line_error(&line, form).is_some() {
                 return None;
             }
@@ -897,7 +890,7 @@ pub(crate) fn sources(body: &Body) -> Vec<PathBuf> {
     body.items
         .iter()
         .filter_map(|item| {
-            let line = COMMENT.replace_all(&item.text, "");
+            let line = COMMENTS.replace_all(&item.text, "");
             let (_, line) = line.split_once(' ')?;
             let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
             while parts.last().is_some_and(|last| MARKS.contains(last)) {
@@ -1281,7 +1274,7 @@ pub fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
         .iter()
         .filter_map(|item| {
             let form = line_form(doc, &item.section)?;
-            let line = COMMENT.replace_all(&item.text, "");
+            let line = COMMENTS.replace_all(&item.text, "");
             // A line that K009 rejects gets no second finding here.
             if dated_line_error(&line, form).is_some() {
                 return None;
