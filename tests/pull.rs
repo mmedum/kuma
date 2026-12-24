@@ -873,14 +873,16 @@ fn a_fact_that_one_machine_took_away_does_not_come_back_through_a_move() {
         }
     }
 
-    // The other machine took the fact away, and this one moves it.
+    // The other machine took the fact away, and this one moves it, also with a new date.
     let start = [(JANE, &*sheds(&[], &[fact])), (JOHN, &*john)];
-    let m = Machines::with(&start);
-    m.save("two", &[(JANE, &sheds(&[], &[]))], &["--yes", JANE])
-        .is(0);
-    let moved = page("John Roe", &[fact], &[]);
-    m.save("one", &[(JANE, &sheds(&[], &[])), (JOHN, &moved)], &[])
-        .is(3);
+    for date in ["2030-01-03", "2030-01-09"] {
+        let m = Machines::with(&start);
+        m.save("two", &[(JANE, &sheds(&[], &[]))], &["--yes", JANE])
+            .is(0);
+        let moved = page("John Roe", &[&fact.replace("2030-01-03", date)], &[]);
+        m.save("one", &[(JANE, &sheds(&[], &[])), (JOHN, &moved)], &[])
+            .is(3);
+    }
 
     // A new line with the same words on another date is another fact.
     let m = Machines::with(&start);

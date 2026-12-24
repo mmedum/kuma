@@ -1808,7 +1808,7 @@ fn text_that_only_looks_like_a_dated_line_changes_with_a_yes() {
         ),
         (
             "Use oak.",
-            "Use oak.\n\n- But only | when he agrees | owner | proposed",
+            "Use oak.\n\n- But only | when he agrees | <https://example.org/a> | claimed",
         ),
         (
             "Use oak.",
@@ -2180,6 +2180,37 @@ fn the_same_words_on_another_date_are_another_fact() {
         false,
     );
 
+    // A new state stays free beside the same commitment of another month.
+    let settled = rent("2026-12-01", "done 2026-12-02").replace("owner", "claude");
+    let next = rent("2027-01-01", "open");
+    assert_words(
+        PROJECT,
+        &project("Shed", &[&open]),
+        &project("Shed", &[&next, &settled]),
+        false,
+    );
+
+    // Two pages hold the same words on two dates: both get a new date, or one page goes away.
+    let ann = "people/ann-bee.md";
+    let page_of_ann = |line: &str| jane(&[line], "current").replace("Jane Doe", "Ann Bee");
+    let today = paid("2026-12-20", "owner");
+    for renews in [true, false] {
+        let fixture = Fixture::without_remote();
+        fixture.write(JANE, &jane(&[&new], "current"));
+        fixture.write(ann, &page_of_ann(&old));
+        assert_eq!(fixture.save(&[JANE, ann]).0, Some(0));
+        if renews {
+            fixture.write(JANE, &jane(&[&today], "current"));
+            fixture.write(ann, &page_of_ann(&today));
+        } else {
+            let touched = jane(&[&new], "current").replace("aliases: []", "aliases: [Ann Bee]");
+            fixture.write(JANE, &touched);
+            fs::remove_file(fixture.store().join(ann)).unwrap();
+        }
+        let (code, stdout, stderr) = fixture.save(&[JANE, ann]);
+        assert_eq!(code, Some(0), "{renews}: {stdout}{stderr}");
+    }
+
     // Claude can renew the date of its line, and a second one is a new fact.
     let [new, old] = ["2026-12-10", "2026-11-10"].map(|date| paid(date, "claude"));
     for (lines, expected) in [(&[&*new][..], 0), (&[&*new, &*old], 1)] {
@@ -2226,6 +2257,18 @@ fn a_proposal_goes_away_beside_a_fact_that_keeps_its_words() {
             assert_eq!(code, Some(0), "{edited} {args:?}: {stdout}{stderr}");
         }
     }
+}
+
+#[test]
+fn a_proposal_in_free_text_goes_away_with_a_no_whatever_its_source() {
+    let line = "- 2026-12-20 | Oak for the door. | Ann | proposed";
+    let waits = decision().replace("Larch for the walls.", line);
+    let fixture = Fixture::without_remote();
+    fixture.write(LARCH, &waits);
+    assert_eq!(fixture.save(&[LARCH]).0, Some(0));
+    fixture.write(LARCH, &waits.replace(line, ""));
+    let (code, stdout, stderr) = fixture.save(&[LARCH, "--no", LARCH]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
 }
 
 #[test]

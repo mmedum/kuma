@@ -137,18 +137,31 @@ fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) ->
 }
 
 /// The files in which the merge brings back a fact that one side took away, because the other side
-/// moved it to another file.
+/// moved it to another file. The same words on a new date are another fact, unless they moved.
 fn returning_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeSet<String> {
     let facts =
         |files: &Files| -> BTreeSet<Fact> { files.values().flat_map(Version::facts).collect() };
+    let words = |files: &Files, path: &Path| {
+        let facts = files.get(path).map(Version::facts);
+        words_of(&facts.unwrap_or_default())
+    };
     let old = facts(ancestor);
-    let sides = sides.map(|files| words_of(&facts(files)));
+    let held = sides.map(|side| words_of(&facts(side)));
+    let moved = |fact: &Vec<String>| {
+        sides.iter().zip(&held).any(|(side, held)| {
+            held.contains(fact)
+                && ancestor.keys().any(|path| {
+                    words(ancestor, path).contains(fact) && !words(side, path).contains(fact)
+                })
+        })
+    };
     merged
         .iter()
         .filter(|(_, version)| {
-            let facts = version.facts();
-            let mut gone = facts.iter().filter(|fact| old.contains(*fact));
-            gone.any(|fact| sides.iter().any(|side| !side.contains(&fact.0)))
+            version.facts().iter().any(|fact| {
+                (old.contains(fact) || moved(&fact.0))
+                    && held.iter().any(|side| !side.contains(&fact.0))
+            })
         })
         .map(|(path, _)| {
             format!(

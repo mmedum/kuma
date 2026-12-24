@@ -172,6 +172,10 @@ impl Line {
             .map_or_else(|| self.says(), |(_, _, what)| what)
     }
 
+    fn fact(&self) -> Fact {
+        (self.words(), self.date().to_owned())
+    }
+
     /// The words of [`Line::about`] as a reader sees them.
     fn words(&self) -> Vec<String> {
         let about = self.about().iter();
@@ -251,7 +255,8 @@ impl Version {
         let mut read: BTreeSet<usize> = body.headings.iter().map(|found| found.line).collect();
         for item in &body.items {
             if let Some(line) = Line::read(&item.section, &item.text) {
-                if line.is_dated() {
+                // A line that waits has an answer of its own, also without a valid source.
+                if line.mark || line.is_dated() {
                     dated.push(item.line);
                 }
                 lines.push(line);
@@ -335,9 +340,7 @@ impl Version {
     /// Each line that states a fact.
     pub(crate) fn facts(&self) -> BTreeSet<Fact> {
         let facts = self.lines.iter().filter(|line| line.is_fact());
-        facts
-            .map(|line| (line.words(), line.date().to_owned()))
-            .collect()
+        facts.map(Line::fact).collect()
     }
 
     fn status_waits(&self) -> bool {
@@ -368,15 +371,25 @@ struct Others {
     moved: BTreeSet<Vec<String>>,
     /// What the lines without a mark say that they add.
     said: BTreeSet<Vec<String>>,
-    /// The words of the facts that the files of the commit hold on as many dates as before it.
+    /// The words of the facts that the file holds on as many dates as before, or that another file
+    /// of the commit holds after it.
     present: BTreeSet<Vec<String>>,
     /// The words of the lines with the mark `claimed` that any file held before or holds after.
     claims: BTreeSet<Vec<String>>,
     /// The titles of the new items with the status `current`.
     titles: BTreeSet<String>,
-    /// The words of the facts that the file held before, or that another file of the commit lost,
-    /// without those that stand on more dates than before.
+    /// The words of the facts that the file held before, on as many dates or more, or that another
+    /// file of the commit lost.
     known: BTreeSet<Vec<String>>,
+    /// The facts that the file held before.
+    held: BTreeSet<Fact>,
+}
+
+impl Others {
+    /// Whether a fact of the commit had the words of `line` before.
+    fn knows(&self, line: &Line) -> bool {
+        self.known.contains(&line.words()) || self.held.contains(&line.fact())
+    }
 }
 
 /// The lines of `a` that `b` lacks, each counted as often as it appears.
@@ -513,13 +526,9 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
         .iter()
         .map(|edit| (facts(&edit.old), facts(&edit.new)))
         .collect();
-    let before: BTreeSet<Fact> = facts.iter().flat_map(|(old, _)| old).cloned().collect();
-    let after: BTreeSet<Fact> = facts.iter().flat_map(|(_, new)| new).cloned().collect();
     let dates = |facts: &BTreeSet<Fact>, words: &Vec<String>| {
         facts.iter().filter(|(other, _)| other == words).count()
     };
-    let mut present = words_of(&after);
-    present.retain(|words| dates(&after, words) >= dates(&before, words));
     let claims: BTreeSet<Vec<String>> = versions()
         .flat_map(|version| version.lines.iter().filter(|line| line.claimed))
         .map(Line::words)
@@ -544,11 +553,17 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
                     .filter(move |line| if waits { line.mark } else { line.is_unmarked() })
             };
             // A fact of this file, or one that moved here because its own file lost it.
-            let mut known = words_of(&facts[index].0);
-            for (old, new) in &facts {
+            let (before, after) = &facts[index];
+            let mut known = words_of(before);
+            known.retain(|words| dates(after, words) <= dates(before, words));
+            let mut present = words_of(after);
+            present.retain(|words| dates(after, words) >= dates(before, words));
+            for (other, (old, new)) in facts.iter().enumerate() {
                 known.extend(words_of(old).difference(&words_of(new)).cloned());
+                if other != index {
+                    present.extend(words_of(new));
+                }
             }
-            known.retain(|words| dates(&after, words) <= dates(&before, words));
             let others = Others {
                 moved: lines(true).map(|line| line.parts.clone()).collect(),
                 said: lines(false).map(|line| line.says().to_vec()).collect(),
@@ -560,7 +575,8 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
                     .filter_map(|new| new.title.clone())
                     .collect(),
                 known,
-                present: present.clone(),
+                held: before.clone(),
+                present,
                 claims: claims.clone(),
             };
             let mut change = change_of(edit, &others);
@@ -669,7 +685,7 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
     // state of a commitment or a move.
     let news = added.iter().filter(|line| {
         line.is_fact()
-            && !others.known.contains(&line.words())
+            && !others.knows(line)
             && (line.source() != "owner" || others.claims.contains(&line.words()))
     });
     result.stated = news.count();
@@ -740,7 +756,7 @@ fn confirm<'a>(
                     && if restated {
                         without_source(other) == without_source(line)
                     } else {
-                        other.source() == line.source() && !others.known.contains(&other.words())
+                        other.source() == line.source() && !others.knows(other)
                     }
             });
             let Some(index) = found else {
@@ -758,19 +774,15 @@ fn confirm<'a>(
 /// Counts the facts among the `removed` lines whose words no fact of the commit holds any more, and
 /// the new facts of the same section, which can be their changed words.
 fn count_words(added: &[Line], removed: &[Line], others: &Others, result: &mut Change) {
-    let facts = |lines: &[Line], held: &BTreeSet<Vec<String>>| -> Vec<Line> {
-        let facts = lines.iter().filter(|line| line.is_fact());
-        facts
-            .filter(|line| !held.contains(&line.words()))
-            .cloned()
-            .collect()
-    };
-    let gone = facts(removed, &others.present);
-    let new = facts(added, &others.known);
-    result.gone = gone.len();
-    let changed = new
+    let gone: Vec<&Line> = removed
         .iter()
-        .filter(|line| gone.iter().any(|other| other.section == line.section));
+        .filter(|line| line.is_fact() && !others.present.contains(&line.words()))
+        .collect();
+    result.gone = gone.len();
+    let new = added
+        .iter()
+        .filter(|line| line.is_fact() && !others.knows(line));
+    let changed = new.filter(|line| gone.iter().any(|other| other.section == line.section));
     result.changed = changed.count();
 }
 
