@@ -442,6 +442,35 @@ fn a_topic_page_of_claude_is_in_use_at_once_and_one_from_outside_waits() {
 }
 
 #[test]
+fn a_kind_that_can_state_a_fact_holds_no_topic_pages() {
+    for (old, new) in [
+        ("page = true", "page = false"),
+        (
+            "[[sections]]\nname = \"What it is\"\nlines = \"linked\"\n",
+            "[[sections]]\nname = \"What it is\"\n",
+        ),
+        ("[fields.aliases]", "[fields.price]\n\n[fields.aliases]"),
+    ] {
+        let store = Store::new();
+        store.edit("kinds/concept.toml", old, new);
+        if new.contains("price") {
+            store.edit("kinds/concept.md", "status:\n", "price:\nstatus:\n");
+        }
+        let path = store.new_item(&[
+            "concept",
+            "--title",
+            "Timber",
+            "--summary",
+            "Wood.",
+            "--origin",
+            "claude",
+        ]);
+        let text = store.read(&path);
+        assert!(text.contains("\nstatus: proposed\n"), "{new}: {text}");
+    }
+}
+
+#[test]
 fn new_never_replaces_a_file_and_numbers_a_taken_name() {
     let store = Store::new();
     let args = [

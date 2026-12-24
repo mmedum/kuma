@@ -299,7 +299,7 @@ impl Version {
             lines,
             topic: kind.is_some_and(Kind::is_topic)
                 && front_matter.text("origin") == Some("claude")
-                && words.is_empty(),
+                && words.has_no_text(),
             earlier: match reader {
                 Reader::Unknown => None,
                 _ => Some(kind.map_or_else(BTreeSet::new, Kind::earlier)),
@@ -459,9 +459,9 @@ pub struct Change {
     /// New or changed words of a fact outside the dated lines, a `current` statement that stops
     /// being one, and new lines that can be the changed words of a line that went away.
     pub changed: usize,
-    /// Facts that moved to the section for what is no longer true, without a new fact in the
-    /// section that they left.
-    pub over: usize,
+    /// The sections that a fact left for the one of what is no longer true, while no new fact took
+    /// its place.
+    pub over: BTreeSet<String>,
     /// The new `status` when it left `proposed` or `set-aside`. A `status` that went away counts
     /// as `current`, because nothing says any more that the item waits.
     pub status: Option<String>,
@@ -472,7 +472,7 @@ impl Change {
     /// what goes away.
     fn needs_answer(&self, forgets: bool) -> bool {
         let gone = if forgets {
-            self.kept > 0 || self.changed > 0 || self.over > 0
+            self.kept > 0 || self.changed > 0 || !self.over.is_empty()
         } else {
             self.dropped > 0 || self.rewords()
         };
@@ -481,7 +481,7 @@ impl Change {
 
     /// Whether a fact lost or changed its words, or is said to be over.
     fn rewords(&self) -> bool {
-        self.gone > 0 || self.changed > 0 || self.over > 0
+        self.gone > 0 || self.changed > 0 || !self.over.is_empty()
     }
 
     /// Whether `CHANGED` says what to do about a refused change.
@@ -509,7 +509,7 @@ impl Change {
         let nothing_stated = self.confirmed == 0
             && self.stated == 0
             && self.changed == 0
-            && self.over == 0
+            && self.over.is_empty()
             && (self.gone == 0 || forgets);
         self.shows(answer)
             && self.altered == 0
@@ -620,51 +620,54 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
         .collect()
 }
 
-/// The facts of the file at `index` that left a section where nothing new takes their place, and
-/// that the commit adds in the section for what is no longer true.
-fn over(edits: &[Edit], index: usize) -> usize {
+/// The sections of the file at `index` that a fact left for the section of what is no longer true,
+/// while the commit adds no new fact in its place.
+fn over(edits: &[Edit], index: usize) -> BTreeSet<String> {
     let empty = Version::default();
-    let sides = |edit: &'_ Edit| {
+    let sides = |edit: &Edit| {
         [edit.old.clone(), edit.new.clone()].map(|side| side.unwrap_or_else(|| empty.clone()))
     };
     let [old, new] = sides(&edits[index]);
-    let earlier = if edits[index].new.is_some() {
-        &new
-    } else {
-        &old
-    };
+    // A save that changes the kind frees no line of it.
+    let versions: Vec<&Version> = edits[index].old.iter().chain(&edits[index].new).collect();
     let is_earlier = |section: &str| {
-        let sections = earlier.earlier.as_ref();
-        sections.is_none_or(|sections| sections.contains(section))
-    };
-    let moved: Vec<Line> = edits
-        .iter()
-        .flat_map(|edit| {
-            let [old, new] = sides(edit);
-            minus(&new.lines, &old.lines)
+        versions.iter().any(|version| {
+            let sections = version.earlier.as_ref();
+            sections.is_none_or(|sections| sections.contains(section))
         })
-        .filter(|line| line.is_fact() && is_earlier(&line.section))
+    };
+    // What the commit states, also a line that an earlier save copied.
+    let after: Vec<&Line> = edits
+        .iter()
+        .filter_map(|edit| edit.new.as_ref())
+        .flat_map(|version| &version.lines)
+        .filter(|line| line.is_fact())
         .collect();
-    let holds = |version: &Version, section: &str, words: &[String]| {
-        let mut lines = version.lines.iter();
-        lines.any(|line| line.section == section && line.is_fact() && line.words() == words)
+    // A fact that stood anywhere before is not new, such as one that comes back to the top.
+    let before: BTreeSet<Vec<String>> = edits
+        .iter()
+        .filter_map(|edit| edit.old.as_ref())
+        .flat_map(|version| words_of(&version.facts()))
+        .collect();
+    let stays = |line: &Line| {
+        let mut lines = after.iter();
+        lines.any(|other| other.section == line.section && other.words() == line.words())
+    };
+    let gets_new = |section: &str| {
+        let mut lines = new.lines.iter();
+        lines.any(|line| {
+            line.section == section && line.is_fact() && !before.contains(&line.words())
+        })
     };
     minus(&old.lines, &new.lines)
-        .iter()
-        .filter(|line| line.is_fact() && !holds(&new, &line.section, &line.words()))
+        .into_iter()
+        .filter(|line| line.is_fact() && !stays(line) && !gets_new(&line.section))
         .filter(|line| {
-            let words = line.words();
-            let mut moved = moved.iter();
-            moved.any(|other| other.section != line.section && other.words() == words)
+            let mut lines = after.iter();
+            lines.any(|other| is_earlier(&other.section) && other.words() == line.words())
         })
-        .filter(|line| {
-            !new.lines.iter().any(|other| {
-                other.section == line.section
-                    && other.is_fact()
-                    && !holds(&old, &line.section, &other.words())
-            })
-        })
-        .count()
+        .map(|line| line.section)
+        .collect()
 }
 
 /// The lines beside each new fact in a section whose lines move away when they are no longer true,
@@ -676,15 +679,17 @@ pub fn beside(edits: &[Edit], quiet: bool) -> Vec<String> {
             continue;
         };
         for section in &new.replaced {
-            let facts = |version: &Version| -> Vec<Line> {
+            let here = |version: &Version| -> Vec<Line> {
                 let lines = version.lines.iter();
-                let here = lines.filter(|line| line.section == *section && line.is_fact());
+                let here = lines.filter(|line| line.section == *section);
                 here.cloned().collect()
             };
-            let before: BTreeSet<Vec<String>> = facts(old).iter().map(Line::words).collect();
-            let (stayed, added): (Vec<Line>, Vec<Line>) = facts(new)
-                .into_iter()
-                .partition(|line| before.contains(&line.words()));
+            let before = here(old);
+            let is_new = |line: &Line| {
+                let mut before = before.iter().filter(|other| other.is_fact());
+                line.is_fact() && !before.any(|other| other.words() == line.words())
+            };
+            let (added, stayed): (Vec<Line>, Vec<Line>) = here(new).into_iter().partition(is_new);
             if added.is_empty() || stayed.is_empty() {
                 continue;
             }
@@ -990,7 +995,7 @@ const BOTH: &str = "a proposal and the words of a fact go away in one save, and 
 const REWORDED: &str = "the change takes away or changes the words of a fact, or adds words to one; name the owner's yes with --yes, or put the words back and add what is new as a line of its own. When the words moved, name the other file in the save too";
 
 /// The message for a fact that is said to be over while nothing takes its place.
-const OVER: &str = "a line moves to the section for what is no longer true, and the section that it leaves gets no new line; add the line that takes its place, or name the owner's yes with --yes";
+const OVER: &str = "a line moves to the section for what is no longer true, and no new line takes its place; add that line, or name the owner's yes with --yes. The line left";
 
 /// What to do about a change that needs an answer and has none.
 fn missing(change: &Change, forgets: bool) -> String {
@@ -1008,8 +1013,12 @@ fn missing(change: &Change, forgets: bool) -> String {
     // A "forget this" frees the proposal that went away, and not the changed words.
     let freed = forgets && change.confirmed == 0 && status.is_none();
     if change.rewords() && (!answers || freed) {
-        let only_over = change.gone == 0 && change.changed == 0;
-        return if only_over { OVER } else { REWORDED }.to_owned();
+        let only_over = change.changed == 0 && (change.gone == 0 || forgets);
+        if only_over && !change.over.is_empty() {
+            let sections: Vec<String> = change.over.iter().map(|s| format!("`{s}`")).collect();
+            return format!("{OVER} {}", sections.join(" and "));
+        }
+        return REWORDED.to_owned();
     }
     if !answers {
         return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it".to_owned();

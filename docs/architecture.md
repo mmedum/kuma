@@ -275,7 +275,7 @@ Every paragraph, list item and table row in it links to another item of the stor
 - A link to a file that the store does not hold is refused, also beside a good one. `kuma check` reads all linked text at each save, so a "forget this" names every paragraph that used the forgotten item.
 - Linked text is never a fact, so its words change without an answer. A statement about the owner goes into a dated line.
 - Only dated lines can move to a history item. When a topic page reaches its size limit, Claude shortens it or splits it into two topics.
-- `kuma save` prints each source that a topic page no longer links to, because a rewrite can drop a point without a trace.
+- `kuma save` prints each source that a changed topic page no longer links to, because a rewrite can drop a point without a trace.
 
 ### Lines that are no longer true
 
@@ -283,8 +283,8 @@ A kind can name the section that takes the lines of another section when they ar
 On the page of a person or a project, that section is "Earlier", and it takes the lines of "Role", "Context", "How to work with them" and "Current state".
 
 - Such a line moves word for word, in the save that adds the line which takes its place.
-- When its section gets no new fact in that save, the move needs `--yes`, because it says that something is over. The same holds for a line that moves to "Earlier" from any other section, or to that heading in another file.
-- `kuma save` prints the other lines of the section beside each new fact, so that Claude sees which of them the new one replaces.
+- When its section gets no new fact in that save, the move needs `--yes`, because it says that something is over. A line that stood in a file of the save before is not new, such as one that comes back from "Earlier". The same holds for a line that moves to "Earlier" from any other section, or to that heading in another file.
+- `kuma save` prints the other lines of the section beside each new fact, claims and proposals too, so that Claude sees which of them the new one replaces.
 
 ### The running record
 
@@ -349,7 +349,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 - Words stay when they move to another file in the same commit: a dated line anywhere, a text of a `current` page under the same heading, or a whole decision or fact with equal words. A copy is no move, so a fact that stays on its own page does not make the same words a fact on another page.
 - A `current` item becomes `replaced` without an option when `replaced_by` names an item that the same commit holds as `current`, and that item names it in `replaces`. A kind without that field, such as a person, needs only `replaced_by`. The save must name both files, also when only one changed.
 - The words outside the dated lines can change freely while the `status` of an item is not `current`, so that status needs the answer. A dated line without a mark keeps its words there too. The title and the summary of a page can always change, because Claude keeps them in step with the lines.
-- When a save changes a kind, the old version of an item is read with the old kind. So free text that becomes linked text needs a yes when it goes away.
+- When a save changes a kind, the old version of an item is read with the old kind. So free text that becomes linked text needs a yes when it changes or goes away in that save.
 - The value of each text and date field that a kind declares counts as words. A list, such as `aliases`, and a path do not.
 - What Claude did or checked itself has the source `claude` too, so a line about it needs `--yes` or the mark.
 - A commit that adds a line to `erased.md` is the owner's "forget this". It must add more lines there than it removes, because a corrected topic is a removed line and an added one. It needs no option for what goes away, lines and files. Every other change in the table needs its option there too, such as a sentence that stays without the forgotten word.
@@ -1132,7 +1132,7 @@ So each paragraph links to the item that it rests on, or says that it has none.
 Such text says what the linked items say, and it is never a fact about the owner. So Claude writes and changes it without an answer, and a new topic page of Claude is `current` at once.
 `current` then means that the page is in use, and not that the owner confirmed it.
 The title and the summary name the subject and make no claim, because every session reads them.
-This holds only for a page kind that has linked text and no free text. Text under a heading that the kind does not name needs a yes, as on every page.
+This holds only for a page kind that has linked text, no free text and no field with words. Text under a heading that the kind does not name needs a yes, as on every page.
 
 Rejected:
 
@@ -1165,14 +1165,14 @@ Cost: one new line frees the move of every line of its section in that save.
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
 
-- A line can move back from "Earlier" to its section without an answer.
+- A line can move back from "Earlier" to its section without an answer, and it can reach "Earlier" in two saves by way of a section that gets a new fact.
 - Nothing but the rule keeps Claude from acting on a `proposed` item. The save checks only that the owner's answers agree with the diff.
 - A new state of a commitment needs no answer, so Claude can set one that the owner stated to `done` or `dropped`, with the source `claude`. An answer for each settled commitment would stop ordinary work.
 - A fact that keeps its words can get another source, such as `owner` for `claude`, without an answer.
 - A claim that a later save states with the source `owner` passes, because `kuma` compares the files of one commit. So does a claim that one save replaces with other words of the source `owner`, because `kuma` compares no meaning.
 - Texts that move to another page can change their order there, and a dated line can move to any place, also on its own page. So either can end up below another heading or list item without an answer, or a dated line on a page that is not `current`. A check of the order would ask about most merges of two pages.
 - The same words on another page of the save count as the same fact, whatever their date, because a merge of duplicates needs no answer. A join of two machines compares the words too, so one of two dates that one machine deleted can come back when the other machine moved it.
-- A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count.
+- A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count. So a save that changes only a kind file changes which texts are protected on every page of the kind.
 - `kuma` does not protect the words of the core. The skill tells Claude to ask before it changes them.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
 - The miss signal depends on the owner or Claude noticing a repeat.

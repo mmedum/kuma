@@ -196,11 +196,23 @@ impl Kind {
         self.sections.iter().find(|section| section.name == name)
     }
 
-    /// Whether its items are topic pages: they hold linked text and no free text, so that only
-    /// their dated lines state facts.
+    /// Whether a section holds linked text.
+    pub fn has_linked_text(&self) -> bool {
+        let mut sections = self.sections.iter();
+        sections.any(|section| section.lines == Lines::Linked)
+    }
+
+    /// Whether its items are topic pages: they hold linked text, and no free text and no field
+    /// with words, so that only their dated lines state facts.
     pub fn is_topic(&self) -> bool {
-        let has = |lines| self.sections.iter().any(|section| section.lines == lines);
-        self.page && has(Lines::Linked) && !has(Lines::Free)
+        let is_free = |section: &Section| section.lines == Lines::Free;
+        let has_words = |field: &Field| {
+            !field.list && matches!(field.field_type, FieldType::Text | FieldType::Date)
+        };
+        self.page
+            && self.has_linked_text()
+            && !self.sections.iter().any(is_free)
+            && !self.fields.values().any(has_words)
     }
 
     /// The sections that take the lines that are no longer true.

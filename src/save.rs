@@ -489,7 +489,7 @@ fn compared(store: &Path, snapshot: &Snapshot, files: &[PathBuf], edits: &[Edit]
     if let Ok(kinds) = check::load_kinds(snapshot.tree()) {
         for file in files {
             let is_topic = matches!(store::place(file, &kinds), Place::Item(index)
-                if kinds.kinds[index].is_topic());
+                if kinds.kinds[index].has_linked_text());
             let texts = (before(file), fs::read(snapshot.tree().join(file)));
             if let (true, (Some(old), Ok(new))) = (is_topic, texts) {
                 let left = linked::sources_left(file, &old, &text(&new));

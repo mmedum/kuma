@@ -3749,7 +3749,12 @@ const LINKED: &str = "- No source: untreated wood turns gray.";
 fn k028_refuses_linked_text_that_rests_on_no_other_item() {
     let article = "[article](../sources/2026-12-01-larch-article.md)";
     // Each text, and its lines without support, counted from 0.
-    let cases: [(&str, &[usize]); 14] = [
+    let cases: [(&str, &[usize]); 16] = [
+        ("### See [the letter](../sources/none.md)", &[0]),
+        (
+            "| [Letter](../sources/none.md) |\n|---|\n| The ARTICLE |",
+            &[0],
+        ),
         ("Larch lasts for 40 years.", &[0]),
         ("- Larch lasts for 40 years.", &[0]),
         (

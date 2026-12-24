@@ -9,7 +9,7 @@ use crate::front_matter;
 use crate::kinds::{Kind, Lines};
 use crate::rules::{self, Document, Index};
 use crate::store::Place;
-use crate::words::{self, Block, Part};
+use crate::words::{self, Part};
 
 /// What a paragraph starts with that has no source: general knowledge of Claude, or a gap.
 const NO_SOURCE: &str = "No source:";
@@ -24,19 +24,21 @@ pub(crate) fn unlinked_text(doc: &Document, index: &Index) -> Vec<Finding> {
     // The block of code after a text belongs to it.
     let mut above = false;
     for (section, block) in words::sections(&doc.text, fields.body_line) {
-        if !is_linked(kind, &section) || matches!(block.part, Part::Heading | Part::TableHead) {
+        if !is_linked(kind, &section) {
             above = false;
             continue;
         }
+        let is_title = matches!(block.part, Part::Heading | Part::TableHead);
         if block.part == Part::Code && above {
             continue;
         }
-        above = true;
+        above = !is_title;
         // Without a letter or a digit outside its links, only a block with links says something.
         if !block.says && block.links.is_empty() {
             continue;
         }
-        if let Some(message) = problem(doc, index, &block) {
+        let needs_no_link = is_title || has_no_source(&block.text);
+        if let Some(message) = problem(doc, index, &block.links, needs_no_link) {
             findings.push(doc.finding(block.line, Rule::UnlinkedText, message.to_owned()));
         }
     }
@@ -48,12 +50,17 @@ fn is_linked(kind: &Kind, section: &str) -> bool {
         .is_some_and(|section| section.lines == Lines::Linked)
 }
 
-/// What is wrong with a block of linked text. The path of a link is left out, because it may hold a
-/// secret.
-fn problem(doc: &Document, index: &Index, block: &Block) -> Option<&'static str> {
+/// What is wrong with a block that has these links. The path of a link is left out, because it may
+/// hold a secret.
+fn problem(
+    doc: &Document,
+    index: &Index,
+    links: &[(LinkForm, String)],
+    needs_no_link: bool,
+) -> Option<&'static str> {
     let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-    let mut supported = has_no_source(&block.text);
-    for (form, target) in &block.links {
+    let mut supported = needs_no_link;
+    for (form, target) in links {
         match rules::resolve_link(folder, target) {
             Some(path) if !index.files.contains(&path) => {
                 return Some(

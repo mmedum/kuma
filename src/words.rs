@@ -411,9 +411,9 @@ impl Words {
             })
     }
 
-    /// Whether the version holds no words that need a yes.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.fields.is_empty() && self.texts.is_empty()
+    /// Whether no text of the version needs a yes.
+    pub(crate) fn has_no_text(&self) -> bool {
+        self.texts.is_empty()
     }
 
     fn holds(&self, section: &str, text: &str) -> bool {

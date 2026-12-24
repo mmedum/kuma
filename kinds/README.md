@@ -23,7 +23,7 @@ kuma rejects a key that this table does not list.
 | `[texts] when` | When Claude creates one. |
 | `[texts] name` | The file name rule, in words. |
 | `[kind] folder` | The folder of its items: lowercase letters, digits and hyphens. Not `kinds`, and not the folder of another kind. |
-| `[kind] page` | `true` for a page: a short current part on top and dated lines below, with the size limits of a page. A page kind with linked text and no free text holds topic pages, which Claude makes `current` without an answer. |
+| `[kind] page` | `true` for a page: a short current part on top and dated lines below, with the size limits of a page. A page kind with linked text, no free text and no single text or date field holds topic pages, which Claude makes `current` without an answer. |
 | `[kind] status`, `verified` | Whether its items carry `status` and `verified`. `verified` is required when `status` is `current`. |
 | `[kind] file_name` | `short-name`, `dated` or `numbered`. `numbered` is for `history` only. |
 | `[kind] date_field` | For `dated`: `created`, or a required date field of the kind. |
