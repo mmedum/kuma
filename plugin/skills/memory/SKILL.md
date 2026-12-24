@@ -108,10 +108,11 @@ A later session has only the page, not this conversation. Write so that it can g
 `kuma kinds` says when a newer revision of a kind exists. When you need a section that the kind does not name, look there, and propose the update to the owner once.
 After the yes, and only when `kuma kinds` calls the kind unedited:
 
-1. Replace `kinds/<kind>.toml` and `kinds/<kind>.md` of the store with the files of the same names below `https://raw.githubusercontent.com/mmedum/kuma/main/kinds/`.
-2. For `person` and `project`, save both files. Add the heading "Earlier" at the end of a page when a line first moves there.
-3. For `concept`, change every topic page in the same save. Remove the field `rests_on` and the sections "Sources" and "Entries". Link each paragraph to the source that it used. Move each statement of the owner, and each line of "Entries" that still matters, to a dated line under "What follows from it".
-4. Show the owner what goes away, and save the kind and its pages together, with `--yes <path>` for each page that `kuma save` names.
+1. Settle the open proposals on the pages of the kind first, in a save of their own, or keep each one with its mark.
+2. Replace `kinds/<kind>.toml` and `kinds/<kind>.md` of the store with the files of the same names below `https://raw.githubusercontent.com/mmedum/kuma/main/kinds/`.
+3. For `person` and `project`, save both files. Add the heading "Earlier" at the end of a page when a line first moves there.
+4. For `concept`, change every topic page in the same save. Remove the field `rests_on` and the sections "Sources" and "Entries". Link each paragraph to the source that it used. Move each statement of the owner, and each line of "Entries" that still matters, to a dated line under "What follows from it".
+5. Show the owner what goes away, and save the kind and its pages together, with `--yes <path>` for each page that `kuma save` names.
 
 ## Ask about proposals
 

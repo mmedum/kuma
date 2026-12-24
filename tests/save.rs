@@ -4312,3 +4312,80 @@ fn a_forgetting_frees_no_line_that_is_said_to_be_over() {
     assert_eq!(code, Some(1), "{stdout}{stderr}");
     assert!(stdout.contains("The line left `Role`"), "{stdout}");
 }
+
+#[test]
+fn a_line_is_over_only_when_earlier_is_the_only_place_that_takes_it() {
+    let jo = "people/jo-hill.md";
+    let old = CARPENTER.replace("2026-12-01", "2020-12-01");
+    let of_jo = |now: &str, earlier: &str| role(now, earlier).replace("Jane Doe", "Jo Hill");
+    let context =
+        |page: &str, line: &str| page.replace("## Context\n", &format!("## Context\n\n{line}"));
+    // Jane before and after, Jo before and after, and whether the save needs a yes.
+    for (jane, jane_after, page, page_after, needs_yes) in [
+        // The same words on the page of Jo keep nothing on the page of Jane.
+        (
+            role(CARPENTER, ""),
+            role("", CARPENTER),
+            of_jo(CARPENTER, ""),
+            context(&of_jo(CARPENTER, ""), CONTEXT),
+            true,
+        ),
+        // The line moves to another section, and an old copy of its words stands in "Earlier".
+        (
+            role(CARPENTER, &old),
+            context(&role("", &old), CARPENTER),
+            of_jo("", &old),
+            context(&of_jo("", &old), CONTEXT),
+            false,
+        ),
+        // The page of Jo goes away, and Jane's page already said that the line is over.
+        (
+            role(FOREMAN, CARPENTER),
+            role(FOREMAN, CARPENTER),
+            of_jo(CARPENTER, ""),
+            String::new(),
+            false,
+        ),
+        // The line comes from a page whose kind has no "Earlier".
+        (
+            role("", ""),
+            role("", CARPENTER),
+            topic("No source: larch is hard.", CARPENTER),
+            topic("No source: larch is hard.", ""),
+            true,
+        ),
+    ] {
+        let fixture = Fixture::without_remote();
+        let other = if page.contains("type: concept") {
+            TOPIC
+        } else {
+            jo
+        };
+        fixture.write(JANE, &jane);
+        fixture.write(other, &page);
+        let (code, stdout, stderr) = fixture.save(&[JANE, other]);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        fixture.write(JANE, &jane_after);
+        if page_after.is_empty() {
+            fs::remove_file(fixture.store().join(other)).unwrap();
+        } else {
+            fixture.write(other, &page_after);
+        }
+        let (code, stdout, stderr) = fixture.save(&[JANE, other]);
+        let case = format!("{jane_after}\n{page_after}\n{stdout}{stderr}");
+        assert_eq!(code, Some(i32::from(needs_yes)), "{case}");
+    }
+}
+
+#[test]
+fn an_unchanged_file_makes_no_new_line_an_old_one() {
+    let fixture = Fixture::without_remote();
+    let jo = "people/jo-hill.md";
+    fixture.write(JANE, &role(CARPENTER, ""));
+    fixture.write(jo, &role(FOREMAN, "").replace("Jane Doe", "Jo Hill"));
+    assert_eq!(fixture.save(&[JANE, jo]).0, Some(0));
+    fixture.write(JANE, &role(FOREMAN, CARPENTER));
+    // The record reads only the files that changed, so it could not show a yes to this.
+    let (code, stdout, stderr) = fixture.save(&[JANE, jo]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}

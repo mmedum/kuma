@@ -623,49 +623,71 @@ pub fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
 /// The sections of the file at `index` that a fact left for the section of what is no longer true,
 /// while the commit adds no new fact in its place.
 fn over(edits: &[Edit], index: usize) -> BTreeSet<String> {
-    let empty = Version::default();
-    let sides = |edit: &Edit| {
-        [edit.old.clone(), edit.new.clone()].map(|side| side.unwrap_or_else(|| empty.clone()))
+    let (Some(old), new) = (&edits[index].old, &edits[index].new) else {
+        return BTreeSet::new();
     };
-    let [old, new] = sides(&edits[index]);
-    // A save that changes the kind frees no line of it.
-    let versions: Vec<&Version> = edits[index].old.iter().chain(&edits[index].new).collect();
+    // The old kinds count too, so that a save that changes a kind frees no line.
     let is_earlier = |section: &str| {
-        versions.iter().any(|version| {
+        let mut versions = edits
+            .iter()
+            .flat_map(|edit| edit.old.iter().chain(&edit.new));
+        versions.any(|version| {
             let sections = version.earlier.as_ref();
             sections.is_none_or(|sections| sections.contains(section))
         })
     };
-    // What the commit states, also a line that an earlier save copied.
-    let after: Vec<&Line> = edits
-        .iter()
-        .filter_map(|edit| edit.new.as_ref())
-        .flat_map(|version| &version.lines)
-        .filter(|line| line.is_fact())
-        .collect();
-    // A fact that stood anywhere before is not new, such as one that comes back to the top.
+    let states = |version: &Version, section: &str, words: &[String]| {
+        let mut lines = version.lines.iter();
+        lines.any(|line| line.section == section && line.is_fact() && line.words() == words)
+    };
+    // The sections where the commit states words that did not stand there before.
+    let arrives = |words: &[String]| -> BTreeSet<&str> {
+        let sections = edits.iter().flat_map(|edit| {
+            let lines = edit.new.iter().flat_map(|version| &version.lines);
+            lines
+                .filter(|line| line.is_fact() && line.words() == words)
+                .map(|line| line.section.as_str())
+                .filter(|section| {
+                    let old = edit.old.as_ref();
+                    old.is_none_or(|old| !states(old, section, words))
+                })
+        });
+        sections.collect()
+    };
+    // A fact that stood anywhere before is not new, such as one that comes back to the top. The
+    // record reads only the files that a commit changed, so the others do not count here.
     let before: BTreeSet<Vec<String>> = edits
         .iter()
-        .filter_map(|edit| edit.old.as_ref())
-        .flat_map(|version| words_of(&version.facts()))
+        .filter_map(|edit| {
+            let old = edit.old.as_ref()?;
+            let same = edit.new.as_ref().is_some_and(|new| new.lines == old.lines);
+            (!same).then(|| words_of(&old.facts()))
+        })
+        .flatten()
         .collect();
-    let stays = |line: &Line| {
-        let mut lines = after.iter();
-        lines.any(|other| other.section == line.section && other.words() == line.words())
-    };
+    let empty = Version::default();
+    let new = new.as_ref().unwrap_or(&empty);
     let gets_new = |section: &str| {
         let mut lines = new.lines.iter();
         lines.any(|line| {
             line.section == section && line.is_fact() && !before.contains(&line.words())
         })
     };
+    let is_over = |line: &Line| {
+        let words = line.words();
+        let arrives = arrives(&words);
+        // A line that also goes to another section, or to the same one of another file, moved.
+        let moved = arrives
+            .iter()
+            .any(|section| *section == line.section || !is_earlier(section));
+        let mut own = new.lines.iter().filter(|other| is_earlier(&other.section));
+        let is_earlier_here = own.any(|other| other.is_fact() && other.words() == words);
+        !moved && (is_earlier_here || !arrives.is_empty())
+    };
     minus(&old.lines, &new.lines)
         .into_iter()
-        .filter(|line| line.is_fact() && !stays(line) && !gets_new(&line.section))
-        .filter(|line| {
-            let mut lines = after.iter();
-            lines.any(|other| is_earlier(&other.section) && other.words() == line.words())
-        })
+        .filter(|line| line.is_fact() && !states(new, &line.section, &line.words()))
+        .filter(|line| !gets_new(&line.section) && is_over(line))
         .map(|line| line.section)
         .collect()
 }

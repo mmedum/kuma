@@ -283,7 +283,7 @@ A kind can name the section that takes the lines of another section when they ar
 On the page of a person or a project, that section is "Earlier", and it takes the lines of "Role", "Context", "How to work with them" and "Current state".
 
 - Such a line moves word for word, in the save that adds the line which takes its place.
-- When its section gets no new fact in that save, the move needs `--yes`, because it says that something is over. A line that stood in a file of the save before is not new, such as one that comes back from "Earlier". The same holds for a line that moves to "Earlier" from any other section, or to that heading in another file.
+- When its section gets no new fact in that save, the move needs `--yes`, because it says that something is over. A line that stood before in a file that the save changes is not new, such as one that comes back from "Earlier". A line that also goes to another section, or to the same section of another file, only moved. The same holds for a line that moves to "Earlier" from any other section, or to that heading in another file.
 - `kuma save` prints the other lines of the section beside each new fact, claims and proposals too, so that Claude sees which of them the new one replaces.
 
 ### The running record
