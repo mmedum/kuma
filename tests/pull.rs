@@ -273,6 +273,42 @@ fn a_rejected_push_stops_after_one_merge() {
 }
 
 #[test]
+fn a_push_replaces_no_save_that_the_other_machine_pushed_after_the_fetch() {
+    let m = Machines::with(&[]);
+    m.commit("two", &[(JOHN, &page("John Roe", &[], &[]))], "Other");
+    let other = m.head("two");
+    // Git runs this program for the fetch and waits until it ends, so the other machine pushes
+    // between the fetch and the push.
+    let fetched = m.path("fetched");
+    fs::write(
+        &fetched,
+        format!(
+            "#!/bin/sh\ngit upload-pack \"$@\" && cd {} && git push -q origin main\n",
+            m.path("two").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fetched, fs::Permissions::from_mode(0o755)).unwrap();
+    m.git(
+        "one",
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            fetched.to_str().unwrap(),
+        ],
+    );
+    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(3)
+        .says("; the commit stays local, and the next save tries again\n");
+    m.only_saved(&other);
+
+    m.kuma("one", &["save", JANE]).is(0);
+    assert_eq!(m.remote(), m.head("one"));
+    assert!(m.path("one").join(JANE).exists());
+    assert!(m.path("one").join(JOHN).exists());
+}
+
+#[test]
 fn edit_pushes_the_saves_that_wait() {
     let m = Machines::with(&[]);
     m.commit("one", &[("hot.md", &m.core("By hand."))], "By hand");
@@ -1587,6 +1623,14 @@ fn an_undo_leaves_the_other_files_and_a_finished_move_alone() {
     assert_eq!(m.read("one", "hot.md"), m.core("Edited later."));
     assert!(!m.path("one/.git/kuma-move").exists());
     assert!(!m.path("one/.git/kuma/aside").exists());
+
+    // The folder that the move created holds a page that no save took.
+    let (m, _, _) = stopped();
+    let john = m.git("two", &["show", &format!("HEAD:{JOHN}")]);
+    m.write("one", JOHN, &format!("{john}\n"));
+    m.write("one", JANE, "Not saved yet.\n");
+    m.kuma("one", &["save", "hot.md"]).is(0);
+    assert_eq!(m.read("one", JANE), "Not saved yet.\n");
 }
 
 #[test]
