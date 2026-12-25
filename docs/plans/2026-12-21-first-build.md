@@ -250,7 +250,7 @@ The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confir
 
 - A scheduled run that pulls, pushes and reports its failures may follow.
 
-[Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [The plan for a settlement](2026-12-22-merge-two-machines.md) holds how `kuma sync` settles a conflict (D-36).
+[Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [The plan for a settlement](2026-12-22-merge-two-machines.md) holds how `kuma sync` settles a conflict. It replaces the `kuma resolve` that D-36 names.
 
 ## Checks
 

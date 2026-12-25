@@ -138,14 +138,14 @@ fn is_tag(c: char) -> bool {
 /// The control that shows every character after it from right to left, so that a text reads
 /// differently from what it says. The other controls of the order come with phone numbers and
 /// names that a person copies.
-fn changes_order(c: char) -> bool {
+pub(crate) fn changes_order(c: char) -> bool {
     c == '\u{202E}'
 }
 
 /// A character that shows nothing: the property `Default_Ignorable_Code_Point` of Unicode, and
 /// the controls of the order that [`changes_order`] leaves out.
 /// <https://www.unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt>
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

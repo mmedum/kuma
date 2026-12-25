@@ -449,8 +449,9 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - The exit code is always 0, and a problem is part of the text, because Claude sees nothing of a hook that fails.
 - The command first looks for saves of other machines (D-48). When only the remote has new commits, it moves the store folder there as [a pull](#joining-two-machines) does, and the text shows the result. It commits, joins and pushes nothing, and it stays before a `store_format` that this `kuma` does not have.
 - The text says how many files another machine changed and tells Claude to read a page again before it relies on it. It names a changed core, kind or store file, because each counts in every session. It names no other file of the move.
-- `kuma` writes these news to the git folder before the move, with what the never rules find, and deletes them after the core printed them. So a stopped hook loses none. News of a commit that the store does not hold do not count.
-- The never rules run here for at most 200 changed files and a store of at most 200 MiB. Above that, the text says to run `kuma check`. The text also names each file that [the undo of a stopped move](#a-crash) set aside.
+- `kuma` writes these news to the git folder before the move, and deletes them after the core printed them. So a stopped hook loses none. News of a commit that the store does not hold do not count.
+- The never rules run after the move, and the news then say what they found. Until then, and above 200 changed files, 10 MiB of changes or a store of 200 MiB, the news say to run `kuma check`. So a check that is too slow for the hook is not repeated by the next start.
+- A fetch that needs more than its 3 seconds keeps nothing, so a large save of another machine comes with the next save, which has no such limit. The text also names each file that [the undo of a stopped move](#a-crash) set aside.
 - When the look brings nothing for a reason that the owner can act on, the text gives that reason in at most 300 characters: this machine has commits that are not joined, an unsaved edit is in the way, another `kuma` command is at work, or the fetch failed. The rest of the text is then the last commit of this machine.
 - The fetch gets 3 seconds and runs apart from the terminal, so that it cannot take what the owner types. `kuma` asks git and ssh for no password prompt; an ssh command of the owner keeps its own options. The two hooks run at the same time, so the second one waits up to 5 seconds for the lock and takes over the result of the first. A save waits as long. The wait and the fetch take at most 7 seconds together.
 - The look changes nothing for a store without a remote, and a session that runs on sees the saves of other machines only when it saves or after a compaction.
@@ -516,6 +517,7 @@ Claude commits and pushes in the store by itself.
 | Moment | What happens |
 |---|---|
 | A change | `kuma save`: format, check, commit, then pull and push |
+| A session starts | `kuma start`: fetch, and move the store folder when only the remote has new commits (D-48) |
 | `kuma edit` | Pull and push before opening |
 
 - When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
@@ -1276,7 +1278,7 @@ Status: accepted
 A session that only reads saves nothing, so it never pulled, and Claude answered from an old store without knowing it.
 `kuma start` therefore fetches, and moves the store folder forward when this machine has no commit of its own that the remote lacks.
 A join can need a question and a push can take long, so both wait for a save, where Claude can act on the outcome.
-The text always says when newer saves can be missing, because a failure that nobody sees is the reason for D-15.
+The text says when newer saves can be missing, or that the branch has no upstream, because a failure that nobody sees is the reason for D-15.
 
 Rejected:
 

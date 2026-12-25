@@ -46,6 +46,21 @@ Claude answers with `kuma sync --this <key>` or `--other <key>`, once per questi
 - A page that one side deleted and the other changed is a question too. After a "forget this", the page stays gone, and `kuma` says that the other side had changed it.
 - Two different items with one name need a way to keep both. The trial gave the unpushed one the next free name; its raw file and every link to it must follow.
 
+## What the settling has to keep
+
+These rules hold for the joining and for each answer. The change that builds them decides the form.
+
+- **A merge that fails a check without a conflict**, such as a page over its limit or a path to a forgotten item, needs a correction and not a choice. Claude has to be able to give the corrected file, and every check of a merge runs on it.
+- **Files that are no items:** both changes to `hot.md` stay when they agree, else the owner decides. The owner sees both versions of a kind file or of `.kuma.toml`. Two raw files with one name follow the rule for two items.
+- **Looser never rules** need `--confirm`, as in a save (D-32).
+- **The final yes or no** becomes a trailer of the merge commit, because the running record reads it (D-36).
+- **A secret in a version** has to be taken out before the push, and the owner changes it at its source.
+- **Several questions:** `kuma` keeps the answers on this machine until the last one is given, and pushes nothing before. An answer goes with its key when a side moves.
+- **Two sessions that settle at once:** the first push wins, and the other one gets its questions again.
+- **The exit codes** stay those of a save: 1 for a question or an error in the files, 2 when it cannot run, and 3 when the fetch, the push or the move failed or `store_format` differs.
+
+Two limits stay: saves of two store formats must be brought over by hand, and the old text of a commit made with `--no-verify` is pushed unchecked.
+
 ## Tests
 
 - The cases of the trial, with two and three clones of one bare repository, also with two pushes at the same moment.

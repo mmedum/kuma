@@ -1876,13 +1876,50 @@ fn the_log_hides_a_path_that_another_machine_forgot() {
 // The look for saves of other machines at the start of a session.
 
 const NEWS: &str = "- Another machine changed ";
+const UNCHECKED: &str =
+    " Nothing looked for secrets and hidden characters in them, so run `kuma check`.\n";
 const MISSING: &str = "- New saves of another machine can be missing here: ";
 
 impl Machines {
     /// What the hook for the core prints in a session that starts later than every one before.
     fn start(&self, store: &str) -> String {
+        self.start_part(store, "core")
+    }
+
+    fn start_part(&self, store: &str, part: &str) -> String {
         let _ = fs::remove_file(self.path(store).join(".git/kuma/last-look"));
-        self.kuma(store, &["start", "core"]).is(0).out
+        self.kuma(store, &["start", part]).is(0).out
+    }
+
+    fn script(&self, name: &str, text: &str) -> PathBuf {
+        self.write(".", name, &format!("#!/bin/sh\n{text}\n"));
+        let path = self.path(name);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// Makes the remote of the first machine answer a fetch with `script`.
+    fn upload_pack(&self, script: &str) {
+        let path = self.script("upload-pack", script);
+        let setting = "remote.origin.uploadpack";
+        self.git("one", &["config", setting, path.to_str().unwrap()]);
+    }
+
+    /// A `PATH` with a git that runs `script` when `pattern` fits its arguments.
+    fn git_that(&self, pattern: &str, script: &str) -> String {
+        let path = std::env::var("PATH").unwrap();
+        let git = std::env::split_paths(&path)
+            .map(|folder| folder.join("git"))
+            .find(|git| git.exists())
+            .unwrap();
+        let git = git.display();
+        self.script(
+            "tools/git",
+            &format!(
+                "git='{git}'\ncase \" $* \" in {pattern}) {script};; esac\nexec \"$git\" \"$@\""
+            ),
+        );
+        format!("{}:{path}", self.path("tools").display())
     }
 }
 
@@ -1937,6 +1974,11 @@ fn the_two_hooks_of_one_session_start_share_the_look() {
         let m = Machines::with(&[]);
         m.save("two", &[(JOHN, &page("John Roe", &[], &[]))], &[])
             .is(0);
+        let fetches = m.path("fetches");
+        m.upload_pack(&format!(
+            "echo x >> '{}'; exec git-upload-pack \"$@\"",
+            fetches.display()
+        ));
         let [core, index] = ["core", "index"].map(|part| {
             let mut command = m.command(env!("CARGO_BIN_EXE_kuma"), ".");
             command.arg("--store").arg(m.path("one"));
@@ -1949,6 +1991,7 @@ fn the_two_hooks_of_one_session_start_share_the_look() {
         let (core, index) = (text(core), text(index));
         assert!(core.contains(NEWS), "{core}");
         assert!(index.contains(JOHN), "{index}");
+        assert_eq!(fs::read_to_string(fetches).unwrap(), "x\n");
     }
 }
 
@@ -1964,7 +2007,7 @@ fn a_session_start_joins_nothing() {
     );
     let text = m.start("one");
     let line = format!(
-        "{MISSING}this machine has commits that the remote lacks, and the next save joins both sides.\n"
+        "{MISSING}this machine has commits that the remote lacks, and the next save tries to join both sides.\n"
     );
     assert!(text.contains(&line), "{text}");
     m.only_saved(&remote);
@@ -1997,6 +2040,13 @@ fn a_session_start_keeps_an_edit_that_no_save_took() {
     assert!(text.contains(&line), "{text}");
     assert_eq!(m.head("one"), before);
     assert_eq!(m.read("one", "hot.md"), m.core("Mine."));
+
+    // A save brings the file and says so, and a start does not tell it again.
+    m.start_part("one", "index");
+    m.git("one", &["checkout", "-q", "hot.md"]);
+    m.kuma("one", &["save", "hot.md"]).is(0).says("and pulled");
+    let text = m.start("one");
+    assert!(!text.contains(NEWS), "{text}");
 }
 
 #[test]
@@ -2027,7 +2077,7 @@ fn a_session_start_waits_three_seconds_for_the_remote() {
     m.git("one", &["remote", "set-url", "origin", "host:store.git"]);
     let begin = std::time::Instant::now();
     let text = m.start("one");
-    let line = format!("{MISSING}the remote did not answer in time.\n");
+    let line = format!("{MISSING}the fetch took too long, and a save fetches without a limit.\n");
     assert!(text.contains(&line), "{text}");
     assert!(
         (3..7).contains(&begin.elapsed().as_secs()),
@@ -2154,7 +2204,7 @@ fn a_save_waits_for_a_session_start_and_ends_its_note() {
     lock.lock().unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            std::thread::sleep(std::time::Duration::from_secs(3));
             lock.unlock().unwrap();
         });
         m.save("one", &[("hot.md", &m.core("One."))], &[]).is(0);
@@ -2185,16 +2235,17 @@ fn a_session_start_lets_ssh_ask_for_nothing() {
     m.write(
         ".",
         "tools/ssh",
-        "#!/bin/sh\necho \"$@\" > \"$HOME/ssh-args\"\n",
+        "#!/bin/sh\necho \"$@\" \"askpass=$GIT_ASKPASS;\" > \"$HOME/ssh-args\"\n",
     );
     fs::set_permissions(tools.join("ssh"), fs::Permissions::from_mode(0o755)).unwrap();
     m.git("one", &["remote", "set-url", "origin", "host:store.git"]);
     let path = std::env::var("PATH").unwrap();
     let path = format!("{}:{path}", tools.display());
-    m.kuma_with("one", &[("PATH", &path)], &["start", "core"])
-        .is(0);
+    let vars = [("PATH", path.as_str()), ("GIT_ASKPASS", "ask")];
+    m.kuma_with("one", &vars, &["start", "core"]).is(0);
     let args = m.read(".", "ssh-args");
     assert!(args.contains("-o BatchMode=yes"), "{args}");
+    assert!(args.contains(" askpass=;"), "{args}");
 }
 
 #[test]
@@ -2239,18 +2290,7 @@ fn news_wait_until_a_session_start_printed_them() {
     let m = Machines::with(&[]);
     m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
     // The text cannot be built, because git fails where it lists the files of the store.
-    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|folder| folder.join("git"))
-        .find(|git| git.exists())
-        .unwrap();
-    let script = format!(
-        "#!/bin/sh\ncase \"$*\" in *'ls-tree -r -z HEAD'*) exit 1;; esac\nexec '{}' \"$@\"\n",
-        git.display()
-    );
-    m.write(".", "tools/git", &script);
-    fs::set_permissions(m.path("tools/git"), fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::var("PATH").unwrap();
-    let path = format!("{}:{path}", m.path("tools").display());
+    let path = m.git_that("*' ls-tree -r -z HEAD '*", "exit 1");
     let run = m.kuma_with("one", &[("PATH", &path)], &["start", "core"]);
     let text = run.is(0).out;
     assert!(!text.contains(NEWS), "{text}");
@@ -2278,18 +2318,90 @@ fn news_of_a_move_that_stopped_do_not_count() {
 }
 
 #[test]
-fn a_session_start_leaves_the_check_of_many_files_to_claude() {
+fn a_session_start_checks_only_what_it_can_check_in_time() {
+    let words = |bytes: usize| "Some words.\n".repeat(1 + bytes / 12)[..bytes].to_owned();
+    for (number, text, checked) in [
+        (200, words(12), true),
+        (201, words(12), false),
+        (1, words(10 * 1024 * 1024), true),
+        (1, words(10 * 1024 * 1024 + 1), false),
+    ] {
+        let m = Machines::with(&[]);
+        let names: Vec<String> = (0..number)
+            .map(|number| format!("sources/{number}.txt"))
+            .collect();
+        let files: Vec<(&str, &str)> = names
+            .iter()
+            .map(|name| (name.as_str(), text.as_str()))
+            .collect();
+        m.commit("two", &files, "By hand");
+        m.git("two", &["push", "-q"]);
+        let out = m.start("one");
+        let case = format!("{number} files of {} bytes: {out}", text.len());
+        assert!(out.contains(NEWS), "{case}");
+        assert_eq!(!out.contains(UNCHECKED), checked, "{case}");
+    }
+}
+
+#[test]
+fn news_of_two_moves_wait_for_one_session() {
     let m = Machines::with(&[]);
-    let names: Vec<String> = (0..201)
-        .map(|number| format!("sources/{number}.txt"))
-        .collect();
-    let files: Vec<(&str, &str)> = names
-        .iter()
-        .map(|name| (name.as_str(), "Text.\n"))
-        .collect();
-    m.commit("two", &files, "By hand");
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    m.start_part("one", "index");
+    let john = page("John Roe", &[], &[]);
+    m.save("two", &[("hot.md", &m.core("Three.")), (JOHN, &john)], &[])
+        .is(0);
+    m.start_part("one", "index");
+    let text = m.start("one");
+    assert!(text.contains("Another machine changed 1 file. "), "{text}");
+    assert!(text.contains("Another machine changed 2 files. "), "{text}");
+}
+
+#[test]
+fn a_start_that_is_stopped_after_the_move_leaves_its_news() {
+    let m = Machines::with(&[]);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    let path = m.git_that(
+        "*' merge --quiet --ff-only '*",
+        "\"$git\" \"$@\"; kill -9 $PPID; exit 1",
+    );
+    let mut stopped = m.command(env!("CARGO_BIN_EXE_kuma"), ".");
+    stopped.env("PATH", path).arg("--store").arg(m.path("one"));
+    let status = stopped.args(["start", "core"]).output().unwrap().status;
+    assert_eq!(status.code(), None, "it was not stopped");
+    assert_eq!(m.head("one"), m.remote());
+
+    let text = m.start("one");
+    assert!(text.contains(NEWS), "{text}");
+    assert!(text.contains(UNCHECKED), "{text}");
+}
+
+#[test]
+fn a_long_message_of_the_check_does_not_push_out_the_core() {
+    let m = Machines::with(&[]);
+    let hashes = format!("\"{}\", ", "a".repeat(64)).repeat(150);
+    let store = m.read("two", ".kuma.toml");
+    let store = store.replace("allowed = []", &format!("allowed = [{hashes}\"bad\"]"));
+    let core = m.core("Two.");
+    m.commit(
+        "two",
+        &[(".kuma.toml", &store), ("hot.md", &core)],
+        "By hand",
+    );
     m.git("two", &["push", "-q"]);
     let text = m.start("one");
-    let line = "- Another machine changed 201 files. Read a page again before you rely on what this session read earlier. The check of them can take too long here, so run `kuma check`.\n";
-    assert!(text.contains(line), "{text}");
+    let line = text.lines().find(|line| line.starts_with(NEWS)).unwrap();
+    assert!(line.contains(" But the check did not run "), "{line}");
+    assert!(line.ends_with("…."), "{line}");
+    assert!(text.ends_with("## Core\n\nTwo.\n"), "{text}");
+}
+
+#[test]
+fn a_reason_holds_no_character_that_nobody_sees() {
+    let m = Machines::with(&[]);
+    // A zero-width space, an override of the text order and an escape.
+    m.upload_pack(r"printf 'no\342\200\213 \342\200\256entry\033\n' >&2; exit 1");
+    let text = m.start("one");
+    assert!(text.contains("the fetch failed: no entry"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text}");
 }
