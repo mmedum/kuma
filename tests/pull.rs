@@ -3291,8 +3291,18 @@ fn an_answer_counts_for_the_proposal_that_it_was_about() {
         m.save("one", &[(JANE, &kept)], &[yes, JANE]).is(3);
         let keys = m.kuma("one", &["sync"]).is(1).keys();
         m.kuma("one", &["sync", stays, &keys[0]]).is(0);
-        m.save("three", &[(JANE, text)], &[answer, JANE]).is(0);
+        let event = if answer == yes {
+            "confirmed"
+        } else {
+            "rejected"
+        };
+        let log = m.kuma("one", &["log"]).is(0).out;
+        assert_eq!(log.matches(event).count(), 2, "{log}");
+        // Without a change of its own, this commit would be the same as that of the other machine.
+        let text = text.replace("aliases: []", "aliases: [Three]");
+        m.save("three", &[(JANE, &text)], &[answer, JANE]).is(0);
         assert_eq!(m.head("three"), m.remote());
+        assert_eq!(m.read("three", JANE), text);
     }
 
     // A question about one of two proposals does not decide the other one, which moved.
