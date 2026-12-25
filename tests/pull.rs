@@ -2077,7 +2077,9 @@ fn a_session_start_waits_three_seconds_for_the_remote() {
     m.git("one", &["remote", "set-url", "origin", "host:store.git"]);
     let begin = std::time::Instant::now();
     let text = m.start("one");
-    let line = format!("{MISSING}the fetch took too long, and a save fetches without a limit.\n");
+    let line = format!(
+        "{MISSING}the fetch took too long, and only a save that changes something fetches without a limit.\n"
+    );
     assert!(text.contains(&line), "{text}");
     assert!(
         (3..7).contains(&begin.elapsed().as_secs()),
@@ -2404,4 +2406,27 @@ fn a_reason_holds_no_character_that_nobody_sees() {
     let text = m.start("one");
     assert!(text.contains("the fetch failed: no entry"), "{text}");
     assert!(!text.contains('\u{1b}'), "{text}");
+}
+
+#[test]
+fn news_stay_when_git_fails_after_the_move() {
+    let m = Machines::with(&[]);
+    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    // The first look at the branch after the merge fails.
+    let moved = m.path("moved");
+    let moved = moved.display();
+    let path = m.git_that(
+        "*' merge --quiet --ff-only '*|*' rev-parse '*' HEAD'*",
+        &format!(
+            "case \" $* \" in *' merge '*) \"$git\" \"$@\"; touch '{moved}'; exit 0;; esac; if [ -e '{moved}' ]; then rm '{moved}'; exit 1; fi"
+        ),
+    );
+    let run = m.kuma_with("one", &[("PATH", &path)], &["start", "core"]);
+    let text = run.is(0).out;
+    assert_eq!(m.head("one"), m.remote());
+    assert!(text.contains("Another machine changed 1 file. "), "{text}");
+    assert!(
+        text.contains("New saves of another machine can be missing here: "),
+        "{text}"
+    );
 }

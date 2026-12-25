@@ -226,7 +226,10 @@ fn forward(store: &Path, begun: &save::Begun) -> Result<(), Stop> {
     if !files.is_empty() {
         lines.pop();
         if moved.is_err() {
-            write(&path, &lines.join("\n"))?;
+            // Git can fail after it moved the branch, and the news then hold.
+            if pull::commit_id(store, "HEAD")? != sides.other {
+                write(&path, &lines.join("\n"))?;
+            }
         } else if is_small(store, &sides.other, &files) {
             write_with(&mut lines, &checked(store, &sides))?;
         }
@@ -357,7 +360,7 @@ fn fetch(store: &Path, end: Instant) -> Result<Option<String>, Error> {
         if Instant::now() >= end {
             stop(&mut child);
             return Ok(Some(
-                "the fetch took too long, and a save fetches without a limit".to_owned(),
+                "the fetch took too long, and only a save that changes something fetches without a limit".to_owned(),
             ));
         }
         thread::sleep(Duration::from_millis(20));
