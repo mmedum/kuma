@@ -13,7 +13,7 @@ Each part moves into `docs/architecture.md` in the change that builds it.
 
 | Command | What it does |
 |---|---|
-| `kuma resolve [<folder> <path>…]` | Pulls and pushes, and settles a conflict between two machines. See [Joining the changes of two machines](2026-12-22-merge-two-machines.md#a-settlement). |
+| `kuma sync [--this <key>\|--other <key>]` | Pulls and pushes, and settles a conflict between two machines. See [Settle a question](2026-12-22-merge-two-machines.md#2-settle-a-question). |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
 
 ### The store file
@@ -79,7 +79,7 @@ The texts of the kinds are tested with a set of example cases whenever they chan
 
 | Fixed | Rule |
 |---|---|
-| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [What Claude does](2026-12-22-merge-two-machines.md#what-claude-does). |
+| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [Settle a question](2026-12-22-merge-two-machines.md#2-settle-a-question). |
 | Writes | Every write goes through `kuma save`. |
 
 ### Changing a kind
@@ -169,7 +169,7 @@ Loading the page of the project that matches the session's folder is a trial; se
 
 The plugin is built; see [The plugin](../architecture.md#the-plugin).
 The page of the project that matches the session's folder, loaded at the start, is a trial with no usage report behind it.
-Not built: a pull at the start of a session. It waits for [the merge of two machines](2026-12-22-merge-two-machines.md).
+A session starts with a look for the saves of other machines (D-48).
 
 ## How the owner stays in control
 
@@ -240,19 +240,17 @@ These rows and rules move into [Security](../security.md) in the change that bui
 
 ### The never rules
 
-The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confirm` and `kuma resolve --confirm`, so that a dialog shows the exact change.
+The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confirm`, so that a dialog shows the exact change.
 
 ## Storage and git
 
 | Moment | What happens |
 |---|---|
-| A session starts | `kuma resolve`: pull, push, and report a conflict that waits |
 | `kuma view` | Pull before opening |
 
-- When the pull or the push of a save fails, the next start of a session also tries again (D-15).
 - A scheduled run that pulls, pushes and reports its failures may follow.
 
-[Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [The plan for a settlement](2026-12-22-merge-two-machines.md) holds how `kuma resolve` settles a conflict (D-36).
+[Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [The plan for a settlement](2026-12-22-merge-two-machines.md) holds how `kuma sync` settles a conflict (D-36).
 
 ## Checks
 

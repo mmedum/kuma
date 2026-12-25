@@ -17,6 +17,7 @@ use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::pull::{self, Pull, Sync};
 use kuma::record;
+use kuma::refresh;
 use kuma::save::{self, Checked, Outcome};
 use kuma::start::{self, Start};
 use kuma::store;
@@ -195,8 +196,9 @@ enum Command {
     Health,
     /// Print what Claude reads when a session starts: the core, what needs attention, and the pages.
     ///
-    /// A hook of Claude Code runs it. It changes nothing, and it exits 0 also when the store
-    /// cannot be read, because Claude sees the text of a hook only then.
+    /// It first brings the store to the newest save of the other machines, unless that needs a
+    /// join, which the next save makes. A hook of Claude Code runs it, so it exits 0 also when the
+    /// store cannot be read, because Claude sees the text of a hook only then.
     Start {
         /// Only `core`, the core page and what needs attention, or only `index`, the kinds and
         /// the pages. Each part is at most 10,000 characters, the limit of one hook.
@@ -813,12 +815,16 @@ fn run_start(flag: Option<&Path>, env: &Env, part: Option<&str>) -> ExitCode {
         Ok(store) => store,
         Err(error) => return start_without_store(part, &error.to_string()),
     };
+    let refreshed = refresh::refresh(&store, part != Some("index"));
     let start = match Start::read(&store) {
         Ok(start) => start,
         Err(error) => return start_without_store(part, &error.to_string()),
     };
     if part != Some("index") {
-        print!("{}", start.core(today().ok().as_deref()));
+        print!(
+            "{}",
+            start.core(today().ok().as_deref(), refreshed.text.clone())
+        );
     }
     if part.is_none() {
         println!();
@@ -826,6 +832,7 @@ fn run_start(flag: Option<&Path>, env: &Env, part: Option<&str>) -> ExitCode {
     if part != Some("core") {
         print!("{}", start.index());
     }
+    refreshed.told();
     ExitCode::SUCCESS
 }
 

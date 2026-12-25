@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::rc::Rc;
 use std::sync::LazyLock;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
@@ -33,6 +35,12 @@ const HOOKS: &str = "kuma/hooks";
 
 /// The file in the git folder of a store that lets one save run at a time.
 const LOCK: &str = "kuma-save.lock";
+
+/// How long to wait for another command of `kuma` that holds the lock.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// The file in the git folder with the problem that the last look at the remote met, if any.
+pub(crate) const LAST_LOOK: &str = "kuma/last-look";
 
 /// Why a save or the hook could not run.
 #[derive(Debug)]
@@ -271,6 +279,15 @@ pub(crate) struct Begun {
 
 /// Takes the lock of the store and undoes a pull that stopped halfway.
 pub(crate) fn begin(store: &Path) -> Result<Begun, Error> {
+    let begun = begin_waiting(store)?;
+    // This command changes what the last look at the remote found, and the file may not exist.
+    let _ = fs::remove_file(begun.git_dir.join(LAST_LOOK));
+    Ok(begun)
+}
+
+/// The same for the look itself. Both wait for a command that holds the lock, because the start of
+/// a session holds it during its fetch.
+pub(crate) fn begin_waiting(store: &Path) -> Result<Begun, Error> {
     let git_dir = git_dir(store)?;
     if !git(store, ["symbolic-ref", "--quiet", "HEAD"])?
         .status
@@ -278,7 +295,15 @@ pub(crate) fn begin(store: &Path) -> Result<Begun, Error> {
     {
         return Err(Error::Detached);
     }
-    let lock = Lock::take(&git_dir)?;
+    let end = Instant::now() + LOCK_WAIT;
+    let lock = loop {
+        match Lock::take(&git_dir) {
+            Err(Error::Locked) if Instant::now() < end => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            taken => break taken?,
+        }
+    };
     let aside = pull::undo(store, &git_dir, &lock)?.into_iter().collect();
     let missing = pull::missing(&git_dir)?;
     Ok(Begun {
@@ -803,7 +828,7 @@ pub(crate) fn feed(command: &mut Command, input: &[u8]) -> Result<Output, Error>
         .map_err(failed)?;
     let stdin = child.stdin.take();
     // A thread of its own writes the input, because git stops reading it while its output waits.
-    std::thread::scope(|scope| {
+    thread::scope(|scope| {
         scope.spawn(move || {
             // When git stops early, its exit code or its output tells it.
             if let Some(mut stdin) = stdin {

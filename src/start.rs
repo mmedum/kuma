@@ -70,12 +70,15 @@ impl Start<'_> {
     ///
     /// `today`, a date as YYYY-MM-DD, tells which checks are due, and whether one of the whole
     /// store is; without it, nothing about that shows.
-    pub fn core(&self, today: Option<&str>) -> String {
+    /// `news` is what [`crate::refresh::refresh`] returned.
+    pub fn core(&self, today: Option<&str>, news: Option<String>) -> String {
         let mut out = format!(
             "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n\nWhen the conversation was compacted, load the skill `kuma:memory` again before you save, record an answer or forget something, because Claude Code keeps only its first part.\n",
             self.store.display()
         );
-        let notes = self.notes(today);
+        let mut notes = self.notes(today);
+        // The news come first, because the rest of the text can rest on them.
+        notes.splice(0..0, news);
         if !notes.is_empty() {
             out.push('\n');
         }
@@ -378,7 +381,7 @@ fn is_unconfirmed_outside(fields: &FrontMatter, kind: Option<&Kind>) -> bool {
         && fields.text("status") != Some("current")
 }
 
-fn count(number: usize, one: &str, more: &str) -> String {
+pub(crate) fn count(number: usize, one: &str, more: &str) -> String {
     format!("{number} {}", if number == 1 { one } else { more })
 }
 
@@ -387,7 +390,7 @@ fn shown(path: &Path) -> String {
     path.display().to_string().replace(char::is_control, " ")
 }
 
-fn named(paths: &[&PathBuf]) -> String {
+pub(crate) fn named(paths: &[&PathBuf]) -> String {
     let names: Vec<String> = paths.iter().take(NAMED).map(|path| shown(path)).collect();
     let names = names.join(", ");
     if paths.len() > NAMED {

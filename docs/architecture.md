@@ -447,7 +447,13 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - A summary shows at most 200 characters. When the summaries do not fit, all of them are left out before any title.
 - An item with `origin: external` that is not `current` is only counted, because somebody else wrote its title, which also gives its path, and every session reads this text. A kind without a status has nothing to confirm, so its pages show.
 - The exit code is always 0, and a problem is part of the text, because Claude sees nothing of a hook that fails.
-- The command changes nothing and does not pull, so the text can lack what another machine pushed.
+- The command first looks for saves of other machines (D-48). When only the remote has new commits, it moves the store folder there as [a pull](#joining-two-machines) does, and the text shows the result. It commits, joins and pushes nothing, and it stays before a `store_format` that this `kuma` does not have.
+- The text says how many files another machine changed and tells Claude to read a page again before it relies on it. It names a changed core, kind or store file, because each counts in every session. It names no other file of the move.
+- `kuma` writes these news to the git folder before the move, with what the never rules find, and deletes them after the core printed them. So a stopped hook loses none. News of a commit that the store does not hold do not count.
+- The never rules run here for at most 200 changed files and a store of at most 200 MiB. Above that, the text says to run `kuma check`. The text also names each file that [the undo of a stopped move](#a-crash) set aside.
+- When the look brings nothing for a reason that the owner can act on, the text gives that reason in at most 300 characters: this machine has commits that are not joined, an unsaved edit is in the way, another `kuma` command is at work, or the fetch failed. The rest of the text is then the last commit of this machine.
+- The fetch gets 3 seconds and runs apart from the terminal, so that it cannot take what the owner types. `kuma` asks git and ssh for no password prompt; an ssh command of the owner keeps its own options. The two hooks run at the same time, so the second one waits up to 5 seconds for the lock and takes over the result of the first. A save waits as long. The wait and the fetch take at most 7 seconds together.
+- The look changes nothing for a store without a remote, and a session that runs on sees the saves of other machines only when it saves or after a compaction.
 
 ### The health check
 
@@ -475,7 +481,7 @@ The command and the check follow these rules:
 - Two `SessionStart` hooks run `kuma start core` and `kuma start index`. They have no matcher, so they also run when a session resumes and after a compaction.
 - A hook names the command and its arguments apart, so no shell takes part and the same file works on every system. It stops after 10 seconds, because the first message of the owner waits for it.
 - The skill `memory` holds the rules for looking up, saving, answering proposals, forgetting and wrapping up. Its description is in every session and the rest loads when Claude uses it, so the description names the occasions.
-- Claude saves during the session, because a session can end at any time and Claude cannot act after its end. No hook saves anything.
+- Claude saves during the session, because a session can end at any time and Claude cannot act after its end. No hook saves anything; the start of a session only brings in saves of other machines (D-48).
 - The plugin sets no permission, because Claude Code gives a plugin no way to set one for a whole session; the README lists the lines that the owner adds.
 - `plugin.json` has no `version`, so that Claude Code takes each commit as an update ([Claude Code, versions and updates](https://code.claude.com/docs/en/plugins/loading#versions-and-updates)).
 - A subagent gets no text from the hooks, so the main session gives it the facts and saves.
@@ -534,7 +540,7 @@ A pull joins the saves of two machines in memory and checks the result before an
 7. It makes a merge commit with this side as the first parent, and pushes it.
 8. It repeats step 3 for the files that change, and moves the store folder and the branch to the merge.
 
-- A conflict in step 5 or an error in step 6 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until somebody joins the two sides with git. A command that settles a conflict is planned; see [Joining the changes of two machines](plans/2026-12-22-merge-two-machines.md).
+- A conflict in step 5 or an error in step 6 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until somebody joins the two sides with git. A command that settles a conflict is planned; see [Settling the changes of several machines](plans/2026-12-22-merge-two-machines.md).
 - A rejected push stops the pull, and `kuma` does not try again by itself.
 - After the push, this machine can stay behind: when a file is edited during the push, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
 - Edits outside the files that change stay as they are, staged or not. Nothing is stashed.
@@ -654,6 +660,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-45 | [Claude checks the whole store when enough has changed](#d-45-claude-checks-the-whole-store-when-enough-has-changed) | accepted |
 | D-46 | [A check is a dated line on the page that it belongs to](#d-46-a-check-is-a-dated-line-on-the-page-that-it-belongs-to) | accepted |
 | D-47 | [A joined duplicate is deleted](#d-47-a-joined-duplicate-is-deleted) | accepted |
+| D-48 | [A session starts with the newest saves and joins nothing](#d-48-a-session-starts-with-the-newest-saves-and-joins-nothing) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1262,6 +1269,23 @@ Rejected: keeping the second page as `replaced`, because a search then finds two
 
 Cost: only the git history shows that two pages existed.
 
+### D-48: A session starts with the newest saves and joins nothing
+
+Status: accepted
+
+A session that only reads saves nothing, so it never pulled, and Claude answered from an old store without knowing it.
+`kuma start` therefore fetches, and moves the store folder forward when this machine has no commit of its own that the remote lacks.
+A join can need a question and a push can take long, so both wait for a save, where Claude can act on the outcome.
+The text always says when newer saves can be missing, because a failure that nobody sees is the reason for D-15.
+
+Rejected:
+
+- A second command that Claude runs: Claude can forget it, and the text of the start would already be old.
+- A third hook for the pull: Claude Code runs the hooks of an event at the same time, so the text could be printed before the pull ends.
+- A full pull with the join and the push: it can take longer than the 10 seconds of a hook, and a stopped hook tells Claude nothing.
+
+Cost: a session starts up to a few seconds later when the remote is slow, and the start of a session changes files on disk.
+
 ## Known weak points
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
@@ -1286,6 +1310,7 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - Nothing tells whether Claude looked before it set the next day of a check.
 - An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.
 - `kuma` cannot tell that a line says something forgotten in other words, and does not see a forgotten sentence inside a longer line or broken over two lines. It compares a dated line only with dated lines. A short forgotten line, such as "None.", stops a merge when the other machine writes the same one.
+- When something ends `kuma start` while it fetches, that fetch and its ssh run on until they end by themselves. They hold no lock.
 - The undo of a move can disturb another git command that holds `index.lock` at that moment.
 - On Windows, a git command does not hold the lock of a `kuma` that was killed. When the next command undoes the move while that git command still runs, a later save can take back a change of the other machine; the git history keeps it.
 - The oldest git version that has every option of the merge is not known.
