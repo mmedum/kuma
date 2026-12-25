@@ -306,11 +306,11 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 | `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
 | `used` | Claude | An answer relied on the item. |
 | `missed` | Claude | The owner pointed out something that Claude should have known. The line names the item that Claude creates after it. |
-| `checked` | Claude | A health check of the whole store is finished. The path is `.`, the folder of the store. |
+| `checked` | Claude | A health check of the whole store is finished. In place of a path, the line names the commit that the check read. |
 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
-- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`, and `--checked` for a finished health check. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
+- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`, and `--checked <commit>` for a finished health check. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
 - `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact that the owner did not state, or changed words of a fact. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
 - On a commitment that stays, `kuma save` tells the answers apart by the added line with the same opening date and text. `--yes` needs the proposed state. `--no` and `--withdraw` need the exact line, with its state and source, that the file last held without a mark. `kuma save` reads that line from the git history, because the proposal can stand in its place in the last commit.
 - `kuma save` refuses a change that needs an answer and has none; see [What needs the owner's answer](#what-needs-the-owners-answer).
@@ -444,15 +444,16 @@ Claude checks the whole store now and then, because a rule that reads one save c
 - a proposal that has waited for 30 days;
 - two pages of one kind that share a title or an alias;
 - a quote, a date or a number that its source does not hold, in the whole store;
-- each item that changed since the last check, or every item when there was none.
+- each item that changed since the last check, or every item when there was none. The core counts as one.
 
 The command and the check follow these rules:
 
 - `kuma health` reads the last commit, because an edit that nobody saved can belong to another session. It takes the day of a proposal from git too, because the date of a line can be older than the line.
 - Only counts show for the sources that no other item uses, and for the texts whose source `kuma` cannot read, because neither is an error.
+- No line repeats a text of the store, because a commit by hand can hold a secret that `kuma check` never refused.
 - Each line is a hint, so the command exits 0 also when it finds something. Two people can share a name, and a translated quote is rightly absent from its source. Such a line shows at each check.
 - Claude then reads the items that changed and the ones that they link to or that link to them. It corrects links and linked text by itself, and asks the owner about every fact.
-- `kuma save --checked` records the finished check, also when nothing changed. The next check starts from the commits that this one does not descend from, so a save of another machine counts also when it is older.
+- `kuma save --checked <commit>` records the finished check, also when nothing changed. It names the commit that `kuma health` read and printed, because another session or machine can save something while Claude reads. The next check starts from the commits that this one did not read, so it also names the pages that Claude corrected in this one.
 - `kuma start core` says that a check is due after 10 new items, or after 30 days in which an item changed, and not in the 7 days after a check. These numbers have no measured values behind them.
 
 ### The plugin
@@ -1205,8 +1206,9 @@ Rejected:
 - A check in the background: Kuma runs nothing in the background (D-15), and the owner answers in a conversation.
 - A report in the store: reports pile up unread, and each one is a copy that gets old.
 - A list of findings that the owner accepted, so that they show no more: it needs a rule for when such an entry is out of date.
+- A record of the finished check without the commit that it read: a save of another session during the check then counts as read.
 
-Cost: a check of many items takes Claude's time, and a finding that is right as it is shows again at each check.
+Cost: a check of many items takes Claude's time, a finding that is right as it is shows again at each check, and the next check reads the corrected pages again.
 
 ## Known weak points
 

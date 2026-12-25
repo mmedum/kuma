@@ -55,14 +55,17 @@ pub struct Notes {
     pub used: Vec<PathBuf>,
     /// The items that Claude created after the owner pointed out a miss.
     pub missed: Vec<PathBuf>,
-    /// Whether Claude finished a health check of the store.
-    pub checked: bool,
+    /// The full id of the commit that a finished health check read.
+    pub checked: Option<String>,
 }
 
 impl Notes {
     /// Whether the save carries nothing but files.
     pub fn is_empty(&self) -> bool {
-        self.answers.is_empty() && self.used.is_empty() && self.missed.is_empty() && !self.checked
+        self.answers.is_empty()
+            && self.used.is_empty()
+            && self.missed.is_empty()
+            && self.checked.is_none()
     }
 
     /// The trailers of the commit message, such as `Used: people/jane-doe.md`.
@@ -77,8 +80,11 @@ impl Notes {
             .chain(used)
             .chain(missed)
             .map(|(key, path)| format!("{key}: {}", path.display()))
-            // The check is about the whole store, and each line of the record names a path.
-            .chain(self.checked.then(|| "Checked: .".to_owned()))
+            .chain(
+                self.checked
+                    .iter()
+                    .map(|commit| format!("Checked: {commit}")),
+            )
             .collect()
     }
 }

@@ -208,7 +208,7 @@ The default kinds have these:
 
 - The unit that ages is the dated line or the single item, never a whole page.
 - Aging is computed, and no field stores it. The one stored effect of time is `set-aside`.
-- Passing a limit never deletes anything and never blocks a save. `kuma health` reports it.
+- Passing a limit never deletes anything and never blocks a save. `kuma health` is the place that reports it; the code does not do so.
 - When Claude uses something past its limit, it states the age and checks a live source first where one exists.
 - Only two things renew a date: the owner confirms, or Claude verifies against a live source. Use does not renew it (D-13).
 - An ended project stops aging, and its open commitments are closed with it.
@@ -259,7 +259,8 @@ The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confir
 
 - A page past the limit moves the oldest lines of its dated sections to a history item, closed commitments included. The history item repeats the `##` headings of the page, and each moved line goes under the heading that it left (D-28).
 
-A separate pass by Claude looks for contradictions and only proposes.
+The list at the start of a session shows no summaries from about 40 pages on, so it needs a rule for what it shows first.
+A line such as "look at this price again in March" needs a day on which `kuma start` names it.
 
 ## Known weak points
 

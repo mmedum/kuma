@@ -19,7 +19,7 @@ use crate::check;
 use crate::compare;
 use crate::front_matter::FrontMatter;
 use crate::items;
-use crate::kinds::Kind;
+use crate::kinds::{Kind, Kinds};
 use crate::linked;
 use crate::links;
 use crate::location::normalize;
@@ -54,15 +54,28 @@ pub struct Health {
     pub last: Option<String>,
     /// How many sources no other item than a source uses.
     pub unused_sources: usize,
+    /// The commit that the check read, for `kuma save --checked`.
+    pub commit: String,
     /// How many texts have a quote or a number whose source kuma cannot read.
     pub not_compared: usize,
 }
 
 /// Reads the last commit of the store. `today` is a date as YYYY-MM-DD.
 pub fn health(store: &Path, today: &str) -> Result<Health, Error> {
-    let snapshot = Snapshot::of_tree(store, "HEAD")?;
-    let docs = documents(snapshot.tree())?;
-    let mut found = Vec::new();
+    // Another session can save while this reads, so everything reads one commit.
+    let commit = commit(store, "HEAD")?;
+    let snapshot = Snapshot::of_tree(store, &commit)?;
+    let kinds = check::load_kinds(snapshot.tree()).map_err(|e| Error::Check(e.to_string()))?;
+    let docs = documents(snapshot.tree(), &kinds)?;
+    let unreadable = kinds.unreadable.iter();
+    let mut found: Vec<String> = unreadable
+        .map(|path| {
+            let path = shown(path);
+            format!(
+                "{path}: cannot be read, and neither can the items of the kind; run `kuma check`"
+            )
+        })
+        .collect();
     for doc in &docs {
         if doc.front_matter.is_err() {
             found.push(format!(
@@ -72,11 +85,14 @@ pub fn health(store: &Path, today: &str) -> Result<Health, Error> {
         }
     }
     found.extend(outdated_links(&docs));
-    found.extend(old_proposals(store, &docs, today)?);
+    found.extend(old_proposals(store, &commit, &docs, today)?);
     found.extend(shared_names(&docs));
-    let files: Vec<PathBuf> = docs.iter().map(|doc| doc.path.clone()).collect();
-    let quiet = !save::is_strictest(snapshot.tree());
-    let compared = compare::lines(snapshot.tree(), &files, |_| None, quiet, COMPARE_TIME);
+    let core = PathBuf::from("hot.md");
+    let core = snapshot.tree().join(&core).is_file().then_some(core);
+    let items = docs.iter().map(|doc| doc.path.clone());
+    let files: Vec<PathBuf> = core.into_iter().chain(items).collect();
+    // A plain commit can hold a secret that no check refused, so the lines never repeat the text.
+    let compared = compare::lines(snapshot.tree(), &files, |_| None, true, COMPARE_TIME);
     let not_compared = compared.iter().filter(|line| line.unread).count();
     found.extend(
         compared
@@ -84,9 +100,10 @@ pub fn health(store: &Path, today: &str) -> Result<Health, Error> {
             .filter(|line| !line.unread)
             .map(|line| line.text),
     );
-    let since = Since::read(store)?;
+    let since = Since::read(store, &commit, today)?;
     Ok(Health {
         found,
+        commit,
         changed: files
             .into_iter()
             .filter(|path| since.changed.contains(path))
@@ -97,6 +114,24 @@ pub fn health(store: &Path, today: &str) -> Result<Health, Error> {
     })
 }
 
+/// The full id of the commit that a finished check read, as `kuma health` printed it.
+pub fn checked_commit(store: &Path, name: &str) -> Result<String, Error> {
+    let unknown = || {
+        Error::Git(format!(
+            "{name:?} is no commit of this store; name the one that `kuma health` printed"
+        ))
+    };
+    let id = commit(store, name).map_err(|_| unknown())?;
+    let known = save::git(store, ["merge-base", "--is-ancestor", &id, "HEAD"])?;
+    known.status.success().then_some(id).ok_or_else(unknown)
+}
+
+fn commit(store: &Path, name: &str) -> Result<String, Error> {
+    let name = format!("{name}^{{commit}}");
+    let id = ["rev-parse", "--verify", "--end-of-options", &name];
+    Ok(save::git_ok(store, id)?.trim().to_owned())
+}
+
 /// Why a health check is due, for the start of a session; `None` when it is not. `is_item` says
 /// whether the last commit holds an item at a path.
 pub(crate) fn due(
@@ -104,7 +139,7 @@ pub(crate) fn due(
     today: &str,
     is_item: impl Fn(&Path) -> bool,
 ) -> Result<Option<String>, Error> {
-    let since = Since::read(store)?;
+    let since = Since::read(store, "HEAD", today)?;
     let today = date(today)?;
     let days = |from: &str| -> Result<i32, Error> { Ok((today - date(from)?).get_days()) };
     if let Some(last) = &since.last
@@ -145,37 +180,46 @@ struct Since {
 }
 
 impl Since {
-    /// Reads the commits that no recorded check descends from, so that a save of another machine
-    /// counts also when it is older than the check.
-    fn read(store: &Path) -> Result<Since, Error> {
-        let format = "--format=%H%x09%ad%x09%(trailers:key=Checked,valueonly,separator=%x2C)";
+    /// Reads the commits up to `head` that no recorded check read, so that a save of another machine
+    /// or session counts also when it is older than the end of the check.
+    fn read(store: &Path, head: &str, today: &str) -> Result<Since, Error> {
+        let format = "--format=%ad%x09%(trailers:key=Checked,valueonly,separator=%x2C)";
         let log = [
             "log",
             "--no-color",
+            "--no-show-signature",
             "--date=short-local",
             format,
-            "HEAD",
+            head,
             "--",
         ];
         let log = save::git_ok(store, log)?;
-        let mut last = None;
+        let mut last: Option<String> = None;
         let mut first = String::new();
-        let mut range = vec!["HEAD".to_owned()];
+        let mut range = vec![head.to_owned()];
         for line in log.lines() {
             let mut parts = line.split('\t');
-            let (Some(id), Some(day)) = (parts.next(), parts.next()) else {
+            let (Some(day), Some(ids)) = (parts.next(), parts.next()) else {
                 continue;
             };
             day.clone_into(&mut first);
-            if parts.next().is_some_and(|value| !value.trim().is_empty()) {
-                last.get_or_insert_with(|| day.to_owned());
-                range.push(format!("^{id}"));
+            // A trailer can also be written by hand.
+            let ids = ids.split(',').map(str::trim);
+            let ids: Vec<&str> = ids.filter(|id| is_full_id(id)).collect();
+            range.extend(ids.iter().map(|id| format!("^{id}")));
+            // The clock of a machine can be ahead, and that day says nothing.
+            if !ids.is_empty() && day <= today && last.as_deref().is_none_or(|last| last < day) {
+                last = Some(day.to_owned());
             }
         }
         let options = [
             "log",
             "--no-color",
-            "--diff-merges=off",
+            "--no-show-signature",
+            // A commit in a trailer can be gone, such as after a change of the history.
+            "--ignore-missing",
+            // Of a merge, only the files that differ from both sides are new.
+            "--diff-merges=combined",
             "--no-renames",
             "--name-status",
             "-z",
@@ -186,14 +230,18 @@ impl Since {
             .chain(range.iter().map(String::as_str))
             .chain(["--"]);
         let names = save::git_bytes(store, arguments)?;
-        let mut names = names.split(|byte| *byte == 0).filter(|name| {
-            // Git can put an empty name or a line break between two commits.
-            !name.iter().all(u8::is_ascii_whitespace)
-        });
+        let mut names = names.split(|byte| *byte == 0);
         let (mut added, mut changed) = (BTreeSet::new(), BTreeSet::new());
-        while let (Some(status), Some(path)) = (names.next(), names.next()) {
+        while let Some(status) = names.next() {
+            // Git can put an empty name or a line break between two commits.
+            let status = status.trim_ascii();
+            if status.is_empty() {
+                continue;
+            }
+            let Some(path) = names.next() else { break };
             let path = save::path_of(path);
-            if status.trim_ascii() == b"A" {
+            // A merge has one letter for each side.
+            if status.iter().all(|letter| *letter == b'A') {
                 added.insert(path.clone());
             }
             changed.insert(path);
@@ -207,13 +255,16 @@ impl Since {
     }
 }
 
-/// Every item in `tree`, a copy of the last commit, sorted by path.
-fn documents(tree: &Path) -> Result<Vec<Document>, Error> {
-    let kinds = check::load_kinds(tree).map_err(|error| Error::Check(error.to_string()))?;
+fn is_full_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Every item in `tree`, a copy of a commit, sorted by path.
+fn documents(tree: &Path, kinds: &Kinds) -> Result<Vec<Document>, Error> {
     let names = Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
     let mut docs = Vec::new();
     for path in store::files(tree).map_err(|error| Error::Io(tree.to_path_buf(), error))? {
-        let place = store::place(&path, &kinds);
+        let place = store::place(&path, kinds);
         let (Place::Item(position), true) = (place, store::is_markdown(&path)) else {
             continue;
         };
@@ -249,13 +300,24 @@ fn outdated_links(docs: &[Document]) -> Vec<String> {
     let replaced: BTreeMap<&Path, Option<PathBuf>> = docs
         .iter()
         .filter_map(|doc| {
+            let raw = doc.front_matter.as_ref().ok()?.text("file");
             let fields = doc.front_matter.as_ref().ok()?;
             let by = fields
                 .text("replaced_by")
                 .filter(|by| !by.is_empty())
                 .map(|by| store::portable(&normalize(Path::new(by))));
-            (by.is_some() || fields.text("status") == Some("replaced"))
-                .then_some((doc.path.as_path(), by))
+            (by.is_some() || fields.text("status") == Some("replaced")).then_some((
+                doc.path.as_path(),
+                raw,
+                by,
+            ))
+        })
+        .flat_map(|(path, raw, by)| {
+            let raw = raw.filter(|raw| !raw.is_empty()).map(Path::new);
+            [Some(path), raw]
+                .into_iter()
+                .flatten()
+                .map(move |path| (path, by.clone()))
         })
         .collect();
     let mut found = Vec::new();
@@ -292,7 +354,12 @@ fn outdated_links(docs: &[Document]) -> Vec<String> {
 }
 
 /// The proposals that have waited for the owner's answer for [`WAIT_DAYS`] or longer.
-fn old_proposals(store: &Path, docs: &[Document], today: &str) -> Result<Vec<String>, Error> {
+fn old_proposals(
+    store: &Path,
+    commit: &str,
+    docs: &[Document],
+    today: &str,
+) -> Result<Vec<String>, Error> {
     let limit = date(today)?
         .checked_sub(Span::new().days(WAIT_DAYS))
         .map_err(|error| Error::Git(format!("cannot count back from {today}: {error}")))?
@@ -307,7 +374,7 @@ fn old_proposals(store: &Path, docs: &[Document], today: &str) -> Result<Vec<Str
         if lines.is_empty() {
             continue;
         }
-        let days = days_of_lines(store, &doc.path)?;
+        let days = days_of_lines(store, commit, &doc.path)?;
         for line in lines {
             if let Some(day) = days.get(line - 1).filter(|day| **day <= limit) {
                 found.push(format!(
@@ -321,8 +388,16 @@ fn old_proposals(store: &Path, docs: &[Document], today: &str) -> Result<Vec<Str
 }
 
 /// The day on which each line of a file got its words, from the first line on.
-fn days_of_lines(store: &Path, path: &Path) -> Result<Vec<String>, Error> {
-    let arguments = ["blame", "--line-porcelain", "HEAD", "--"].map(OsStr::new);
+fn days_of_lines(store: &Path, commit: &str, path: &Path) -> Result<Vec<String>, Error> {
+    // The owner can name a list of commits to skip that this store does not hold.
+    let arguments = [
+        "blame",
+        "--ignore-revs-file=",
+        "--line-porcelain",
+        commit,
+        "--",
+    ];
+    let arguments = arguments.map(OsStr::new);
     let blame = save::git_ok(store, arguments.into_iter().chain([path.as_os_str()]))?;
     let mut days = Vec::new();
     let mut day = String::new();

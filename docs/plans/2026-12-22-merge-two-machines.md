@@ -4,6 +4,8 @@ This plan holds how Claude settles a conflict between two machines with `kuma re
 [Joining two machines](../architecture.md#joining-two-machines) describes the merge, its checks, the push and the move that the code has.
 **This side**, **the other side** and **the ancestor** mean the same as there.
 
+The store is used on one machine until a conflict can be settled without git, because each save changes several pages and conflicts are likely.
+
 Two steps are left: `kuma resolve` with the settlement folder, and then the skill in `plugin/` and `kuma start`.
 
 ## A settlement

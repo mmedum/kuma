@@ -480,7 +480,10 @@ fn edits(store: &Path, tree: &Path, files: &[PathBuf]) -> Result<Vec<Edit>, Erro
 /// What Claude looks at again after the save: where the changed texts say something else than
 /// their sources, the sources that a topic page no longer links to, and the lines beside a new one.
 fn compared(store: &Path, snapshot: &Snapshot, files: &[PathBuf], edits: &[Edit]) -> Vec<String> {
-    let strictest = is_strictest(snapshot.tree());
+    // A secret refuses the save only under these settings, so with others the text can hold one.
+    let strictest = never::read(snapshot.tree()).is_ok_and(|settings| {
+        settings.secrets == never::Level::Block && settings.allowed.is_empty()
+    });
     let before = |file: &Path| last_version(store, file);
     let mut notes = compare::compare(snapshot.tree(), files, before, !strictest);
     if let Ok(kinds) = check::load_kinds(snapshot.tree()) {
@@ -506,14 +509,6 @@ fn compared(store: &Path, snapshot: &Snapshot, files: &[PathBuf], edits: &[Edit]
     }
     notes.extend(answers::beside(edits, !strictest));
     notes
-}
-
-/// Whether the never rules in `tree` let no secret in. Under other rules, a text can hold one, so
-/// no message may repeat it.
-pub(crate) fn is_strictest(tree: &Path) -> bool {
-    never::read(tree).is_ok_and(|settings| {
-        settings.secrets == never::Level::Block && settings.allowed.is_empty()
-    })
 }
 
 /// The text of a file in the last commit, if it holds one.

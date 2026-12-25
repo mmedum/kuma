@@ -300,7 +300,7 @@ fn units(path: &Path, text: &str) -> Vec<Unit> {
             for (_, target) in links.iter().filter(|(at, _)| *at == index + 1) {
                 if target.starts_with("sources") {
                     unit.sources.insert(target.clone());
-                } else {
+                } else if target != path {
                     unit.others.insert(target.clone());
                 }
             }

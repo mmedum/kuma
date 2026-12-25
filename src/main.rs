@@ -157,9 +157,10 @@ enum Command {
         /// An item that Claude created after the owner pointed out a miss. May repeat.
         #[arg(long = "missed", value_name = "ITEM")]
         missed: Vec<PathBuf>,
-        /// Record that Claude finished a health check of the store.
-        #[arg(long)]
-        checked: bool,
+        /// Record that Claude finished a health check, and name the commit that `kuma health` printed.
+        /// What came after that commit stays on the list of the next check.
+        #[arg(long, value_name = "COMMIT")]
+        checked: Option<String>,
     },
     /// Print the running record, newest first, derived from the git history of the store.
     ///
@@ -575,7 +576,11 @@ fn run_save(
     confirm: bool,
     notes: Notes,
 ) -> ExitCode {
-    if paths.is_empty() && notes.used.is_empty() && notes.missed.is_empty() && !notes.checked {
+    if paths.is_empty()
+        && notes.used.is_empty()
+        && notes.missed.is_empty()
+        && notes.checked.is_none()
+    {
         return fail(
             "kuma save",
             "name the files to save; only a save with --used, --missed or --checked may name none",
@@ -701,7 +706,11 @@ fn notes_from_store_root(store: &Path, notes: Notes) -> Result<Notes, String> {
             .into_iter()
             .map(relative)
             .collect::<Result<_, _>>()?,
-        checked: notes.checked,
+        checked: notes
+            .checked
+            .map(|commit| health::checked_commit(store, &commit))
+            .transpose()
+            .map_err(|error| error.to_string())?,
     })
 }
 
@@ -852,6 +861,10 @@ fn run_health(flag: Option<&Path>, env: &Env) -> ExitCode {
         health.changed.len(),
         health.unused_sources,
         health.not_compared
+    );
+    eprintln!(
+        "kuma health: record the finished check with `kuma save --checked {}`",
+        health.commit
     );
     ExitCode::SUCCESS
 }
