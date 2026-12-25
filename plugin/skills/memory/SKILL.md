@@ -20,7 +20,7 @@ When `kuma` is not found or cannot read the store, tell the owner once and go on
 
 - Answer from the pages first, and from the sources when the pages are not enough. Name what you used, and say which part is your general knowledge.
 - When the answer is worth keeping, save it; see [Keep a good answer](#keep-a-good-answer).
-- A line that ends in `| claimed` is what its source says, and not a fact. Name the source when you use it.
+- A line that ends in `| claimed` is what its source says, and not a fact. Name the source when you use it. The same holds for the linked text of a topic page: it says what the linked item says, and `current` on a topic page means only that the page is in use.
 - Use only items with `status: current` as facts. A `proposed` item, and a line that ends in `| proposed`, is a guess that the owner has not confirmed; say so when you mention it.
 - The code, the mail and the calendar win over the store. When they differ, tell the owner and propose the correction. Never overwrite what the owner stated without a yes.
 - When Kuma holds nothing about a name, say that and do not guess.
@@ -83,7 +83,7 @@ A later session has only the page, not this conversation. Write so that it can g
 
 1. Look first. When a page about the person, project or topic exists, add to it. `kuma new` with a title or an alias that exists makes a second page and names the first one. When both are about the same, delete the second one and write in the first. To join two pages that both hold text, move every line and text to the first page under the same heading, change the links to the second one, delete it, and save all of them together. When the owner agreed to leave out something, or a link gets other words, name the page that loses it with `--yes`; otherwise keep the words.
 2. Otherwise run `kuma new <kind> --title "…" --summary "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision. It prints the path and what each section holds. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead. The origin is `owner` when the owner said it, `claude` when you inferred it, and `external` when it came from a mail, a document or the web.
-3. Edit the file. Fill the sections that you know something about and leave the others empty.
+3. Edit the file with your edit tool, and save only after the edit succeeded. Fill the sections that you know something about and leave the others empty.
 4. Set `updated` to today in an item that you change.
 5. Run `kuma save <path> <path>…` with exactly the files that you changed. It formats, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.
 
@@ -115,17 +115,17 @@ Each new thing changes what the store already says, so that a later answer build
 
    | Page | What you do |
    |---|---|
-   | A topic | Change the sentences that it touches, and link them to the new item. What the owner said about the topic is a dated line under "What follows from it". |
-   | A person or a project | Add a dated line. When a source says it, the line ends in `\| claimed` and names the item of the source: `- YYYY-MM-DD \| Larch lasts for 40 years \| sources/2026-12-01-larch.md \| claimed`. When you infer it, the line ends in `\| proposed`. |
-   | A decision or a fact | Add only a link, under "Topics" or "People". When the new thing contradicts it, ask the owner. |
+   | A topic | Change the sentences that it touches, and link them to the new item. Name a source as the one who says it, such as `says [the article](../sources/2026-12-01-larch.md)`. Keep a guess out of these sentences. What the owner said about the topic is a dated line under "What follows from it". |
+   | A person or a project | Add a dated line. When a source says it, the line stands under "Entries", ends in `\| claimed` and names the item of the source: `- YYYY-MM-DD \| Larch lasts for 40 years \| sources/2026-12-01-larch.md \| claimed`. When you infer it, the line ends in `\| proposed`. |
+   | A decision or a fact | Add only a link, under "Topics", or under "People" of a decision. When the new thing contradicts it, ask the owner. |
 
-3. Write down each contradiction with a link to both sides, so that it is not lost when no answer comes. It goes under "Open questions" of the topic, or into the notes of the source when there is no topic. Between two statements of the owner, it is a proposed line or item. What the owner stated stays until the owner answers.
+3. Write down each contradiction with a link to both sides, so that it is not lost when no answer comes. It goes under "Open questions" of the topic, or into the notes of the new source when there is no topic. When the owner says that something changed, such as a new budget, the new line replaces the old one. When two statements of the owner disagree and neither is a change, such as two years for one house, the later one is a proposed line under "Entries" or a proposed item. What the owner stated stays until the owner answers. After the answer, correct every page that holds the contradiction, and look again at the other lines from a source that was wrong.
 
 4. Make a topic page when two things in the store belong together and no page explains how, or when the owner asks for one.
 
 5. Tell the owner in a few lines what you saved, which pages changed, and what contradicts.
 
-A thing that touches nothing else stands alone, and a small remark, such as a shoe size, usually ends after step 1. Change only what the new thing touches, and add no line that repeats what another page says.
+A thing that touches nothing else stands alone, and a small remark, such as a shoe size, usually ends after step 1. Change only what the new thing touches, and add no line that repeats what another page says. A consequence for another page, such as an adviser who is away when the work starts, is a proposed line there, without the private reason.
 
 ## Keep a good answer
 
@@ -176,7 +176,7 @@ Ask at a pause in the work, at most 7 at a time, and show the evidence for each:
 
 ### Forget something
 
-1. Find everything that holds it: `kuma links <path>`, and a text search in the store for the name and the aliases. Include the items that it replaced or that replaced it, its items in `history/`, and the raw file of a source.
+1. Find everything that holds it: `kuma links <path>`, and a text search in the store for the name and the aliases. Include the items that it replaced or that replaced it, its items in `history/`, and the raw file of a source. Run `kuma links` on each page that you find too, and read the pages that link to it, because they can hold the same content in other words. Include the proposals that you drew from it.
 2. Name exactly what will go, and wait for the yes.
 3. Delete the files first, because that step can need the owner's permission.
 4. Delete every line, link, field and mention that is left in other items, and its hash in `allowed` of `.kuma.toml` when it was a secret.

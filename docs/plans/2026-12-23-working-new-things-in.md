@@ -103,7 +103,7 @@ These steps hold for everything that Claude saves:
    - on a topic page, Claude changes the sentences that it touches;
    - on a page of a person or a project, Claude adds a line, with `claimed` or `proposed` when the owner did not say it;
    - on a decision or a fact, Claude adds only a link, and asks when the new thing contradicts it.
-4. Claude names a contradiction to the owner and writes it down with both sides linked, so that it is not lost when no answer comes. It goes under "Open questions" of the topic, or into the notes of the source when there is no topic. Between two statements of the owner, it is a proposed line or item.
+4. Claude names a contradiction to the owner and writes it down with both sides linked, so that it is not lost when no answer comes. It goes under "Open questions" of the topic, or into the notes of the source when there is no topic. When the owner says that something changed, the new line replaces the old one. When two statements of the owner disagree and neither is a change, the later one is a proposed line or item.
 5. Claude makes a topic page when two things belong together, or when the owner asks for one.
 6. Claude tells the owner in a few lines what it saved, which pages changed, and what contradicts.
 
