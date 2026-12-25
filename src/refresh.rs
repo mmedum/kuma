@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -319,7 +319,7 @@ fn stop(child: &mut Child) {
     {
         let group = format!("-{}", child.id());
         let signal = |name: &str| {
-            let _ = Command::new("sh")
+            let _ = std::process::Command::new("sh")
                 .args(["-c", "kill -s \"$1\" -- \"$2\"", "sh", name, &group])
                 .stderr(Stdio::null())
                 .status();

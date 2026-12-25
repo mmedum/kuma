@@ -207,6 +207,22 @@ fn the_saves_of_two_machines_are_joined() {
 }
 
 #[test]
+fn a_session_starts_with_the_saves_of_another_machine() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let (one, two) = two_machines(home);
+    let saved = save_line(home, &two, "hot.md", "Two.");
+    assert!(saved.status.success(), "{saved:?}");
+    let one = one.to_str().unwrap();
+    let (text, _) = kuma(home, &["--store", one, "start", "core"]);
+    assert!(
+        text.contains("\n- Another machine changed 1 file. "),
+        "{text}"
+    );
+    assert!(text.ends_with("Two.\n"), "{text}");
+}
+
+#[test]
 fn a_move_that_stopped_halfway_is_undone() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
