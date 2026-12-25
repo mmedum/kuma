@@ -1,6 +1,6 @@
 [stamp]
 default = "concept"
-revision = 2
+revision = 3
 
 [texts]
 what = "One page per topic, which can be a concept, an idea or an answer worth keeping: what is known about it, what follows from it, and what is open. Not a decision; use `decision`. Not one fact about the owner; use `fact`."
@@ -35,6 +35,13 @@ about = "The explanation, by theme and not by date."
 name = "What follows from it"
 lines = "dated"
 about = "What the owner said, thinks or does about it, and the conclusions of Claude: - YYYY-MM-DD | text | source"
+
+[[sections]]
+name = "Check again"
+lines = "dated"
+order = "oldest-first"
+due = true
+about = "What to look at again, the soonest first. The date is the day of the next look, and the text says what, where and how often: - YYYY-MM-DD | text | source"
 
 [[sections]]
 name = "Open questions"

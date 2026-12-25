@@ -1,6 +1,6 @@
 [stamp]
 default = "project"
-revision = 2
+revision = 3
 
 [texts]
 what = "One page per project: its purpose, its current state, its commitments, and what was tried. Not a single decision in it; use `decision`."
@@ -43,6 +43,13 @@ about = "What is true today, one line per subject: - YYYY-MM-DD | statement | so
 name = "Commitments"
 lines = "commitments"
 about = "One line per commitment, kept in place when its state changes: - YYYY-MM-DD | open | what | source"
+
+[[sections]]
+name = "Check again"
+lines = "dated"
+order = "oldest-first"
+due = true
+about = "What to look at again, the soonest first. The date is the day of the next look, and the text says what, where and how often: - YYYY-MM-DD | text | source"
 
 [[sections]]
 name = "People"

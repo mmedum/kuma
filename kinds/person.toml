@@ -1,6 +1,6 @@
 [stamp]
 default = "person"
-revision = 2
+revision = 3
 
 [texts]
 what = "One page per person whom the owner deals with: their role, their context, what was agreed, and how to work with them. Not a fact about the owner; use `fact`."
@@ -47,6 +47,13 @@ about = "Preferences and habits that hold today, one line per subject: - YYYY-MM
 name = "Agreed"
 lines = "dated"
 about = "One line per agreement: - YYYY-MM-DD | what was agreed | source"
+
+[[sections]]
+name = "Check again"
+lines = "dated"
+order = "oldest-first"
+due = true
+about = "What to look at again, the soonest first. The date is the day of the next look, and the text says what, where and how often: - YYYY-MM-DD | text | source"
 
 [[sections]]
 name = "Topics"

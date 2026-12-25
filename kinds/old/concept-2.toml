@@ -1,0 +1,48 @@
+[stamp]
+default = "concept"
+revision = 2
+
+[texts]
+what = "One page per topic, which can be a concept, an idea or an answer worth keeping: what is known about it, what follows from it, and what is open. Not a decision; use `decision`. Not one fact about the owner; use `fact`."
+when = "Two things in the store belong together, the owner asks for a page about something, or the owner wants to build on an idea."
+name = "short-name, such as `sourdough`"
+
+[kind]
+folder = "concepts"
+page = true
+status = true
+verified = false
+file_name = "short-name"
+
+[fields.aliases]
+list = true
+
+[fields.replaced_by]
+type = "path"
+target = "same"
+
+[[sections]]
+name = "What it is"
+lines = "linked"
+about = "The topic in a few lines."
+
+[[sections]]
+name = "What is known"
+lines = "linked"
+about = "The explanation, by theme and not by date."
+
+[[sections]]
+name = "What follows from it"
+lines = "dated"
+about = "What the owner said, thinks or does about it, and the conclusions of Claude: - YYYY-MM-DD | text | source"
+
+[[sections]]
+name = "Open questions"
+lines = "linked"
+about = "Contradictions, with a link to each side, and gaps."
+
+[[sections]]
+name = "Related"
+lines = "linked"
+links = 3
+about = "At most three links to other topics, each with the reason."
