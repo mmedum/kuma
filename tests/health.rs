@@ -168,8 +168,9 @@ impl Fixture {
 #[test]
 fn a_store_that_was_checked_and_did_not_change_gives_an_empty_list() {
     let fixture = Fixture::new();
-    fixture.write(JANE, &person("Jane Doe", "", ""));
-    fixture.commit("2026-02-01");
+    // A trailer by hand can go on in a second line, which records no check either.
+    let message = format!("x\n\nChecked: x\n y\t{}", fixture.head());
+    fixture.commit_with("2026-02-01", JANE, &message);
     let (stdout, _) = fixture.ok("2026-02-01", &["health"]);
     assert_eq!(
         stdout,
@@ -273,7 +274,7 @@ fn health_names_the_files_that_it_cannot_read() {
     assert_eq!(
         fixture.found("2026-02-01"),
         [
-            "kinds/project.toml: cannot be read, and neither can the items of the kind; run `kuma check`".to_owned(),
+            "kinds/project.toml: cannot be read, and neither can the items of the kind; repair it and start again".to_owned(),
             format!("{JANE}: cannot be read; run `kuma check`"),
         ]
     );
@@ -335,7 +336,7 @@ fn health_names_linked_text_that_rests_on_a_replaced_item() {
         &item(
             "fact",
             "Size",
-            "rests_on: []\nstatus: replaced\n",
+            "rests_on: []\nstatus: replaced\nreplaced_by: no path\n",
             "## Fact\n\nBig.\n",
         ),
     );
@@ -522,6 +523,8 @@ fn health_counts_the_sources_that_no_other_item_uses() {
     let raw = source("raw", "", "").replace("file:\n", "file: sources/2026-01-01-raw.txt\n");
     fixture.write(&path("raw"), &raw);
     fixture.write("sources/2026-01-01-raw.txt", "Text.\n");
+    let old = format!("replaced_by: {}\n", path("linked"));
+    fixture.write(&path("old"), &source("old", &old, "Text."));
     // One source that points to another is no use of it.
     let note = source("note", "body: notes\n", "See [it](2026-01-01-between.md).");
     fixture.write(&path("note"), &note);

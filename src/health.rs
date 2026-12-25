@@ -72,7 +72,7 @@ pub fn health(store: &Path, today: &str) -> Result<Health, Error> {
         .map(|path| {
             let path = shown(path);
             format!(
-                "{path}: cannot be read, and neither can the items of the kind; run `kuma check`"
+                "{path}: cannot be read, and neither can the items of the kind; repair it and start again"
             )
         })
         .collect();
@@ -183,7 +183,7 @@ impl Since {
     /// Reads the commits up to `head` that no recorded check read, so that a save of another machine
     /// or session counts also when it is older than the end of the check.
     fn read(store: &Path, head: &str, today: &str) -> Result<Since, Error> {
-        let format = "--format=%ad%x09%(trailers:key=Checked,valueonly,separator=%x2C)";
+        let format = "--format=%ad%x09%(trailers:key=Checked,valueonly,unfold,separator=%x2C)";
         let log = [
             "log",
             "--no-color",
@@ -290,7 +290,9 @@ fn documents(tree: &Path, kinds: &Kinds) -> Result<Vec<Document>, Error> {
 /// The kind and the fields of an item that is in use.
 fn in_use(doc: &Document) -> Option<(&Kind, &FrontMatter)> {
     let (kind, fields) = (doc.kind()?, doc.front_matter.as_ref().ok()?);
-    let out = matches!(fields.text("status"), Some("replaced" | "rejected"));
+    // A source has no status, and only this field says that another one replaced it.
+    let replaced = fields.text("replaced_by").is_some_and(|by| !by.is_empty());
+    let out = replaced || matches!(fields.text("status"), Some("replaced" | "rejected"));
     (!out).then_some((kind, fields))
 }
 
@@ -300,8 +302,8 @@ fn outdated_links(docs: &[Document]) -> Vec<String> {
     let replaced: BTreeMap<&Path, Option<PathBuf>> = docs
         .iter()
         .filter_map(|doc| {
-            let raw = doc.front_matter.as_ref().ok()?.text("file");
             let fields = doc.front_matter.as_ref().ok()?;
+            let raw = fields.text("file");
             let by = fields
                 .text("replaced_by")
                 .filter(|by| !by.is_empty())
@@ -337,7 +339,11 @@ fn outdated_links(docs: &[Document]) -> Vec<String> {
                 if by.as_ref().is_some_and(|by| targets.contains(by)) {
                     continue;
                 }
-                let by = by.as_ref().map_or_else(
+                // The field can hold any text, and only the path of an item may show.
+                let by = by
+                    .as_ref()
+                    .filter(|by| docs.iter().any(|doc| doc.path == **by));
+                let by = by.map_or_else(
                     || "which is replaced".to_owned(),
                     |by| format!("which {} replaces", shown(by)),
                 );
