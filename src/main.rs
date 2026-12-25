@@ -74,7 +74,7 @@ enum Command {
     },
     /// Create a store in a new or empty folder, as a git repository. By default, in the store that kuma would use.
     ///
-    /// A store outside the default place is written into the settings file, so that later commands find it.
+    /// A folder given as PATH outside the default place is written into the settings file, so that later commands find it. One chosen with `--store` or `KUMA_STORE` is not.
     Init {
         /// The folder of the new store.
         path: Option<PathBuf>,
@@ -98,7 +98,7 @@ enum Command {
     ///
     /// With `--file`, the second line is the path of the copy. Save both files.
     ///
-    /// The item starts `current` when the owner supplied it, else `proposed`. It is checked
+    /// The item starts `current` when the owner supplied it or when it is a topic page of Claude, else `proposed`. It is checked
     /// at once and not kept when it breaks a rule (exit 1). When a page of the same kind has the
     /// same title or alias, the item is made all the same, and stderr names that page.
     New {

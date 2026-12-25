@@ -131,7 +131,6 @@ Past about 30 kinds, the start of a session loads only the names and the cues (D
 - When an item is replaced, Claude lists the items that name it in `rests_on` and proposes for each: keep or replace.
 - `set-aside` means that nobody answered within a month of `created`.
 - A page is not replaced because its content changed. A change is a new dated line, and the current part is updated.
-- A merge is the one case in which a page gets `status: replaced`. The item with the earlier `created` date survives, gains the title of the other as an alias, and takes over its lines. The other file stays, emptied of its lines, with `replaced_by`.
 
 ## How information enters
 
@@ -223,7 +222,7 @@ Any other removal follows from its reason (D-30):
 
 | Reason | What happens |
 |---|---|
-| The item is a duplicate | Claude merges it into the other item, and it stays with `replaced_by`. See [Status and replacement](#status-and-replacement). |
+| The item is a duplicate | Claude merges it into the other item and deletes it (D-47). |
 | The owner refuses a proposal | A proposed item gets `status: rejected`. A proposed line is deleted. |
 | The item was made by mistake | Claude deletes it, and git is the record. |
 
@@ -256,8 +255,6 @@ The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confir
 [Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [The plan for a settlement](2026-12-22-merge-two-machines.md) holds how `kuma resolve` settles a conflict (D-36).
 
 ## Checks
-
-- A page past the limit moves the oldest lines of its dated sections to a history item, closed commitments included. The history item repeats the `##` headings of the page, and each moved line goes under the heading that it left (D-28).
 
 The list at the start of a session shows no summaries from about 40 pages on, so it needs a rule for what it shows first.
 

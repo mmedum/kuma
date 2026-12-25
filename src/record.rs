@@ -225,6 +225,7 @@ fn read_commit(chunk: &str) -> Option<Commit> {
     let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut removed: BTreeSet<String> = BTreeSet::new();
     let (mut earlier, mut current) = ("", "");
+    let (mut topics, mut old_topics) = (0, 0);
     // Between `diff --git` and the first hunk, lines are headers and not added text.
     let mut header = false;
     for line in rest.lines() {
@@ -249,6 +250,7 @@ fn read_commit(chunk: &str) -> Option<Commit> {
                 }
             }
         } else if let Some(text) = line.strip_prefix('+') {
+            topics += usize::from(current == "erased.md" && text.starts_with("- "));
             added
                 .entry(current.to_owned())
                 .or_default()
@@ -257,12 +259,12 @@ fn read_commit(chunk: &str) -> Option<Commit> {
             // The text of a source item is raw material, so no proposal moves away from there.
             && !earlier.starts_with("sources/")
         {
+            old_topics += usize::from(earlier == "erased.md" && text.starts_with("- "));
             removed.insert(normal(text));
         }
     }
-    let forgets = added
-        .get("erased.md")
-        .is_some_and(|lines| lines.iter().any(|line| line.starts_with("- ")));
+    // A corrected topic is a removed line and an added one, as `answers::forgets` counts it too.
+    let forgets = topics > old_topics;
     let mut events = Vec::new();
     let mut erased = Vec::new();
     let mut push = |event: &'static str, path: &str| {

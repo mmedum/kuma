@@ -520,6 +520,8 @@ struct Writer {
     tables: Vec<Vec<usize>>,
     rows: Vec<Row>,
     cells: Vec<Cell>,
+    /// What keeps a raised or lowered number apart from the number before it, until its text comes.
+    apart: Option<char>,
 }
 
 /// An open row of a table.
@@ -565,6 +567,8 @@ impl Writer {
                         if visible.shows() {
                             if follows_in(nodes, at, "mfrac") {
                                 self.out.push('/');
+                            } else if let Some(sign) = sign_before(nodes, at) {
+                                self.apart = Some(sign);
                             }
                             self.enter(element, inside.lists, style.block);
                             steps.push(Step::Leave(at, inside.lists, style.block));
@@ -576,6 +580,9 @@ impl Writer {
                 Step::Leave(at, lists, block) => {
                     if let Some(element) = &nodes[at].element {
                         self.leave(element.name(), lists, block);
+                    }
+                    if sign_before(nodes, at).is_some() {
+                        self.apart = None;
                     }
                 }
             }
@@ -589,15 +596,33 @@ impl Writer {
         if !around.shows() {
             self.hidden += text.chars().filter(|c| !c.is_whitespace()).count();
         } else if around.pre {
+            if let Some(first) = text.chars().next() {
+                self.keep_apart(first);
+            }
             self.out.push_str(text);
         } else {
             for c in text.chars() {
+                self.keep_apart(c);
                 if !matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{0C}') {
                     self.out.push(c);
                 } else if !self.out.is_empty() && !self.out.ends_with([' ', '\n']) {
                     self.out.push(' ');
                 }
             }
+        }
+    }
+
+    /// Without the sign, `10<sup>6</sup>` reads as 106.
+    fn keep_apart(&mut self, next: char) {
+        // A footnote can follow the period or the comma after a number.
+        if let Some(sign) = self.apart.take()
+            && self
+                .out
+                .trim_end_matches(['.', ','])
+                .ends_with(|c: char| c.is_ascii_digit())
+            && (next.is_ascii_digit() || matches!(next, '-' | '+' | '−'))
+        {
+            self.out.push(sign);
         }
     }
 
@@ -788,6 +813,29 @@ fn follows_in(nodes: &[Node], at: usize, name: &str) -> bool {
     })
 }
 
+/// What keeps the first number of an element apart from the number before it.
+fn sign_before(nodes: &[Node], at: usize) -> Option<char> {
+    match nodes[at].element.as_ref()?.name() {
+        "sup" => return Some('^'),
+        "sub" => return Some('_'),
+        "mfrac" | "msqrt" | "mroot" => return Some(' '),
+        _ => {}
+    }
+    let above = &nodes[nodes[at].parent?];
+    let place = above
+        .children
+        .iter()
+        .filter(|child| nodes[**child].element.is_some())
+        .position(|child| *child == at)?;
+    match (above.element.as_ref()?.name(), place) {
+        ("msup" | "mover", 1) | ("msubsup" | "munderover", 2) => Some('^'),
+        ("msub" | "munder" | "mroot" | "msubsup" | "munderover", 1) => Some('_'),
+        // The base, then pairs of a lowered and a raised part.
+        ("mmultiscripts", 1..) => Some(if place % 2 == 1 { '_' } else { '^' }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -911,6 +959,60 @@ mod tests {
             (
                 "<div hidden=until-found>found</div><input hidden>on",
                 "found\non\n",
+                0,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn keeps_a_raised_or_lowered_number_apart_from_the_number_before_it() {
+        assert_pages(&[
+            (
+                "<p>10<sup>6</sup> people, 45<sup><a href='#n2'>2</a></sup> percent, 10<sup>-3</sup> m",
+                "10^6 people, 45^2 percent, 10^-3 m\n",
+                0,
+            ),
+            (
+                "<p>5<sup>1</sup>/<sub>2</sub> euro, 1011<sub>2</sub>, <b>4</b><sup> 9</sup>",
+                "5^1/2 euro, 1011_2, 4 9\n",
+                0,
+            ),
+            // Words and an empty mark stay as they are.
+            (
+                "<p>the 1<sup>st</sup> of H<sub>2</sub>O, 7<sup></sup>8, 110 m<sup>2</sup>, 3<sup hidden>4</sup>5",
+                "the 1st of H2O, 78, 110 m2, 35\n",
+                1,
+            ),
+            (
+                "<math><msup><mn>10</mn><mn>6</mn></msup></math>, <math><msub><mn>12</mn><mn>3</mn></msub></math>",
+                "10^6, 12_3\n",
+                0,
+            ),
+            ("<pre>10<sup>6</sup></pre>", "10^6\n", 0),
+            (
+                "<p>10<sup>−3</sup>, 10<sup>+4</sup>, in 2020.<sup>3</sup> and 1,500,<sup>4</sup>",
+                "10^−3, 10^+4, in 2020.^3 and 1,500,^4\n",
+                0,
+            ),
+            (
+                "<math><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>10</mn></munderover></math>, \
+                 <math><msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup></math>, \
+                 <math><mmultiscripts><mn>10</mn><none/><mn>6</mn></mmultiscripts></math>, \
+                 <math><mroot><mn>8</mn><mn>3</mn></mroot></math>",
+                "∑i=1^10, ∫0^1, 10^6, 8_3\n",
+                0,
+            ),
+            (
+                "<math><msubsup><mn>10</mn><mn>2</mn><mn>3</mn></msubsup></math>, \
+                 <math><mmultiscripts><mn>10</mn><mn>6</mn><none/></mmultiscripts></math>, \
+                 <math><mn>5</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></math>, \
+                 <math><mn>2</mn><msqrt><mn>3</mn></msqrt></math>",
+                "10_2^3, 10_6, 5 1/2, 2 3\n",
+                0,
+            ),
+            (
+                "<math><msup><mn>10</mn><mrow></mrow></msup><mn>5</mn></math>",
+                "105\n",
                 0,
             ),
         ]);

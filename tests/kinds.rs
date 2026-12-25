@@ -284,6 +284,12 @@ fn the_older_revisions_of_the_pages_are_unedited_defaults() {
             )
         );
     }
+    let history = include_str!("../kinds/old/history-1.toml");
+    fs::write(store.root().join("kinds/history.toml"), history).unwrap();
+    assert_eq!(
+        store.default_line("history"),
+        "- Default: default revision 1, unedited; revision 2 is newer, so propose the update to the owner"
+    );
 }
 
 #[test]
@@ -798,7 +804,7 @@ fn new_refuses_a_kind_or_a_field_that_it_cannot_use() {
     let store = Store::new();
     let cases: [(&str, &[&str], &str); 4] = [
         ("recipe", &[], "the store has no kind `recipe`"),
-        ("history", &[], "a history item is made when a page grows"),
+        ("history", &[], "`kuma new` makes no history item"),
         (
             "person",
             &["--field", "status=current"],
@@ -1738,7 +1744,7 @@ fn start(store: &Store, part: &str) -> String {
 /// How `kuma start core` begins in a store.
 fn start_head(store: &Store) -> String {
     format!(
-        "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n",
+        "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n\nWhen the conversation was compacted, load the skill `kuma:memory` again before you save, record an answer or forget something, because Claude Code keeps only its first part.\n",
         store.root().display()
     )
 }
@@ -1784,7 +1790,7 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
     fs::write(root.join("kinds/.x.toml"), "no kind\n").unwrap();
     commit_all(&store);
     let rest = "\n## Forgotten topics\n\nThe owner asked to forget these. Do not bring them up or propose to remember them again.\n\n- 2026-12-20 | The boat | owner\n\n## Core\n\nThe owner builds a shed.\n";
-    let proposals = "- 2 proposals wait for the owner's yes or no, in people/shed.md, projects/shed.md. Ask at a pause, at most 7 at a time. None is a fact until the owner says yes.\n";
+    let proposals = "- 2 proposals wait for the owner's yes or no, in people/shed.md, projects/shed.md. Ask about one only when the work is about its page, when the owner asks what is open, in a health check, or at the wrap-up when it is from this session: at most once in the session, at a pause, at most 7 at a time. None is a fact until the owner says yes.\n";
     assert_eq!(start(&store, "core"), format!("{head}\n{proposals}{rest}"));
 
     git(

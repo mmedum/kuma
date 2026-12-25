@@ -72,7 +72,7 @@ impl Start<'_> {
     /// store is; without it, nothing about that shows.
     pub fn core(&self, today: Option<&str>) -> String {
         let mut out = format!(
-            "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n",
+            "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n\nWhen the conversation was compacted, load the skill `kuma:memory` again before you save, record an answer or forget something, because Claude Code keeps only its first part.\n",
             self.store.display()
         );
         let notes = self.notes(today);
@@ -264,7 +264,7 @@ impl Start<'_> {
         }
         if proposals.number > 0 {
             notes.push(format!(
-                "{} for the owner's yes or no, in {}. Ask at a pause, at most 7 at a time. None is a fact until the owner says yes.",
+                "{} for the owner's yes or no, in {}. Ask about one only when the work is about its page, when the owner asks what is open, in a health check, or at the wrap-up when it is from this session: at most once in the session, at a pause, at most 7 at a time. None is a fact until the owner says yes.",
                 count(proposals.number, "proposal waits", "proposals wait"),
                 proposals.places()
             ));

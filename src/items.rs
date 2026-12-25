@@ -115,7 +115,7 @@ impl fmt::Display for NewError {
             ),
             NewError::History => write!(
                 f,
-                "a history item is made when a page grows past its limit, not by `kuma new`"
+                "`kuma new` makes no history item; when a page is past its limit, copy `kinds/history.md` into `history/` and move the oldest dated lines of the page there"
             ),
             NewError::Origin(origin) => write!(
                 f,
@@ -151,7 +151,7 @@ const SET_BY_NEW: [&str; 8] = [
 /// Creates an item of a kind from its template, with a copy of the file that the request names.
 ///
 /// The item starts `current`, with `verified` today, when the owner supplied it, and `proposed`
-/// otherwise. The file name never replaces a file: a taken name gets `-2`, `-3` and so on.
+/// otherwise; a topic page of Claude starts `current` too. The file name never replaces a file: a taken name gets `-2`, `-3` and so on.
 /// The new item and the copy are checked, and removed again when one breaks a rule.
 pub fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewError> {
     let kinds = check::load_kinds(store_dir).map_err(NewError::Check)?;

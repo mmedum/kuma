@@ -11,7 +11,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma path` prints the path of the store, and `kuma edit` pulls and opens it in your editor.
 - `kuma kinds` prints the kinds, `kuma new` creates an item from its template and names a page that has the same title or alias, and `kuma list` prints all items with their summaries.
 - `kuma new source --file <path>` copies a file of any type, up to 50 MiB, unchanged into the store, beside an item that names it.
-- `kuma new source --web-page <path>` keeps the text of a web page that Claude downloaded, without its code.
+- `kuma new source --web-page <path>` keeps the text of a web page that Claude downloaded, without its code. A raised number stays apart, as in `10^6`.
 - A source item holds notes of Claude beside its raw file, and names the source that replaces it. A store made earlier needs revision 3 of the kind `source`, which `kuma kinds` reports.
 - `kuma save` prints each quote, date and number that the named source does not hold. It refuses nothing. Install `pdftotext` to compare PDF files too.
 - A dated line can end in `claimed`, which says that its source says so. It needs no answer and is never a fact.
@@ -36,6 +36,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A Claude Code plugin gives every session the memory and tells Claude how to use it. The README lists the permissions to add.
 - `kuma start` says when a check is due that you asked for, such as a price in March. A store made earlier needs revision 3 of `person`, `project` and `concept`, and every machine this `kuma` first.
 - `kuma health` prints what to look at in the whole store and what changed since the last check, which `kuma save --checked` records. Allow `Bash(kuma health *)`.
+- Claude asks about an open proposal at most once in a session, and only when it fits the work.
 - Claude works each new thing into the pages that it matters for, names what contradicts, and saves a good answer as a topic page or as part of one.
 - `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.
 

@@ -13,7 +13,7 @@ use regex::Regex;
 )]
 static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)\]}*_]*(?:\s|$)"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)\]}*_]*(?:\s|$)"#,
     )
     .expect("a valid pattern")
 });
@@ -26,7 +26,7 @@ static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
 )]
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)(?:["']\]?)?\s*[:=]\s*["']([^\s"'`]{4,})["']"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)(?:["']\]?)?\s*[:=]\s*["']([^\s"'`]{4,})["']"#,
     )
     .expect("a valid pattern")
 });
@@ -38,7 +38,7 @@ static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
 /// a PIN counts when it is 4 to 8 digits.
 pub fn passwords(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
-    for pattern in [&PASSWORD, &QUOTED] {
+    for (pattern, quoted) in [(&PASSWORD, false), (&QUOTED, true)] {
         let mut from = 0;
         while let Some(captures) = pattern.captures_at(line, from) {
             let (Some(cue), Some(word)) = (captures.get(1), captures.get(2)) else {
@@ -49,7 +49,8 @@ pub fn passwords(line: &str) -> Vec<&str> {
                 value = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
                 (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
             } else {
-                value.chars().any(|c| !c.is_alphabetic())
+                let word = if quoted { value } else { spoken(value) };
+                word.chars().any(|c| !c.is_alphabetic())
                     && !value
                         .chars()
                         .all(|c| matches!(c, '*' | '.' | 'x' | 'X' | '•'))
@@ -62,6 +63,18 @@ pub fn passwords(line: &str) -> Vec<&str> {
         }
     }
     found
+}
+
+/// A word without the end of its sentence and the emphasis around it, because no symbol of the
+/// password stands there: "The password is **wrong**."
+fn spoken(value: &str) -> &str {
+    let word = value.trim_end_matches(['.', ',', ';', ':', '?', ')', ']', '}']);
+    let plain = word.trim_end_matches(['*', '_']);
+    if plain == word {
+        word
+    } else {
+        plain.trim_start_matches(['*', '_'])
+    }
 }
 
 #[cfg(test)]
@@ -104,6 +117,18 @@ mod tests {
             ("pwd: hunter22", vec!["hunter22"]),
             ("{\"passphrase\":\"tr0ub4dor\"}", vec!["tr0ub4dor"]),
             ("{\"pwd\":\"hunter22\"}", vec!["hunter22"]),
+            ("Adgangskoden er Kaffe2024", vec!["Kaffe2024"]),
+            ("kodeordet: sol-skin", vec!["sol-skin"]),
+            ("Pinkoden er 4821", vec!["4821"]),
+            ("PIN-kode: 4821", vec!["4821"]),
+            ("PIN code: 4821", vec!["4821"]),
+            ("{\"adgangskoden\":\"Kaffe2024\"}", vec!["Kaffe2024"]),
+            ("{\"pin code\":\"4821\"}", vec!["4821"]),
+            ("{\"kodeordet\":\"sol-skin\"}", vec!["sol-skin"]),
+            ("Password: solskin!", vec!["solskin!"]),
+            ("password: .solskin", vec![".solskin"]),
+            ("password: _solskin", vec!["_solskin"]),
+            ("{\"password\":\"solskin.\"}", vec!["solskin."]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");
         }
@@ -130,6 +155,11 @@ mod tests {
             "password: ab1",
             "mypassword: hunter22",
             "PIN: GPIO17",
+            "PIN code: GPIO17",
+            "Adgangskoden er forkert.",
+            "The password is wrong, and nobody knows it",
+            "(the password is unknown).",
+            "The password is **wrong**.",
             "PIN: 482,",
             "\"password\": \"string\",",
             "\"password\": \"****\",",
