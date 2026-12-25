@@ -275,7 +275,7 @@ A person, a project and a topic have a section "Check again" for what the owner 
 
 - It is a dated line whose date is the day of the next look, with the soonest on top. A kind marks such a section with `due`.
 - The value that was seen is an ordinary dated line of the same page, so a new look changes the date of the check and not its words.
-- A new date needs no answer. Other words, or a check that goes away, need `--yes`, as for every fact.
+- A new date needs no answer. Other words, or a check that is deleted, need `--yes`, as for every fact. A check that moves to another section or file needs none, so the skill tells Claude never to move one.
 - `kuma start core` prints one line with the number of the checks whose day has come and the pages that hold them. A line with a mark does not count, because a page from outside or a guess of Claude sets no check. A check on a `replaced` or `rejected` item does not count either.
 - Claude asks the owner once in a session whether to run them. Nothing is looked up before the yes, except when the owner asks about the same thing.
 
