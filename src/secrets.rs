@@ -49,7 +49,11 @@ pub fn passwords(line: &str) -> Vec<&str> {
                 value = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
                 (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
             } else {
-                value.chars().any(|c| !c.is_alphabetic())
+                // The end of a sentence is no symbol: "The password is wrong."
+                value
+                    .trim_matches(['.', ',', ';', ':', '?', ')', ']', '}', '*', '_'])
+                    .chars()
+                    .any(|c| !c.is_alphabetic())
                     && !value
                         .chars()
                         .all(|c| matches!(c, '*' | '.' | 'x' | 'X' | '•'))
@@ -110,6 +114,9 @@ mod tests {
             ("PIN-kode: 4821", vec!["4821"]),
             ("PIN code: 4821", vec!["4821"]),
             ("{\"adgangskoden\":\"Kaffe2024\"}", vec!["Kaffe2024"]),
+            ("{\"pin code\":\"4821\"}", vec!["4821"]),
+            ("{\"kodeordet\":\"sol-skin\"}", vec!["sol-skin"]),
+            ("Password: solskin!", vec!["solskin!"]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");
         }
@@ -136,6 +143,11 @@ mod tests {
             "password: ab1",
             "mypassword: hunter22",
             "PIN: GPIO17",
+            "PIN code: GPIO17",
+            "Adgangskoden er forkert.",
+            "The password is wrong, and nobody knows it",
+            "(the password is unknown).",
+            "The password is **wrong**.",
             "PIN: 482,",
             "\"password\": \"string\",",
             "\"password\": \"****\",",

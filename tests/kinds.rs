@@ -284,6 +284,12 @@ fn the_older_revisions_of_the_pages_are_unedited_defaults() {
             )
         );
     }
+    let history = include_str!("../kinds/old/history-1.toml");
+    fs::write(store.root().join("kinds/history.toml"), history).unwrap();
+    assert_eq!(
+        store.default_line("history"),
+        "- Default: default revision 1, unedited; revision 2 is newer, so propose the update to the owner"
+    );
 }
 
 #[test]
@@ -1784,7 +1790,7 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
     fs::write(root.join("kinds/.x.toml"), "no kind\n").unwrap();
     commit_all(&store);
     let rest = "\n## Forgotten topics\n\nThe owner asked to forget these. Do not bring them up or propose to remember them again.\n\n- 2026-12-20 | The boat | owner\n\n## Core\n\nThe owner builds a shed.\n";
-    let proposals = "- 2 proposals wait for the owner's yes or no, in people/shed.md, projects/shed.md. Ask about one only when the work is about its page, when the owner asks what is open, or in a health check: at most once in the session, at a pause, at most 7 at a time. None is a fact until the owner says yes.\n";
+    let proposals = "- 2 proposals wait for the owner's yes or no, in people/shed.md, projects/shed.md. Ask about one only when the work is about its page, when the owner asks what is open, in a health check, or at the wrap-up when it is from this session: at most once in the session, at a pause, at most 7 at a time. None is a fact until the owner says yes.\n";
     assert_eq!(start(&store, "core"), format!("{head}\n{proposals}{rest}"));
 
     git(

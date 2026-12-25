@@ -264,7 +264,7 @@ impl Start<'_> {
         }
         if proposals.number > 0 {
             notes.push(format!(
-                "{} for the owner's yes or no, in {}. Ask about one only when the work is about its page, when the owner asks what is open, or in a health check: at most once in the session, at a pause, at most 7 at a time. None is a fact until the owner says yes.",
+                "{} for the owner's yes or no, in {}. Ask about one only when the work is about its page, when the owner asks what is open, in a health check, or at the wrap-up when it is from this session: at most once in the session, at a pause, at most 7 at a time. None is a fact until the owner says yes.",
                 count(proposals.number, "proposal waits", "proposals wait"),
                 proposals.places()
             ));

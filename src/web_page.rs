@@ -567,10 +567,8 @@ impl Writer {
                         if visible.shows() {
                             if follows_in(nodes, at, "mfrac") {
                                 self.out.push('/');
-                            } else if element.name() == "sup" || follows_in(nodes, at, "msup") {
-                                self.apart = Some('^');
-                            } else if element.name() == "sub" || follows_in(nodes, at, "msub") {
-                                self.apart = Some('_');
+                            } else if let Some(sign) = sign_before(nodes, at) {
+                                self.apart = Some(sign);
                             }
                             self.enter(element, inside.lists, style.block);
                             steps.push(Step::Leave(at, inside.lists, style.block));
@@ -582,6 +580,9 @@ impl Writer {
                 Step::Leave(at, lists, block) => {
                     if let Some(element) = &nodes[at].element {
                         self.leave(element.name(), lists, block);
+                    }
+                    if sign_before(nodes, at).is_some() {
+                        self.apart = None;
                     }
                 }
             }
@@ -613,8 +614,12 @@ impl Writer {
 
     /// Without the sign, `10<sup>6</sup>` reads as 106.
     fn keep_apart(&mut self, next: char) {
+        // A footnote can follow the period or the comma after a number.
         if let Some(sign) = self.apart.take()
-            && self.out.ends_with(|c: char| c.is_ascii_digit())
+            && self
+                .out
+                .trim_end_matches(['.', ','])
+                .ends_with(|c: char| c.is_ascii_digit())
             && (next.is_ascii_digit() || matches!(next, '-' | '+' | '−'))
         {
             self.out.push(sign);
@@ -704,7 +709,6 @@ impl Writer {
 
     fn leave(&mut self, name: &str, lists: usize, block: bool) {
         match name {
-            "sup" | "sub" => self.apart = None,
             "li" => {
                 if self.waits() {
                     // The mark of the item goes, and not what stands before its cell.
@@ -807,6 +811,19 @@ fn follows_in(nodes: &[Node], at: usize, name: &str) -> bool {
                 .find(|child| nodes[**child].element.is_some())
                 != Some(&at)
     })
+}
+
+/// The sign that keeps the number of a raised or lowered element apart from the number before it.
+fn sign_before(nodes: &[Node], at: usize) -> Option<char> {
+    let name = nodes[at].element.as_ref().map(Element::name)?;
+    let within = |names: &[&str]| names.iter().any(|name| follows_in(nodes, at, name));
+    if name == "sup" || within(&["msup", "msubsup", "mover", "munderover", "mmultiscripts"]) {
+        Some('^')
+    } else if name == "sub" || within(&["msub", "munder", "mroot"]) {
+        Some('_')
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -962,6 +979,24 @@ mod tests {
                 0,
             ),
             ("<pre>10<sup>6</sup></pre>", "10^6\n", 0),
+            (
+                "<p>10<sup>−3</sup>, 10<sup>+4</sup>, in 2020.<sup>3</sup> and 1,500,<sup>4</sup>",
+                "10^−3, 10^+4, in 2020.^3 and 1,500,^4\n",
+                0,
+            ),
+            (
+                "<math><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>10</mn></munderover></math>, \
+                 <math><msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup></math>, \
+                 <math><mmultiscripts><mn>10</mn><none/><mn>6</mn></mmultiscripts></math>, \
+                 <math><mroot><mn>8</mn><mn>3</mn></mroot></math>",
+                "∑i=1^10, ∫0^1, 10^6, 8_3\n",
+                0,
+            ),
+            (
+                "<math><msup><mn>10</mn><mrow></mrow></msup><mn>5</mn></math>",
+                "105\n",
+                0,
+            ),
         ]);
     }
 

@@ -1,0 +1,20 @@
+[stamp]
+default = "history"
+revision = 1
+
+[texts]
+what = "Older dated lines moved out of a page when it grew past its limit, under the same headings as the page. Only a deletion edits them."
+when = "Never by hand: a page past 500 lines or 40,000 characters moves its oldest dated lines here."
+name = "the page's folder and name plus a number, such as `people-jane-doe-1`"
+
+[kind]
+folder = "history"
+page = false
+status = false
+verified = false
+file_name = "numbered"
+
+[fields.page]
+type = "path"
+target = "page"
+required = true

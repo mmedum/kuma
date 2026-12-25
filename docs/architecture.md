@@ -386,7 +386,7 @@ A raw file, such as a PDF, a photo, a mail or an archive, sits in `sources/` bes
 A markdown file is copied as `.txt`, because a file that ends in `.md` is an item. A `.htm` file is copied as `.html`. A file without a plain extension is copied as `.txt` when it holds text, and as `.bin` when it does not.
 `kuma` refuses a file when a source item already names one with the same bytes, and names that one, and it keeps neither the copy nor the item when one breaks a rule.
 A newer version of a file is a source of its own, and the older one names it in `replaced_by`.
-`kuma new source --web-page <path>` keeps the text that a person sees on a downloaded page, as a `.txt` file, and needs the address in `location`. It says how much text the page hides, such as with the attribute `hidden`, and leaves that out. A raised or lowered number after another number gets a sign, as in `10^6`, so that it does not read as 106. A page that is not UTF-8, holds no text or takes more than 20 seconds to read is refused.
+`kuma new source --web-page <path>` keeps the text that a person sees on a downloaded page, as a `.txt` file, and needs the address in `location`. It says how much text the page hides, such as with the attribute `hidden`, and leaves that out. A raised or lowered number after another number gets a sign, as in `10^6`, so that it does not read as 106. A number that only a style raises gets none. A page that is not UTF-8, holds no text or takes more than 20 seconds to read is refused.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 A raw file has any type and at most 50 MiB (D-40). The check scans a raw file that holds text for secrets and hidden characters, and `kuma new` names a file that the check cannot read.
 When a git setting for every repository ignores the type of the file, `kuma new` adds lines for this file and its folder to `info/exclude` in the git folder, so that a save can take it. They also win over older lines in that file. A `.gitignore` in the store still counts.
@@ -438,7 +438,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 
 | Part | Content |
 |---|---|
-| `core` | The path of the store, what needs attention, the forgotten topics, and the core. |
+| `core` | The path of the store, the advice to load the skill again after a compaction, what needs attention, the forgotten topics, and the core. |
 | `index` | Each kind with its what and when, the number of items of each kind that is no page, and the title, the aliases, the path and the summary of each page that is not `replaced` or `rejected`. |
 
 - The text shows the last commit and not the files on disk, so an edit that waits for the owner's yes reads as a fact in no other session.
@@ -1255,7 +1255,7 @@ Status: accepted
 Changes D-30 for duplicates.
 
 Every line of the second page moves to the first one, and its title and aliases become aliases there, so a search for the old name finds the first page.
-The second page then holds nothing of its own, and Claude deletes it.
+The second page then holds nothing of its own, and Claude deletes it. Its history items get the next numbers of the first page.
 `kuma save` refuses a join that loses a fact, unless the owner says yes (D-42).
 
 Rejected: keeping the second page as `replaced`, because a search then finds two pages for one thing.
@@ -1275,6 +1275,7 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - The same words on another page of the save count as the same fact, whatever their date, because a merge of duplicates needs no answer. A join of two machines compares the words too, so one of two dates that one machine deleted can come back when the other machine moved it.
 - A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count. So a save that changes only a kind file changes which texts are protected on every page of the kind.
 - `kuma` does not protect the words of the core. The skill tells Claude to ask before it changes them.
+- A save that replaces one topic of `erased.md` by another counts as a correction, so the log still shows an item that the same save deletes. No comparison of words can tell the two apart.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
 - The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.

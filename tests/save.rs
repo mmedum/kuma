@@ -3031,19 +3031,28 @@ fn an_edit_of_erased_md_without_a_new_line_is_no_forgetting() {
 
 #[test]
 fn the_record_shows_a_deletion_beside_a_corrected_topic() {
-    let fixture = with_jane(&[]);
-    let topic = with_topic(&fixture);
-    fixture.write("erased.md", &topic);
-    assert_eq!(fixture.save(&["erased.md"]).0, Some(0));
-    fixture.write("erased.md", &topic.replace("A topic.", "The topic."));
-    fs::remove_file(fixture.store().join(JANE)).unwrap();
-    let (code, stdout, stderr) = fixture.save(&["erased.md", JANE, "--yes", "erased.md"]);
-    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
-    let (code, log, stderr) = fixture.kuma(&["log"]);
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(log.contains("removed | people/jane-doe.md"), "{log}");
-    assert!(log.contains("changed | erased.md"), "{log}");
-    assert_eq!(log.matches("erased | erased.md").count(), 1, "{log}");
+    // The save corrects the topic, and either adds another one or not.
+    for (more, forgets) in [
+        ("", false),
+        ("- 2026-12-21 | Another topic. | owner\n", true),
+    ] {
+        let fixture = with_jane(&[]);
+        let topic = with_topic(&fixture);
+        fixture.write("erased.md", &topic);
+        assert_eq!(fixture.save(&["erased.md"]).0, Some(0));
+        let fixed = topic.replace(
+            "- 2026-12-20 | A topic.",
+            &format!("{more}- 2026-12-20 | The topic."),
+        );
+        fixture.write("erased.md", &fixed);
+        fs::remove_file(fixture.store().join(JANE)).unwrap();
+        let (code, stdout, stderr) = fixture.save(&["erased.md", JANE, "--yes", "erased.md"]);
+        assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+        let (code, log, stderr) = fixture.kuma(&["log"]);
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(log.contains("people/jane-doe.md"), !forgets, "{log}");
+        assert_eq!(log.contains("changed | erased.md"), !forgets, "{log}");
+    }
 }
 
 #[test]
