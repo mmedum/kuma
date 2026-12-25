@@ -2307,6 +2307,7 @@ fn news_wait_until_a_session_start_printed_them() {
 fn news_of_a_move_that_stopped_do_not_count() {
     let m = Machines::with(&[]);
     m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+    m.git("one", &["fetch", "-q"]);
     let line = format!("{} Another machine changed 1 file.", m.remote());
     m.write("one", ".git/kuma/news", &line);
     fs::rename(m.path("remote.git"), m.path("away.git")).unwrap();
