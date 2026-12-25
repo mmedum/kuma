@@ -58,7 +58,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
   Run it with `--no-cache` and `--deny-config-warnings`, and gate on `rumdl check`, because `rumdl fmt` exits 0 with findings left.
 - `kuma` drives git through the `git` command, not a git crate.
 - `kuma check` calls the `betterleaks` command at the version that `src/betterleaks.rs` pins (D-19).
-  Raise `VERSION` and `RULES_HASH` there together with both install steps in `.github/workflows/code.yml`.
+  Raise `VERSION` and `RULES_HASH` there together with every install step in `.github/workflows/code.yml`.
 - Each rule of `kuma check` has a code from K001 in `src/finding.rs`. A code never changes meaning, so a new rule gets the next free code.
 - Each rule has a test in `tests/check.rs` that breaks one valid store minimally and expects exactly one finding.
   The valid store itself must pass with no finding, so every rule has an accepted input and a rejected one.

@@ -386,7 +386,7 @@ A raw file, such as a PDF, a photo, a mail or an archive, sits in `sources/` bes
 A markdown file is copied as `.txt`, because a file that ends in `.md` is an item. A `.htm` file is copied as `.html`. A file without a plain extension is copied as `.txt` when it holds text, and as `.bin` when it does not.
 `kuma` refuses a file when a source item already names one with the same bytes, and names that one, and it keeps neither the copy nor the item when one breaks a rule.
 A newer version of a file is a source of its own, and the older one names it in `replaced_by`.
-`kuma new source --web-page <path>` keeps the text that a person sees on a downloaded page, as a `.txt` file, and needs the address in `location`. It says how much text the page hides, such as with the attribute `hidden`, and leaves that out. A page that is not UTF-8, holds no text or takes more than 20 seconds to read is refused.
+`kuma new source --web-page <path>` keeps the text that a person sees on a downloaded page, as a `.txt` file, and needs the address in `location`. It says how much text the page hides, such as with the attribute `hidden`, and leaves that out. A raised or lowered number after another number gets a sign, as in `10^6`, so that it does not read as 106. A page that is not UTF-8, holds no text or takes more than 20 seconds to read is refused.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 A raw file has any type and at most 50 MiB (D-40). The check scans a raw file that holds text for secrets and hidden characters, and `kuma new` names a file that the check cannot read.
 When a git setting for every repository ignores the type of the file, `kuma new` adds lines for this file and its folder to `info/exclude` in the git folder, so that a save can take it. They also win over older lines in that file. A `.gitignore` in the store still counts.
@@ -442,7 +442,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 | `index` | Each kind with its what and when, the number of items of each kind that is no page, and the title, the aliases, the path and the summary of each page that is not `replaced` or `rejected`. |
 
 - The text shows the last commit and not the files on disk, so an edit that waits for the owner's yes reads as a fact in no other session.
-- What needs attention is the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, the files that `kuma` cannot read, and a [health check](#the-health-check) that is due. The text tells Claude to leave files that are not saved alone, because another session may be at work on them.
+- What needs attention is the [checks](#check-again) whose day has come, the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, the files that `kuma` cannot read, and a [health check](#the-health-check) that is due. The text tells Claude to leave files that are not saved alone, because another session may be at work on them.
 - Claude Code passes on at most 10,000 characters of each hook ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)). `kuma` cuts a longer part at a line, and the first line then tells Claude what to read. The forgotten topics take at most 3,000 of them, and the core comes last, so a long core loses its end and nothing else.
 - A summary shows at most 200 characters. When the summaries do not fit, all of them are left out before any title.
 - An item with `origin: external` that is not `current` is only counted, because somebody else wrote its title, which also gives its path, and every session reads this text. A kind without a status has nothing to confirm, so its pages show.
@@ -601,7 +601,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
 - Paths in fields, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
-- A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. The move itself is planned; see [Checks](plans/2026-12-21-first-build.md#checks) in the plan.
+- A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. Claude makes that item and moves the lines, and `kuma save` checks that no line is lost (D-28).
 
 ## Decisions
 
@@ -653,6 +653,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-44 | [The top of a page holds only what is true](#d-44-the-top-of-a-page-holds-only-what-is-true) | accepted |
 | D-45 | [Claude checks the whole store when enough has changed](#d-45-claude-checks-the-whole-store-when-enough-has-changed) | accepted |
 | D-46 | [A check is a dated line on the page that it belongs to](#d-46-a-check-is-a-dated-line-on-the-page-that-it-belongs-to) | accepted |
+| D-47 | [A joined duplicate is deleted](#d-47-a-joined-duplicate-is-deleted) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1246,6 +1247,20 @@ Rejected:
 - A fixed age for each kind: it asks about things that never change.
 
 Cost: nothing runs in the background, so a check waits for the next session after its day. A store made earlier needs the next revision of the three kinds, and a `kuma` that does not know the key `due` refuses them.
+
+### D-47: A joined duplicate is deleted
+
+Status: accepted
+
+Changes D-30 for duplicates.
+
+Every line of the second page moves to the first one, and its title and aliases become aliases there, so a search for the old name finds the first page.
+The second page then holds nothing of its own, and Claude deletes it.
+`kuma save` refuses a join that loses a fact, unless the owner says yes (D-42).
+
+Rejected: keeping the second page as `replaced`, because a search then finds two pages for one thing.
+
+Cost: only the git history shows that two pages existed.
 
 ## Known weak points
 

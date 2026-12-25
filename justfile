@@ -1,4 +1,4 @@
-# The gates for the kuma program and the store.
+# The gates for the kuma program.
 # `just check` needs the Rust toolchain, rumdl, tombi and betterleaks. `just ci` needs every tool.
 
 set shell := ["sh", "-eu", "-c"]
@@ -50,7 +50,7 @@ toml:
     tombi format --check --error-on-warnings
     tombi lint --error-on-warnings
 
-# Check the spelling in the program, its setup and the store, except store/sources/.
+# Check the spelling in the program and its setup.
 typos:
     typos
 

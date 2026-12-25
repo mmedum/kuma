@@ -13,7 +13,7 @@ use regex::Regex;
 )]
 static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)\]}*_]*(?:\s|$)"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)\]}*_]*(?:\s|$)"#,
     )
     .expect("a valid pattern")
 });
@@ -26,7 +26,7 @@ static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
 )]
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pinkode|pin|adgangskode|kodeord)(?:["']\]?)?\s*[:=]\s*["']([^\s"'`]{4,})["']"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)(?:["']\]?)?\s*[:=]\s*["']([^\s"'`]{4,})["']"#,
     )
     .expect("a valid pattern")
 });
@@ -104,6 +104,12 @@ mod tests {
             ("pwd: hunter22", vec!["hunter22"]),
             ("{\"passphrase\":\"tr0ub4dor\"}", vec!["tr0ub4dor"]),
             ("{\"pwd\":\"hunter22\"}", vec!["hunter22"]),
+            ("Adgangskoden er Kaffe2024", vec!["Kaffe2024"]),
+            ("kodeordet: sol-skin", vec!["sol-skin"]),
+            ("Pinkoden er 4821", vec!["4821"]),
+            ("PIN-kode: 4821", vec!["4821"]),
+            ("PIN code: 4821", vec!["4821"]),
+            ("{\"adgangskoden\":\"Kaffe2024\"}", vec!["Kaffe2024"]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");
         }
