@@ -382,11 +382,13 @@ fn answers_after(
         }
         return Ok(given);
     }
-    let all: BTreeSet<&Vec<String>> = before.iter().flat_map(BTreeMap::keys).collect();
+    let mut all: BTreeSet<&Vec<String>> = before.iter().flat_map(BTreeMap::keys).collect();
     if all.is_empty() {
         return Ok(Given::new());
     }
     let versions = blobs(store, &objects)?;
+    let waiting = versions[0].waiting();
+    all.retain(|words| !waiting.contains(*words));
     let last = all.into_iter().filter_map(|words| {
         let sides: Vec<Answer> = before
             .iter()

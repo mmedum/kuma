@@ -3434,6 +3434,19 @@ fn a_late_machine_meets_the_last_answer_to_each_proposal() {
         // A merge that keeps a yes and a no has no trailer. The question shows the ash too.
         (&mixed(), &[OAK, ASH_ASKED], YES, Some("Yes"), &[OAK]),
         (&mixed(), &[OAK_ASKED, ASH], YES, None, &[ASH]),
+        // The proposal waits again, also after a merge with the machine that said no.
+        (
+            &vec![
+                Save("two", 0, &[ASH_ASKED], NO),
+                Sync("one", ""),
+                Save("one", 0, &[OAK_ASKED, ASH_ASKED], None),
+                Save("two", 0, &[ASH], YES),
+            ],
+            &[OAK, ASH_ASKED],
+            YES,
+            None,
+            &[OAK, ASH],
+        ),
         // The yes that stayed corrected the words, so only the trailer tells about it.
         (
             &vec![
