@@ -172,7 +172,9 @@ fn join_section(
             Side::Other => other,
         };
     };
-    let disputed = [&mine, &theirs].map(|side| disputed(&old, side, name, taken));
+    let [(mine_new, of_mine), (theirs_new, of_theirs)] =
+        [&mine, &theirs].map(|side| disputed(&old, side, name, taken));
+    let disputed = [mine_new, theirs_new];
     if disputed[0] != disputed[1] {
         let texts = [(&mine, 0), (&theirs, 1)].map(|(side, index)| {
             let lines: Vec<&str> = side
@@ -183,7 +185,7 @@ fn join_section(
             lines.join("\n")
         });
         // A new line that both sides wrote comes back from the side that stays.
-        let gone: Vec<&str> = taken.iter().map(|line| line.1).collect();
+        let gone: Vec<&str> = of_mine.union(&of_theirs).copied().collect();
         match (rules.ask)(&part, [&gone.join("\n"), &texts[0], &texts[1]]) {
             Side::This => theirs.retain(|line| !disputed[1].contains(line)),
             Side::Other => mine.retain(|line| !disputed[0].contains(line)),
@@ -225,33 +227,40 @@ fn taken<'a>(ancestor: &'a Page, this: &Page, other: &Page) -> Vec<(&'a str, &'a
 }
 
 /// The new lines of `side`, a version of the section `name`, that can stand for a line that both
-/// sides took away. Nothing in the text says which one does, so a line counts that has the same date
-/// or at least half of the words, and without such a line every new one that is not like another
-/// line that both took away. For a line of another section, which can have moved, the words count.
-fn disputed(
+/// sides took away, and the lines that they stand for. Nothing in the text says which one does, so
+/// a line counts that has the same date or at least half of the words, and without such a line every
+/// new one that is not like another line that both took away. For a line of another section, which
+/// can have moved, the words count.
+fn disputed<'a>(
     old: &[String],
     side: &[String],
     name: &str,
-    taken: &[(&str, &str)],
-) -> BTreeSet<String> {
+    taken: &[(&'a str, &'a str)],
+) -> (BTreeSet<String>, BTreeSet<&'a str>) {
     let new: BTreeSet<&String> = side.iter().filter(|line| !old.contains(line)).collect();
     let (here, elsewhere): (Vec<_>, Vec<_>) = taken.iter().partition(|line| line.0 == name);
     let is_near = |line: &str, new: &str| has_same_date(line, new) || has_like_words(line, new);
-    let mut disputed = BTreeSet::new();
+    let (mut disputed, mut replaced) = (BTreeSet::new(), BTreeSet::new());
+    let mut add = |line: &'a str, like: Vec<&&String>| {
+        if !like.is_empty() {
+            replaced.insert(line);
+        }
+        disputed.extend(like.into_iter().map(|line| (*line).clone()));
+    };
     for (_, line) in &here {
         let mut like: Vec<&&String> = new.iter().filter(|new| is_near(line, new)).collect();
         if like.is_empty() {
             let is_free = |new: &&&String| !here.iter().any(|(_, line)| is_near(line, new));
             like = new.iter().filter(is_free).collect();
         }
-        disputed.extend(like.into_iter().map(|line| (*line).clone()));
+        add(line, like);
     }
     for (_, line) in &elsewhere {
         // A line that moved word for word is the old version.
         let is_like = |new: &&&String| new.as_str() != *line && has_like_words(line, new);
-        disputed.extend(new.iter().filter(is_like).map(|line| (*line).clone()));
+        add(line, new.iter().filter(is_like).collect());
     }
-    disputed
+    (disputed, replaced)
 }
 
 fn has_same_date(one: &str, two: &str) -> bool {

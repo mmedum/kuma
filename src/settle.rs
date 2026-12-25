@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::answers::{Answer, Version};
 use crate::check;
 use crate::finding::Rule;
+use crate::hidden::hidden;
 use crate::join::{self, Rules, Side};
 use crate::kinds::{Kinds, Lines};
 use crate::location::STORE_FILE;
@@ -83,7 +84,8 @@ impl<'a> Content<'a> {
 
 /// Joins `files`, in which git found a conflict, and the `contested` ones, and returns the tree with
 /// the results. Of the other files that `both` sides changed, it keeps what git made unless a part is
-/// a question, because git joins an edit and a deletion that stand apart. It stops when a question has no answer, and puts every question into `questions`.
+/// a question, because git joins an edit and a deletion that stand apart. It stops when a question
+/// has no answer, puts every question into `questions`, and adds its key to `known`.
 pub(crate) fn settle(
     store: &Path,
     sides: &Sides,
@@ -91,7 +93,7 @@ pub(crate) fn settle(
     both: &BTreeSet<PathBuf>,
     contested: &Contested,
     given: &[(Side, String)],
-    questions: &mut Vec<Question>,
+    (questions, known): (&mut Vec<Question>, &mut BTreeSet<String>),
 ) -> Result<Settled, Stop> {
     let mut all = files.clone();
     all.extend(contested.answers.keys().cloned());
@@ -105,11 +107,10 @@ pub(crate) fn settle(
     );
     let clean: BTreeSet<PathBuf> = both.difference(&all).cloned().collect();
     all.extend(clean.iter().cloned());
+    let mut settled = Settled::default();
     if all.is_empty() {
-        return Ok(Settled {
-            tree: tree.to_owned(),
-            ..Settled::default()
-        });
+        tree.clone_into(&mut settled.tree);
+        return Ok(settled);
     }
     let versions = versions(store, sides, &all)?;
     let snapshot = Snapshot::of_tree(store, &sides.this)?;
@@ -118,7 +119,6 @@ pub(crate) fn settle(
     let mut answers = stored(store, sides)?;
     answers.extend(given.iter().map(|(side, key)| (key.clone(), *side)));
 
-    let mut settled = Settled::default();
     let mut results: Vec<(&PathBuf, Option<Vec<u8>>)> = Vec::new();
     let mut unfit = BTreeSet::new();
     for path in &all {
@@ -175,7 +175,8 @@ pub(crate) fn settle(
         }
         questions.extend(asked.into_iter().map(|(question, _)| question));
     }
-    keep(store, sides, given, questions, answers)?;
+    known.extend(questions.iter().map(|question| question.key.clone()));
+    keep(store, sides, given, known, answers)?;
     if !unfit.is_empty() {
         return Err(Stop::Unsettled(format!(
             "both machines have another file under the name {}, and kuma cannot keep both",
@@ -188,7 +189,7 @@ pub(crate) fn settle(
         .map(|question| question.path.clone())
         .collect();
     if !open.is_empty() {
-        refuse_unknown(given, questions)?;
+        refuse_unknown(given, known)?;
         return Err(Stop::Unsettled(format!(
             "the changes of both machines to {} do not fit together",
             pull::names(&open)
@@ -237,10 +238,12 @@ fn join_parts(
     let text = join_page(kinds, path, versions, &mut ask)?;
     // Without a question about it, nobody would choose between the yes and the no.
     if let Some(opposed) = contested.answers.get(path) {
-        return asked
-            .iter()
-            .any(|(_, old)| opposed.is_in(old))
-            .then_some(text);
+        // A question about another proposal of the page is not enough.
+        let mut covered: usize = 0;
+        for (_, old) in asked.iter() {
+            covered += opposed.answers(Some(old)).len();
+        }
+        return (covered >= opposed.answers(None).len()).then_some(text);
     }
     (!asked.is_empty() || !contested.doubtful.contains(path)).then_some(text)
 }
@@ -268,27 +271,26 @@ fn whole(contested: &Contested, path: &Path) -> &'static str {
 }
 
 /// The owner's yes or no that stays for the proposals of a file, from the questions about them.
-/// Answers that take parts of both sides are no single yes or no.
+/// When a yes stays for one and a no for another, the merge names neither.
 fn final_answer(
     contested: &Contested,
     path: &Path,
     asked: &[(Question, Version)],
 ) -> Option<Answer> {
     let opposed = contested.answers.get(path)?;
-    let about = |(question, old): &&(Question, Version)| {
-        question.part == whole(contested, path) || opposed.is_in(old)
-    };
-    let mut sides = asked
+    let mut finals = Vec::new();
+    for (question, old) in asked {
+        let is_whole = question.part == whole(contested, path);
+        let side = question.answer;
+        for (this, other) in opposed.answers((!is_whole).then_some(old)) {
+            finals.push(if side? == Side::This { this } else { other });
+        }
+    }
+    let first = *finals.first()?;
+    finals
         .iter()
-        .filter(about)
-        .map(|(question, _)| question.answer);
-    let side = sides.next()??;
-    sides
-        .all(|other| other == Some(side))
-        .then_some(match side {
-            Side::This => opposed.this,
-            Side::Other => opposed.other,
-        })
+        .all(|answer| *answer == first)
+        .then_some(first)
 }
 
 /// A question, with its answer if Claude gave one.
@@ -326,9 +328,11 @@ fn question(
 }
 
 /// Stops when Claude answered a question that nobody asked, such as one whose versions changed.
-pub(crate) fn refuse_unknown(given: &[(Side, String)], questions: &[Question]) -> Result<(), Stop> {
-    let known = |key: &str| questions.iter().any(|question| question.key == key);
-    match given.iter().find(|(_, key)| !known(key)) {
+pub(crate) fn refuse_unknown(
+    given: &[(Side, String)],
+    known: &BTreeSet<String>,
+) -> Result<(), Stop> {
+    match given.iter().find(|(_, key)| !known.contains(key)) {
         None => Ok(()),
         Some((_, key)) => Err(Stop::Unsettled(format!(
             "no question has the key {}, so no answer was taken",
@@ -406,21 +410,14 @@ pub(crate) fn hide_secrets(store: &Path, sides: &Sides, questions: &mut [Questio
         .map(|question| question.path.clone())
         .collect();
     for (commit, side) in [(&sides.this, Side::This), (&sides.other, Side::Other)] {
-        let found = Snapshot::of_tree(store, commit)
-            .ok()
-            .and_then(|snapshot| check::run(snapshot.tree(), Some(&files)).ok());
+        let refused = unprintable(store, commit, &files);
         for question in &mut *questions {
-            let reason = match &found {
-                None => "the check for secrets did not run",
-                Some(report)
-                    if report.findings.iter().any(|finding| {
-                        finding.path == question.path
-                            && matches!(finding.rule, Rule::Secret | Rule::HiddenCharacters)
-                    }) =>
-                {
-                    "this version of the file holds a secret or hidden characters"
-                }
-                Some(_) => continue,
+            let reason = match &refused {
+                Err(_) => "the check for secrets did not run",
+                Ok(refused) => match refused.get(&question.path) {
+                    Some(reason) => *reason,
+                    None => continue,
+                },
             };
             let text = match side {
                 Side::This => &mut question.this,
@@ -433,6 +430,47 @@ pub(crate) fn hide_secrets(store: &Path, sides: &Sides, questions: &mut [Questio
             }
         }
     }
+}
+
+/// The files of a commit whose text must not be printed, each with the reason.
+fn unprintable(
+    store: &Path,
+    commit: &str,
+    files: &[PathBuf],
+) -> Result<BTreeMap<PathBuf, &'static str>, Error> {
+    let snapshot = Snapshot::of_tree(store, commit)?;
+    let report = check::run(snapshot.tree(), Some(files))
+        .map_err(|error| save::check_failed(store, snapshot.tree(), &error))?;
+    let mut refused = BTreeMap::new();
+    for (path, stored) in save::files_at(store, commit, |path| files.contains(&path.to_owned()))? {
+        // An attribute of git can give the check other bytes than the ones that a question shows,
+        // and the check skips a hidden file with a zero byte. Only the line ends may differ.
+        let without_cr = |bytes: &[u8]| -> Vec<u8> {
+            bytes
+                .iter()
+                .copied()
+                .filter(|byte| *byte != b'\r')
+                .collect()
+        };
+        let read = fs::read(snapshot.tree().join(&path)).unwrap_or_default();
+        let is_refused = |rule: Rule| {
+            let mut findings = report.findings.iter();
+            findings.any(|finding| finding.path == path && finding.rule == rule)
+        };
+        let is_hiding = std::str::from_utf8(&stored).is_ok_and(|text| !hidden(text).is_empty());
+        if is_refused(Rule::Secret) || is_refused(Rule::HiddenCharacters) || is_hiding {
+            refused.insert(
+                path,
+                "this version of the file holds a secret or hidden characters",
+            );
+        } else if stored.contains(&0) || without_cr(&read) != without_cr(&stored) {
+            refused.insert(
+                path,
+                "the check for secrets cannot read this version of the file",
+            );
+        }
+    }
+    Ok(refused)
 }
 
 /// The answers of earlier commands, unless the two machines have joined since.
@@ -462,11 +500,10 @@ fn keep(
     store: &Path,
     sides: &Sides,
     given: &[(Side, String)],
-    questions: &[Question],
+    known: &BTreeSet<String>,
     mut answers: BTreeMap<String, Side>,
 ) -> Result<(), Error> {
-    let is_asked = |key: &str| questions.iter().any(|question| question.key == key);
-    answers.retain(|key, _| is_asked(key) || !given.iter().any(|(_, given)| given == key));
+    answers.retain(|key, _| known.contains(key) || !given.iter().any(|(_, given)| given == key));
     if answers.is_empty() {
         return Ok(());
     }

@@ -166,12 +166,12 @@ fn join(
     let this = commit_id(store, "HEAD")?;
     let other = commit_id(store, "@{upstream}")?;
     if this == other {
-        settle::refuse_unknown(answers, &[])?;
+        settle::refuse_unknown(answers, &BTreeSet::new())?;
         return Ok(Sync::UpToDate);
     }
     let ancestor = ancestor(store, &this, &other)?;
     if ancestor == this || ancestor == other {
-        settle::refuse_unknown(answers, &[])?;
+        settle::refuse_unknown(answers, &BTreeSet::new())?;
     }
     if ancestor == other {
         push(store, &branch, &this)?;
@@ -242,11 +242,21 @@ fn settled(
     let mut both = changed(store, &sides.ancestor, &sides.this)?;
     let by_other = changed(store, &sides.ancestor, &sides.other)?;
     both.retain(|file| by_other.contains(file));
+    // An answer that led to a later question counts as known, although that question replaced its own.
+    let mut known = BTreeSet::new();
     loop {
         questions.clear();
-        let settled = settle::settle(store, sides, merged, &both, &contested, answers, questions)?;
+        let settled = settle::settle(
+            store,
+            sides,
+            merged,
+            &both,
+            &contested,
+            answers,
+            (&mut *questions, &mut known),
+        )?;
         let Err(stop) = check_merged(store, sides, &settled, found) else {
-            settle::refuse_unknown(answers, questions)?;
+            settle::refuse_unknown(answers, &known)?;
             return Ok(settled);
         };
         if matches!(stop, Stop::Retry(_)) {

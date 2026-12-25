@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::answers::{Answer, Fact, STATUS, Version, words_of};
 use crate::pull::{self, Sides};
-use crate::record::{self, Commit};
+use crate::record::{self, Commit, answer_of};
 use crate::save::{self, Error};
 use crate::store;
 
@@ -29,20 +29,17 @@ pub(crate) struct Contested {
     pub(crate) whole: BTreeSet<PathBuf>,
 }
 
-/// A yes against a no.
-pub(crate) struct Opposed {
-    /// The answer that this machine saved.
-    pub(crate) this: Answer,
-    /// The answer that the other machine saved.
-    pub(crate) other: Answer,
-    /// The proposals that no longer wait on either side.
-    proposals: BTreeSet<Vec<String>>,
-}
+/// The proposals of an item to which one machine saved the owner's yes and the other the no, each
+/// with the answer of this machine and that of the other one.
+pub(crate) struct Opposed(BTreeMap<Vec<String>, (Answer, Answer)>);
 
 impl Opposed {
-    /// Whether an old text holds one of the proposals.
-    pub(crate) fn is_in(&self, old: &Version) -> bool {
-        !old.waiting().is_disjoint(&self.proposals)
+    /// Both answers to each proposal that an old text holds, or to each one without a text.
+    pub(crate) fn answers(&self, old: Option<&Version>) -> Vec<(Answer, Answer)> {
+        let waiting = old.map(Version::waiting);
+        let is_in = |words: &Vec<String>| waiting.as_ref().is_none_or(|old| old.contains(words));
+        let found = self.0.iter().filter(|(words, _)| is_in(words));
+        found.map(|(_, answers)| *answers).collect()
     }
 }
 
@@ -284,52 +281,77 @@ fn opposite_answers(
     sides: &Sides,
     commits: [&[Commit]; 2],
 ) -> Result<BTreeMap<PathBuf, Opposed>, Error> {
-    // The commits come newest first, and the last answer of a side counts.
     let [this, other] = commits.map(|commits| {
-        let mut last = BTreeMap::new();
-        for event in commits.iter().flat_map(|commit| &commit.events) {
-            let answer = match event.event {
-                "confirmed" => Answer::Yes,
-                "rejected" => Answer::No,
-                _ => continue,
-            };
-            last.entry(PathBuf::from(&event.path)).or_insert(answer);
-        }
-        last
+        let events = commits.iter().flat_map(|commit| &commit.events);
+        let answers = events.filter(|event| answer_of(event).is_some());
+        answers
+            .map(|event| event.path.clone())
+            .collect::<BTreeSet<_>>()
     });
-    let files: BTreeSet<PathBuf> = this
-        .iter()
-        .filter(|(path, answer)| other.get(*path).is_some_and(|other| other != *answer))
-        .map(|(path, _)| path.clone())
-        .collect();
-    if files.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let [old, one, two] =
-        [&sides.ancestor, &sides.this, &sides.other].map(|commit| versions(store, commit, &files));
-    let (old, one, two) = (old?, one?, two?);
-    let none = Version::default();
-    let opposed = files.into_iter().filter_map(|path| {
-        let [one, two] = [&one, &two].map(|files| files.get(&path).unwrap_or(&none));
-        let proposals: BTreeSet<Vec<String>> = old
-            .get(&path)?
+    let mut opposed = BTreeMap::new();
+    for file in this.intersection(&other) {
+        let old = blobs(store, &[format!("{}:{file}", sides.ancestor)])?;
+        let answers = [
+            last_answers(store, commits[0], file)?,
+            last_answers(store, commits[1], file)?,
+        ];
+        let found: BTreeMap<Vec<String>, (Answer, Answer)> = old[0]
             .waiting()
             .into_iter()
-            // Another proposal of the same item can have got the answer.
-            .filter(|words| {
-                [one, two]
-                    .iter()
-                    .all(|side| !side.waiting().contains(words))
+            .filter_map(|words| {
+                let (this, other) = (*answers[0].get(&words)?, *answers[1].get(&words)?);
+                let is_opposed = matches!(
+                    (this, other),
+                    (Answer::Yes, Answer::No) | (Answer::No, Answer::Yes)
+                );
+                is_opposed.then_some((words, (this, other)))
             })
             .collect();
-        let opposed = Opposed {
-            this: *this.get(&path)?,
-            other: *other.get(&path)?,
-            proposals,
+        if !found.is_empty() {
+            opposed.insert(PathBuf::from(file), Opposed(found));
+        }
+    }
+    Ok(opposed)
+}
+
+fn blobs(store: &Path, objects: &[String]) -> Result<Vec<Version>, Error> {
+    let blobs = save::blobs(store, objects)?.into_iter();
+    Ok(blobs
+        .map(|bytes| bytes.map_or_default(|bytes| Version::read(&save::text(&bytes))))
+        .collect())
+}
+
+/// The answer that `commits`, newest first, gave to each proposal of an item. A trailer names the item
+/// and not the proposal, so the answer belongs to what its commit took away. The answer on a merge
+/// settles a yes against a no.
+fn last_answers(
+    store: &Path,
+    commits: &[Commit],
+    file: &str,
+) -> Result<BTreeMap<Vec<String>, Answer>, Error> {
+    let mut given: BTreeMap<Vec<String>, Vec<Answer>> = BTreeMap::new();
+    let mut settled = None;
+    for commit in commits {
+        let mut events = commit.events.iter().filter(|event| event.path == file);
+        let Some(answer) = events.find_map(answer_of) else {
+            continue;
         };
-        (!opposed.proposals.is_empty()).then_some((path, opposed))
+        let [parent] = &commit.parents[..] else {
+            settled = settled.or(Some(answer));
+            continue;
+        };
+        let objects = [parent, &commit.id].map(|id| format!("{id}:{file}"));
+        let versions = blobs(store, &objects)?;
+        for words in versions[0].waiting().difference(&versions[1].waiting()) {
+            given.entry(words.clone()).or_default().push(answer);
+        }
+    }
+    let last = given.into_iter().filter_map(|(words, answers)| {
+        let is_split = answers.contains(&Answer::Yes) && answers.contains(&Answer::No);
+        let last = settled.filter(|_| is_split).or(answers.first().copied())?;
+        Some((words, last))
     });
-    Ok(opposed.collect())
+    Ok(last.collect())
 }
 
 /// The files in which something that `commit`, a "forget this", took away can come back. `side` is

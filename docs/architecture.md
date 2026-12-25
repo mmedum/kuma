@@ -580,9 +580,9 @@ Two raw files with one name are no question, because an answer would lose one of
 - An answer chooses between two saved versions, so it cannot invent a third one. A correction is a save afterward.
 - The key is made from the file, the part and both versions, so an answer never takes a text that Claude has not seen.
 - The answers wait in `kuma/answers` in the git folder until the push. They hold only as long as both machines share the same last commit. `kuma` also deletes them when the joined files break a rule, so that Claude can answer otherwise.
-- A version is not printed when its file holds a secret or hidden characters, or when that check did not run.
+- A version is not printed when its file holds a secret or hidden characters, or when that check did not run or read other bytes.
 - Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts for the lines that its question showed, but nothing that a machine forgot can come back.
-- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit, unless the answers to the questions about the proposal take parts of both sides.
+- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit, unless a yes stays for one proposal of the item and a no for another.
 
 ### Proposals in a merge
 
@@ -595,7 +595,7 @@ The merge stops when one of these is true, and `kuma sync` then asks about each 
 - **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing here, also with a `--no`, so a line of it that the other side moved away waits again. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
 - **A fact would come back.** One side took a dated line away or changed its words, and the other side moved it to another file, or gave it a new date. The same words that a side adds on another date are another fact. The plain text of a page is not compared here.
 - **A fact would go away.** Both sides removed a duplicate, each from another page, so the result holds the words nowhere.
-- **A yes meets a no.** The last answer of one side since the ancestor is a `Yes:` for an item, that of the other is a `No:`, and a proposal of the item waits on neither side. A yes and a no for two different proposals of one item stop nothing.
+- **A yes meets a no.** The last answer of one side to a proposal since the ancestor is a `Yes:`, and that of the other is a `No:`. A trailer names only the item, so the answer belongs to each proposal that its commit took away. A yes and a no for two different proposals of one item stop nothing.
 - **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
 - **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and the marker of a list item, a task or a quote does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
 
@@ -1329,7 +1329,7 @@ Every update of a page adds a line at the top of a section, so two machines that
 `kuma` therefore joins the page part by part, and asks only about a part that both machines changed.
 A changed line is an old line that is gone and a new one, so `kuma` asks when both machines took the same line away and wrote different ones.
 In a simulation of 40,000 pairs of random edits, about 1 pair in 80 got a question that it did not need. In 17 pairs, both versions of a line stayed without a question, because both sides had moved it and one had also rewritten it.
-A line that one side deleted and the other moved stops at the check of the facts and proposals, which asks.
+A dated line that one side deleted and the other moved stops at the check of the facts and proposals, which asks.
 An answer chooses one of the two versions, because a text that neither machine saved has passed no check.
 
 Rejected:
@@ -1338,7 +1338,7 @@ Rejected:
 - A question only when the new lines are alike: in the simulation it missed 182 pairs, such as one in which one side rewrote a line fully.
 - The newest version wins: it drops what the other machine saved without a word.
 
-Cost: a question that covers several lines keeps all of one side, so Claude has to save again what is still true in the other version. Two new lines that contradict each other are not a question when no old line connects them.
+Cost: a question that covers several lines keeps all of one side, so Claude has to save again what is still true in the other version. Two new lines that contradict each other are not a question when no old line connects them. When one side moves a line word for word to another section, it stays there beside the other side's new version, and a line without a date also when the other side deleted it.
 
 ## Known weak points
 

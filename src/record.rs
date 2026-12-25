@@ -32,7 +32,7 @@ impl fmt::Display for Event {
 /// One commit of the history, as the record reads it.
 pub(crate) struct Commit {
     pub(crate) id: String,
-    parents: Vec<String>,
+    pub(crate) parents: Vec<String>,
     /// The markdown files that the commit changes; none for a merge commit.
     changed: Vec<String>,
     date: String,
@@ -117,7 +117,7 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
 }
 
 /// The answer that an event stands for, if it is one.
-fn answer_of(event: &Event) -> Option<Answer> {
+pub(crate) fn answer_of(event: &Event) -> Option<Answer> {
     match event.event {
         "confirmed" => Some(Answer::Yes),
         "rejected" => Some(Answer::No),
