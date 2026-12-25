@@ -34,6 +34,7 @@ kuma new source --title "Larch" --summary "How long it lasts." --origin external
 kuma new source --title "Shed plan" --summary "The drawing." --origin external --file ~/plan.pdf   # Keep a file unchanged.
 kuma list              # Print every item with its title and summary.
 kuma log --days 7              # Print the running record of the last 7 days, derived from git.
+kuma health            # Print what to look at in the whole store, and what changed since the last health check.
 kuma start             # Print what Claude reads when a session starts. It changes nothing.
 ```
 
@@ -88,6 +89,7 @@ Name your own path when the store is not in the default place.
     "allow": [
       "Edit(~/.local/share/kuma/**)",
       "Bash(kuma check *)",
+      "Bash(kuma health *)",
       "Bash(kuma kinds *)",
       "Bash(kuma links *)",
       "Bash(kuma list *)",

@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::check;
 use crate::defaults::{self, State};
 use crate::finding::{Finding, Severity};
-use crate::front_matter::{self, Value};
+use crate::front_matter::{self, FrontMatter, Value};
 use crate::kind::{Origin, is_date};
 use crate::kinds::{self, FieldType, FileName, Kind, Kinds, Lines, Target};
 use crate::rules::{self, RAW_BYTES, RawFile};
@@ -475,6 +475,22 @@ fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError>
     Ok(None)
 }
 
+/// The title and the aliases of an item in lowercase, with runs of whitespace read as one.
+pub(crate) fn names(fields: &FrontMatter) -> BTreeSet<String> {
+    let aliases = match fields.get("aliases").map(|field| &field.value) {
+        Some(Value::List(aliases)) => aliases.as_slice(),
+        _ => &[],
+    };
+    fields
+        .text("title")
+        .into_iter()
+        .chain(aliases.iter().map(String::as_str))
+        .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|name| name.to_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
 /// The other pages of the same kind that share a title or an alias with the page at `path`, whatever
 /// their case. Two people can share a name, so this refuses nothing. An item that is no page has none.
 pub fn namesakes(store_dir: &Path, path: &Path) -> Result<Vec<PathBuf>, check::Error> {
@@ -482,29 +498,18 @@ pub fn namesakes(store_dir: &Path, path: &Path) -> Result<Vec<PathBuf>, check::E
     let Some(kind) = kind_of(path, &kinds).filter(|kind| kind.page) else {
         return Ok(Vec::new());
     };
-    let names = |path: &Path| -> Result<BTreeSet<String>, check::Error> {
+    let names_at = |path: &Path| -> Result<BTreeSet<String>, check::Error> {
         let full = store_dir.join(path);
         let bytes = fs::read(&full).map_err(|error| check::Error::Io(full, error))?;
         let Ok(fields) = front_matter::parse(&String::from_utf8_lossy(&bytes)) else {
             return Ok(BTreeSet::new());
         };
-        let aliases = match fields.get("aliases").map(|field| &field.value) {
-            Some(Value::List(aliases)) => aliases.as_slice(),
-            _ => &[],
-        };
-        Ok(fields
-            .text("title")
-            .into_iter()
-            .chain(aliases.iter().map(String::as_str))
-            .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
-            .map(|name| name.to_lowercase())
-            .filter(|name| !name.is_empty())
-            .collect())
+        Ok(names(&fields))
     };
-    let own = names(path)?;
+    let own = names_at(path)?;
     let mut found = Vec::new();
     for item in list(store_dir, Some(&kind.name), None)? {
-        if item.path != path && !own.is_disjoint(&names(&item.path)?) {
+        if item.path != path && !own.is_disjoint(&names_at(&item.path)?) {
             found.push(item.path);
         }
     }

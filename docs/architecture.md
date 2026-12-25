@@ -58,8 +58,9 @@ A folder without `.kuma.toml` is not a store.
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
 | `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. With `--file`, a source also gets a copy of that file, and with `--web-page` the text of a downloaded page; see [Raw files](#raw-files). When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
 | `kuma check` | Checks the store against Kuma's own rules. |
-| `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used` or `--missed` names none. |
+| `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used`, `--missed` or `--checked` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
+| `kuma health` | Prints what a program can find in the whole store for Claude to look at, and the items that changed since the last health check; see [The health check](#the-health-check). |
 | `kuma start [core\|index]` | Prints what Claude reads when a session starts; see [The start of a session](#the-start-of-a-session). |
 
 The first four commands are for the owner: two for setup and two for optional browsing.
@@ -305,16 +306,17 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 | `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
 | `used` | Claude | An answer relied on the item. |
 | `missed` | Claude | The owner pointed out something that Claude should have known. The line names the item that Claude creates after it. |
+| `checked` | Claude | A health check of the whole store is finished. The path is `.`, the folder of the store. |
 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
-- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
+- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`, and `--checked` for a finished health check. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
 - `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact that the owner did not state, or changed words of a fact. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
 - On a commitment that stays, `kuma save` tells the answers apart by the added line with the same opening date and text. `--yes` needs the proposed state. `--no` and `--withdraw` need the exact line, with its state and source, that the file last held without a mark. `kuma save` reads that line from the git history, because the proposal can stand in its place in the last commit.
 - `kuma save` refuses a change that needs an answer and has none; see [What needs the owner's answer](#what-needs-the-owners-answer).
 - `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves for a proposal that repeats another in other words, or with another date or source, and for one that Claude rewords or finds wrong. A withdrawal counts as neither a yes nor a no.
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
-- A save with only `--used` and `--missed` makes a commit without a change to a file.
+- A save with only `--used`, `--missed` and `--checked` makes a commit without a change to a file.
 - No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask rule `Bash(kuma *--confirm*)` matches no other option.
 - The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file differs from the last commit after the formatting, followed by the trailers. The commit that joins two machines is `Merge the saves of another machine`.
 - `kuma log` shows the trailers of a merge commit and no other event of it, because the commits that it joins hold the others.
@@ -426,12 +428,32 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 | `index` | Each kind with its what and when, the number of items of each kind that is no page, and the title, the aliases, the path and the summary of each page that is not `replaced` or `rejected`. |
 
 - The text shows the last commit and not the files on disk, so an edit that waits for the owner's yes reads as a fact in no other session.
-- What needs attention is the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, and the files that `kuma` cannot read. The text tells Claude to leave files that are not saved alone, because another session may be at work on them.
+- What needs attention is the proposals that wait for the owner, the files that are not saved, the commits that are not pushed, the files that `kuma` cannot read, and a [health check](#the-health-check) that is due. The text tells Claude to leave files that are not saved alone, because another session may be at work on them.
 - Claude Code passes on at most 10,000 characters of each hook ([Claude Code, hooks](https://code.claude.com/docs/en/hooks)). `kuma` cuts a longer part at a line, and the first line then tells Claude what to read. The forgotten topics take at most 3,000 of them, and the core comes last, so a long core loses its end and nothing else.
 - A summary shows at most 200 characters. When the summaries do not fit, all of them are left out before any title.
 - An item with `origin: external` that is not `current` is only counted, because somebody else wrote its title, which also gives its path, and every session reads this text. A kind without a status has nothing to confirm, so its pages show.
 - The exit code is always 0, and a problem is part of the text, because Claude sees nothing of a hook that fails.
 - The command changes nothing and does not pull, so the text can lack what another machine pushed.
+
+### The health check
+
+Claude checks the whole store now and then, because a rule that reads one save cannot see that two pages contradict each other (D-45).
+`kuma health` prints what Claude starts from, and changes nothing:
+
+- linked text that rests on an item which another one replaced, unless the same text links to the other one too;
+- a proposal that has waited for 30 days;
+- two pages of one kind that share a title or an alias;
+- a quote, a date or a number that its source does not hold, in the whole store;
+- each item that changed since the last check, or every item when there was none.
+
+The command and the check follow these rules:
+
+- `kuma health` reads the last commit, because an edit that nobody saved can belong to another session. It takes the day of a proposal from git too, because the date of a line can be older than the line.
+- Only counts show for the sources that no other item uses, and for the texts whose source `kuma` cannot read, because neither is an error.
+- Each line is a hint, so the command exits 0 also when it finds something. Two people can share a name, and a translated quote is rightly absent from its source. Such a line shows at each check.
+- Claude then reads the items that changed and the ones that they link to or that link to them. It corrects links and linked text by itself, and asks the owner about every fact.
+- `kuma save --checked` records the finished check, also when nothing changed. The next check starts from the commits that this one does not descend from, so a save of another machine counts also when it is older.
+- `kuma start core` says that a check is due after 10 new items, or after 30 days in which an item changed, and not in the 7 days after a check. These numbers have no measured values behind them.
 
 ### The plugin
 
@@ -603,7 +625,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-31 | [A file that `kuma` cannot read stops every save](#d-31-a-file-that-kuma-cannot-read-stops-every-save) | accepted |
 | D-32 | [A hook guards the changes that loosen the never rules](#d-32-a-hook-guards-the-changes-that-loosen-the-never-rules) | accepted |
 | D-33 | [The browser view is a static copy](#d-33-the-browser-view-is-a-static-copy) | accepted |
-| D-34 | [One review a week, and no warnings at a save](#d-34-one-review-a-week-and-no-warnings-at-a-save) | accepted |
+| D-34 | [One review a week, and no warnings at a save](#d-34-one-review-a-week-and-no-warnings-at-a-save) | superseded by D-45 |
 | D-35 | [Kuma does not look for personal numbers](#d-35-kuma-does-not-look-for-personal-numbers) | accepted |
 | D-36 | [Two machines are joined by a merge in memory, and Claude settles each conflict](#d-36-two-machines-are-joined-by-a-merge-in-memory-and-claude-settles-each-conflict) | accepted |
 | D-37 | [An exemption from the owner's answer covers one line or file](#d-37-an-exemption-from-the-owners-answer-covers-one-line-or-file) | accepted |
@@ -614,6 +636,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-42 | [A claim is no fact, and a fact keeps its words](#d-42-a-claim-is-no-fact-and-a-fact-keeps-its-words) | accepted |
 | D-43 | [A topic page is text that links to what it rests on](#d-43-a-topic-page-is-text-that-links-to-what-it-rests-on) | accepted |
 | D-44 | [The top of a page holds only what is true](#d-44-the-top-of-a-page-holds-only-what-is-true) | accepted |
+| D-45 | [Claude checks the whole store when enough has changed](#d-45-claude-checks-the-whole-store-when-enough-has-changed) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -930,7 +953,9 @@ A live server may follow.
 
 ### D-34: One review a week, and no warnings at a save
 
-Status: accepted
+Status: superseded by D-45
+
+A count of the week does not show that two pages contradict each other.
 
 An item without links is not an error, so a warning at each save would be noise.
 One short review gathers what needs the owner's attention: what was set aside, what is past its limit, what nothing links to, and the counts of the week.
@@ -1160,6 +1185,28 @@ Rejected:
 - A mark for a line that is over: the line stays on top, where every reader has to skip it.
 
 Cost: one new line frees the move of every line of its section in that save.
+
+### D-45: Claude checks the whole store when enough has changed
+
+Status: accepted
+
+Supersedes D-34. Adds the event `checked` to D-24.
+
+Each save works one new thing into the pages that Claude finds for it. It misses a page now and then, and two pages then say different things.
+A program finds what stands in fields, links and dates. Only a reader finds a contradiction, an old claim or a topic without a page.
+So `kuma health` prints the first kind, and names the items that changed since the last check, so that Claude reads those and their neighbors and not the whole store each time.
+
+The changes decide when a check is due and not the calendar alone, because a store that did not change has nothing new to find.
+The record of a finished check is a trailer, as for the other events that no diff shows, so it exists also for a check that found nothing.
+An item without links is still no error, and a save gives no warning about it.
+
+Rejected:
+
+- A check in the background: Kuma runs nothing in the background (D-15), and the owner answers in a conversation.
+- A report in the store: reports pile up unread, and each one is a copy that gets old.
+- A list of findings that the owner accepted, so that they show no more: it needs a rule for when such an entry is out of date.
+
+Cost: a check of many items takes Claude's time, and a finding that is right as it is shows again at each check.
 
 ## Known weak points
 

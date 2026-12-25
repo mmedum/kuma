@@ -14,7 +14,6 @@ Each part moves into `docs/architecture.md` in the change that builds it.
 | Command | What it does |
 |---|---|
 | `kuma resolve [<folder> <path>…]` | Pulls and pushes, and settles a conflict between two machines. See [Joining the changes of two machines](2026-12-22-merge-two-machines.md#a-settlement). |
-| `kuma review` | Prints the facts for the weekly review. |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
 
 ### The store file
@@ -122,7 +121,7 @@ Past about 30 kinds, the start of a session loads only the names and the cues (D
 
 ### The running record
 
-- When Claude withdraws a proposal, it tells the owner, who can say "undo that", and the weekly review shows the count of withdrawals.
+- When Claude withdraws a proposal, it tells the owner, who can say "undo that".
 - Claude passes `--used` and `--missed` with the next save of the session, at the latest at the wrap-up.
 
 ## Status and replacement
@@ -157,7 +156,6 @@ At the start of a session, Claude gets:
 2. The texts of the kinds.
 3. The latest entries of the running record, from `kuma log`.
 4. The number of `proposed` items.
-5. Once a week, the facts for [the weekly review](#the-weekly-review).
 
 Routing rules cover work with no starting place, such as "before replying to a person, read that person's page".
 When no rule covers a task, Claude reads the list of all items from `kuma list` and searches the text.
@@ -177,26 +175,13 @@ Not built: a pull at the start of a session. It waits for [the merge of two mach
 ## How the owner stays in control
 
 - Claude names what it used.
-- Claude presents the review queue and the weekly review in the conversation.
+- Claude presents the review queue and the result of a [health check](../architecture.md#the-health-check) in the conversation.
 - The owner corrects by saying so.
 - `kuma view` shows the whole store in the browser. See [The browser view](#the-browser-view).
 
 Two signals show whether the three questions are right.
 A miss: the owner repeats something that Claude should have known.
 An unused item: nothing has read it for months.
-
-### The weekly review
-
-Once a week, at the start of a session, Claude gives one short review (D-34).
-`kuma review` supplies its facts:
-
-- the lines and items that are `set-aside`;
-- what is past its aging limit;
-- the items that no link or field points to and that point to nothing;
-- the counts of the week from the running record, which count items and not lines.
-
-The review reports and never blocks.
-A save gives no warning about an item without links.
 
 ### The browser view
 
@@ -223,7 +208,7 @@ The default kinds have these:
 
 - The unit that ages is the dated line or the single item, never a whole page.
 - Aging is computed, and no field stores it. The one stored effect of time is `set-aside`.
-- Passing a limit never deletes anything and never blocks a save. The weekly review reports it.
+- Passing a limit never deletes anything and never blocks a save. `kuma health` reports it.
 - When Claude uses something past its limit, it states the age and checks a live source first where one exists.
 - Only two things renew a date: the owner confirms, or Claude verifies against a live source. Use does not renew it (D-13).
 - An ended project stops aging, and its open commitments are closed with it.

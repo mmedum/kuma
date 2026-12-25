@@ -34,6 +34,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma log` prints the running record, derived from the git history. It shows an answer only when the change of its commit agrees.
 - `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages with their summaries. It only counts items from outside that you have not confirmed.
 - A Claude Code plugin gives every session the memory and tells Claude how to use it. The README lists the permissions to add.
+- `kuma health` prints what to look at in the whole store, such as text that rests on a replaced decision, and what changed since the last check. Claude offers a check when enough changed, and `kuma save --checked` records it. Add `Bash(kuma health *)` to the allowed commands.
 - Claude works each new thing into the pages that it matters for, names what contradicts, and saves a good answer as a topic page or as part of one.
 - `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.
 

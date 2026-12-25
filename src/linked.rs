@@ -9,7 +9,7 @@ use crate::front_matter;
 use crate::kinds::{Kind, Lines};
 use crate::rules::{self, Document, Index};
 use crate::store::Place;
-use crate::words::{self, Part};
+use crate::words::{self, Block, Part};
 
 /// What a paragraph starts with that has no source: general knowledge of Claude, or a gap.
 const NO_SOURCE: &str = "No source:";
@@ -45,9 +45,18 @@ pub(crate) fn unlinked_text(doc: &Document, index: &Index) -> Vec<Finding> {
     findings
 }
 
-fn is_linked(kind: &Kind, section: &str) -> bool {
+pub(crate) fn is_linked(kind: &Kind, section: &str) -> bool {
     kind.section(section)
         .is_some_and(|section| section.lines == Lines::Linked)
+}
+
+/// The files that a block of the item at `path` links to.
+pub(crate) fn targets(path: &Path, block: &Block) -> BTreeSet<PathBuf> {
+    let folder = path.parent().unwrap_or_else(|| Path::new(""));
+    let links = block.links.iter();
+    links
+        .filter_map(|(_, target)| rules::resolve_link(folder, target))
+        .collect()
 }
 
 /// What is wrong with a block that has these links. The path of a link is left out, because it may
@@ -93,13 +102,11 @@ fn has_no_source(text: &str) -> bool {
 /// The sources that a topic page linked to in `old` and not in `new`, because a rewrite can drop a
 /// point without a trace.
 pub(crate) fn sources_left(path: &Path, old: &str, new: &str) -> BTreeSet<PathBuf> {
-    let folder = path.parent().unwrap_or_else(|| Path::new(""));
     let sources = |text: &str| -> BTreeSet<PathBuf> {
         let line = front_matter::parse(text).map_or(1, |fields| fields.body_line);
         words::sections(text, line)
             .iter()
-            .flat_map(|(_, block)| &block.links)
-            .filter_map(|(_, target)| rules::resolve_link(folder, target))
+            .flat_map(|(_, block)| targets(path, block))
             .filter(|target| target.starts_with("sources"))
             .collect()
     };

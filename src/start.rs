@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use crate::answers::Version;
 use crate::front_matter::{self, FrontMatter, Value};
+use crate::health;
 use crate::items;
 use crate::kinds::{self, Kind, Kinds};
 use crate::location::STORE_FILE;
@@ -66,12 +67,15 @@ impl Start<'_> {
     }
 
     /// What needs attention, the forgotten topics and the core.
-    pub fn core(&self) -> String {
+    ///
+    /// `today`, a date as YYYY-MM-DD, tells whether a health check is due; without it, nothing
+    /// about that shows.
+    pub fn core(&self, today: Option<&str>) -> String {
         let mut out = format!(
             "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n",
             self.store.display()
         );
-        let notes = self.notes();
+        let notes = self.notes(today);
         if !notes.is_empty() {
             out.push('\n');
         }
@@ -215,7 +219,7 @@ impl Start<'_> {
     }
 
     /// One line per thing that needs attention.
-    fn notes(&self) -> Vec<String> {
+    fn notes(&self, today: Option<&str>) -> Vec<String> {
         let mut proposals = 0;
         let mut proposed = Vec::new();
         let mut outside = 0;
@@ -301,6 +305,19 @@ impl Start<'_> {
             notes.push(format!(
                 "The never rules in `{STORE_FILE}` cannot be read, so nothing can be saved. Run `kuma check`."
             ));
+        }
+        let is_item = |path: &Path| {
+            matches!(store::place(path, &self.kinds), Place::Item(_))
+                && self.files.iter().any(|(file, _)| file == path)
+        };
+        match today.map(|today| health::due(self.store, today, is_item)) {
+            None | Some(Ok(None)) => {}
+            Some(Ok(Some(message))) => notes.push(message),
+            Some(Err(error)) => {
+                notes.push(format!(
+                    "Kuma cannot tell whether a health check is due: {error}"
+                ));
+            }
         }
         notes
     }

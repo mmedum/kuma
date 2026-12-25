@@ -2951,7 +2951,7 @@ fn notes_on_a_path_that_is_no_item_or_a_save_of_nothing_cannot_run() {
     assert_eq!(code, Some(2), "{stderr}");
     assert_eq!(
         stderr,
-        "kuma save: name the files to save; only a save with --used or --missed may name none\n"
+        "kuma save: name the files to save; only a save with --used, --missed or --checked may name none\n"
     );
     assert_eq!(fixture.head(), head);
 }

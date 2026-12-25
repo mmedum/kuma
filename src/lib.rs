@@ -8,6 +8,7 @@ mod compare;
 pub mod defaults;
 pub mod finding;
 pub mod front_matter;
+pub mod health;
 mod hidden;
 pub mod items;
 pub mod kind;
