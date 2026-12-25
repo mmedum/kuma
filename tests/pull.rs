@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const JANE: &str = "people/jane-doe.md";
@@ -2771,6 +2771,10 @@ fn an_answer_holds_only_for_the_versions_that_it_names() {
     assert_ne!(m.remote(), m.head("one"));
     let left = m.kuma("one", &["sync"]).is(1).keys();
     assert_eq!(left.len(), 1);
+    // The refused answer does not count either when the old text is back.
+    m.save("two", &[(JANE, &texts[1])], &["--yes", JANE]).is(0);
+    assert_eq!(m.kuma("one", &["sync"]).is(1).keys(), [keys[1].clone()]);
+    m.save("two", &[(JANE, &text)], &["--yes", JANE]).is(0);
     m.kuma("one", &["sync", "--other", &left[0]]).is(0);
     let text = m.read("one", JANE);
     assert!(
@@ -2951,4 +2955,331 @@ fn two_raw_files_with_one_name_are_no_question() {
         run.err
     );
     assert_eq!(m.remote(), remote);
+}
+
+fn make_executable(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Runs `kuma sync` with the answers and checks that no output holds `text`.
+fn sync_hides(m: &Machines, path: Option<&str>, args: &[&str], text: &str) -> Run {
+    let args = [&["sync"], args].concat();
+    let vars: Vec<(&str, &str)> = path.map(|path| ("PATH", path)).into_iter().collect();
+    let run = m.kuma_with("one", &vars, &args);
+    assert!(
+        !run.out.contains(text) && !run.err.contains(text),
+        "{}{}",
+        run.out,
+        run.err
+    );
+    assert!(
+        run.out.contains("(not printed, because "),
+        "{}{}",
+        run.out,
+        run.err
+    );
+    run
+}
+
+#[test]
+fn no_way_prints_a_version_with_hidden_characters_or_a_secret() {
+    let hidden = "Ann\u{202e}\u{202e}\u{202e} secretly";
+    // Each side in turn, and the heading of a section.
+    for (one, two) in [("One.", hidden), (hidden, "Two.")] {
+        let m = Machines::with(&[]);
+        m.commit("two", &[("hot.md", &m.core(two))], "By hand");
+        m.git("two", &["push", "-q"]);
+        m.commit("one", &[("hot.md", &m.core(one))], "By hand");
+        let keys = sync_hides(&m, None, &[], "secretly").is(1).keys();
+        assert_eq!(keys.len(), 1);
+        // An answer to no question stops before the others are settled.
+        sync_hides(&m, None, &["--this", "0000000000"], "secretly").is(1);
+        // Neither version is printed when the check cannot run.
+        let tools = m.path("tools");
+        m.write(".", "tools/betterleaks", "#!/bin/sh\nexit 3\n");
+        make_executable(&tools.join("betterleaks"));
+        let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+        let run = sync_hides(&m, Some(&path), &[], "secretly").is(1);
+        assert_eq!(
+            run.out.matches("the check for secrets did not run").count(),
+            2
+        );
+    }
+
+    let m = Machines::with(&[]);
+    let section = |text: &str| format!("{}\n## {hidden}\n\n{text}\n", m.core("A.").trim_end());
+    m.commit("two", &[("hot.md", &section("Two."))], "By hand");
+    m.git("two", &["push", "-q"]);
+    m.commit("one", &[("hot.md", &section("One."))], "By hand");
+    sync_hides(&m, None, &[], "secretly").is(1);
+}
+
+#[test]
+fn an_answer_to_one_part_decides_no_other_part() {
+    // The no of this machine for a proposal that the other one moved to the page of John.
+    let john = page("John Roe", &[], &[]);
+    let titled =
+        |text: &str, alias: &str| text.replace("aliases: []", &format!("aliases: [{alias}]"));
+    let m = Machines::with(&[(JANE, &sheds(&[], &[SHED])), (JOHN, &john)]);
+    let moved = page("John Roe", &[], &[SHED]);
+    m.save(
+        "two",
+        &[(JANE, &sheds(&[], &[])), (JOHN, &titled(&moved, "Two"))],
+        &[],
+    )
+    .is(0);
+    m.save(
+        "one",
+        &[(JANE, &sheds(&[], &[])), (JOHN, &titled(&john, "One"))],
+        &["--no", JANE],
+    )
+    .is(3);
+    let remote = m.remote();
+    let mut run = m.kuma("one", &["sync"]).is(1);
+    for _ in 0..3 {
+        assert_eq!(m.remote(), remote);
+        let key = run.keys().remove(0);
+        run = m.kuma("one", &["sync", "--this", &key]);
+        if run.code == Some(0) {
+            break;
+        }
+    }
+    assert_eq!(m.remote(), m.head("one"));
+    let text = m.read("one", JOHN);
+    assert!(
+        text.contains("aliases: [One]") && !text.contains("proposed"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_edited_line_and_its_old_text_do_not_both_stay() {
+    let oslo = "- 2030-01-03 | Lives in Oslo. | owner";
+    let bergen = "- 2030-01-03 | Lives in Bergen. | owner";
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[oslo], &[]))]);
+    m.save("two", &[(JANE, &page("Jane Doe", &[], &[oslo]))], &[])
+        .is(0);
+    m.save(
+        "one",
+        &[(JANE, &page("Jane Doe", &[bergen], &[]))],
+        &["--yes", JANE],
+    )
+    .is(3);
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    let run = m.kuma("one", &["sync", "--this", &keys[0]]).is(1);
+    m.kuma("one", &["sync", "--this", &run.keys()[0]]).is(0);
+    assert_eq!(lines_of(&m.read("one", JANE)), [bergen]);
+}
+
+#[test]
+fn a_merge_names_no_answer_that_nobody_chose() {
+    let field =
+        |text: String, alias: &str| text.replace("aliases: []", &format!("aliases: [{alias}]"));
+    let (oak, ash) = (
+        "- 2030-01-06 | Oak. | claude",
+        "- 2030-01-05 | Ash. | claude",
+    );
+    let (oak_asked, ash_asked) = (format!("{oak} | proposed"), format!("{ash} | proposed"));
+    let start = page("Jane Doe", &[&oak_asked, &ash_asked], &[]);
+
+    // A yes to one line and a no to another.
+    let m = Machines::with(&[(JANE, &start)]);
+    let two = field(page("Jane Doe", &[&oak_asked], &[]), "Two");
+    m.save("two", &[(JANE, &two)], &["--no", JANE]).is(0);
+    let one = field(page("Jane Doe", &[oak, &ash_asked], &[]), "One");
+    m.save("one", &[(JANE, &one)], &["--yes", JANE]).is(3);
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    assert_eq!(keys.len(), 1);
+    m.kuma("one", &["sync", "--other", &keys[0]]).is(0);
+    assert_eq!(
+        m.git("one", &["log", "-1", "--format=%B"]),
+        "Merge the saves of another machine"
+    );
+    assert_eq!(
+        m.read("one", JANE),
+        field(page("Jane Doe", &[oak], &[]), "Two")
+    );
+
+    // The no of this machine against the yes of the other one, about the same line.
+    for (answer, trailer) in [("--this", "No"), ("--other", "Yes")] {
+        let m = Machines::with(&[(JANE, &page("Jane Doe", &[&oak_asked], &[]))]);
+        m.save(
+            "two",
+            &[(JANE, &page("Jane Doe", &[oak], &[]))],
+            &["--yes", JANE],
+        )
+        .is(0);
+        m.save(
+            "one",
+            &[(JANE, &page("Jane Doe", &[], &[]))],
+            &["--no", JANE],
+        )
+        .is(3);
+        let keys = m.kuma("one", &["sync"]).is(1).keys();
+        m.kuma("one", &["sync", answer, &keys[0]]).is(0);
+        let message = m.git("one", &["log", "-1", "--format=%B"]);
+        assert!(
+            message.ends_with(&format!("\n\n{trailer}: people/jane-doe.md")),
+            "{message}"
+        );
+    }
+
+    // A third machine that saved the yes too meets the settled one.
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[&oak_asked], &[]))]);
+    m.git(".", &["clone", "-q", "remote.git", "three"]);
+    let yes = page("Jane Doe", &[oak], &[]);
+    m.save(
+        "two",
+        &[(JANE, &page("Jane Doe", &[], &[]))],
+        &["--no", JANE],
+    )
+    .is(0);
+    m.save("one", &[(JANE, &yes)], &["--yes", JANE]).is(3);
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    m.kuma("one", &["sync", "--this", &keys[0]]).is(0);
+    m.save("three", &[(JANE, &yes)], &["--yes", JANE]).is(0);
+    assert_eq!(m.head("three"), m.remote());
+
+    // The answer to another question says nothing about the proposal.
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[&oak_asked], &[]))]);
+    let no = field(page("Jane Doe", &[], &[]), "Two");
+    m.save("two", &[(JANE, &no)], &["--no", JANE]).is(0);
+    let yes = field(page("Jane Doe", &[oak], &[]), "One");
+    m.save("one", &[(JANE, &yes)], &["--yes", JANE]).is(3);
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    m.kuma("one", &["sync", "--other", &keys[0], "--this", &keys[1]])
+        .is(0);
+    let message = m.git("one", &["log", "-1", "--format=%B"]);
+    assert!(
+        message.ends_with("\n\nYes: people/jane-doe.md"),
+        "{message}"
+    );
+
+    // The status of an item and one of its lines, with an answer for each side.
+    let proposed = start.replace("status: current", "status: proposed");
+    let m = Machines::with(&[]);
+    m.commit("one", &[(JANE, &proposed)], "By hand");
+    m.git("one", &["push", "-q"]);
+    m.git("two", &["pull", "-q"]);
+    let no = page("Jane Doe", &[], &[]).replace("status: current", "status: rejected");
+    m.save("two", &[(JANE, &no)], &["--no", JANE]).is(0);
+    m.save(
+        "one",
+        &[(JANE, &page("Jane Doe", &[oak, ash], &[]))],
+        &["--yes", JANE],
+    )
+    .is(3);
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    assert_eq!(keys.len(), 2);
+    m.kuma("one", &["sync", "--this", &keys[0], "--other", &keys[1]])
+        .is(0);
+    assert_eq!(
+        m.git("one", &["log", "-1", "--format=%B"]),
+        "Merge the saves of another machine"
+    );
+}
+
+#[test]
+fn an_answer_does_not_outlive_its_join() {
+    let (m, _) = disputed();
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    m.kuma("one", &["sync", "--this", &keys[0]]).is(1);
+    // Someone joins the two by hand, and the same two values meet again.
+    m.git("one", &["reset", "-q", "--hard", "@{upstream}"]);
+    let text = |m: &Machines, alias: &str| {
+        let text = m.read("two", JANE);
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("aliases: "))
+            .unwrap()
+            .to_owned();
+        text.replace(&line, &format!("aliases: [{alias}]"))
+    };
+    m.save("two", &[(JANE, &text(&m, "none"))], &[]).is(0);
+    m.kuma("one", &["sync"]).is(0);
+    m.save("two", &[(JANE, &text(&m, "twice"))], &[]).is(0);
+    m.save("one", &[(JANE, &text(&m, "once"))], &[]).is(3);
+    assert_eq!(m.kuma("one", &["sync"]).is(1).keys()[0], keys[0]);
+}
+
+#[test]
+fn a_rejected_push_keeps_the_answers_and_a_new_answer_replaces_an_old_one() {
+    let (m, _) = disputed();
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    m.kuma("one", &["sync", "--other", &keys[0]]).is(1);
+    // An answer to no question is refused when every question has one, and it is not kept.
+    m.kuma("one", &["sync", "--this", &keys[1], "--this", "0000000000"])
+        .is(1)
+        .says("no question has the key 0000000000, so no answer was taken");
+    assert_ne!(m.remote(), m.head("one"));
+    m.write(".", "remote.git/hooks/pre-receive", "#!/bin/sh\nexit 1\n");
+    make_executable(&m.path("remote.git/hooks/pre-receive"));
+    m.kuma("one", &["sync", "--this", &keys[0]]).is(3);
+    fs::remove_file(m.path("remote.git/hooks/pre-receive")).unwrap();
+    m.kuma("one", &["sync"]).is(0);
+    let text = m.read("one", JANE);
+    assert!(
+        text.contains("aliases: [once]") && text.contains("Called once."),
+        "{text}"
+    );
+
+    m.kuma("one", &["sync", "--this", &keys[0]])
+        .is(1)
+        .says("no question has the key ");
+}
+
+#[test]
+fn each_file_and_each_section_has_a_key_of_its_own() {
+    let sections = |state: &str| {
+        let line = format!("- 2030-01-05 | Called {state}. | owner");
+        page("Jane Doe", &[&line], &[&line])
+    };
+    let john = |state: &str| sections(state).replace("title: Jane Doe", "title: John Roe");
+    let m = Machines::with(&[(JANE, &sections("late")), (JOHN, &john("late"))]);
+    let yes = ["--yes", JANE, "--yes", JOHN];
+    m.save(
+        "two",
+        &[(JANE, &sections("twice")), (JOHN, &john("twice"))],
+        &yes,
+    )
+    .is(0);
+    m.save(
+        "one",
+        &[(JANE, &sections("once")), (JOHN, &john("once"))],
+        &yes,
+    )
+    .is(3);
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    let different: BTreeSet<&String> = keys.iter().collect();
+    assert_eq!((keys.len(), different.len()), (4, 4));
+}
+
+#[test]
+fn an_edit_meets_a_deletion_also_when_git_joins_them() {
+    let old = "- 2030-01-03 | Lives in Oslo. | owner";
+    let new = "- 2030-01-09 | Lives in Oslo, near the harbor. | owner";
+    for (answer, first) in [("--this", vec![new]), ("--other", vec![])] {
+        let m = Machines::with(&[(JANE, &sheds(&[], &[old]))]);
+        let yes = ["--yes", JANE];
+        m.save("two", &[(JANE, &sheds(&[], &[]))], &yes).is(0);
+        m.save("one", &[(JANE, &sheds(&[new], &[]))], &yes).is(3);
+        let keys = m.kuma("one", &["sync"]).is(1).keys();
+        m.kuma("one", &["sync", answer, &keys[0]]).is(0);
+        assert_eq!(m.read("one", JANE), sheds(&first, &[]));
+    }
+}
+
+#[test]
+fn an_answer_to_a_file_of_another_type_holds_only_for_its_bytes() {
+    let m = Machines::with(&[(".gitattributes", "# old\n")]);
+    let push = |text: &str| {
+        m.commit("two", &[(".gitattributes", text)], "By hand");
+        m.git("two", &["push", "-q"]);
+    };
+    push("# two 1\n");
+    m.commit("one", &[(".gitattributes", "# one\n")], "By hand");
+    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    push("# two 2\n");
+    let run = m.kuma("one", &["sync", "--other", &keys[0]]).is(1);
+    assert_ne!(run.keys(), keys);
 }

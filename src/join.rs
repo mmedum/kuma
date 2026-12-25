@@ -45,13 +45,19 @@ impl Side {
     }
 }
 
+/// How the name of a question about a field starts.
+pub(crate) const FIELD: &str = "the field ";
+
+/// How the name of a question about a section starts.
+pub(crate) const SECTION: &str = "the section ";
+
 /// How to join a file.
 pub(crate) struct Rules<'a> {
     /// The order of the dated lines in a section, if it has one.
     pub(crate) order: &'a dyn Fn(&str) -> Option<Order>,
     /// Which version of a part stays when both sides changed it differently. It gets the name of
-    /// the part and both versions, of which an empty one says that the part is gone.
-    pub(crate) ask: &'a mut dyn FnMut(&str, &str, &str) -> Side,
+    /// the part, the old version and both new ones; an empty one says that the part is not there.
+    pub(crate) ask: &'a mut dyn FnMut(&str, [&str; 3]) -> Side,
 }
 
 /// The file with the changes of both sides. `None` when the file has another form than a page.
@@ -67,8 +73,9 @@ pub(crate) fn join(ancestor: &str, this: &str, other: &str, rules: &mut Rules) -
         let line = changed(sides.clone())
             .or_else(|| later(sides.clone()).map(Some))
             .unwrap_or_else(|| {
-                let [this, other] = [&sides.1, &sides.2].map(|line| line.as_deref().unwrap_or(""));
-                match (rules.ask)(&format!("the field `{key}`"), this, other) {
+                let lines = [&sides.0, &sides.1, &sides.2];
+                let lines = lines.map(|line| line.as_deref().unwrap_or(""));
+                match (rules.ask)(&format!("{FIELD}`{key}`"), lines) {
                     Side::This => sides.1.clone(),
                     Side::Other => sides.2.clone(),
                 }
@@ -146,7 +153,7 @@ fn join_section(
     let part = if name.is_empty() {
         "the text before the first heading".to_owned()
     } else {
-        format!("the section \"{name}\"")
+        format!("{SECTION}\"{name}\"")
     };
     // A section that a side does not have holds no line there.
     let items = |section: &Option<Section>| {
@@ -158,8 +165,9 @@ fn join_section(
     let (Some(old), Some(mut mine), Some(mut theirs)) =
         (items(&ancestor), items(&this), items(&other))
     else {
-        let [one, two] = [&this, &other].map(|side| side.as_ref().map_or("", |side| &side.text));
-        return match (rules.ask)(&part, one, two) {
+        let texts = [&ancestor, &this, &other];
+        let texts = texts.map(|side| side.as_ref().map_or("", |side| &side.text));
+        return match (rules.ask)(&part, texts) {
             Side::This => this,
             Side::Other => other,
         };
@@ -175,7 +183,8 @@ fn join_section(
             lines.join("\n")
         });
         // A new line that both sides wrote comes back from the side that stays.
-        match (rules.ask)(&part, &texts[0], &texts[1]) {
+        let gone: Vec<&str> = taken.iter().map(|line| line.1).collect();
+        match (rules.ask)(&part, [&gone.join("\n"), &texts[0], &texts[1]]) {
             Side::This => theirs.retain(|line| !disputed[1].contains(line)),
             Side::Other => mine.retain(|line| !disputed[0].contains(line)),
         }
@@ -290,10 +299,11 @@ fn join_items(
         .chain(other.iter().map(|line| (line, true)))
     {
         let [old, mine, theirs] = [old, this, other].map(|lines| count(lines, line));
-        let wanted = changed((old, mine, theirs)).unwrap_or(if mine > old && theirs > old {
-            mine + theirs - old
-        } else {
+        let wanted = changed((old, mine, theirs)).unwrap_or(if mine < old && theirs < old {
             mine.min(theirs)
+        } else {
+            // What one side added stays, also when the other side took one away.
+            mine + theirs - old
         });
         if count(&joined, line) < wanted {
             let index = if is_new {
@@ -368,16 +378,21 @@ fn read(text: &str) -> Option<Page> {
             .iter()
             .filter(|item| (first_text..end).contains(&(item.line - 1)))
             .collect();
+        let raw: Vec<String> = items
+            .iter()
+            .map(|item| lines[item.line - 1..item.last_line].join("\n"))
+            .collect();
         let covered = |line: usize| {
             items
                 .iter()
                 .any(|item| (item.line..=item.last_line).contains(&line))
         };
+        // A numbered list, a nested one and one with paragraphs in an item need more than their lines.
         let is_list = items.iter().all(|item| item.depth == 0)
+            && raw.iter().all(|item| {
+                item.starts_with("- ") && item.lines().all(|line| !line.trim().is_empty())
+            })
             && (first_text..end).all(|index| lines[index].trim().is_empty() || covered(index + 1));
-        let raw = items
-            .iter()
-            .map(|item| lines[item.line - 1..item.last_line].join("\n"));
         sections.push((
             name.clone(),
             Section {
@@ -387,7 +402,7 @@ fn read(text: &str) -> Option<Page> {
                     String::new()
                 },
                 text: trimmed(part),
-                items: is_list.then(|| raw.collect()),
+                items: is_list.then_some(raw),
             },
         ));
     }
@@ -427,7 +442,7 @@ mod tests {
             _ => None,
         };
         let mut asked = Vec::new();
-        let mut ask = |part: &str, this: &str, other: &str| {
+        let mut ask = |part: &str, [_, this, other]: [&str; 3]| {
             asked.push(format!("{part}: {this} / {other}"));
             side
         };
@@ -593,7 +608,6 @@ mod tests {
     #[test]
     fn a_part_that_both_sides_changed_differently_is_a_question() {
         const OAK: &str = "- 2026-12-05 | Oak | owner";
-        const PAINT: &str = "- 2026-12-03 | Paint | claude | proposed";
         for (this, other, question) in [
             (
                 vec![("A carpenter.", "A builder.")],
@@ -640,6 +654,17 @@ mod tests {
                 ],
                 "the section \"Entries\": - 2026-12-05 | Oak, painted | owner / - 2026-12-05 | Oak, oiled | owner",
             ),
+            // A numbered list and one with a paragraph in an item.
+            (
+                vec![("## Entries\n", "## Entries\n\n1. This\n")],
+                vec![("## Entries\n", "## Entries\n\n1. Other\n")],
+                "the section \"Entries\": 1. This / 1. Other",
+            ),
+            (
+                vec![("## Entries\n", "## Entries\n\n- One\n\n  This\n")],
+                vec![("## Entries\n", "## Entries\n\n- One\n\n  Other\n")],
+                "the section \"Entries\": - One\n\n  This / - One\n\n  Other",
+            ),
             // A list inside a list.
             (
                 vec![("## Entries\n", "## Entries\n\n- One\n  - This\n")],
@@ -658,21 +683,51 @@ mod tests {
                 assert_eq!((&text, asked), (result, vec![question.to_owned()]));
             }
         }
+    }
 
+    #[test]
+    fn only_the_lines_that_can_be_one_line_are_disputed() {
+        const PAINT: &str = "- 2026-12-03 | Paint | claude | proposed";
+        const OAK: &str = "- 2026-12-05 | Oak | owner";
         // A copy that one side took goes, also when the other side took more of them.
         let base = with(&[(OAK, &[OAK; 3].join("\n"))]);
         let sides = [with(&[(OAK, &[OAK; 2].join("\n"))]), BASE.to_owned()];
         let (text, asked) = joined(&base, &sides[0], &sides[1], Side::This).unwrap();
         assert_eq!((text.as_str(), asked.len()), (BASE, 0));
 
+        // An equal line that one side added stays when the other side took the old one away.
+        let gone = with(&[("- 2026-12-05 | Oak | owner\n", "")]);
+        let twice = with(&[(OAK, &[OAK; 2].join("\n"))]);
+        for (one, two) in [(&twice, &gone), (&gone, &twice)] {
+            let (text, asked) = joined(BASE, one, two, Side::This).unwrap();
+            assert_eq!((text.as_str(), asked.len()), (BASE, 0));
+        }
+
         // A line in the same words is the changed one, whatever its date, and another one is not.
         let moved = "- 2026-12-09 | Oak | owner\n- 2026-12-08 | Nails | owner";
-        let gone = with(&[("- 2026-12-05 | Oak | owner\n", "")]);
         let (text, asked) = joined(BASE, &with(&[(OAK, moved)]), &gone, Side::Other).unwrap();
         assert_eq!(text, with(&[(OAK, "- 2026-12-08 | Nails | owner")]));
         assert_eq!(
             asked,
             ["the section \"Agreed\": - 2026-12-09 | Oak | owner / "]
+        );
+
+        // Half of the words are enough, and the state of a commitment is none of them.
+        let old = "- 2026-12-05 | open | Buy four red nails | owner";
+        let near = "- 2026-12-09 | open | Buy red paint | owner";
+        let far = "- 2026-12-08 | open | Call Ann | owner";
+        let base = with(&[(OAK, old)]);
+        let one = with(&[(OAK, &format!("{near}\n{far}"))]);
+        let (_, asked) = joined(&base, &one, &gone, Side::This).unwrap();
+        assert_eq!(asked, [format!("the section \"Agreed\": {near} / ")]);
+
+        // Of two lines with one date, that of this side stands first.
+        let entry = |text: &str| format!("## Entries\n\n- 2026-12-05 | {text} | owner\n");
+        let [one, two] = ["One", "Two"].map(|text| with(&[("## Entries\n", &entry(text))]));
+        let (text, _) = joined(BASE, &one, &two, Side::This).unwrap();
+        assert!(
+            text.ends_with("| One | owner\n- 2026-12-05 | Two | owner\n"),
+            "{text}"
         );
 
         // The lines that nobody disputes stay with either answer.

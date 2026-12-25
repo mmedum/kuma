@@ -166,9 +166,13 @@ fn join(
     let this = commit_id(store, "HEAD")?;
     let other = commit_id(store, "@{upstream}")?;
     if this == other {
+        settle::refuse_unknown(answers, &[])?;
         return Ok(Sync::UpToDate);
     }
     let ancestor = ancestor(store, &this, &other)?;
+    if ancestor == this || ancestor == other {
+        settle::refuse_unknown(answers, &[])?;
+    }
     if ancestor == other {
         push(store, &branch, &this)?;
         return Ok(Sync::Pushed);
@@ -185,25 +189,14 @@ fn join(
     refuse_clashes(store, &changed(store, &sides.ancestor, &sides.other)?)?;
     refuse_other_format(store, &sides)?;
     let (tree, files) = merge(store, &sides)?;
-    let mut contested = marks::contested(store, &sides)?;
-    let settled = loop {
-        questions.clear();
-        let merged = (tree.as_str(), &files);
-        let settled = settle::settle(store, &sides, merged, &contested, answers, questions)?;
-        let Err(stop) = check_merged(store, &sides, &settled, found) else {
-            break settled;
-        };
-        let doubtful = doubtful(store, &sides, &settled, found)?;
-        if matches!(stop, Stop::Retry(_)) || doubtful.is_subset(&contested.doubtful) {
-            if matches!(stop, Stop::Unsettled(_)) {
-                // Claude can then see the questions again and answer otherwise.
-                settle::forget_answers(store)?;
-            }
+    let merged = (tree.as_str(), &files);
+    let settled = match settled(store, &sides, merged, answers, found, questions) {
+        Ok(settled) => settled,
+        Err(stop) => {
+            settle::hide_secrets(store, &sides, questions);
             return Err(stop);
         }
-        contested.doubtful.extend(doubtful);
     };
-    settle::refuse_unknown(answers, questions)?;
     found.joined = settled.joined;
     let notes = Notes {
         answers: settled.finals,
@@ -233,6 +226,43 @@ fn join(
     settle::forget_answers(store)?;
     move_to(store, begun, &branch, &sides.this, commit)?;
     Ok(Sync::Pushed)
+}
+
+/// The joined files after the answers and every check. When the join undid what a machine did, it
+/// asks first about the parts of the file and then about the whole file.
+fn settled(
+    store: &Path,
+    sides: &Sides,
+    merged: (&str, &BTreeSet<PathBuf>),
+    answers: &[(Side, String)],
+    found: &mut Checked,
+    questions: &mut Vec<Question>,
+) -> Result<Settled, Stop> {
+    let mut contested = marks::contested(store, sides)?;
+    let mut both = changed(store, &sides.ancestor, &sides.this)?;
+    let by_other = changed(store, &sides.ancestor, &sides.other)?;
+    both.retain(|file| by_other.contains(file));
+    loop {
+        questions.clear();
+        let settled = settle::settle(store, sides, merged, &both, &contested, answers, questions)?;
+        let Err(stop) = check_merged(store, sides, &settled, found) else {
+            settle::refuse_unknown(answers, questions)?;
+            return Ok(settled);
+        };
+        if matches!(stop, Stop::Retry(_)) {
+            return Err(stop);
+        }
+        // A file that is the same on both sides can never get a question.
+        let mut has_question = false;
+        for file in doubtful(store, sides, &settled, found)? {
+            has_question |= contested.doubtful.insert(file.clone()) || contested.whole.insert(file);
+        }
+        if !has_question {
+            // Claude can then see the questions again and answer otherwise.
+            settle::forget_answers(store)?;
+            return Err(stop);
+        }
+    }
 }
 
 pub(crate) fn commit_id(store: &Path, name: &str) -> Result<String, Error> {
@@ -464,7 +494,7 @@ fn doubtful(
     let mut files = changed(store, &sides.ancestor, &sides.this)?;
     files.extend(changed(store, &sides.ancestor, &sides.other)?);
     files.retain(|file| {
-        !settled.answered.contains(file)
+        !settled.answered.whole.contains(file)
             && found
                 .answers
                 .iter()

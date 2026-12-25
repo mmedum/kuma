@@ -19,13 +19,50 @@ type Mark = (PathBuf, Vec<String>);
 /// The files whose merge needs the owner, also when git joins them.
 #[derive(Default)]
 pub(crate) struct Contested {
-    /// The items for which one machine saved the owner's yes and the other the no, with the answer
-    /// of this machine and that of the other one.
-    pub(crate) answers: BTreeMap<PathBuf, (Answer, Answer)>,
+    /// The items with a proposal to which one machine saved the owner's yes and the other the no.
+    pub(crate) answers: BTreeMap<PathBuf, Opposed>,
     /// The files in which one machine forgot something and that the other one changed.
     pub(crate) forgotten: BTreeSet<PathBuf>,
     /// The files in which the join without a question undid what a machine did.
     pub(crate) doubtful: BTreeSet<PathBuf>,
+    /// The files in which the questions about the parts did not help either.
+    pub(crate) whole: BTreeSet<PathBuf>,
+}
+
+/// A yes against a no.
+pub(crate) struct Opposed {
+    /// The answer that this machine saved.
+    pub(crate) this: Answer,
+    /// The answer that the other machine saved.
+    pub(crate) other: Answer,
+    /// The proposals that no longer wait on either side.
+    proposals: BTreeSet<Vec<String>>,
+}
+
+impl Opposed {
+    /// Whether an old text holds one of the proposals.
+    pub(crate) fn is_in(&self, old: &Version) -> bool {
+        !old.waiting().is_disjoint(&self.proposals)
+    }
+}
+
+/// What the answers to the questions chose, so that no check asks about it again.
+#[derive(Debug, Default)]
+pub(crate) struct Answered {
+    /// The files of which an answer chose a whole version.
+    pub(crate) whole: BTreeSet<PathBuf>,
+    /// Both versions of each part that an answer chose, by file.
+    pub(crate) parts: BTreeMap<PathBuf, Vec<Version>>,
+}
+
+impl Answered {
+    fn covers(&self, path: &Path, holds: impl Fn(&Version) -> bool) -> bool {
+        self.whole.contains(path)
+            || self
+                .parts
+                .get(path)
+                .is_some_and(|parts| parts.iter().any(holds))
+    }
 }
 
 /// Whether a message of [`unsettled`] is about this file.
@@ -39,7 +76,7 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
     let changed = |side: &str| pull::changed(store, &sides.ancestor, side);
     let (this, other) = (commits(&sides.this)?, commits(&sides.other)?);
     let mut contested = Contested {
-        answers: opposite_answers(&this, &other),
+        answers: opposite_answers(store, sides, [&this, &other])?,
         ..Contested::default()
     };
     for (commits, others) in [
@@ -57,13 +94,13 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
 }
 
 /// Where the joined `tree` treats a proposal, an answer or a forgotten line otherwise than both
-/// machines did. In a file of `answered`, the answers to the questions decided that, but nothing that
-/// a machine forgot may come back. Each message starts with its file and quotes nothing.
+/// machines did. What `answered` covers, the answers to the questions decided, but nothing that a
+/// machine forgot may come back. Each message starts with its file and quotes nothing.
 pub(crate) fn unsettled(
     store: &Path,
     sides: &Sides,
     tree: &str,
-    answered: &BTreeSet<PathBuf>,
+    answered: &Answered,
 ) -> Result<Vec<String>, Error> {
     let changed = |to: &str| pull::changed(store, &sides.ancestor, to);
     let (by_this, by_other) = (changed(&sides.this)?, changed(&sides.other)?);
@@ -77,9 +114,8 @@ pub(crate) fn unsettled(
     let commits = |side: &str| record::commits(store, &format!("{}..{side}", sides.ancestor));
     let (this_commits, other_commits) = (commits(&sides.this)?, commits(&sides.other)?);
 
-    let mut found = wrong_marks(&ancestor, &this, &other, &merged);
-    found.extend(changed_facts(&ancestor, [&this, &other], &merged));
-    found.retain(|message| !answered.iter().any(|file| is_about(message, file)));
+    let mut found = wrong_marks(&ancestor, &this, &other, &merged, answered);
+    found.extend(changed_facts(&ancestor, [&this, &other], &merged, answered));
     for (commits, id, side) in [
         (&this_commits, &sides.this, &this),
         (&other_commits, &sides.other, &other),
@@ -139,7 +175,13 @@ impl Side<'_> {
 /// A mark is expected when both sides hold it or one side added it, and not when one side took it
 /// away. A line that one side moved to another file is the same line there, so the answer of the
 /// other side counts for it.
-fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) -> BTreeSet<String> {
+fn wrong_marks(
+    ancestor: &Files,
+    this: &Files,
+    other: &Files,
+    merged: &Files,
+    answered: &Answered,
+) -> BTreeSet<String> {
     let old = marks(ancestor);
     let result = marks(merged);
     let side = |files| Side {
@@ -171,6 +213,7 @@ fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) ->
     all.into_iter()
         // An item that the merge deletes needs no mark.
         .filter(|mark| merged.contains_key(&mark.0))
+        .filter(|(path, words)| !answered.covers(path, |part| part.waiting().contains(words)))
         .filter_map(|mark| {
             let what = match (expected(mark), result.contains(mark)) {
                 (true, false) => "drop a proposal that waits for the owner",
@@ -185,7 +228,12 @@ fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) ->
 /// The files in which the merge brings back a fact that one side took away, because the other side
 /// moved it or gave it a new date, and the files from which it drops a fact that both sides keep,
 /// each on another page. The same words that a side adds on another date are another fact.
-fn changed_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeSet<String> {
+fn changed_facts(
+    ancestor: &Files,
+    sides: [&Files; 2],
+    merged: &Files,
+    answered: &Answered,
+) -> BTreeSet<String> {
     let facts =
         |files: &Files| -> BTreeSet<Fact> { files.values().flat_map(Version::facts).collect() };
     let old = facts(ancestor);
@@ -209,7 +257,13 @@ fn changed_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeS
     let named = |files: &Files, wrong: &dyn Fn(&Fact) -> bool, what: &str| -> Vec<String> {
         files
             .iter()
-            .filter(|(_, version)| version.facts().iter().any(wrong))
+            .filter(|(path, version)| {
+                let is_chosen = |fact: &Fact| {
+                    answered.covers(path, |part| part.facts().iter().any(|own| own.0 == fact.0))
+                };
+                let facts = version.facts();
+                facts.iter().any(|fact| wrong(fact) && !is_chosen(fact))
+            })
             .map(|(path, _)| format!("{}: the merge would {what}", path.display()))
             .collect()
     };
@@ -223,26 +277,59 @@ fn changed_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeS
     found.into_iter().collect()
 }
 
-/// The items for which one machine saved the owner's yes and the other the no, with both answers.
-/// Git can join the two without a conflict, because a yes that renews the date moves the line.
-fn opposite_answers(this: &[Commit], other: &[Commit]) -> BTreeMap<PathBuf, (Answer, Answer)> {
-    let named = |commits: &[Commit], answer: &str| -> BTreeSet<PathBuf> {
-        commits
-            .iter()
-            .flat_map(|commit| &commit.events)
-            .filter(|event| event.event == answer)
-            .map(|event| PathBuf::from(&event.path))
-            .collect()
-    };
-    let both = |yes, no, answers| {
-        let (yes, no) = (named(yes, "confirmed"), named(no, "rejected"));
-        let items = yes.intersection(&no).cloned();
-        items.map(|item| (item, answers)).collect::<Vec<_>>()
-    };
-    both(this, other, (Answer::Yes, Answer::No))
-        .into_iter()
-        .chain(both(other, this, (Answer::No, Answer::Yes)))
-        .collect()
+/// The items with a proposal to which one machine saved the owner's yes and the other the no. Git can
+/// join the two without a conflict, because a yes that renews the date moves the line.
+fn opposite_answers(
+    store: &Path,
+    sides: &Sides,
+    commits: [&[Commit]; 2],
+) -> Result<BTreeMap<PathBuf, Opposed>, Error> {
+    // The commits come newest first, and the last answer of a side counts.
+    let [this, other] = commits.map(|commits| {
+        let mut last = BTreeMap::new();
+        for event in commits.iter().flat_map(|commit| &commit.events) {
+            let answer = match event.event {
+                "confirmed" => Answer::Yes,
+                "rejected" => Answer::No,
+                _ => continue,
+            };
+            last.entry(PathBuf::from(&event.path)).or_insert(answer);
+        }
+        last
+    });
+    let files: BTreeSet<PathBuf> = this
+        .iter()
+        .filter(|(path, answer)| other.get(*path).is_some_and(|other| other != *answer))
+        .map(|(path, _)| path.clone())
+        .collect();
+    if files.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let [old, one, two] =
+        [&sides.ancestor, &sides.this, &sides.other].map(|commit| versions(store, commit, &files));
+    let (old, one, two) = (old?, one?, two?);
+    let none = Version::default();
+    let opposed = files.into_iter().filter_map(|path| {
+        let [one, two] = [&one, &two].map(|files| files.get(&path).unwrap_or(&none));
+        let proposals: BTreeSet<Vec<String>> = old
+            .get(&path)?
+            .waiting()
+            .into_iter()
+            // Another proposal of the same item can have got the answer.
+            .filter(|words| {
+                [one, two]
+                    .iter()
+                    .all(|side| !side.waiting().contains(words))
+            })
+            .collect();
+        let opposed = Opposed {
+            this: *this.get(&path)?,
+            other: *other.get(&path)?,
+            proposals,
+        };
+        (!opposed.proposals.is_empty()).then_some((path, opposed))
+    });
+    Ok(opposed.collect())
 }
 
 /// The files in which something that `commit`, a "forget this", took away can come back. `side` is
@@ -297,7 +384,7 @@ fn forgotten(
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Files, wrong_marks};
+    use super::{Answered, Files, wrong_marks};
     use crate::answers::Version;
 
     /// Files such as `a:?x y, b:`, each with its lines: `?x` is proposed, `~x` set aside and `x`
@@ -405,7 +492,7 @@ mod tests {
             let [ancestor, one, two, merged] = versions.map(files);
             // The two sides are equal in rank.
             for (this, other) in [(&one, &two), (&two, &one)] {
-                let found = wrong_marks(&ancestor, this, other, &merged);
+                let found = wrong_marks(&ancestor, this, other, &merged, &Answered::default());
                 let found: Vec<String> = found.into_iter().collect();
                 assert_eq!(found.join("\n"), message, "{versions:?}");
             }

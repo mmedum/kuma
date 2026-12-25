@@ -559,7 +559,7 @@ Git decides nothing that its settings can change:
 ### Joining a page
 
 `kuma` joins an item, `hot.md` or `erased.md` part by part, with the ancestor as the reference (D-49).
-The parts are each field, the text of each section, and each item of a section that holds only a list, such as a dated line.
+The parts are each field, the text of each section, and each item of a section that holds only a plain list, such as a dated line.
 
 - A part that one side changed takes that change. A line that one side added stays, and a line that one side took away goes.
 - `updated` takes the later date.
@@ -569,7 +569,8 @@ The parts are each field, the text of each section, and each item of a section t
 - `kuma` names each page that it joined, so that Claude reads it and asks the owner when two lines contradict each other.
 
 A file is one question as a whole when it has another form, when one side deleted it, when both sides created it, or when it is a kind file or `.kuma.toml`.
-The same holds, also when git joins the two sides cleanly, when a check in [Proposals in a merge](#proposals-in-a-merge) stops and the parts give no question.
+The same holds when a check in [Proposals in a merge](#proposals-in-a-merge) stops and no question about a part settles it.
+`kuma` also looks for questions in a file that git joined cleanly, because git joins an edit and a deletion of one line when other lines stand between them. Without a question, the file stays as git made it.
 Two raw files with one name are no question, because an answer would lose one of them.
 
 ### Settling a question
@@ -578,10 +579,10 @@ Two raw files with one name are no question, because an answer would lose one of
 
 - An answer chooses between two saved versions, so it cannot invent a third one. A correction is a save afterward.
 - The key is made from the file, the part and both versions, so an answer never takes a text that Claude has not seen.
-- The answers wait in `kuma/answers` in the git folder until every question has one. `kuma` deletes them after the push, and also when the joined files break a rule, so that Claude can answer otherwise.
-- A version is not printed when its file holds a secret or hidden characters.
-- Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts in its file, but nothing that a machine forgot can come back.
-- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit.
+- The answers wait in `kuma/answers` in the git folder until the push. They hold only as long as both machines share the same last commit. `kuma` also deletes them when the joined files break a rule, so that Claude can answer otherwise.
+- A version is not printed when its file holds a secret or hidden characters, or when that check did not run.
+- Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts for the lines that its question showed, but nothing that a machine forgot can come back.
+- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit, unless the answers to the questions about the proposal take parts of both sides.
 
 ### Proposals in a merge
 
@@ -594,7 +595,7 @@ The merge stops when one of these is true, and `kuma sync` then asks about each 
 - **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing here, also with a `--no`, so a line of it that the other side moved away waits again. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
 - **A fact would come back.** One side took a dated line away or changed its words, and the other side moved it to another file, or gave it a new date. The same words that a side adds on another date are another fact. The plain text of a page is not compared here.
 - **A fact would go away.** Both sides removed a duplicate, each from another page, so the result holds the words nowhere.
-- **A yes meets a no.** The commits of one side since the ancestor carry `Yes:` for an item, and those of the other carry `No:` for it. The trailer names the item and not the line, so a yes and a no for two different proposals of one item stop the merge too.
+- **A yes meets a no.** The last answer of one side since the ancestor is a `Yes:` for an item, that of the other is a `No:`, and a proposal of the item waits on neither side. A yes and a no for two different proposals of one item stop nothing.
 - **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
 - **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and the marker of a list item, a task or a quote does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
 
