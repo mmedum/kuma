@@ -357,13 +357,28 @@ fn health_compares_every_text_with_its_source() {
         claim("80,000", "price"),
         claim("7", "photo"),
     ];
+    // A number can come from another item that the same text links to.
+    let more = |year: &str| {
+        let price = claim("90,000", "price");
+        format!("{price} The house is from {year}, see [the year](../facts/year.md).")
+    };
+    let year = item(
+        "fact",
+        "Year",
+        "rests_on: []\n",
+        "## Fact\n\nBuilt in 1952.\n",
+    );
+    fixture.write("facts/year.md", &year);
+    let text = [&text[..], &[more("1952"), more("1938")]].concat();
     fixture.write(TOPIC, &topic(&text.join("\n")));
     fixture.commit("2026-02-01");
     assert_eq!(
         fixture.found("2026-02-01"),
-        [format!(
-            "{TOPIC}:15: the source does not hold 80,000 kr; look whether it was copied wrong"
-        )]
+        [
+            "15: the source does not hold 80,000 kr",
+            "18: the source does not hold 1938"
+        ]
+        .map(|found| format!("{TOPIC}:{found}; look whether it was copied wrong"))
     );
     let (_, stderr) = fixture.ok("2026-02-01", &["health"]);
     assert!(

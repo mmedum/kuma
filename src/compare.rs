@@ -141,6 +141,8 @@ struct Unit {
     line: usize,
     text: String,
     sources: BTreeSet<PathBuf>,
+    /// The other files that it links to. A number can come from one of them.
+    others: BTreeSet<PathBuf>,
 }
 
 /// One line for each paragraph or list item of the files that says something else than its
@@ -259,7 +261,6 @@ fn units(path: &Path, text: &str) -> Vec<Unit> {
         .iter()
         .filter(|link| link.form != LinkForm::DoubleBracket)
         .filter_map(|link| Some((link.line, rules::resolve_link(folder, &link.target)?)))
-        .filter(|(_, target)| target.starts_with("sources"))
         .collect();
     let mut units: Vec<Unit> = Vec::new();
     let mut open = false;
@@ -287,6 +288,7 @@ fn units(path: &Path, text: &str) -> Vec<Unit> {
                 line: index + 1,
                 text: String::new(),
                 sources: notes.then(|| path.to_path_buf()).into_iter().collect(),
+                others: BTreeSet::new(),
             });
             open = true;
         }
@@ -295,12 +297,13 @@ fn units(path: &Path, text: &str) -> Vec<Unit> {
                 unit.text.push(' ');
             }
             unit.text.push_str(line.trim());
-            unit.sources.extend(
-                links
-                    .iter()
-                    .filter(|(at, _)| *at == index + 1)
-                    .map(|(_, target)| target.clone()),
-            );
+            for (_, target) in links.iter().filter(|(at, _)| *at == index + 1) {
+                if target.starts_with("sources") {
+                    unit.sources.insert(target.clone());
+                } else {
+                    unit.others.insert(target.clone());
+                }
+            }
         }
     }
     for unit in &mut units {
@@ -378,11 +381,18 @@ impl Sources {
                 _ => unread.push(path.display().to_string()),
             }
         }
-        let missing: Vec<String> = claims
+        let mut missing: Vec<&Claim> = claims
             .iter()
             .filter(|claim| !found.iter().any(|said| said.holds(claim)))
-            .map(Claim::shown)
             .collect();
+        if !missing.is_empty() {
+            for path in &unit.others {
+                let text = inside(tree, path).and_then(|full| fs::read_to_string(full).ok());
+                if let Some(said) = text.map(|text| Said::new(&text)) {
+                    missing.retain(|claim| !said.holds(claim));
+                }
+            }
+        }
         if missing.is_empty() {
             return None;
         }
@@ -402,6 +412,7 @@ impl Sources {
         let what = if quiet {
             "a quote or a number".to_owned()
         } else {
+            let missing: Vec<String> = missing.into_iter().map(Claim::shown).collect();
             missing.join(", ")
         };
         Some(Line {
