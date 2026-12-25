@@ -38,7 +38,7 @@ static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
 /// a PIN counts when it is 4 to 8 digits.
 pub fn passwords(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
-    for pattern in [&PASSWORD, &QUOTED] {
+    for (pattern, quoted) in [(&PASSWORD, false), (&QUOTED, true)] {
         let mut from = 0;
         while let Some(captures) = pattern.captures_at(line, from) {
             let (Some(cue), Some(word)) = (captures.get(1), captures.get(2)) else {
@@ -49,11 +49,8 @@ pub fn passwords(line: &str) -> Vec<&str> {
                 value = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
                 (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
             } else {
-                // The end of a sentence is no symbol: "The password is wrong."
-                value
-                    .trim_matches(['.', ',', ';', ':', '?', ')', ']', '}', '*', '_'])
-                    .chars()
-                    .any(|c| !c.is_alphabetic())
+                let word = if quoted { value } else { spoken(value) };
+                word.chars().any(|c| !c.is_alphabetic())
                     && !value
                         .chars()
                         .all(|c| matches!(c, '*' | '.' | 'x' | 'X' | '•'))
@@ -66,6 +63,18 @@ pub fn passwords(line: &str) -> Vec<&str> {
         }
     }
     found
+}
+
+/// A word without the end of its sentence and the emphasis around it, because no symbol of the
+/// password stands there: "The password is **wrong**."
+fn spoken(value: &str) -> &str {
+    let word = value.trim_end_matches(['.', ',', ';', ':', '?', ')', ']', '}']);
+    let plain = word.trim_end_matches(['*', '_']);
+    if plain == word {
+        word
+    } else {
+        plain.trim_start_matches(['*', '_'])
+    }
 }
 
 #[cfg(test)]
@@ -117,6 +126,9 @@ mod tests {
             ("{\"pin code\":\"4821\"}", vec!["4821"]),
             ("{\"kodeordet\":\"sol-skin\"}", vec!["sol-skin"]),
             ("Password: solskin!", vec!["solskin!"]),
+            ("password: .solskin", vec![".solskin"]),
+            ("password: _solskin", vec!["_solskin"]),
+            ("{\"password\":\"solskin.\"}", vec!["solskin."]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");
         }

@@ -813,16 +813,26 @@ fn follows_in(nodes: &[Node], at: usize, name: &str) -> bool {
     })
 }
 
-/// The sign that keeps the number of a raised or lowered element apart from the number before it.
+/// What keeps the first number of an element apart from the number before it.
 fn sign_before(nodes: &[Node], at: usize) -> Option<char> {
-    let name = nodes[at].element.as_ref().map(Element::name)?;
-    let within = |names: &[&str]| names.iter().any(|name| follows_in(nodes, at, name));
-    if name == "sup" || within(&["msup", "msubsup", "mover", "munderover", "mmultiscripts"]) {
-        Some('^')
-    } else if name == "sub" || within(&["msub", "munder", "mroot"]) {
-        Some('_')
-    } else {
-        None
+    match nodes[at].element.as_ref()?.name() {
+        "sup" => return Some('^'),
+        "sub" => return Some('_'),
+        "mfrac" | "msqrt" | "mroot" => return Some(' '),
+        _ => {}
+    }
+    let above = &nodes[nodes[at].parent?];
+    let place = above
+        .children
+        .iter()
+        .filter(|child| nodes[**child].element.is_some())
+        .position(|child| *child == at)?;
+    match (above.element.as_ref()?.name(), place) {
+        ("msup" | "mover", 1) | ("msubsup" | "munderover", 2) => Some('^'),
+        ("msub" | "munder" | "mroot" | "msubsup" | "munderover", 1) => Some('_'),
+        // The base, then pairs of a lowered and a raised part.
+        ("mmultiscripts", 1..) => Some(if place % 2 == 1 { '_' } else { '^' }),
+        _ => None,
     }
 }
 
@@ -990,6 +1000,14 @@ mod tests {
                  <math><mmultiscripts><mn>10</mn><none/><mn>6</mn></mmultiscripts></math>, \
                  <math><mroot><mn>8</mn><mn>3</mn></mroot></math>",
                 "∑i=1^10, ∫0^1, 10^6, 8_3\n",
+                0,
+            ),
+            (
+                "<math><msubsup><mn>10</mn><mn>2</mn><mn>3</mn></msubsup></math>, \
+                 <math><mmultiscripts><mn>10</mn><mn>6</mn><none/></mmultiscripts></math>, \
+                 <math><mn>5</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></math>, \
+                 <math><mn>2</mn><msqrt><mn>3</mn></msqrt></math>",
+                "10_2^3, 10_6, 5 1/2, 2 3\n",
                 0,
             ),
             (
