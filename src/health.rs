@@ -395,14 +395,7 @@ fn old_proposals(
 
 /// The day on which each line of a file got its words, from the first line on.
 fn days_of_lines(store: &Path, commit: &str, path: &Path) -> Result<Vec<String>, Error> {
-    // The owner can name a list of commits to skip that this store does not hold.
-    let arguments = [
-        "blame",
-        "--ignore-revs-file=",
-        "--line-porcelain",
-        commit,
-        "--",
-    ];
+    let arguments = ["blame", "--line-porcelain", commit, "--"];
     let arguments = arguments.map(OsStr::new);
     let blame = save::git_ok(store, arguments.into_iter().chain([path.as_os_str()]))?;
     let mut days = Vec::new();

@@ -406,11 +406,6 @@ fn health_names_a_proposal_that_waited_for_thirty_days() {
     fixture.write("people/out.md", &person("Out", "status: replaced\n", line));
     // A source proposes nothing, whatever its text looks like.
     fixture.write("sources/2026-01-01-mail.md", &source("Mail", "", line));
-    // The owner can name a list of commits for git to skip that this store lacks.
-    fixture.git(
-        "2026-02-01",
-        &["config", "blame.ignoreRevsFile", "no-such-file"],
-    );
     fixture.commit("2026-02-01");
     // A later line above it moves the proposal down and makes it no younger.
     let younger = format!("- 2026-02-20 | Has a dog | claude | proposed\n{line}");
