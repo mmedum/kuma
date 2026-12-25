@@ -169,11 +169,16 @@ fn look(store: &Path, tells: bool) -> Result<Refreshed, Error> {
 /// The lines of the news whose commit the branch holds. A move that stopped leaves a line of a
 /// commit that never came.
 fn held<'a>(store: &Path, content: &'a str) -> impl Iterator<Item = &'a str> {
-    content.lines().filter(move |line| {
-        let commit = line.split(' ').next().unwrap_or_default();
-        save::git(store, ["merge-base", "--is-ancestor", commit, "HEAD"])
-            .is_ok_and(|output| output.status.success())
-    })
+    content
+        .lines()
+        .filter(move |line| !lacks(store, line.split(' ').next().unwrap_or_default()))
+}
+
+/// Whether the branch is known not to hold `commit`. When git cannot tell, the news stay, because
+/// nothing brings lost news back.
+fn lacks(store: &Path, commit: &str) -> bool {
+    save::git(store, ["merge-base", "--is-ancestor", commit, "HEAD"])
+        .is_ok_and(|output| output.status.code() == Some(1))
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Error> {
@@ -227,7 +232,7 @@ fn forward(store: &Path, begun: &save::Begun) -> Result<(), Stop> {
         lines.pop();
         if moved.is_err() {
             // Git can fail after it moved the branch, and the news then hold.
-            if pull::commit_id(store, "HEAD")? != sides.other {
+            if lacks(store, &sides.other) {
                 write(&path, &lines.join("\n"))?;
             }
         } else if is_small(store, &sides.other, &files) {
@@ -360,7 +365,8 @@ fn fetch(store: &Path, end: Instant) -> Result<Option<String>, Error> {
         if Instant::now() >= end {
             stop(&mut child);
             return Ok(Some(
-                "the fetch took too long, and only a save that changes something fetches without a limit".to_owned(),
+                "the fetch took too long, and the next save of a change fetches without a limit"
+                    .to_owned(),
             ));
         }
         thread::sleep(Duration::from_millis(20));

@@ -1313,7 +1313,7 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.
 - `kuma` cannot tell that a line says something forgotten in other words, and does not see a forgotten sentence inside a longer line or broken over two lines. It compares a dated line only with dated lines. A short forgotten line, such as "None.", stops a merge when the other machine writes the same one.
 - In a store of 10,000 pages, the text of `kuma start` takes more than 6 seconds. With a slow fetch and a check, the hook can then pass its 10 seconds, and that session starts without the core. The next start tells the news.
-- A fetch that `kuma start` stops can leave a part of the download, `tmp_pack_*`, in the git folder of the store.
+- Each fetch that `kuma start` stops can leave the part that it downloaded, a file `tmp_pack_*`, in the git folder of the store. On a slow connection these files add up until a save fetches.
 - When something ends `kuma start` while it fetches, that fetch and its ssh run on until they end by themselves. They hold no lock.
 - The undo of a move can disturb another git command that holds `index.lock` at that moment.
 - On Windows, a git command does not hold the lock of a `kuma` that was killed. When the next command undoes the move while that git command still runs, a later save can take back a change of the other machine; the git history keeps it.

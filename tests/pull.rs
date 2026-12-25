@@ -2078,7 +2078,7 @@ fn a_session_start_waits_three_seconds_for_the_remote() {
     let begin = std::time::Instant::now();
     let text = m.start("one");
     let line = format!(
-        "{MISSING}the fetch took too long, and only a save that changes something fetches without a limit.\n"
+        "{MISSING}the fetch took too long, and the next save of a change fetches without a limit.\n"
     );
     assert!(text.contains(&line), "{text}");
     assert!(
@@ -2410,23 +2410,32 @@ fn a_reason_holds_no_character_that_nobody_sees() {
 
 #[test]
 fn news_stay_when_git_fails_after_the_move() {
-    let m = Machines::with(&[]);
-    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
-    // The first look at the branch after the merge fails.
-    let moved = m.path("moved");
-    let moved = moved.display();
-    let path = m.git_that(
-        "*' merge --quiet --ff-only '*|*' rev-parse '*' HEAD'*",
-        &format!(
-            "case \" $* \" in *' merge '*) \"$git\" \"$@\"; touch '{moved}'; exit 0;; esac; if [ -e '{moved}' ]; then rm '{moved}'; exit 1; fi"
+    for (what, pattern, script) in [
+        (
+            "the first look at the branch after the merge fails",
+            "*' merge --quiet --ff-only '*|*' rev-parse '*' HEAD'*",
+            "case \" $* \" in *' merge '*) \"$git\" \"$@\"; touch \"$HOME/moved\"; exit 0;; esac; if [ -e \"$HOME/moved\" ]; then rm \"$HOME/moved\"; exit 1; fi",
         ),
-    );
-    let run = m.kuma_with("one", &[("PATH", &path)], &["start", "core"]);
-    let text = run.is(0).out;
-    assert_eq!(m.head("one"), m.remote());
-    assert!(text.contains("Another machine changed 1 file. "), "{text}");
-    assert!(
-        text.contains("New saves of another machine can be missing here: "),
-        "{text}"
-    );
+        (
+            "somebody commits after the merge",
+            "*' merge --quiet --ff-only '*",
+            "\"$git\" \"$@\"; exec \"$git\" -C \"$HOME/one\" commit -q --allow-empty --no-verify -m Mine",
+        ),
+        (
+            "git cannot tell whether the branch holds the commit",
+            "*' merge-base --is-ancestor '*",
+            "exit 128",
+        ),
+    ] {
+        let m = Machines::with(&[]);
+        m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
+        let path = m.git_that(pattern, script);
+        let run = m.kuma_with("one", &[("PATH", &path)], &["start", "core"]);
+        let text = run.is(0).out;
+        assert_eq!(m.read("one", "hot.md"), m.core("Two."), "{what}");
+        assert!(
+            text.contains("Another machine changed 1 file. "),
+            "{what}: {text}"
+        );
+    }
 }
