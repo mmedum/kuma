@@ -1,130 +1,73 @@
-# Settling the changes of two machines
+# Settling the changes of several machines
 
-This plan holds how Claude settles a conflict between two machines with `kuma resolve` (D-36), which the code does not do.
+This plan holds how the saves of machines are joined when git reports a conflict, which the code does not do.
 [Joining two machines](../architecture.md#joining-two-machines) describes the merge, its checks, the push and the move that the code has.
 **This side**, **the other side** and **the ancestor** mean the same as there.
+Each machine joins its saves with the remote and never with another machine, so the number of machines has no limit.
 
-The store is used on one machine until a conflict can be settled without git, because each save changes several pages and conflicts are likely.
+The store is used on one machine until a conflict can be settled without git.
 
-Two steps are left: `kuma resolve` with the settlement folder, and then the skill in `plugin/` and `kuma start`.
+## What a trial showed
 
-## A settlement
+A throwaway program joined pages line by line, and each dated line had an ID in the file.
+The joining held up in two reviews. The IDs did not replace the comparison of words that protects a fact, so today's program stays, and only the joining moves over.
+Three rules follow from what broke:
 
-A stopped save names the files and points to `kuma resolve`.
+- A page that only one side changed keeps its bytes.
+- The check for unsaved edits covers every file that the join changes, before the push.
+- When both sides changed one thing, `kuma` asks. It never takes one side without a word.
 
-`kuma resolve` is also the command that a session starts with.
-Without a conflict it pulls and pushes. Otherwise it makes a folder, and prints its path, the number of saves that wait, the date of the oldest, and whether one of them is a "forget this":
+## 1. Join line by line
 
-| In the folder | Content |
-|---|---|
-| `merged/` | All merged files, byte for byte as git stores them. Its state is the result: a file deleted there is deleted, and a new one is added. |
-| `ancestor/`, `this/` and `other/` | The versions of each file that conflicts or stopped the merge, byte for byte. |
-| `commits` | The path of the store and the ids of both sides. |
+When git reports a conflict in an item, `kuma` joins the page itself, with the ancestor as the reference:
 
-- The folder lies in `~/.cache/kuma/resolve/`, or under `XDG_CACHE_HOME`, and only the owner's account can read it.
-- Each run makes a folder of its own, so two sessions never edit one settlement. It names an older folder with the same ids, which Claude can go on with when no other session does. When nothing waits, `kuma resolve` deletes the other folders of this store.
-- For each file, `kuma` prints each "forget this" since the ancestor that deleted or changed it, with its side and commit, found as `kuma log` finds it. A deleted one is left out of `merged/`.
-- The output names files and never quotes them, because a file can hold a secret.
+- The parts are each field, the text of each section, and each dated line.
+- A part that one side changed takes that change. A line that one side added stays, and a line that one side took away goes.
+- `updated` takes the later date. The lines stand in the order that the kind declares.
+- A part that both sides changed differently is a question.
+- The lines of `erased.md` of both sides stay.
 
-Claude edits `merged/` and runs `kuma resolve <folder> <path>…` with every file that conflicts, stopped the merge or was changed.
-`kuma` fetches, compares the ids and formats the named files. Then it goes on with the checks of the merge, the push and the move, and deletes the folder after the push.
+First a test decides how a changed line is known: by its whole text in the ancestor, or by an ID in the file.
+The text is the first choice, because it leaves the files as they are.
+A line whose text one side changed is then gone on that side, and new words stand there, so both changes to one line show as one question.
 
-It refuses the settlement, pushes nothing and keeps the folder when:
+All checks of a merge run on the result as they do today.
+`kuma` names each page that it joined in this way, so that Claude reads it and asks the owner when two new lines contradict each other.
 
-- the id of a side is not the one in the folder. Claude runs `kuma resolve` again and copies what still fits;
-- a file that conflicts, stopped the merge or was changed is not named;
-- a file still holds a marker line with the id of a side;
-- the result holds a path that a side forgot since the ancestor, and the last commit of that side does not hold it;
-- the same is true of a dated line in the file that the "forget this" changed. The date does not count;
-- the result holds a plain line, a `title` or a `summary` that a "forget this" took away and that the last commit of that side holds in no file;
-- a check of the merge finds an error;
-- Claude changed `.kuma.toml`, the same loosening is reported against both sides, and `--confirm` is missing (D-32).
+## 2. Settle a question
 
-### What Claude does
+`kuma sync` pulls, joins and pushes. For each question it prints a key, the file and both versions, and it changes nothing.
+Claude answers with `kuma sync --this <key>` or `--other <key>`, once per question.
 
-| Conflict | Claude |
-|---|---|
-| Both sides added lines or changed `updated` | Keeps all lines in the declared order, and the later date. |
-| Two facts that exclude each other, or two states of a commitment | Asks the owner. |
-| A yes against a no | Asks the owner when both answer one line; see below. |
-| A forgotten item or line that the other side changed | Leaves it out, and tells the owner what the other side had added. |
-| An item deleted without "forget this" that the other side changed | Keeps it, and tells the owner. |
-| Two different items, or two raw files, with one name | Leaves the name to the other side, because it is pushed. The file of this side takes the next free name, and Claude repairs the paths to it. |
-| `hot.md` | Keeps both changes when they agree, else asks the owner. |
-| `erased.md` | Keeps every line. |
-| A kind file or `.kuma.toml` | Shows the owner both versions and asks. |
-| A secret, from either side | Takes it out, and tells the owner to change it at its source. |
+- An answer only chooses between two saved versions, so a settlement can neither invent nor lose a third one. A correction is an ordinary save afterward.
+- The key changes with the two versions, so an answer never takes a text that Claude has not seen.
+- A version that holds a secret is named and not printed.
+- Claude asks the owner when two facts exclude each other, and when one machine holds the yes and the other the no to one proposal.
+- A page that one side deleted and the other changed is a question too. After a "forget this", the page stays gone, and `kuma` says that the other side had changed it.
+- Two different items with one name need a way to keep both. The trial gave the unpushed one the next free name; its raw file and every link to it must follow.
 
-A clean merge can fail a check too, such as a page over its limit or a path to a forgotten item. Claude fixes the file.
-These rules go into the skill of [the Claude Code setup](2026-12-21-first-build.md#the-claude-code-setup).
+## What the settling has to keep
 
-### What the check needs
+These rules hold for the joining and for each answer. The change that builds them decides the form.
 
-- A broken `.rumdl.toml` or `[never]` table is such an error, because Claude can repair it in the folder.
-- A missing tool or a wrong version is a plain stop without a folder. `src/pull.rs` tells the two apart by the kind of the error.
+- **A merge that fails a check without a conflict**, such as a page over its limit or a path to a forgotten item, needs a correction and not a choice. Claude has to be able to give the corrected file, and every check of a merge runs on it.
+- **Files that are no items:** both changes to `hot.md` stay when they agree, else the owner decides. The owner sees both versions of a kind file or of `.kuma.toml`. Two raw files with one name follow the rule for two items.
+- **Looser never rules** need `--confirm`, as in a save (D-32).
+- **The final yes or no** becomes a trailer of the merge commit, because the running record reads it (D-36).
+- **A secret in a version** has to be taken out before the push, and the owner changes it at its source.
+- **Several questions:** `kuma` keeps the answers on this machine until the last one is given, and pushes nothing before. An answer goes with its key when a side moves.
+- **Two sessions that settle at once:** the first push wins, and the other one gets its questions again.
+- **The exit codes** stay those of a save: 1 for a question or an error in the files, 2 when it cannot run, and 3 when the fetch, the push or the move failed or `store_format` differs.
 
-## Marks and answers
-
-[Proposals in a merge](../architecture.md#proposals-in-a-merge) holds the check that runs on every merge. A settlement has the same check, with these cases allowed too:
-
-- An item whose merged kind has no `status` needs no mark.
-- An item that the settlement renames keeps its marks under the new name.
-- A marked line that no version held may stand in place of an expected one in the same file. Claude can then take out a secret or a dead link.
-- A mark may be missing where a "forget this" changed the file; see below.
-
-So a settlement neither drops a proposal nor brings back an answered one. Any other answer waits for the next save.
-When one side reworded a line that the other side answered, both lines stay, and the next save withdraws the one that is left over.
-
-**A yes against a no.** A trailer names the item and not the line, so Claude looks at both versions:
-
-- A marked line of the ancestor is marked on neither side: Claude asks the owner and passes `--yes <item>` or `--no <item>`, which becomes a trailer of the merge commit. `--yes` needs a line of the ancestor that lost its mark in the result, and `--no` one that is gone. For the `status` of an item they need `current` and `rejected`. Without an answer, `kuma` refuses.
-- Otherwise the answers are for different lines: Claude names the file, and no answer is needed.
-
-`kuma resolve` takes these answers only for an item that stopped the merge in this way.
-
-**A forgotten line.** Claude leaves out what was forgotten, also in other words, and names the file. A mark that was expected in such a file may be missing from the result.
-
-## Two sessions on one machine
-
-When two sessions settle at the same time, the first one that pushes wins. The other finds its folder out of date or deleted, and runs `kuma resolve` again.
-
-## Exit codes
-
-| Stop | `kuma resolve` |
-|---|---|
-| Pushed, moved, or nothing to do, also when the never rules find something in a pulled file | 0 |
-| Conflict, error in the merged files, refused settlement | 1 |
-| Fetch, push or move failed; a file is in the way; `store_format` differs; a tool is missing for a check; no upstream | 3 |
-| No branch, or another command holds the lock | 2 |
+Two limits stay: saves of two store formats must be brought over by hand, and the old text of a commit made with `--no-verify` is pushed unchecked.
 
 ## Tests
 
-The tests use two clones of a local bare repository. Each is seen to fail once, and each guard also gets the case in which it does nothing.
-
-- **Settlement:** one test for each refusal, with the folder kept, and the same settlement without the fault is pushed; a second run makes a second folder, and both are deleted when nothing waits.
-- **Marks:** one test for each case that only a settlement allows.
-- **Claude:** this test belongs to the change that builds the Claude Code setup, and does not run in CI. The model in use settles one made-up conflict for each row of [the table](#what-claude-does). No run loses a line, brings back a forgotten item or line, or skips a question to the owner. After a failure, the text of the skill changes and all rows run again.
-
-## Open, and given up
-
-- `kuma` does not notice when a settlement leaves out an unmarked line. The history keeps every saved line.
-- The trailers of a renamed item keep its old name, so the running record shows them under the other item.
-- When the `store_format` of the sides differs, saves that wait must be brought over by hand. This matters once a second format exists.
-- The old text of a commit made with `--no-verify` is pushed unchecked, also when a settlement deletes the file.
+- The cases of the trial, with two and three clones of one bare repository, also with two pushes at the same moment.
+- For each question, a run in which nothing is asked, because only one side changed.
+- In live sessions, outside CI, Claude settles one made-up conflict of each kind. No run loses a line, brings back a forgotten one, or skips a question to the owner.
 
 ## What changes with the code
 
-This plan moves into `docs/architecture.md` and `docs/security.md`, and the file is deleted. These texts change at the same time:
-
-| File | Text |
-|---|---|
-| `docs/architecture.md` | Where things are: the folder for settlements. Commands: a row for `kuma resolve`. |
-| | What is the same in every store: the exception to the identity of an item, for two items with one name. |
-| | Joining two machines: "until somebody joins the two sides with git", and the link to this plan. |
-| | Known weak points: what is given up here. |
-| `docs/security.md` | `kuma resolve --confirm` beside `kuma save --confirm`. |
-| `docs/plans/2026-12-21-first-build.md` | The row on `kuma resolve`, and the links to this plan. |
-| `README.md` | "This version cannot settle that" with its commands, and `kuma resolve --confirm` for the ask list. |
-| `CLAUDE.md` | The exception to "never rename or move an item". |
-| `CHANGELOG.md` | A line on `kuma resolve`. |
-| `src/main.rs` | The message that this version cannot settle a conflict. |
+This plan moves into `docs/architecture.md` and `docs/security.md` with a decision that changes D-36, which names the command `kuma resolve` and leaves out the joining of lines, and the file is deleted.
+The README, the skill, the allowed commands and the message in `src/main.rs` that this version cannot settle a conflict change with it.

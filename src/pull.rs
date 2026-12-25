@@ -73,7 +73,7 @@ impl From<Sync> for Pull {
 }
 
 /// Why a pull stopped.
-enum Stop {
+pub(crate) enum Stop {
     /// Something that a later try can get past.
     Retry(String),
     /// A conflict, or an error in the joined files.
@@ -179,7 +179,7 @@ fn join(store: &Path, begun: &Begun, found: &mut Checked) -> Result<Sync, Stop> 
     Ok(Sync::Pushed)
 }
 
-fn commit_id(store: &Path, name: &str) -> Result<String, Error> {
+pub(crate) fn commit_id(store: &Path, name: &str) -> Result<String, Error> {
     let name = format!("{name}^{{commit}}");
     Ok(git_ok(store, ["rev-parse", "--verify", &name])?
         .trim()
@@ -187,12 +187,12 @@ fn commit_id(store: &Path, name: &str) -> Result<String, Error> {
 }
 
 /// The full name of the branch that the store is on.
-fn branch(store: &Path) -> Result<String, Error> {
+pub(crate) fn branch(store: &Path) -> Result<String, Error> {
     Ok(git_ok(store, ["symbolic-ref", "HEAD"])?.trim().to_owned())
 }
 
 /// The last commit that both sides share.
-fn ancestor(store: &Path, this: &str, other: &str) -> Result<String, Stop> {
+pub(crate) fn ancestor(store: &Path, this: &str, other: &str) -> Result<String, Stop> {
     let output = git(store, ["merge-base", "--all", this, other])?;
     // Exit 1 means that the two share none.
     if !matches!(output.status.code(), Some(0 | 1)) {
@@ -254,9 +254,8 @@ fn names<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> String {
     names.join(", ")
 }
 
-/// Pushes `commit` to the branch that the store pulls from. Git refuses when the remote holds a
-/// commit that this one does not.
-fn push(store: &Path, branch: &str, commit: &str) -> Result<(), Stop> {
+/// The remote and the branch there that `branch` pulls from.
+pub(crate) fn upstream(store: &Path, branch: &str) -> Result<(String, String), Error> {
     let upstream = git_ok(
         store,
         [
@@ -266,9 +265,16 @@ fn push(store: &Path, branch: &str, commit: &str) -> Result<(), Stop> {
         ],
     )?;
     let (remote, name) = upstream.trim_end().split_once('\0').unwrap_or_default();
+    Ok((remote.to_owned(), name.to_owned()))
+}
+
+/// Pushes `commit` to the branch that the store pulls from. Git refuses when the remote holds a
+/// commit that this one does not.
+fn push(store: &Path, branch: &str, commit: &str) -> Result<(), Stop> {
+    let (remote, name) = upstream(store, branch)?;
     git_ok(
         store,
-        ["push", "--quiet", remote, &format!("{commit}:{name}")],
+        ["push", "--quiet", &remote, &format!("{commit}:{name}")],
     )
     .map(|_| ())
     .map_err(|error| Stop::Retry(format!("the push failed: {error}")))
@@ -276,7 +282,7 @@ fn push(store: &Path, branch: &str, commit: &str) -> Result<(), Stop> {
 
 /// Stops when another version of the store format is on one side, because one program cannot check
 /// the joined files of both.
-fn refuse_other_format(store: &Path, sides: &Sides) -> Result<(), Stop> {
+pub(crate) fn refuse_other_format(store: &Path, sides: &Sides) -> Result<(), Stop> {
     let format = |commit: &str| -> Result<Option<i64>, Error> {
         let files = save::files_at(store, commit, |path| path == Path::new(STORE_FILE))?;
         let text = files.first().map(|(_, bytes)| save::text(bytes));
@@ -390,7 +396,7 @@ fn check_merged(store: &Path, sides: &Sides, tree: &str, found: &mut Checked) ->
 
 /// Looks for secrets and hidden characters in the files that another machine changed, puts what
 /// it finds into `found`, and says so. The store already holds the files.
-fn look_at_pulled(store: &Path, from: &str, to: &str, found: &mut Checked) -> String {
+pub(crate) fn look_at_pulled(store: &Path, from: &str, to: &str, found: &mut Checked) -> String {
     let report = changed(store, from, to).and_then(|files| {
         let files: Vec<PathBuf> = files.into_iter().collect();
         let snapshot = Snapshot::of_tree(store, to)?;
@@ -516,7 +522,13 @@ fn refuse_clashes(store: &Path, incoming: &BTreeSet<PathBuf>) -> Result<(), Stop
 }
 
 /// Brings the store folder and its branch from `this` to `target`, which descends from it.
-fn move_to(store: &Path, begun: &Begun, on: &str, this: &str, target: &str) -> Result<(), Stop> {
+pub(crate) fn move_to(
+    store: &Path,
+    begun: &Begun,
+    on: &str,
+    this: &str,
+    target: &str,
+) -> Result<(), Stop> {
     let git_dir = &begun.git_dir;
     refuse_clashes(store, &changed(store, this, target)?)?;
     if branch(store)? != on || commit_id(store, "HEAD")? != this {

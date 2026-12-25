@@ -35,7 +35,7 @@ kuma new source --title "Shed plan" --summary "The drawing." --origin external -
 kuma list              # Print every item with its title and summary.
 kuma log --days 7              # Print the running record of the last 7 days, derived from git.
 kuma health            # Print what to look at in the whole store, and what changed since the last health check.
-kuma start             # Print what Claude reads when a session starts. It changes nothing.
+kuma start             # Print what Claude reads when a session starts, after it fetched the newest saves of your other machines.
 ```
 
 `kuma save` exits 0 when it saved or when nothing changed, 1 when a check refuses the change, 2 when it cannot run, and 3 when the pull or the push failed or the changes of two machines do not fit together.
