@@ -34,7 +34,7 @@ pub(crate) struct Commit {
     pub(crate) id: String,
     pub(crate) parents: Vec<String>,
     /// The markdown files that the commit changes; none for a merge commit.
-    changed: Vec<String>,
+    pub(crate) changed: Vec<String>,
     date: String,
     pub(crate) events: Vec<Event>,
     /// Whether the owner said "forget this": the commit adds a line to `erased.md`.

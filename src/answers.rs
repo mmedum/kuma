@@ -402,6 +402,13 @@ impl Version {
             .collect()
     }
 
+    /// Whether a proposed line with these parts, as [`Version::waiting`] gives them, holds as a fact
+    /// here, also with another date.
+    pub(crate) fn states(&self, words: &[String]) -> bool {
+        let mut facts = self.lines.iter().filter(|line| line.is_unmarked());
+        facts.any(|line| line.parts[1..] == words[1..])
+    }
+
     /// Each line as its parts without the date and the mark, so that a line whose date was renewed
     /// or whose proposal was answered is known again.
     pub(crate) fn undated(&self) -> BTreeSet<Vec<String>> {

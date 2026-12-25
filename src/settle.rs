@@ -176,7 +176,6 @@ pub(crate) fn settle(
         questions.extend(asked.into_iter().map(|(question, _)| question));
     }
     known.extend(questions.iter().map(|question| question.key.clone()));
-    keep(store, sides, given, known, answers)?;
     if !unfit.is_empty() {
         return Err(Stop::Unsettled(format!(
             "both machines have another file under the name {}, and kuma cannot keep both",
@@ -189,7 +188,6 @@ pub(crate) fn settle(
         .map(|question| question.path.clone())
         .collect();
     if !open.is_empty() {
-        refuse_unknown(given, known)?;
         return Err(Stop::Unsettled(format!(
             "the changes of both machines to {} do not fit together",
             pull::names(&open)
@@ -239,11 +237,11 @@ fn join_parts(
     // Without a question about it, nobody would choose between the yes and the no.
     if let Some(opposed) = contested.answers.get(path) {
         // A question about another proposal of the page is not enough.
-        let mut covered: usize = 0;
-        for (_, old) in asked.iter() {
-            covered += opposed.answers(Some(old)).len();
-        }
-        return (covered >= opposed.answers(None).len()).then_some(text);
+        let covered: BTreeSet<_> = asked
+            .iter()
+            .flat_map(|(_, old)| opposed.answers(Some(old)).into_keys())
+            .collect();
+        return (covered.len() == opposed.answers(None).len()).then_some(text);
     }
     (!asked.is_empty() || !contested.doubtful.contains(path)).then_some(text)
 }
@@ -282,7 +280,7 @@ fn final_answer(
     for (question, old) in asked {
         let is_whole = question.part == whole(contested, path);
         let side = question.answer;
-        for (this, other) in opposed.answers((!is_whole).then_some(old)) {
+        for (this, other) in opposed.answers((!is_whole).then_some(old)).into_values() {
             finals.push(if side? == Side::This { this } else { other });
         }
     }
@@ -494,19 +492,13 @@ fn stored(store: &Path, sides: &Sides) -> Result<BTreeMap<String, Side>, Error> 
     Ok(lines.filter_map(read).collect())
 }
 
-/// Keeps the answers until the machines are joined, under the last commit that both share. An
-/// answer to no question is not kept.
-fn keep(
-    store: &Path,
-    sides: &Sides,
-    given: &[(Side, String)],
-    known: &BTreeSet<String>,
-    mut answers: BTreeMap<String, Side>,
-) -> Result<(), Error> {
-    answers.retain(|key, _| known.contains(key) || !given.iter().any(|(_, given)| given == key));
-    if answers.is_empty() {
+/// Keeps the answers until the machines are joined, under the last commit that both share.
+pub(crate) fn keep(store: &Path, sides: &Sides, given: &[(Side, String)]) -> Result<(), Error> {
+    if given.is_empty() {
         return Ok(());
     }
+    let mut answers = stored(store, sides)?;
+    answers.extend(given.iter().map(|(side, key)| (key.clone(), *side)));
     let mut text = format!("{}\n", sides.ancestor);
     for (key, side) in &answers {
         let _ = writeln!(text, "{} {key}", side.option());

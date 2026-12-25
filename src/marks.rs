@@ -35,11 +35,14 @@ pub(crate) struct Opposed(BTreeMap<Vec<String>, (Answer, Answer)>);
 
 impl Opposed {
     /// Both answers to each proposal that an old text holds, or to each one without a text.
-    pub(crate) fn answers(&self, old: Option<&Version>) -> Vec<(Answer, Answer)> {
+    pub(crate) fn answers(
+        &self,
+        old: Option<&Version>,
+    ) -> BTreeMap<&Vec<String>, (Answer, Answer)> {
         let waiting = old.map(Version::waiting);
         let is_in = |words: &Vec<String>| waiting.as_ref().is_none_or(|old| old.contains(words));
         let found = self.0.iter().filter(|(words, _)| is_in(words));
-        found.map(|(_, answers)| *answers).collect()
+        found.map(|(words, answers)| (words, *answers)).collect()
     }
 }
 
@@ -321,35 +324,89 @@ fn blobs(store: &Path, objects: &[String]) -> Result<Vec<Version>, Error> {
         .collect())
 }
 
-/// The answer that `commits`, newest first, gave to each proposal of an item. A trailer names the item
-/// and not the proposal, so the answer belongs to what its commit took away. The answer on a merge
-/// settles a yes against a no.
-fn last_answers(
-    store: &Path,
-    commits: &[Commit],
-    file: &str,
-) -> Result<BTreeMap<Vec<String>, Answer>, Error> {
-    let mut given: BTreeMap<Vec<String>, Vec<Answer>> = BTreeMap::new();
-    let mut settled = None;
-    for commit in commits {
-        let mut events = commit.events.iter().filter(|event| event.path == file);
-        let Some(answer) = events.find_map(answer_of) else {
-            continue;
-        };
-        let [parent] = &commit.parents[..] else {
-            settled = settled.or(Some(answer));
-            continue;
-        };
-        let objects = [parent, &commit.id].map(|id| format!("{id}:{file}"));
-        let versions = blobs(store, &objects)?;
-        for words in versions[0].waiting().difference(&versions[1].waiting()) {
-            given.entry(words.clone()).or_default().push(answer);
+/// An answer to each proposal of an item that does not wait anymore.
+type Given = BTreeMap<Vec<String>, Answer>;
+
+/// The last answer to each proposal of an item after `commits`, which come newest first.
+fn last_answers(store: &Path, commits: &[Commit], file: &str) -> Result<Given, Error> {
+    let ids: BTreeSet<&String> = commits.iter().map(|commit| &commit.id).collect();
+    let mut known: BTreeMap<&String, Given> = BTreeMap::new();
+    let mut open: Vec<&Commit> = commits.iter().rev().collect();
+    // The clocks of two machines differ, so a commit can come before its parent.
+    while !open.is_empty() {
+        let mut later = Vec::new();
+        for commit in open {
+            let mut parents = commit.parents.iter();
+            if parents.any(|id| ids.contains(id) && !known.contains_key(id)) {
+                later.push(commit);
+                continue;
+            }
+            let given = answers_after(store, commit, file, &known)?;
+            known.insert(&commit.id, given);
         }
+        open = later;
     }
-    let last = given.into_iter().filter_map(|(words, answers)| {
-        let is_split = answers.contains(&Answer::Yes) && answers.contains(&Answer::No);
-        let last = settled.filter(|_| is_split).or(answers.first().copied())?;
-        Some((words, last))
+    let last = commits.first().and_then(|commit| known.remove(&commit.id));
+    Ok(last.unwrap_or_default())
+}
+
+/// The answers after one commit. A trailer names the item and not the proposal, so the answer of a
+/// save belongs to what the save took away.
+fn answers_after(
+    store: &Path,
+    commit: &Commit,
+    file: &str,
+    known: &BTreeMap<&String, Given>,
+) -> Result<Given, Error> {
+    let before: Vec<Given> = commit
+        .parents
+        .iter()
+        .map(|id| known.get(id).cloned().unwrap_or_default())
+        .collect();
+    let answer = commit
+        .events
+        .iter()
+        .filter(|event| event.path == file)
+        .find_map(answer_of);
+    let ids = std::iter::once(&commit.id).chain(&commit.parents);
+    let objects: Vec<String> = ids.map(|id| format!("{id}:{file}")).collect();
+    if let [before] = &before[..] {
+        let mut given = before.clone();
+        if commit.changed.iter().any(|changed| changed == file) {
+            let versions = blobs(store, &objects)?;
+            let waiting = versions[0].waiting();
+            for words in versions[1].waiting().difference(&waiting) {
+                given.extend(answer.map(|answer| (words.clone(), answer)));
+            }
+            given.retain(|words, _| !waiting.contains(words));
+        }
+        return Ok(given);
+    }
+    let all: BTreeSet<&Vec<String>> = before.iter().flat_map(BTreeMap::keys).collect();
+    if all.is_empty() {
+        return Ok(Given::new());
+    }
+    let versions = blobs(store, &objects)?;
+    let last = all.into_iter().filter_map(|words| {
+        let sides: Vec<Answer> = before
+            .iter()
+            .filter_map(|side| side.get(words).copied())
+            .collect();
+        let first = *sides.first()?;
+        let kept = if sides.iter().all(|side| *side == first) {
+            first
+        } else if let Some(answer) = answer.filter(|answer| sides.contains(answer)) {
+            answer
+        } else if !sides.contains(&Answer::Yes) {
+            Answer::No
+        } else if versions[0].states(words) {
+            Answer::Yes
+        } else {
+            // A yes that corrected the words, or that was about the status, leaves nothing to compare.
+            versions[1..].iter().find(|side| side.states(words))?;
+            *sides.iter().find(|side| **side != Answer::Yes)?
+        };
+        Some((words.clone(), kept))
     });
     Ok(last.collect())
 }

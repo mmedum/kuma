@@ -244,6 +244,11 @@ fn settled(
     both.retain(|file| by_other.contains(file));
     // An answer that led to a later question counts as known, although that question replaced its own.
     let mut known = BTreeSet::new();
+    // A command with an answer to no question stores none of its answers.
+    let keep = |known: &BTreeSet<String>| -> Result<(), Stop> {
+        settle::refuse_unknown(answers, known)?;
+        Ok(settle::keep(store, sides, answers)?)
+    };
     loop {
         questions.clear();
         let settled = settle::settle(
@@ -254,9 +259,16 @@ fn settled(
             &contested,
             answers,
             (&mut *questions, &mut known),
-        )?;
+        );
+        let settled = match settled {
+            Err(stop @ Stop::Unsettled(_)) => {
+                keep(&known)?;
+                return Err(stop);
+            }
+            settled => settled?,
+        };
         let Err(stop) = check_merged(store, sides, &settled, found) else {
-            settle::refuse_unknown(answers, &known)?;
+            keep(&known)?;
             return Ok(settled);
         };
         if matches!(stop, Stop::Retry(_)) {

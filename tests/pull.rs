@@ -3329,6 +3329,141 @@ fn an_answer_counts_for_the_proposal_that_it_was_about() {
     assert_eq!(m.read("one", JANE), titled(&last));
 }
 
+const OAK: &str = "- 2030-01-06 | Oak. | claude";
+const OAK_ASKED: &str = "- 2030-01-06 | Oak. | claude | proposed";
+const ASH: &str = "- 2030-01-05 | Ash. | claude";
+const ASH_ASKED: &str = "- 2030-01-05 | Ash. | claude | proposed";
+
+/// A save with its exit code, or a sync that keeps one side.
+enum Step {
+    Save(
+        &'static str,
+        i32,
+        &'static [&'static str],
+        Option<&'static str>,
+    ),
+    Sync(&'static str, &'static str),
+}
+
+/// Takes the steps, then saves these lines and their answer on a third machine that has seen none of
+/// them. It meets a question exactly when its merge gets a trailer, and keeps its own version.
+fn meets_late(
+    steps: &[Step],
+    (lines, answer): (&[&str], &str),
+    trailer: Option<&str>,
+    last: &[&str],
+) {
+    use Step::{Save, Sync};
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[OAK_ASKED, ASH_ASKED], &[]))]);
+    m.git(".", &["clone", "-q", "remote.git", "three"]);
+    let sync = |store: &str, stays: &str| {
+        let keys = m.kuma(store, &["sync"]).keys();
+        assert!(keys.len() < 2, "{keys:?}");
+        for key in keys {
+            m.kuma(store, &["sync", stays, &key]).is(0);
+        }
+    };
+    for step in steps {
+        match step {
+            Save(store, code, lines, answer) => {
+                let text = page("Jane Doe", lines, &[]);
+                let options: Vec<&str> = answer.iter().flat_map(|it| [*it, JANE]).collect();
+                m.save(store, &[(JANE, &text)], &options).is(*code);
+            }
+            Sync(store, stays) => sync(store, stays),
+        }
+    }
+    let titled =
+        |lines: &[&str]| page("Jane Doe", lines, &[]).replace("aliases: []", "aliases: [Three]");
+    let code = if trailer.is_some() { 3 } else { 0 };
+    m.save("three", &[(JANE, &titled(lines))], &[answer, JANE])
+        .is(code);
+    sync("three", "--this");
+    assert_eq!(m.read("three", JANE), titled(last));
+    assert_eq!(m.head("three"), m.remote());
+    let trailer = trailer.map(|word| format!("\n\n{word}: people/jane-doe.md"));
+    assert_eq!(
+        m.git("three", &["log", "-1", "--format=%B"]),
+        format!(
+            "Merge the saves of another machine{}",
+            trailer.unwrap_or_default()
+        )
+    );
+}
+
+#[test]
+fn a_late_machine_meets_the_last_answer_to_each_proposal() {
+    const YES: Option<&str> = Some("--yes");
+    const NO: Option<&str> = Some("--no");
+    use Step::{Save, Sync};
+    let disputed = |stays| {
+        vec![
+            Save("two", 0, &[ASH_ASKED], NO),
+            Save("one", 3, &[OAK, ASH_ASKED], YES),
+            Sync("one", stays),
+        ]
+    };
+    let mut two_merges = disputed("--this");
+    two_merges.extend([
+        Sync("two", ""),
+        Save("two", 0, &[OAK, ASH], YES),
+        Save("one", 3, &[OAK], NO),
+        Sync("one", "--this"),
+    ]);
+    let mixed = || {
+        vec![
+            Save("two", 0, &[ASH_ASKED], NO),
+            Save("two", 0, &[ASH], YES),
+            Save("one", 3, &[OAK, ASH_ASKED], YES),
+            Save("one", 3, &[OAK], NO),
+            Sync("one", "--other"),
+        ]
+    };
+    let mut again = disputed("--other");
+    again.extend([
+        Save("one", 0, &[OAK_ASKED, ASH_ASKED], None),
+        Save("one", 0, &[OAK, ASH_ASKED], YES),
+    ]);
+    // The lines and the answer of the late machine, the trailer of its merge when it keeps its own
+    // version, or none when it meets no question, and the lines at the end.
+    let two_merges = &two_merges;
+    for (steps, lines, answer, trailer, last) in [
+        // The merge about the ash says nothing about the oak.
+        (two_merges, &[OAK, ASH_ASKED][..], YES, None, &[OAK][..]),
+        (two_merges, &[ASH_ASKED], NO, Some("No"), &[]),
+        // A merge that keeps a yes and a no has no trailer. The question shows the ash too.
+        (&mixed(), &[OAK, ASH_ASKED], YES, Some("Yes"), &[OAK]),
+        (&mixed(), &[OAK_ASKED, ASH], YES, None, &[ASH]),
+        // The yes that stayed corrected the words, so only the trailer tells about it.
+        (
+            &vec![
+                Save("two", 0, &[ASH_ASKED], NO),
+                Save("one", 3, &["- 2030-01-06 | Elm. | claude", ASH_ASKED], YES),
+                Sync("one", "--this"),
+            ],
+            &[ASH_ASKED],
+            NO,
+            Some("No"),
+            &[ASH_ASKED],
+        ),
+        // A yes after the merge.
+        (&again, &[OAK, ASH_ASKED], YES, None, &[OAK, ASH_ASKED]),
+        // A no whose proposal waits again is no answer.
+        (
+            &vec![
+                Save("two", 0, &[ASH_ASKED], NO),
+                Save("two", 0, &[OAK_ASKED, ASH_ASKED], None),
+            ],
+            &[OAK, ASH_ASKED],
+            YES,
+            None,
+            &[OAK, ASH_ASKED],
+        ),
+    ] {
+        meets_late(steps, (lines, answer.unwrap()), trailer, last);
+    }
+}
+
 #[test]
 fn an_answer_does_not_outlive_its_join() {
     let (m, _) = disputed();
@@ -3357,14 +3492,15 @@ fn a_rejected_push_keeps_the_answers_and_a_new_answer_replaces_an_old_one() {
     let (m, _) = disputed();
     let keys = m.kuma("one", &["sync"]).is(1).keys();
     m.kuma("one", &["sync", "--other", &keys[0]]).is(1);
-    // An answer to no question is refused when every question has one, and it is not kept.
+    // A command with an answer to no question keeps none of its answers.
     m.kuma("one", &["sync", "--this", &keys[1], "--this", "0000000000"])
         .is(1)
         .says("no question has the key 0000000000, so no answer was taken");
-    assert_ne!(m.remote(), m.head("one"));
+    assert_eq!(m.kuma("one", &["sync"]).is(1).keys(), [keys[1].clone()]);
     m.write(".", "remote.git/hooks/pre-receive", "#!/bin/sh\nexit 1\n");
     make_executable(&m.path("remote.git/hooks/pre-receive"));
-    m.kuma("one", &["sync", "--this", &keys[0]]).is(3);
+    m.kuma("one", &["sync", "--this", &keys[0], "--this", &keys[1]])
+        .is(3);
     fs::remove_file(m.path("remote.git/hooks/pre-receive")).unwrap();
     m.kuma("one", &["sync"]).is(0);
     let text = m.read("one", JANE);
