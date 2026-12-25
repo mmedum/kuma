@@ -202,6 +202,7 @@ fn trailer_event(line: &str) -> Option<(&'static str, &str)> {
         "Withdraw" => "withdrawn",
         "Used" => "used",
         "Missed" => "missed",
+        "Checked" => "checked",
         _ => return None,
     };
     Some((event, value.trim()))

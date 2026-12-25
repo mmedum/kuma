@@ -132,7 +132,7 @@ pub fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, check::Erro
 }
 
 /// Every file that `doc` points to, with the place where it does.
-fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
+pub(crate) fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
     let mut targets = Vec::new();
     if let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) {
         for field in &fm.fields {

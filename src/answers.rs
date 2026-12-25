@@ -55,12 +55,17 @@ pub struct Notes {
     pub used: Vec<PathBuf>,
     /// The items that Claude created after the owner pointed out a miss.
     pub missed: Vec<PathBuf>,
+    /// The full id of the commit that a finished health check read.
+    pub checked: Option<String>,
 }
 
 impl Notes {
     /// Whether the save carries nothing but files.
     pub fn is_empty(&self) -> bool {
-        self.answers.is_empty() && self.used.is_empty() && self.missed.is_empty()
+        self.answers.is_empty()
+            && self.used.is_empty()
+            && self.missed.is_empty()
+            && self.checked.is_none()
     }
 
     /// The trailers of the commit message, such as `Used: people/jane-doe.md`.
@@ -75,6 +80,11 @@ impl Notes {
             .chain(used)
             .chain(missed)
             .map(|(key, path)| format!("{key}: {}", path.display()))
+            .chain(
+                self.checked
+                    .iter()
+                    .map(|commit| format!("Checked: {commit}")),
+            )
             .collect()
     }
 }
@@ -103,6 +113,33 @@ const WAITING: [&str; 2] = ["proposed", "set-aside"];
 
 /// What stands for the `status` of an item in [`Version::waiting`]. A line has more parts.
 pub(crate) const STATUS: &str = "status";
+
+/// The lines of a file, counted from 1, that wait for the owner's answer: its `status`, and each
+/// dated line with a mark.
+pub(crate) fn waiting_lines(text: &str) -> Vec<usize> {
+    let Ok(fields) = front_matter::parse(text) else {
+        return Vec::new();
+    };
+    let start = text
+        .split_inclusive('\n')
+        .take(fields.body_line - 1)
+        .map(str::len)
+        .sum();
+    let status = fields
+        .text("status")
+        .is_some_and(|status| WAITING.contains(&status));
+    let status = fields.get("status").filter(|_| status);
+    let body = body::read(text, start);
+    let marked = body
+        .items
+        .iter()
+        .filter(|item| Line::read(&item.section, &item.text).is_some_and(|line| line.mark));
+    status
+        .map(|field| field.line)
+        .into_iter()
+        .chain(marked.map(|item| item.line))
+        .collect()
+}
 
 /// A list item that reads as a dated line, as the answers compare it.
 #[derive(Debug, Clone, PartialEq, Eq)]

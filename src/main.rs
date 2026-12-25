@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use kuma::answers::{Answer, Notes};
 use kuma::check;
 use kuma::finding::Severity;
+use kuma::health;
 use kuma::items::{self, Handed, NewError, NewItem};
 use kuma::kind::is_date;
 use kuma::links;
@@ -133,7 +134,7 @@ enum Command {
     Save {
         /// The files to save, as paths from the store root, such as `people/jane-doe.md`. A
         /// deleted file is named too. Only these files go into the commit. None are needed when
-        /// the save carries only --used or --missed.
+        /// the save carries only --used, --missed or --checked.
         paths: Vec<PathBuf>,
         /// Let the change loosen the never rules in `.kuma.toml`; only with the owner's yes.
         #[arg(long)]
@@ -156,6 +157,10 @@ enum Command {
         /// An item that Claude created after the owner pointed out a miss. May repeat.
         #[arg(long = "missed", value_name = "ITEM")]
         missed: Vec<PathBuf>,
+        /// Record that Claude finished a health check, and name the commit that `kuma health` printed.
+        /// What came after that commit stays on the list of the next check.
+        #[arg(long, value_name = "COMMIT")]
+        checked: Option<String>,
     },
     /// Print the running record, newest first, derived from the git history of the store.
     ///
@@ -183,6 +188,11 @@ enum Command {
         /// The file, as a path from the store root, such as `projects/kitchen-renovation.md`.
         path: PathBuf,
     },
+    /// Print what a program can find in the whole store for Claude to look at, and each item that changed since the last health check.
+    ///
+    /// It reads the last commit and changes nothing. It exits 0 also when it finds something,
+    /// because each line is a hint, and 2 when it cannot run.
+    Health,
     /// Print what Claude reads when a session starts: the core, what needs attention, and the pages.
     ///
     /// A hook of Claude Code runs it. It changes nothing, and it exits 0 also when the store
@@ -272,6 +282,7 @@ fn main() -> ExitCode {
             withdraw,
             used,
             missed,
+            checked,
         } => {
             let answers = [
                 (Answer::Yes, yes),
@@ -285,9 +296,11 @@ fn main() -> ExitCode {
                 answers,
                 used,
                 missed,
+                checked,
             };
             run_save(flag, &env, &paths, confirm, notes)
         }
+        Command::Health => run_health(flag, &env),
         Command::Start { part } => run_start(flag, &env, part.as_deref()),
         Command::Log { days } => run_log(flag, &env, days),
         Command::Hook { name: _ } => run_hook(&env),
@@ -563,10 +576,14 @@ fn run_save(
     confirm: bool,
     notes: Notes,
 ) -> ExitCode {
-    if paths.is_empty() && notes.used.is_empty() && notes.missed.is_empty() {
+    if paths.is_empty()
+        && notes.used.is_empty()
+        && notes.missed.is_empty()
+        && notes.checked.is_none()
+    {
         return fail(
             "kuma save",
-            "name the files to save; only a save with --used or --missed may name none",
+            "name the files to save; only a save with --used, --missed or --checked may name none",
         );
     }
     let store = match location::open(flag, env) {
@@ -689,6 +706,11 @@ fn notes_from_store_root(store: &Path, notes: Notes) -> Result<Notes, String> {
             .into_iter()
             .map(relative)
             .collect::<Result<_, _>>()?,
+        checked: notes
+            .checked
+            .map(|commit| health::checked_commit(store, &commit))
+            .transpose()
+            .map_err(|error| error.to_string())?,
     })
 }
 
@@ -796,7 +818,7 @@ fn run_start(flag: Option<&Path>, env: &Env, part: Option<&str>) -> ExitCode {
         Err(error) => return start_without_store(part, &error.to_string()),
     };
     if part != Some("index") {
-        print!("{}", start.core());
+        print!("{}", start.core(today().ok().as_deref()));
     }
     if part.is_none() {
         println!();
@@ -812,6 +834,38 @@ fn start_without_store(part: Option<&str>, error: &str) -> ExitCode {
     if part != Some("index") {
         print!("{}", start::unavailable(error));
     }
+    ExitCode::SUCCESS
+}
+
+fn run_health(flag: Option<&Path>, env: &Env) -> ExitCode {
+    let health = today()
+        .and_then(|today| Ok((today, location::open(flag, env).map_err(|e| e.to_string())?)))
+        .and_then(|(today, store)| health::health(&store, &today).map_err(|e| e.to_string()));
+    let health = match health {
+        Ok(health) => health,
+        Err(message) => return fail("kuma health", &message),
+    };
+    for line in &health.found {
+        println!("{line}");
+    }
+    for path in &health.changed {
+        let path = path.display().to_string().replace(char::is_control, " ");
+        match &health.last {
+            Some(last) => println!("{path}: changed since the check of {last}"),
+            None => println!("{path}: not checked yet"),
+        }
+    }
+    eprintln!(
+        "kuma health: {} to look at, {} to read; sources that no other item uses: {}; texts whose source kuma cannot read: {}",
+        health.found.len(),
+        health.changed.len(),
+        health.unused_sources,
+        health.not_compared
+    );
+    eprintln!(
+        "kuma health: record the finished check with `kuma save --checked {}`",
+        health.commit
+    );
     ExitCode::SUCCESS
 }
 

@@ -141,6 +141,8 @@ struct Unit {
     line: usize,
     text: String,
     sources: BTreeSet<PathBuf>,
+    /// The other files that it links to. A number can come from one of them.
+    others: BTreeSet<PathBuf>,
 }
 
 /// One line for each paragraph or list item of the files that says something else than its
@@ -154,6 +156,26 @@ pub(crate) fn compare(
     before: impl Fn(&Path) -> Option<String>,
     quiet: bool,
 ) -> Vec<String> {
+    let lines = lines(tree, files, before, quiet, TIME);
+    lines.into_iter().map(|line| line.text).collect()
+}
+
+/// One line of [`lines`].
+#[derive(Debug)]
+pub(crate) struct Line {
+    pub(crate) text: String,
+    /// Whether it says only that kuma cannot read the source.
+    pub(crate) unread: bool,
+}
+
+/// What [`compare`] prints, with `time` as the limit of the whole comparison.
+pub(crate) fn lines(
+    tree: &Path,
+    files: &[PathBuf],
+    before: impl Fn(&Path) -> Option<String>,
+    quiet: bool,
+    time: Duration,
+) -> Vec<Line> {
     let mut changed = Vec::new();
     for file in files.iter().filter(|file| {
         store::is_markdown(file) && !store::is_kind_file(file) && !store::is_hidden(file)
@@ -178,7 +200,7 @@ pub(crate) fn compare(
     if changed.is_empty() {
         return lines;
     }
-    let deadline = Instant::now() + TIME;
+    let deadline = Instant::now() + time;
     let mut sources = Sources {
         tree: tree.to_path_buf(),
         read: BTreeMap::new(),
@@ -189,7 +211,10 @@ pub(crate) fn compare(
     thread::spawn(move || {
         for (file, unit) in changed {
             let message = sources.compare(&unit, quiet);
-            let line = message.map(|text| format!("{}:{}: {text}", file.display(), unit.line));
+            let line = message.map(|line| Line {
+                text: format!("{}:{}: {}", file.display(), unit.line, line.text),
+                ..line
+            });
             if line.is_some_and(|line| send.send(Some(line)).is_err()) {
                 return;
             }
@@ -203,10 +228,11 @@ pub(crate) fn compare(
             Ok(Some(line)) => lines.push(line),
             Ok(None) => return lines,
             Err(_) => {
-                lines.push(
-                    "the comparison with the sources stopped, because it takes too long; compare the other quotes and numbers yourself"
+                lines.push(Line {
+                    text: "the comparison with the sources stopped, because it takes too long; compare the other quotes and numbers yourself"
                         .to_owned(),
-                );
+                    unread: false,
+                });
                 return lines;
             }
         }
@@ -235,7 +261,6 @@ fn units(path: &Path, text: &str) -> Vec<Unit> {
         .iter()
         .filter(|link| link.form != LinkForm::DoubleBracket)
         .filter_map(|link| Some((link.line, rules::resolve_link(folder, &link.target)?)))
-        .filter(|(_, target)| target.starts_with("sources"))
         .collect();
     let mut units: Vec<Unit> = Vec::new();
     let mut open = false;
@@ -263,6 +288,7 @@ fn units(path: &Path, text: &str) -> Vec<Unit> {
                 line: index + 1,
                 text: String::new(),
                 sources: notes.then(|| path.to_path_buf()).into_iter().collect(),
+                others: BTreeSet::new(),
             });
             open = true;
         }
@@ -271,12 +297,13 @@ fn units(path: &Path, text: &str) -> Vec<Unit> {
                 unit.text.push(' ');
             }
             unit.text.push_str(line.trim());
-            unit.sources.extend(
-                links
-                    .iter()
-                    .filter(|(at, _)| *at == index + 1)
-                    .map(|(_, target)| target.clone()),
-            );
+            for (_, target) in links.iter().filter(|(at, _)| *at == index + 1) {
+                if target.starts_with("sources") {
+                    unit.sources.insert(target.clone());
+                } else if target != path {
+                    unit.others.insert(target.clone());
+                }
+            }
         }
     }
     for unit in &mut units {
@@ -334,7 +361,7 @@ struct Sources {
 }
 
 impl Sources {
-    fn compare(&mut self, unit: &Unit, quiet: bool) -> Option<String> {
+    fn compare(&mut self, unit: &Unit, quiet: bool) -> Option<Line> {
         let text = said(&unit.text);
         let claims = claims(&text);
         if claims.is_empty() {
@@ -354,11 +381,18 @@ impl Sources {
                 _ => unread.push(path.display().to_string()),
             }
         }
-        let missing: Vec<String> = claims
+        let mut missing: Vec<&Claim> = claims
             .iter()
             .filter(|claim| !found.iter().any(|said| said.holds(claim)))
-            .map(Claim::shown)
             .collect();
+        if !missing.is_empty() {
+            for path in &unit.others {
+                let text = inside(tree, path).and_then(|full| fs::read_to_string(full).ok());
+                if let Some(said) = text.map(|text| Said::new(&text)) {
+                    missing.retain(|claim| !said.holds(claim));
+                }
+            }
+        }
         if missing.is_empty() {
             return None;
         }
@@ -368,18 +402,23 @@ impl Sources {
             } else {
                 unread.join(" and ")
             };
-            return Some(format!(
-                "not compared with {unread}, because kuma cannot read it; compare the quotes and numbers yourself"
-            ));
+            return Some(Line {
+                text: format!(
+                    "not compared with {unread}, because kuma cannot read it; compare the quotes and numbers yourself"
+                ),
+                unread: true,
+            });
         }
         let what = if quiet {
             "a quote or a number".to_owned()
         } else {
+            let missing: Vec<String> = missing.into_iter().map(Claim::shown).collect();
             missing.join(", ")
         };
-        Some(format!(
-            "the source does not hold {what}; look whether it was copied wrong"
-        ))
+        Some(Line {
+            text: format!("the source does not hold {what}; look whether it was copied wrong"),
+            unread: false,
+        })
     }
 }
 
