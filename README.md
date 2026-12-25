@@ -42,8 +42,18 @@ kuma start             # Print what Claude reads when a session starts, after it
 After exit 3 the commit is kept. The next save tries again, and a commit that stayed local is pushed then.
 
 Two machines can each save without the other: the next save joins both in one merge commit and checks the joined files.
-When both changed the same place, or the joined files break a rule, `kuma` names the files and changes and pushes nothing.
-This version cannot settle that. Join the two sides by hand in the store folder, and correct the files that `kuma` named before the commit:
+Two changes to one page are joined line by line, and `kuma` names each such page.
+When both changed the same line, field or text, `kuma` names the file and pushes nothing. `kuma sync` then prints both versions with a key, and an answer keeps one of them:
+
+```sh
+kuma sync                  # Pull, join and push, and print each open question.
+kuma sync --this <key>     # Keep the version of this machine.
+kuma sync --other <key>    # Keep the version of the other machine.
+```
+
+`kuma sync` exits 0 when it is done, 1 when a question is open or the joined files break a rule, 2 when it cannot run, and 3 when the pull or the push failed.
+When the joined files break a rule, such as the size limit of a page, correct the file, save it and run `kuma sync` again.
+Two raw files with the same name, and a file that only the other machine holds, need git in the store folder:
 
 ```sh
 git merge --no-ff --no-commit -s ort -X no-renames @{upstream}
@@ -97,7 +107,8 @@ Name your own path when the store is not in the default place.
       "Bash(kuma new *)",
       "Bash(kuma path *)",
       "Bash(kuma save *)",
-      "Bash(kuma start *)"
+      "Bash(kuma start *)",
+      "Bash(kuma sync *)"
     ],
     "ask": ["Bash(kuma *--confirm*)"]
   }

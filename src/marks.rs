@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::answers::{Fact, STATUS, Version, words_of};
+use crate::answers::{Answer, Fact, STATUS, Version, words_of};
 use crate::pull::{self, Sides};
 use crate::record::{self, Commit};
 use crate::save::{self, Error};
@@ -16,9 +16,55 @@ type Files = BTreeMap<PathBuf, Version>;
 /// A line or an item that waits for an answer: its file, and what [`Version::waiting`] names.
 type Mark = (PathBuf, Vec<String>);
 
+/// The files whose merge needs the owner, also when git joins them.
+#[derive(Default)]
+pub(crate) struct Contested {
+    /// The items for which one machine saved the owner's yes and the other the no, with the answer
+    /// of this machine and that of the other one.
+    pub(crate) answers: BTreeMap<PathBuf, (Answer, Answer)>,
+    /// The files in which one machine forgot something and that the other one changed.
+    pub(crate) forgotten: BTreeSet<PathBuf>,
+    /// The files in which the join without a question undid what a machine did.
+    pub(crate) doubtful: BTreeSet<PathBuf>,
+}
+
+/// Whether a message of [`unsettled`] is about this file.
+pub(crate) fn is_about(message: &str, file: &Path) -> bool {
+    message.starts_with(&format!("{}: ", file.display()))
+}
+
+/// Finds the files whose merge needs the owner.
+pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error> {
+    let commits = |side: &str| record::commits(store, &format!("{}..{side}", sides.ancestor));
+    let changed = |side: &str| pull::changed(store, &sides.ancestor, side);
+    let (this, other) = (commits(&sides.this)?, commits(&sides.other)?);
+    let mut contested = Contested {
+        answers: opposite_answers(&this, &other),
+        ..Contested::default()
+    };
+    for (commits, others) in [
+        (&this, changed(&sides.other)?),
+        (&other, changed(&sides.this)?),
+    ] {
+        for commit in commits.iter().filter(|commit| commit.forgets) {
+            let files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
+            let both = files.intersection(&others);
+            contested.forgotten.extend(both.cloned());
+        }
+    }
+    contested.forgotten.remove(Path::new("erased.md"));
+    Ok(contested)
+}
+
 /// Where the joined `tree` treats a proposal, an answer or a forgotten line otherwise than both
-/// machines did, or needs the owner. Each message starts with its file and quotes nothing.
-pub(crate) fn unsettled(store: &Path, sides: &Sides, tree: &str) -> Result<Vec<String>, Error> {
+/// machines did. In a file of `answered`, the answers to the questions decided that, but nothing that
+/// a machine forgot may come back. Each message starts with its file and quotes nothing.
+pub(crate) fn unsettled(
+    store: &Path,
+    sides: &Sides,
+    tree: &str,
+    answered: &BTreeSet<PathBuf>,
+) -> Result<Vec<String>, Error> {
     let changed = |to: &str| pull::changed(store, &sides.ancestor, to);
     let (by_this, by_other) = (changed(&sides.this)?, changed(&sides.other)?);
     let mut files = changed(tree)?;
@@ -33,13 +79,13 @@ pub(crate) fn unsettled(store: &Path, sides: &Sides, tree: &str) -> Result<Vec<S
 
     let mut found = wrong_marks(&ancestor, &this, &other, &merged);
     found.extend(changed_facts(&ancestor, [&this, &other], &merged));
-    found.extend(opposite_answers(&this_commits, &other_commits));
-    for (commits, id, side, others) in [
-        (&this_commits, &sides.this, &this, &by_other),
-        (&other_commits, &sides.other, &other, &by_this),
+    found.retain(|message| !answered.iter().any(|file| is_about(message, file)));
+    for (commits, id, side) in [
+        (&this_commits, &sides.this, &this),
+        (&other_commits, &sides.other, &other),
     ] {
         for commit in commits.iter().filter(|commit| commit.forgets) {
-            found.extend(forgotten(store, commit, (id, side), others, &merged)?);
+            found.extend(forgotten(store, commit, (id, side), &merged)?);
         }
     }
     Ok(found.into_iter().collect())
@@ -177,54 +223,41 @@ fn changed_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeS
     found.into_iter().collect()
 }
 
-/// The items for which one machine saved the owner's yes and the other the no. Git can join the
-/// two without a conflict, because a yes that renews the date moves the line.
-fn opposite_answers(this: &[Commit], other: &[Commit]) -> BTreeSet<String> {
-    let named = |commits: &[Commit], answer: &str| -> BTreeSet<String> {
+/// The items for which one machine saved the owner's yes and the other the no, with both answers.
+/// Git can join the two without a conflict, because a yes that renews the date moves the line.
+fn opposite_answers(this: &[Commit], other: &[Commit]) -> BTreeMap<PathBuf, (Answer, Answer)> {
+    let named = |commits: &[Commit], answer: &str| -> BTreeSet<PathBuf> {
         commits
             .iter()
             .flat_map(|commit| &commit.events)
             .filter(|event| event.event == answer)
-            .map(|event| event.path.clone())
+            .map(|event| PathBuf::from(&event.path))
             .collect()
     };
-    let both = |yes, no| {
+    let both = |yes, no, answers| {
         let (yes, no) = (named(yes, "confirmed"), named(no, "rejected"));
-        yes.intersection(&no).cloned().collect::<Vec<_>>()
+        let items = yes.intersection(&no).cloned();
+        items.map(|item| (item, answers)).collect::<Vec<_>>()
     };
-    both(this, other)
+    both(this, other, (Answer::Yes, Answer::No))
         .into_iter()
-        .chain(both(other, this))
-        .map(|item| {
-            format!("{item}: one machine saved the owner's yes for this item, and the other a no")
-        })
+        .chain(both(other, this, (Answer::No, Answer::Yes)))
         .collect()
 }
 
 /// The files in which something that `commit`, a "forget this", took away can come back. `side` is
-/// the last commit of the machine that forgot, with its files that the merge concerns, and
-/// `others` the files that the other one changed.
+/// the last commit of the machine that forgot, with its files that the merge concerns.
 fn forgotten(
     store: &Path,
     commit: &Commit,
     (id, side): (&str, &Files),
-    others: &BTreeSet<PathBuf>,
     merged: &Files,
 ) -> Result<BTreeSet<String>, Error> {
     let erased = Path::new("erased.md");
     let before = format!("{}^", commit.id);
     let mut files = pull::changed(store, &before, &commit.id)?;
     files.remove(erased);
-    let mut found: BTreeSet<String> = files
-        .intersection(others)
-        .map(|file| {
-            format!(
-                "{}: one machine forgot something in this file, and the other changed the file",
-                file.display()
-            )
-        })
-        .collect();
-
+    let mut found = BTreeSet::new();
     let after = versions(store, &commit.id, &files)?;
     let lines =
         |files: &Files, path: &Path| files.get(path).map_or_else(BTreeSet::new, Version::undated);

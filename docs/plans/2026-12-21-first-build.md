@@ -13,7 +13,6 @@ Each part moves into `docs/architecture.md` in the change that builds it.
 
 | Command | What it does |
 |---|---|
-| `kuma sync [--this <key>\|--other <key>]` | Pulls and pushes, and settles a conflict between two machines. See [Settle a question](2026-12-22-merge-two-machines.md#2-settle-a-question). |
 | `kuma view` | Pulls, then writes the store as static HTML into a temporary folder and opens it in the browser. |
 
 ### The store file
@@ -79,7 +78,7 @@ The texts of the kinds are tested with a set of example cases whenever they chan
 
 | Fixed | Rule |
 |---|---|
-| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [Settle a question](2026-12-22-merge-two-machines.md#2-settle-a-question). |
+| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [Settle a question](2026-12-22-merge-two-machines.md#what-is-open). |
 | Writes | Every write goes through `kuma save`. |
 
 ### Changing a kind
@@ -250,7 +249,7 @@ The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confir
 
 - A scheduled run that pulls, pushes and reports its failures may follow.
 
-[Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [The plan for a settlement](2026-12-22-merge-two-machines.md) holds how `kuma sync` settles a conflict. It replaces the `kuma resolve` that D-36 names.
+[Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [Settling the changes of several machines](2026-12-22-merge-two-machines.md) holds what `kuma sync` does not settle.
 
 ## Checks
 

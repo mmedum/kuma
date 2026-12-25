@@ -53,6 +53,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the pre-commit hook. It refuses a folder that is not a store, and a shallow clone. |
 | `kuma path` | Prints the path of the store. |
 | `kuma edit` | Pulls and pushes, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull or the push fails, it says why and opens the store as it is. |
+| `kuma sync` | Pulls, joins and pushes, and prints each question of the join. `--this <key>` and `--other <key>` answer one; see [Settling a question](#settling-a-question). |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items, each with its title and summary. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
@@ -519,6 +520,7 @@ Claude commits and pushes in the store by itself.
 | A change | `kuma save`: format, check, commit, then pull and push |
 | A session starts | `kuma start`: fetch, and move the store folder when only the remote has new commits (D-48) |
 | `kuma edit` | Pull and push before opening |
+| Two machines changed one thing | `kuma sync`: print both versions, then join with the answers and push (D-49) |
 
 - When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
 - A save with nothing to do pulls only when the last fetch or push left the store and its remote apart, so it needs no network otherwise.
@@ -537,12 +539,12 @@ A pull joins the saves of two machines in memory and checks the result before an
 2. It fetches. When only this side has new commits, it pushes them.
 3. It stops when the other side changed a file that holds an edit that no save took, or added a file where one lies that git ignores, and names the file.
 4. When only the other side has new commits, it moves the store folder and the branch there. Then it runs the never rules on the files that changed and prints what they find.
-5. When both sides have new commits, it stops when their `store_format` differs. Otherwise it merges them in memory.
+5. When both sides have new commits, it stops when their `store_format` differs. Otherwise it merges them in memory, and joins the files in which git finds a conflict; see [Joining a page](#joining-a-page).
 6. It checks every file that differs from either side with the checks of a save, and [the proposals and answers](#proposals-in-a-merge). It formats nothing.
 7. It makes a merge commit with this side as the first parent, and pushes it.
 8. It repeats step 3 for the files that change, and moves the store folder and the branch to the merge.
 
-- A conflict in step 5 or an error in step 6 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until somebody joins the two sides with git. A command that settles a conflict is planned; see [Settling the changes of several machines](plans/2026-12-22-merge-two-machines.md).
+- A question in step 5 or an error in step 6 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until `kuma sync` has an answer to each question. What it cannot settle is in [the plan](plans/2026-12-22-merge-two-machines.md).
 - A rejected push stops the pull, and `kuma` does not try again by itself.
 - After the push, this machine can stay behind: when a file is edited during the push, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
 - Edits outside the files that change stay as they are, staged or not. Nothing is stashed.
@@ -554,13 +556,40 @@ Git decides nothing that its settings can change:
 - The merge detects no renames, because an edit of a forgotten item could land in another item.
 - The move is `git merge --ff-only` with `--no-overwrite-ignore`, because git otherwise overwrites an ignored file without a word. Other options undo settings that stop the move or leave the branch behind, and `kuma` compares the branch with the target afterward. It names the strategy `ort` and empties `branch.<name>.mergeOptions`. Without that, the strategy `ours` there or in `pull.twohead` makes a merge that drops the changes of the other machine.
 
+### Joining a page
+
+`kuma` joins an item, `hot.md` or `erased.md` part by part, with the ancestor as the reference (D-49).
+The parts are each field, the text of each section, and each item of a section that holds only a list, such as a dated line.
+
+- A part that one side changed takes that change. A line that one side added stays, and a line that one side took away goes.
+- `updated` takes the later date.
+- A new dated line stands in the order that the kind declares, after the lines with the same date. Another new line follows the line that it follows on the other side.
+- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, and without such a line every new one counts. In another section, to which the line can have moved, only the words count. When the versions differ, they are a question.
+- A field or a text that both sides changed differently is a question.
+- `kuma` names each page that it joined, so that Claude reads it and asks the owner when two lines contradict each other.
+
+A file is one question as a whole when it has another form, when one side deleted it, when both sides created it, or when it is a kind file or `.kuma.toml`.
+The same holds, also when git joins the two sides cleanly, when a check in [Proposals in a merge](#proposals-in-a-merge) stops and the parts give no question.
+Two raw files with one name are no question, because an answer would lose one of them.
+
+### Settling a question
+
+`kuma sync` prints a key, the file, the part and both versions of each question. `--this <key>` keeps the version of this machine and `--other <key>` that of the other one.
+
+- An answer chooses between two saved versions, so it cannot invent a third one. A correction is a save afterward.
+- The key is made from the file, the part and both versions, so an answer never takes a text that Claude has not seen.
+- The answers wait in `kuma/answers` in the git folder until every question has one. `kuma` deletes them after the push, and also when the joined files break a rule, so that Claude can answer otherwise.
+- A version is not printed when its file holds a secret or hidden characters.
+- Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts in its file, but nothing that a machine forgot can come back.
+- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit.
+
 ### Proposals in a merge
 
 This check runs on every merge, because git can join two changes cleanly and still lose an answer.
 A line or an item waits when its mark or its `status` is `proposed` or `set-aside`.
 A line is known by its file and its whole text without the mark, with the date and the source. Equal lines in one file count once.
 
-The merge stops when one of these is true:
+The merge stops when one of these is true, and `kuma sync` then asks about each file that the message names:
 
 - **A proposal is lost or comes back.** The result must hold a mark that both sides hold or that one side added, and not one that a side took away. An item that a side deleted answers nothing here, also with a `--no`, so a line of it that the other side moved away waits again. A line that one side moved to another file is the same line there, so the answer of the other side counts for it.
 - **A fact would come back.** One side took a dated line away or changed its words, and the other side moved it to another file, or gave it a new date. The same words that a side adds on another date are another fact. The plain text of a page is not compared here.
@@ -663,6 +692,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-46 | [A check is a dated line on the page that it belongs to](#d-46-a-check-is-a-dated-line-on-the-page-that-it-belongs-to) | accepted |
 | D-47 | [A joined duplicate is deleted](#d-47-a-joined-duplicate-is-deleted) | accepted |
 | D-48 | [A session starts with the newest saves and joins nothing](#d-48-a-session-starts-with-the-newest-saves-and-joins-nothing) | accepted |
+| D-49 | [A page is joined line by line, and a line is known by its text](#d-49-a-page-is-joined-line-by-line-and-a-line-is-known-by-its-text) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1287,6 +1317,27 @@ Rejected:
 - A full pull with the join and the push: it can take longer than the 10 seconds of a hook, and a stopped hook tells Claude nothing.
 
 Cost: a session starts up to a few seconds later when the remote is slow, and the start of a session changes files on disk.
+
+### D-49: A page is joined line by line, and a line is known by its text
+
+Status: accepted
+
+Changes D-36: `kuma` joins the lines of a page itself, and the command that settles a conflict is `kuma sync`.
+
+Every update of a page adds a line at the top of a section, so two machines that work on one page conflict each time in git, although nothing contradicts.
+`kuma` therefore joins the page part by part, and asks only about a part that both machines changed.
+A changed line is an old line that is gone and a new one, so `kuma` asks when both machines took the same line away and wrote different ones.
+In a simulation of 40,000 pairs of random edits, about 1 pair in 80 got a question that it did not need. In 17 pairs, both versions of a line stayed without a question, because both sides had moved it and one had also rewritten it.
+A line that one side deleted and the other moved stops at the check of the facts and proposals, which asks.
+An answer chooses one of the two versions, because a text that neither machine saved has passed no check.
+
+Rejected:
+
+- An ID in each dated line: it knows a line after every change, but it stands in the text that a person reads, and an edit by hand can copy or lose it.
+- A question only when the new lines are alike: in the simulation it missed 182 pairs, such as one in which one side rewrote a line fully.
+- The newest version wins: it drops what the other machine saved without a word.
+
+Cost: a question that covers several lines keeps all of one side, so Claude has to save again what is still true in the other version. Two new lines that contradict each other are not a question when no old line connects them.
 
 ## Known weak points
 

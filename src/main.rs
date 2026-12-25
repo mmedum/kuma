@@ -12,6 +12,7 @@ use kuma::check;
 use kuma::finding::Severity;
 use kuma::health;
 use kuma::items::{self, Handed, NewError, NewItem};
+use kuma::join::Side;
 use kuma::kind::is_date;
 use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
@@ -19,6 +20,7 @@ use kuma::pull::{self, Pull, Sync};
 use kuma::record;
 use kuma::refresh;
 use kuma::save::{self, Checked, Outcome};
+use kuma::settle::Question;
 use kuma::start::{self, Start};
 use kuma::store;
 
@@ -91,6 +93,20 @@ enum Command {
     ///
     /// When the pull or the push fails, it says why and opens the store as it is.
     Edit,
+    /// Pull, join the saves of other machines and push, and settle what both sides changed.
+    ///
+    /// It prints each question with a key and both versions. When every question has an answer, the
+    /// result is checked and pushed. Exit 0 when that is done or nothing was to do, 1 when a question
+    /// is open or the joined files break a rule, 2 when it cannot run, and 3 when the pull or the push
+    /// failed.
+    Sync {
+        /// Keep the version of this machine for the question with this key. May repeat.
+        #[arg(long = "this", value_name = "KEY")]
+        this: Vec<String>,
+        /// Keep the version of the other machine for the question with this key. May repeat.
+        #[arg(long = "other", value_name = "KEY")]
+        other: Vec<String>,
+    },
     /// Print the texts, fields and sections of every kind, and how each relates to the defaults.
     ///
     /// Exit 0, or 1 when a kind file breaks a rule; the readable kinds print either way.
@@ -251,6 +267,7 @@ fn main() -> ExitCode {
             Err(error) => fail("kuma path", &error.to_string()),
         },
         Command::Edit => run_edit(flag, &env),
+        Command::Sync { this, other } => run_sync(flag, &env, this, other),
         Command::Kinds => run_kinds(flag, &env),
         Command::New {
             kind,
@@ -402,6 +419,65 @@ fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
         // Exit 1 means a check found an error, so any failure of the editor is 2.
         Ok(status) => fail("kuma edit", &format!("the editor failed: {status}")),
         Err(error) => fail("kuma edit", &format!("cannot start the editor: {error}")),
+    }
+}
+
+fn run_sync(flag: Option<&Path>, env: &Env, this: Vec<String>, other: Vec<String>) -> ExitCode {
+    let store = match location::open(flag, env) {
+        Ok(store) => store,
+        Err(error) => return fail("kuma sync", &error.to_string()),
+    };
+    if let Some(key) = this.iter().find(|key| other.contains(key)) {
+        return fail("kuma sync", &format!("{key} has two answers; give one"));
+    }
+    let answers: Vec<(Side, String)> = this
+        .into_iter()
+        .map(|key| (Side::This, key))
+        .chain(other.into_iter().map(|key| (Side::Other, key)))
+        .collect();
+    let code = match pull::settle(&store, &answers) {
+        Ok(Pull {
+            sync,
+            found,
+            questions,
+        }) => {
+            print_checked(&found);
+            if let Sync::Unsettled(message) = &sync {
+                print_questions(&questions);
+                eprintln!(
+                    "kuma sync: {message}; nothing was pushed, the commits stay local and the store folder did not change"
+                );
+                ExitCode::from(1)
+            } else {
+                eprintln!("kuma sync: done{}", sync_note(&sync));
+                sync_code(&sync)
+            }
+        }
+        Err(error) => fail("kuma sync", &error.to_string()),
+    };
+    name_undone("kuma sync", &store);
+    code
+}
+
+/// Prints each question of a merge that waits for an answer.
+fn print_questions(questions: &[Question]) {
+    for question in questions.iter().filter(|q| q.answer.is_none()) {
+        println!(
+            "{}: both machines changed {}; keep one version with kuma sync --this {key} or kuma sync --other {key}",
+            question.path.display(),
+            question.part,
+            key = question.key
+        );
+        for (whose, text) in [("this", &question.this), ("the other", &question.other)] {
+            println!("  The version of {whose} machine:");
+            if text.is_empty() {
+                println!("    (nothing)");
+            }
+            // The indent keeps a line of the text from looking like a line of kuma.
+            for line in text.lines() {
+                println!("    {line}");
+            }
+        }
     }
 }
 
@@ -622,7 +698,7 @@ fn run_save(
             }
             ExitCode::from(1)
         }
-        Ok(Outcome::Nothing(Pull { sync, found })) => {
+        Ok(Outcome::Nothing(Pull { sync, found, .. })) => {
             print_checked(&found);
             eprintln!("kuma save: nothing to do{}", sync_note(&sync));
             sync_code(&sync)
@@ -631,7 +707,7 @@ fn run_save(
             commit,
             files,
             checked,
-            pull: Pull { sync, found },
+            pull: Pull { sync, found, .. },
         }) => {
             print_checked(&checked);
             print_checked(&found);
@@ -776,6 +852,12 @@ fn print_checked(checked: &Checked) {
     for line in &checked.compared {
         println!("{line}");
     }
+    for path in &checked.joined {
+        println!(
+            "{}: the changes of both machines were joined line by line; read the page, and ask the owner when two lines contradict each other",
+            path.display()
+        );
+    }
     for change in &checked.loosened {
         println!(
             "{STORE_FILE}: the change loosens the never rules: {change}; it needs the owner's yes and kuma save --confirm"
@@ -784,7 +866,7 @@ fn print_checked(checked: &Checked) {
 }
 
 /// What becomes of changes that need a decision.
-const UNSETTLED: &str = "this version of kuma cannot settle that, so nothing was pushed, the commits stay local and the store folder did not change";
+const UNSETTLED: &str = "nothing was pushed, the commits stay local and the store folder did not change; run kuma sync to see and settle it";
 
 fn sync_note(sync: &Sync) -> String {
     match sync {

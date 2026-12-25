@@ -108,6 +108,8 @@ pub struct Checked {
     /// What Claude looks at again, such as where a text says something else than its sources; this
     /// refuses nothing.
     pub compared: Vec<String>,
+    /// The pages that were joined line by line, for Claude to read; this refuses nothing.
+    pub joined: BTreeSet<PathBuf>,
 }
 
 impl Checked {
