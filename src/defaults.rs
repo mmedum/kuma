@@ -38,16 +38,19 @@ macro_rules! revision {
 
 /// Every revision of every default kind. A revision never changes once a store holds it; a
 /// change to a default adds the next revision and keeps the old text here.
-pub const REVISIONS: [DefaultKind; 12] = [
+pub const REVISIONS: [DefaultKind; 15] = [
     revision!("concept", 1, "concept-1", "concept-1"),
-    revision!("concept", 2),
+    revision!("concept", 2, "concept-2", "concept-2"),
+    revision!("concept", 3),
     revision!("decision", 1),
     revision!("fact", 1),
     revision!("history", 1),
     revision!("person", 1, "person-1", "person-1"),
-    revision!("person", 2),
+    revision!("person", 2, "person-2", "person-2"),
+    revision!("person", 3),
     revision!("project", 1, "project-1", "project-1"),
-    revision!("project", 2),
+    revision!("project", 2, "project-2", "project-2"),
+    revision!("project", 3),
     revision!("source", 1, "source-1", "source-2"),
     revision!("source", 2, "source-2", "source-2"),
     revision!("source", 3),

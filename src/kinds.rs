@@ -140,6 +140,8 @@ pub struct Section {
     pub lists_rests_on: bool,
     /// The section that a line moves to when it stops being true.
     pub moves_to: Option<String>,
+    /// Whether the date of a line is the day on which to look at something again.
+    pub due: bool,
 }
 
 /// One kind of item, read from its files.
@@ -321,6 +323,8 @@ struct RawSection {
     #[serde(default)]
     lists_rests_on: bool,
     moves_to: Option<String>,
+    #[serde(default)]
+    due: bool,
 }
 
 fn free() -> Lines {
@@ -662,6 +666,12 @@ fn read_sections(
             }
             listed = true;
         }
+        if section.due && section.lines != Lines::Dated {
+            problems.push((
+                at,
+                "`due` applies only to a section of dated lines".to_owned(),
+            ));
+        }
         if section.links == Some(0) {
             problems.push((
                 at,
@@ -676,6 +686,7 @@ fn read_sections(
             about: section.about.clone(),
             lists_rests_on: section.lists_rests_on,
             moves_to: section.moves_to.clone(),
+            due: section.due,
         });
     }
     for (spanned, section) in raw.iter().zip(&sections) {

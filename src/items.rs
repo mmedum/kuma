@@ -944,6 +944,9 @@ pub fn describe(kind: &Kind) -> String {
         let lines = match section.lines {
             Lines::Free => String::new(),
             Lines::Linked => " (linked text)".to_owned(),
+            Lines::Dated if section.due => {
+                " (dated lines; the date is the day of the next look)".to_owned()
+            }
             Lines::Dated => " (dated lines)".to_owned(),
             Lines::Commitments => " (commitments)".to_owned(),
         };

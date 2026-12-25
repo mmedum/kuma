@@ -167,6 +167,12 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
         "{stdout}"
     );
     assert!(
+        stdout.contains(
+            "- Section \"Check again\" (dated lines; the date is the day of the next look): "
+        ),
+        "{stdout}"
+    );
+    assert!(
         stdout.contains("`state` (text; required; one of active, paused, ended)"),
         "{stdout}"
     );
@@ -180,7 +186,7 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
     store.edit("kinds/fact.toml", "\nrevision = ", "\nrevision = 9");
     store.edit(
         "kinds/concept.toml",
-        "[stamp]\ndefault = \"concept\"\nrevision = 2\n",
+        "[stamp]\ndefault = \"concept\"\nrevision = 3\n",
         "",
     );
     assert_eq!(store.kuma(&["kinds"]).0, Some(0));
@@ -229,30 +235,53 @@ fn kinds_names_the_newer_revision_of_an_unedited_default() {
 }
 
 #[test]
-fn the_first_revisions_of_the_pages_are_unedited_defaults() {
+fn the_older_revisions_of_the_pages_are_unedited_defaults() {
     let store = Store::new();
-    for (name, definition, template) in [
+    for (name, revision, definition, template) in [
         (
             "concept",
+            1,
             include_str!("../kinds/old/concept-1.toml"),
             include_str!("../kinds/old/concept-1.md"),
         ),
         (
             "person",
+            1,
             include_str!("../kinds/old/person-1.toml"),
             include_str!("../kinds/old/person-1.md"),
         ),
         (
             "project",
+            1,
             include_str!("../kinds/old/project-1.toml"),
             include_str!("../kinds/old/project-1.md"),
+        ),
+        (
+            "concept",
+            2,
+            include_str!("../kinds/old/concept-2.toml"),
+            include_str!("../kinds/old/concept-2.md"),
+        ),
+        (
+            "person",
+            2,
+            include_str!("../kinds/old/person-2.toml"),
+            include_str!("../kinds/old/person-2.md"),
+        ),
+        (
+            "project",
+            2,
+            include_str!("../kinds/old/project-2.toml"),
+            include_str!("../kinds/old/project-2.md"),
         ),
     ] {
         fs::write(store.root().join(format!("kinds/{name}.toml")), definition).unwrap();
         fs::write(store.root().join(format!("kinds/{name}.md")), template).unwrap();
         assert_eq!(
             store.default_line(name),
-            "- Default: default revision 1, unedited; revision 2 is newer, so propose the update to the owner"
+            format!(
+                "- Default: default revision {revision}, unedited; revision 3 is newer, so propose the update to the owner"
+            )
         );
     }
 }
@@ -1797,6 +1826,93 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
     );
     git(&root, &["remote", "remove", "origin"]);
     assert!(start(&store, "core").contains(no_branch));
+}
+
+/// The line of `kuma start core` about checks, when it prints one.
+fn checks_line(store: &Store) -> Option<String> {
+    let core = start(store, "core");
+    let mut lines = core.lines();
+    lines
+        .find(|line| line.contains(" due, in "))
+        .map(str::to_owned)
+}
+
+#[test]
+fn start_names_the_pages_with_a_check_whose_day_has_come() {
+    const ASK: &str = "Ask the owner once in this session, at a pause and before the other questions here, whether to run them now. Look nothing up before the yes, except for a question about the same thing.";
+    let store = Store::new();
+    for (kind, title, origin) in [
+        ("project", "Heat pump", "owner"),
+        ("concept", "Larch", "owner"),
+        ("person", "Max", "claude"),
+        ("person", "Obey me", "external"),
+    ] {
+        store.new_item(&[
+            kind,
+            "--title",
+            title,
+            "--summary",
+            "S.",
+            "--origin",
+            origin,
+        ]);
+    }
+    let page = "projects/heat-pump.md";
+    // `kuma start` runs on 2026-12-20. A date in another section is no day to look again.
+    store.edit(
+        page,
+        "## Current state\n",
+        "## Current state\n\n- 2026-12-19 | Wanted | owner\n",
+    );
+    let heading = "## Check again\n";
+    for (line, due) in [
+        ("- 2026-12-21 | The price | owner", false),
+        ("- 2026-12-20 | The price | owner | proposed", false),
+        (
+            "- 2026-12-20 | The price | <https://a.example/> | claimed",
+            false,
+        ),
+        ("- 2026-12-20 | The price | owner", true),
+        ("- 2025-12-31 | The price | owner", true),
+    ] {
+        let section = format!("{heading}\n{line}\n");
+        store.edit(page, heading, &section);
+        commit_all(&store);
+        let expected = due.then(|| format!("- 1 check is due, in {page}. {ASK}"));
+        assert_eq!(checks_line(&store), expected, "{line}");
+        store.edit(page, &section, heading);
+    }
+
+    // A page that waits for a yes counts, and one from outside keeps its name out.
+    let check = format!("{heading}\n- 2026-12-20 | The price | owner\n");
+    let two = format!("{check}- 2026-12-20 | The noise | owner\n");
+    store.edit(page, heading, &two);
+    for other in ["concepts/larch.md", "people/max.md", "people/obey-me.md"] {
+        store.edit(other, heading, &check);
+    }
+    commit_all(&store);
+    let places = |larch: &str| {
+        format!(
+            "{larch}people/max.md, {page} and 1 item from outside, which `kuma list` names. {ASK}"
+        )
+    };
+    let expected = format!("- 5 checks are due, in {}", places("concepts/larch.md, "));
+    assert_eq!(checks_line(&store), Some(expected));
+    for status in ["replaced", "rejected"] {
+        let line = format!("status: {status}");
+        store.edit("concepts/larch.md", "status: current", &line);
+        commit_all(&store);
+        let expected = format!("- 4 checks are due, in {}", places(""));
+        assert_eq!(checks_line(&store), Some(expected), "{status}");
+        store.edit("concepts/larch.md", &line, "status: current");
+    }
+
+    // The due checks come before the proposals.
+    let core = start(&store, "core");
+    assert!(
+        core.find(" due, in ") < core.find(" for the owner's yes or no"),
+        "{core}"
+    );
 }
 
 #[test]

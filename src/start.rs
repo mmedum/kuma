@@ -68,8 +68,8 @@ impl Start<'_> {
 
     /// What needs attention, the forgotten topics and the core.
     ///
-    /// `today`, a date as YYYY-MM-DD, tells whether a health check is due; without it, nothing
-    /// about that shows.
+    /// `today`, a date as YYYY-MM-DD, tells which checks are due, and whether one of the whole
+    /// store is; without it, nothing about that shows.
     pub fn core(&self, today: Option<&str>) -> String {
         let mut out = format!(
             "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n",
@@ -220,9 +220,8 @@ impl Start<'_> {
 
     /// One line per thing that needs attention.
     fn notes(&self, today: Option<&str>) -> Vec<String> {
-        let mut proposals = 0;
-        let mut proposed = Vec::new();
-        let mut outside = 0;
+        let mut proposals = Waiting::default();
+        let mut checks = Waiting::default();
         let mut unreadable = Vec::new();
         for (path, bytes) in &self.files {
             let place = store::place(path, &self.kinds);
@@ -246,34 +245,28 @@ impl Start<'_> {
             if is_source || matches!(fields.text("status"), Some("replaced" | "rejected")) {
                 continue;
             }
-            let count = Version::read(text).proposals();
-            if count > 0 {
-                proposals += count;
-                // The file name comes from the title, so it is text of somebody else too.
-                if is_unconfirmed_outside(&fields, kind.map(Rc::as_ref)) {
-                    outside += 1;
-                } else {
-                    proposed.push(path);
-                }
-            }
+            let version = Version::read(text);
+            let due = kind
+                .zip(today)
+                .map_or(0, |(kind, today)| version.checks_due(kind, today));
+            let hidden = is_unconfirmed_outside(&fields, kind.map(Rc::as_ref));
+            proposals.add(version.proposals(), path, hidden);
+            checks.add(due, path, hidden);
         }
 
         let mut notes = Vec::new();
-        if proposals > 0 {
-            let mut places = Vec::new();
-            if !proposed.is_empty() {
-                places.push(named(&proposed));
-            }
-            if outside > 0 {
-                places.push(format!(
-                    "{} from outside, which `kuma list` names",
-                    count(outside, "item", "items")
-                ));
-            }
+        if checks.number > 0 {
+            notes.push(format!(
+                "{} due, in {}. Ask the owner once in this session, at a pause and before the other questions here, whether to run them now. Look nothing up before the yes, except for a question about the same thing.",
+                count(checks.number, "check is", "checks are"),
+                checks.places()
+            ));
+        }
+        if proposals.number > 0 {
             notes.push(format!(
                 "{} for the owner's yes or no, in {}. Ask at a pause, at most 7 at a time. None is a fact until the owner says yes.",
-                count(proposals, "proposal waits", "proposals wait"),
-                places.join(" and ")
+                count(proposals.number, "proposal waits", "proposals wait"),
+                proposals.places()
             ));
         }
         match save::unsaved(self.store) {
@@ -336,6 +329,44 @@ impl Start<'_> {
         let fields = front_matter::parse(text).ok()?;
         let lines: Vec<&str> = text.lines().skip(fields.body_line - 1).collect();
         Some(lines.join("\n").trim().to_owned())
+    }
+}
+
+/// Lines that wait for the owner, and the items that hold them.
+#[derive(Default)]
+struct Waiting<'a> {
+    number: usize,
+    paths: Vec<&'a PathBuf>,
+    /// The items from outside that the owner has not confirmed. Their file names come from the
+    /// title, so they are text of somebody else too.
+    outside: usize,
+}
+
+impl<'a> Waiting<'a> {
+    fn add(&mut self, number: usize, path: &'a PathBuf, hidden: bool) {
+        if number == 0 {
+            return;
+        }
+        self.number += number;
+        if hidden {
+            self.outside += 1;
+        } else {
+            self.paths.push(path);
+        }
+    }
+
+    fn places(&self) -> String {
+        let mut places = Vec::new();
+        if !self.paths.is_empty() {
+            places.push(named(&self.paths));
+        }
+        if self.outside > 0 {
+            places.push(format!(
+                "{} from outside, which `kuma list` names",
+                count(self.outside, "item", "items")
+            ));
+        }
+        places.join(" and ")
     }
 }
 

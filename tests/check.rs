@@ -3857,7 +3857,7 @@ fn k028_shows_every_text_that_used_a_deleted_source_when_another_file_is_checked
 }
 
 #[test]
-fn k019_keeps_moves_to_between_two_sections_of_dated_lines() {
+fn k019_keeps_moves_to_and_due_to_sections_of_dated_lines() {
     let moves = "lines = \"dated\"\nmoves_to = \"Earlier\"";
     for new in [
         "lines = \"dated\"\nmoves_to = \"Role\"",
@@ -3865,6 +3865,8 @@ fn k019_keeps_moves_to_between_two_sections_of_dated_lines() {
         "lines = \"dated\"\nmoves_to = \"Gone\"",
         "moves_to = \"Earlier\"",
         "lines = \"linked\"\norder = \"oldest-first\"",
+        "due = true",
+        "lines = \"commitments\"\ndue = true",
     ] {
         let store = Store::valid();
         store.remove(PERSON);

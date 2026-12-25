@@ -379,6 +379,17 @@ impl Version {
         lines.count() + usize::from(self.status.as_deref() == Some("proposed"))
     }
 
+    /// How many checks are due on the day `today`, a date as YYYY-MM-DD: the lines without a mark, in
+    /// the sections of `kind` for them, whose day has come.
+    pub fn checks_due(&self, kind: &Kind, today: &str) -> usize {
+        let checks = self.lines.iter().filter(|line| {
+            line.is_fact()
+                && line.date() <= today
+                && kind.section(&line.section).is_some_and(|found| found.due)
+        });
+        checks.count()
+    }
+
     /// What waits for the owner's answer: each line with a mark, as its parts without the mark, and
     /// [`STATUS`] when the `status` waits.
     pub(crate) fn waiting(&self) -> BTreeSet<Vec<String>> {

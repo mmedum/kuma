@@ -36,6 +36,7 @@ kuma rejects a key that this table does not list.
 | `[[sections]] name` | The text of a `##` heading. |
 | `lines` | `free` (the default), `linked`, `dated` or `commitments`. In `linked` text, each paragraph and list item links to another item or starts with `No source:`. |
 | `moves_to` | For dated lines: the other section of dated lines that takes the ones which are no longer true, such as "Earlier". |
+| `due` | For dated lines: `true` when the date of a line is the day of the next look, so that `kuma start` counts the line from that day on. |
 | `order` | For dated lines and commitments: `newest-first` (the default) or `oldest-first`, by the first date of each line. |
 | `links` | The most links that the section holds. |
 | `lists_rests_on` | `true` for the one section of links that names every path in `rests_on`. The kind needs a field `rests_on`. |

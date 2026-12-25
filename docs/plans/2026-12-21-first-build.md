@@ -260,7 +260,6 @@ The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confir
 - A page past the limit moves the oldest lines of its dated sections to a history item, closed commitments included. The history item repeats the `##` headings of the page, and each moved line goes under the heading that it left (D-28).
 
 The list at the start of a session shows no summaries from about 40 pages on, so it needs a rule for what it shows first.
-A line such as "look at this price again in March" needs a day on which `kuma start` names it.
 
 ## Known weak points
 

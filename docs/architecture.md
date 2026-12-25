@@ -147,7 +147,7 @@ A kind is a TOML definition plus a markdown template (D-06).
 | Three texts | What it is, when Claude creates one, and the file name rule. |
 | Fields | For each: its type, one value or a list, required or not, and the allowed values. |
 | Reference fields | A field that holds the path of another item names the kind that it may point to. |
-| Sections | The sections of the body, which of them hold dated lines or linked text, the order of dated lines where it is not newest first, and the section that a line moves to when it is no longer true. Whether an undeclared section is an error is open ([#11](https://github.com/mmedum/kuma/issues/11)). |
+| Sections | The sections of the body, which of them hold dated lines or linked text, the order of dated lines where it is not newest first, the section that a line moves to when it is no longer true, and whether the dates are days on which to look again. Whether an undeclared section is an error is open ([#11](https://github.com/mmedum/kuma/issues/11)). |
 | Status | Whether its items carry `status`. |
 | Verified | Whether its items carry `verified`. |
 | Page or single item | Whether its items are pages, which have the size limits of a page. |
@@ -264,6 +264,20 @@ A commitment is a dated line with a state after the date:
 - The first date is the day on which the commitment was opened, and it never changes (D-23).
 - The state is `open`, or `done` or `dropped` with the date of that state.
 - Commitments are ordered by their opening date, so a line keeps its place when its state changes.
+
+### Check again
+
+A person, a project and a topic have a section "Check again" for what the owner wants looked at again (D-46):
+
+```text
+- 2027-03-01 | The price of the Nordvik 9, at <https://shop.example/nordvik-9>, each month until summer | owner
+```
+
+- It is a dated line whose date is the day of the next look, with the soonest on top. A kind marks such a section with `due`.
+- The value that was seen is an ordinary dated line of the same page, so a new look changes the date of the check and not its words.
+- A new date needs no answer. Other words, or a check that goes away, need `--yes`, as for every fact.
+- `kuma start core` prints one line with the number of the checks whose day has come and the pages that hold them. A line with a mark does not count, because a page from outside or a guess of Claude sets no check. A check on a `replaced` or `rejected` item does not count either.
+- Claude asks the owner once in a session whether to run them. Nothing is looked up before the yes, except when the owner asks about the same thing.
 
 ### Linked text
 
@@ -638,6 +652,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-43 | [A topic page is text that links to what it rests on](#d-43-a-topic-page-is-text-that-links-to-what-it-rests-on) | accepted |
 | D-44 | [The top of a page holds only what is true](#d-44-the-top-of-a-page-holds-only-what-is-true) | accepted |
 | D-45 | [Claude checks the whole store when enough has changed](#d-45-claude-checks-the-whole-store-when-enough-has-changed) | accepted |
+| D-46 | [A check is a dated line on the page that it belongs to](#d-46-a-check-is-a-dated-line-on-the-page-that-it-belongs-to) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1210,6 +1225,28 @@ Rejected:
 
 Cost: a check of many items takes Claude's time, a finding that is right as it is shows again at each check, and the next check reads the corrected pages again.
 
+### D-46: A check is a dated line on the page that it belongs to
+
+Status: accepted
+
+Some things change without the owner saying so, such as a price, and only the owner knows which of them matter.
+A page can hold the wish to look again, but a session reads that page only when its subject comes up.
+So a section of a page holds the checks, each with the day of the next look, and `kuma start` counts those whose day has come.
+
+Claude asks before it runs them, because many checks fill the context of a session that is about something else.
+The start names the number and at most 10 pages, so its length does not depend on the number of checks.
+
+Rejected:
+
+- A date field on the item: one page can need several checks on different days.
+- One list for the whole store: it drifts apart from the pages.
+- A day on an open commitment: only a project has commitments, and a check that repeats is never done.
+- A mark at the end of any dated line: every rule that reads marks has to learn it.
+- The last value on the line of the check: each look then changes the words of a fact, which needs the owner's yes.
+- A fixed age for each kind: it asks about things that never change.
+
+Cost: nothing runs in the background, so a check waits for the next session after its day. A store made earlier needs the next revision of the three kinds, and a `kuma` that does not know the key `due` refuses them.
+
 ## Known weak points
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
@@ -1229,7 +1266,8 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - No study compares these choices for a store that an agent maintains for one person.
 - The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. The merge (D-36) joins the commits of two machines, not two edits in one working folder. This is accepted for the first version.
 - The other machine does not see that a conflict waits, and can contradict an answer that waits.
-- A clean merge can hold an unmarked line twice, and `kuma` does not notice.
+- A clean merge can hold an unmarked line twice, and `kuma` does not notice. This includes a check that two machines moved to different days.
+- Nothing tells whether Claude looked before it set the next day of a check.
 - An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.
 - `kuma` cannot tell that a line says something forgotten in other words, and does not see a forgotten sentence inside a longer line or broken over two lines. It compares a dated line only with dated lines. A short forgotten line, such as "None.", stops a merge when the other machine writes the same one.
 - The undo of a move can disturb another git command that holds `index.lock` at that moment.
