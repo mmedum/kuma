@@ -21,7 +21,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma check` finds hidden characters, which can carry an instruction that you do not see (K026). They refuse a page and only warn in a file that you handed over.
 - `kuma save` formats, checks and commits the named files, then pulls and pushes.
 - `kuma save --confirm` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one.
-- `kuma save` and `kuma edit` join the saves of two machines and check the result. A conflict changes nothing, pushes nothing and names the files.
+- `kuma save` and `kuma edit` join the saves of two machines, line by line where both changed one page, and check the result. A conflict changes and pushes nothing.
+- `kuma sync` prints both versions of what two machines changed differently, and `--this <key>` or `--other <key>` keeps one. Allow `Bash(kuma sync *)` in Claude Code.
 - `kuma save` records your answers to proposals, and which items a session used or missed. It refuses to turn a proposal into a fact, or to delete one, without an answer; "forget this" needs none.
 - `kuma save` asks for your yes to a new fact that Claude inferred or took from outside.
 - `kuma save` asks for your yes before a rejected or replaced item is current again.

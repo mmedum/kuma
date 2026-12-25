@@ -32,9 +32,9 @@ impl fmt::Display for Event {
 /// One commit of the history, as the record reads it.
 pub(crate) struct Commit {
     pub(crate) id: String,
-    parents: Vec<String>,
+    pub(crate) parents: Vec<String>,
     /// The markdown files that the commit changes; none for a merge commit.
-    changed: Vec<String>,
+    pub(crate) changed: Vec<String>,
     date: String,
     pub(crate) events: Vec<Event>,
     /// Whether the owner said "forget this": the commit adds a line to `erased.md`.
@@ -117,7 +117,7 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
 }
 
 /// The answer that an event stands for, if it is one.
-fn answer_of(event: &Event) -> Option<Answer> {
+pub(crate) fn answer_of(event: &Event) -> Option<Answer> {
     match event.event {
         "confirmed" => Some(Answer::Yes),
         "rejected" => Some(Answer::No),
@@ -127,7 +127,9 @@ fn answer_of(event: &Event) -> Option<Answer> {
 }
 
 /// Removes the answers that the diff of their commit does not show, because a trailer can also be
-/// written by hand. For a merge commit, the diff against any of its parents counts.
+/// written by hand. For a merge commit, the diff against any of its parents counts, and the one against
+/// the last commit that they share: a merge that keeps a no holds the same as the side of the no, and
+/// the side of the yes has no proposal left.
 fn drop_unproven_answers(store: &Path, commits: &mut [Commit]) -> Result<(), Error> {
     let files_of = |commit: &Commit| -> BTreeSet<String> {
         let named = commit.events.iter().filter(|e| answer_of(e).is_some());
@@ -142,12 +144,21 @@ fn drop_unproven_answers(store: &Path, commits: &mut [Commit]) -> Result<(), Err
         named.into_iter().chain(commit.changed.clone()).collect()
     };
     let mut objects = Vec::new();
+    let mut bases = Vec::new();
     for commit in commits.iter() {
-        for file in files_of(commit) {
-            for side in std::iter::once(&commit.id).chain(&commit.parents) {
+        let files = files_of(commit);
+        let mut against = commit.parents.clone();
+        if let ([this, other], false) = (&commit.parents[..], files.is_empty()) {
+            // Two histories without a shared commit have no base.
+            let base = save::git_ok(store, ["merge-base", this, other]);
+            against.extend(base.ok().map(|base| base.trim().to_owned()));
+        }
+        for file in files {
+            for side in std::iter::once(&commit.id).chain(&against) {
                 objects.push(format!("{side}:{file}"));
             }
         }
+        bases.push(against);
     }
     let mut blobs = save::blobs(store, &objects)?.into_iter();
     // The kinds can have changed since the commit, so every word of an item counts.
@@ -156,13 +167,13 @@ fn drop_unproven_answers(store: &Path, commits: &mut [Commit]) -> Result<(), Err
         let text = save::text(&bytes);
         Some(Version::of_file(Path::new(file), &text, None))
     };
-    for commit in commits {
+    for (commit, bases) in commits.iter_mut().zip(bases) {
         let mut edits: Vec<Vec<Edit>> = Vec::new();
-        edits.resize_with(commit.parents.len().max(1), Vec::new);
+        edits.resize_with(bases.len().max(1), Vec::new);
         for file in files_of(commit) {
             let new = version(&file);
             for (index, against) in edits.iter_mut().enumerate() {
-                let old = commit.parents.get(index).and_then(|_| version(&file));
+                let old = bases.get(index).and_then(|_| version(&file));
                 against.push(Edit {
                     path: PathBuf::from(&file),
                     old,

@@ -90,7 +90,7 @@ fn in_values(text: &str) -> Vec<(usize, char)> {
 }
 
 /// The hidden characters of a text, in order.
-fn hidden(text: &str) -> Vec<char> {
+pub(crate) fn hidden(text: &str) -> Vec<char> {
     let mut found = Vec::new();
     let mut run: Vec<char> = Vec::new();
     let mut before = None;

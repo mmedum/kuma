@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::answers::{Fact, STATUS, Version, words_of};
+use crate::answers::{Answer, Fact, STATUS, Version, words_of};
 use crate::pull::{self, Sides};
-use crate::record::{self, Commit};
+use crate::record::{self, Commit, answer_of};
 use crate::save::{self, Error};
 use crate::store;
 
@@ -16,9 +16,92 @@ type Files = BTreeMap<PathBuf, Version>;
 /// A line or an item that waits for an answer: its file, and what [`Version::waiting`] names.
 type Mark = (PathBuf, Vec<String>);
 
+/// The files whose merge needs the owner, also when git joins them.
+#[derive(Default)]
+pub(crate) struct Contested {
+    /// The items with a proposal to which one machine saved the owner's yes and the other the no.
+    pub(crate) answers: BTreeMap<PathBuf, Opposed>,
+    /// The files in which one machine forgot something and that the other one changed.
+    pub(crate) forgotten: BTreeSet<PathBuf>,
+    /// The files in which the join without a question undid what a machine did.
+    pub(crate) doubtful: BTreeSet<PathBuf>,
+    /// The files in which the questions about the parts did not help either.
+    pub(crate) whole: BTreeSet<PathBuf>,
+}
+
+/// The proposals of an item to which one machine saved the owner's yes and the other the no, each
+/// with the answer of this machine and that of the other one.
+pub(crate) struct Opposed(BTreeMap<Vec<String>, (Answer, Answer)>);
+
+impl Opposed {
+    /// Both answers to each proposal that an old text holds, or to each one without a text.
+    pub(crate) fn answers(
+        &self,
+        old: Option<&Version>,
+    ) -> BTreeMap<&Vec<String>, (Answer, Answer)> {
+        let waiting = old.map(Version::waiting);
+        let is_in = |words: &Vec<String>| waiting.as_ref().is_none_or(|old| old.contains(words));
+        let found = self.0.iter().filter(|(words, _)| is_in(words));
+        found.map(|(words, answers)| (words, *answers)).collect()
+    }
+}
+
+/// What the answers to the questions chose, so that no check asks about it again.
+#[derive(Debug, Default)]
+pub(crate) struct Answered {
+    /// The files of which an answer chose a whole version.
+    pub(crate) whole: BTreeSet<PathBuf>,
+    /// Both versions of each part that an answer chose, by file.
+    pub(crate) parts: BTreeMap<PathBuf, Vec<Version>>,
+}
+
+impl Answered {
+    fn covers(&self, path: &Path, holds: impl Fn(&Version) -> bool) -> bool {
+        self.whole.contains(path)
+            || self
+                .parts
+                .get(path)
+                .is_some_and(|parts| parts.iter().any(holds))
+    }
+}
+
+/// Whether a message of [`unsettled`] is about this file.
+pub(crate) fn is_about(message: &str, file: &Path) -> bool {
+    message.starts_with(&format!("{}: ", file.display()))
+}
+
+/// Finds the files whose merge needs the owner.
+pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error> {
+    let commits = |side: &str| record::commits(store, &format!("{}..{side}", sides.ancestor));
+    let changed = |side: &str| pull::changed(store, &sides.ancestor, side);
+    let (this, other) = (commits(&sides.this)?, commits(&sides.other)?);
+    let mut contested = Contested {
+        answers: opposite_answers(store, sides, [&this, &other])?,
+        ..Contested::default()
+    };
+    for (commits, others) in [
+        (&this, changed(&sides.other)?),
+        (&other, changed(&sides.this)?),
+    ] {
+        for commit in commits.iter().filter(|commit| commit.forgets) {
+            let files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
+            let both = files.intersection(&others);
+            contested.forgotten.extend(both.cloned());
+        }
+    }
+    contested.forgotten.remove(Path::new("erased.md"));
+    Ok(contested)
+}
+
 /// Where the joined `tree` treats a proposal, an answer or a forgotten line otherwise than both
-/// machines did, or needs the owner. Each message starts with its file and quotes nothing.
-pub(crate) fn unsettled(store: &Path, sides: &Sides, tree: &str) -> Result<Vec<String>, Error> {
+/// machines did. What `answered` covers, the answers to the questions decided, but nothing that a
+/// machine forgot may come back. Each message starts with its file and quotes nothing.
+pub(crate) fn unsettled(
+    store: &Path,
+    sides: &Sides,
+    tree: &str,
+    answered: &Answered,
+) -> Result<Vec<String>, Error> {
     let changed = |to: &str| pull::changed(store, &sides.ancestor, to);
     let (by_this, by_other) = (changed(&sides.this)?, changed(&sides.other)?);
     let mut files = changed(tree)?;
@@ -31,15 +114,14 @@ pub(crate) fn unsettled(store: &Path, sides: &Sides, tree: &str) -> Result<Vec<S
     let commits = |side: &str| record::commits(store, &format!("{}..{side}", sides.ancestor));
     let (this_commits, other_commits) = (commits(&sides.this)?, commits(&sides.other)?);
 
-    let mut found = wrong_marks(&ancestor, &this, &other, &merged);
-    found.extend(changed_facts(&ancestor, [&this, &other], &merged));
-    found.extend(opposite_answers(&this_commits, &other_commits));
-    for (commits, id, side, others) in [
-        (&this_commits, &sides.this, &this, &by_other),
-        (&other_commits, &sides.other, &other, &by_this),
+    let mut found = wrong_marks(&ancestor, &this, &other, &merged, answered);
+    found.extend(changed_facts(&ancestor, [&this, &other], &merged, answered));
+    for (commits, id, side) in [
+        (&this_commits, &sides.this, &this),
+        (&other_commits, &sides.other, &other),
     ] {
         for commit in commits.iter().filter(|commit| commit.forgets) {
-            found.extend(forgotten(store, commit, (id, side), others, &merged)?);
+            found.extend(forgotten(store, commit, (id, side), &merged)?);
         }
     }
     Ok(found.into_iter().collect())
@@ -93,7 +175,13 @@ impl Side<'_> {
 /// A mark is expected when both sides hold it or one side added it, and not when one side took it
 /// away. A line that one side moved to another file is the same line there, so the answer of the
 /// other side counts for it.
-fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) -> BTreeSet<String> {
+fn wrong_marks(
+    ancestor: &Files,
+    this: &Files,
+    other: &Files,
+    merged: &Files,
+    answered: &Answered,
+) -> BTreeSet<String> {
     let old = marks(ancestor);
     let result = marks(merged);
     let side = |files| Side {
@@ -125,6 +213,7 @@ fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) ->
     all.into_iter()
         // An item that the merge deletes needs no mark.
         .filter(|mark| merged.contains_key(&mark.0))
+        .filter(|(path, words)| !answered.covers(path, |part| part.waiting().contains(words)))
         .filter_map(|mark| {
             let what = match (expected(mark), result.contains(mark)) {
                 (true, false) => "drop a proposal that waits for the owner",
@@ -139,7 +228,12 @@ fn wrong_marks(ancestor: &Files, this: &Files, other: &Files, merged: &Files) ->
 /// The files in which the merge brings back a fact that one side took away, because the other side
 /// moved it or gave it a new date, and the files from which it drops a fact that both sides keep,
 /// each on another page. The same words that a side adds on another date are another fact.
-fn changed_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeSet<String> {
+fn changed_facts(
+    ancestor: &Files,
+    sides: [&Files; 2],
+    merged: &Files,
+    answered: &Answered,
+) -> BTreeSet<String> {
     let facts =
         |files: &Files| -> BTreeSet<Fact> { files.values().flat_map(Version::facts).collect() };
     let old = facts(ancestor);
@@ -163,7 +257,13 @@ fn changed_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeS
     let named = |files: &Files, wrong: &dyn Fn(&Fact) -> bool, what: &str| -> Vec<String> {
         files
             .iter()
-            .filter(|(_, version)| version.facts().iter().any(wrong))
+            .filter(|(path, version)| {
+                let is_chosen = |fact: &Fact| {
+                    answered.covers(path, |part| part.facts().iter().any(|own| own.0 == fact.0))
+                };
+                let facts = version.facts();
+                facts.iter().any(|fact| wrong(fact) && !is_chosen(fact))
+            })
             .map(|(path, _)| format!("{}: the merge would {what}", path.display()))
             .collect()
     };
@@ -177,54 +277,155 @@ fn changed_facts(ancestor: &Files, sides: [&Files; 2], merged: &Files) -> BTreeS
     found.into_iter().collect()
 }
 
-/// The items for which one machine saved the owner's yes and the other the no. Git can join the
-/// two without a conflict, because a yes that renews the date moves the line.
-fn opposite_answers(this: &[Commit], other: &[Commit]) -> BTreeSet<String> {
-    let named = |commits: &[Commit], answer: &str| -> BTreeSet<String> {
-        commits
-            .iter()
-            .flat_map(|commit| &commit.events)
-            .filter(|event| event.event == answer)
+/// The items with a proposal to which one machine saved the owner's yes and the other the no. Git can
+/// join the two without a conflict, because a yes that renews the date moves the line.
+fn opposite_answers(
+    store: &Path,
+    sides: &Sides,
+    commits: [&[Commit]; 2],
+) -> Result<BTreeMap<PathBuf, Opposed>, Error> {
+    let [this, other] = commits.map(|commits| {
+        let events = commits.iter().flat_map(|commit| &commit.events);
+        let answers = events.filter(|event| answer_of(event).is_some());
+        answers
             .map(|event| event.path.clone())
-            .collect()
-    };
-    let both = |yes, no| {
-        let (yes, no) = (named(yes, "confirmed"), named(no, "rejected"));
-        yes.intersection(&no).cloned().collect::<Vec<_>>()
-    };
-    both(this, other)
-        .into_iter()
-        .chain(both(other, this))
-        .map(|item| {
-            format!("{item}: one machine saved the owner's yes for this item, and the other a no")
-        })
-        .collect()
+            .collect::<BTreeSet<_>>()
+    });
+    let mut opposed = BTreeMap::new();
+    for file in this.intersection(&other) {
+        let old = blobs(store, &[format!("{}:{file}", sides.ancestor)])?;
+        let answers = [
+            last_answers(store, commits[0], file)?,
+            last_answers(store, commits[1], file)?,
+        ];
+        let found: BTreeMap<Vec<String>, (Answer, Answer)> = old[0]
+            .waiting()
+            .into_iter()
+            .filter_map(|words| {
+                let (this, other) = (*answers[0].get(&words)?, *answers[1].get(&words)?);
+                let is_opposed = matches!(
+                    (this, other),
+                    (Answer::Yes, Answer::No) | (Answer::No, Answer::Yes)
+                );
+                is_opposed.then_some((words, (this, other)))
+            })
+            .collect();
+        if !found.is_empty() {
+            opposed.insert(PathBuf::from(file), Opposed(found));
+        }
+    }
+    Ok(opposed)
+}
+
+fn blobs(store: &Path, objects: &[String]) -> Result<Vec<Version>, Error> {
+    let blobs = save::blobs(store, objects)?.into_iter();
+    Ok(blobs
+        .map(|bytes| bytes.map_or_default(|bytes| Version::read(&save::text(&bytes))))
+        .collect())
+}
+
+/// An answer to each proposal of an item that does not wait anymore.
+type Given = BTreeMap<Vec<String>, Answer>;
+
+/// The last answer to each proposal of an item after `commits`, which come newest first.
+fn last_answers(store: &Path, commits: &[Commit], file: &str) -> Result<Given, Error> {
+    let ids: BTreeSet<&String> = commits.iter().map(|commit| &commit.id).collect();
+    let mut known: BTreeMap<&String, Given> = BTreeMap::new();
+    let mut open: Vec<&Commit> = commits.iter().rev().collect();
+    // The clocks of two machines differ, so a commit can come before its parent.
+    while !open.is_empty() {
+        let mut later = Vec::new();
+        for commit in open {
+            let mut parents = commit.parents.iter();
+            if parents.any(|id| ids.contains(id) && !known.contains_key(id)) {
+                later.push(commit);
+                continue;
+            }
+            let given = answers_after(store, commit, file, &known)?;
+            known.insert(&commit.id, given);
+        }
+        open = later;
+    }
+    let last = commits.first().and_then(|commit| known.remove(&commit.id));
+    Ok(last.unwrap_or_default())
+}
+
+/// The answers after one commit. A trailer names the item and not the proposal, so the answer of a
+/// save belongs to what the save took away.
+fn answers_after(
+    store: &Path,
+    commit: &Commit,
+    file: &str,
+    known: &BTreeMap<&String, Given>,
+) -> Result<Given, Error> {
+    let before: Vec<Given> = commit
+        .parents
+        .iter()
+        .map(|id| known.get(id).cloned().unwrap_or_default())
+        .collect();
+    let answer = commit
+        .events
+        .iter()
+        .filter(|event| event.path == file)
+        .find_map(answer_of);
+    let ids = std::iter::once(&commit.id).chain(&commit.parents);
+    let objects: Vec<String> = ids.map(|id| format!("{id}:{file}")).collect();
+    if let [before] = &before[..] {
+        let mut given = before.clone();
+        if commit.changed.iter().any(|changed| changed == file) {
+            let versions = blobs(store, &objects)?;
+            let waiting = versions[0].waiting();
+            for words in versions[1].waiting().difference(&waiting) {
+                given.extend(answer.map(|answer| (words.clone(), answer)));
+            }
+            given.retain(|words, _| !waiting.contains(words));
+        }
+        return Ok(given);
+    }
+    let mut all: BTreeSet<&Vec<String>> = before.iter().flat_map(BTreeMap::keys).collect();
+    if all.is_empty() {
+        return Ok(Given::new());
+    }
+    let versions = blobs(store, &objects)?;
+    let waiting = versions[0].waiting();
+    all.retain(|words| !waiting.contains(*words));
+    let last = all.into_iter().filter_map(|words| {
+        let sides: Vec<Answer> = before
+            .iter()
+            .filter_map(|side| side.get(words).copied())
+            .collect();
+        let first = *sides.first()?;
+        let kept = if sides.iter().all(|side| *side == first) {
+            first
+        } else if let Some(answer) = answer.filter(|answer| sides.contains(answer)) {
+            answer
+        } else if !sides.contains(&Answer::Yes) {
+            Answer::No
+        } else if versions[0].states(words) {
+            Answer::Yes
+        } else {
+            // A yes that corrected the words, or that was about the status, leaves nothing to compare.
+            versions[1..].iter().find(|side| side.states(words))?;
+            *sides.iter().find(|side| **side != Answer::Yes)?
+        };
+        Some((words.clone(), kept))
+    });
+    Ok(last.collect())
 }
 
 /// The files in which something that `commit`, a "forget this", took away can come back. `side` is
-/// the last commit of the machine that forgot, with its files that the merge concerns, and
-/// `others` the files that the other one changed.
+/// the last commit of the machine that forgot, with its files that the merge concerns.
 fn forgotten(
     store: &Path,
     commit: &Commit,
     (id, side): (&str, &Files),
-    others: &BTreeSet<PathBuf>,
     merged: &Files,
 ) -> Result<BTreeSet<String>, Error> {
     let erased = Path::new("erased.md");
     let before = format!("{}^", commit.id);
     let mut files = pull::changed(store, &before, &commit.id)?;
     files.remove(erased);
-    let mut found: BTreeSet<String> = files
-        .intersection(others)
-        .map(|file| {
-            format!(
-                "{}: one machine forgot something in this file, and the other changed the file",
-                file.display()
-            )
-        })
-        .collect();
-
+    let mut found = BTreeSet::new();
     let after = versions(store, &commit.id, &files)?;
     let lines =
         |files: &Files, path: &Path| files.get(path).map_or_else(BTreeSet::new, Version::undated);
@@ -264,7 +465,7 @@ fn forgotten(
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Files, wrong_marks};
+    use super::{Answered, Files, wrong_marks};
     use crate::answers::Version;
 
     /// Files such as `a:?x y, b:`, each with its lines: `?x` is proposed, `~x` set aside and `x`
@@ -372,7 +573,7 @@ mod tests {
             let [ancestor, one, two, merged] = versions.map(files);
             // The two sides are equal in rank.
             for (this, other) in [(&one, &two), (&two, &one)] {
-                let found = wrong_marks(&ancestor, this, other, &merged);
+                let found = wrong_marks(&ancestor, this, other, &merged, &Answered::default());
                 let found: Vec<String> = found.into_iter().collect();
                 assert_eq!(found.join("\n"), message, "{versions:?}");
             }
