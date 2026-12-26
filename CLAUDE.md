@@ -10,6 +10,7 @@ The memory itself is a store: a separate private git repository that `kuma init`
 This repository holds nothing about any user: no names, paths, emails or items.
 
 `docs/architecture.md` is the design. Where the code and the design differ, ask the owner which one is right.
+`docs/decisions.md` holds the decisions, D-01 and on. Add each new one there, and never rewrite an accepted one.
 `docs/security.md` holds the never rules, the trust boundaries and the known limits of the protection.
 `docs/release.md` holds the steps of a release. Start one only after the owner's yes, and never push a `v*` tag by hand (D-53).
 `docs/plans/` holds the plans for work that the code does not have, each named with its start date.
