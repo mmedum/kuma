@@ -119,6 +119,7 @@ fn only_a_commit_that_is_ready_gets_released() {
     let empty = READY.replace("### Added\n\n- Two.\n", "");
     let unfilled = READY.replace("2030-01-10", "YYYY-MM-DD");
     let longer = READY.replace("2030-01-10", "2030-01-10 (soon)");
+    let third = READY.replace("0.2.0", "0.3.0");
     let test = READY.replace("[0.2.0] -", "[0.2.0-rc.1] -");
     for (case, changelog, version, git_ref, tags, ready) in [
         (
@@ -155,6 +156,15 @@ fn only_a_commit_that_is_ready_gets_released() {
             "0.2.0",
             main,
             &["v0.10.0"],
+            false,
+        ),
+        // By text, the second tag would be the higher one.
+        (
+            "two releases",
+            &third,
+            "0.3.0",
+            main,
+            &["v0.10.0", "v0.2.0"],
             false,
         ),
         ("no entries", &empty, "0.2.0", main, &[], false),

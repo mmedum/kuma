@@ -42,7 +42,7 @@ Every machine compares its number with the tags (D-52), so make no release tag b
 ## When a run fails
 
 - Before the job `publish`, no release and no tag exists, and the number stays free. The programs of a run are no secret: anyone with an account on GitHub can download them from it.
-- When GitHub had no free machine, run the rest again with `gh run rerun <run> --failed`. Fix anything else in a pull request, and start a new run.
+- When GitHub had no free machine, run the rest again with `gh run rerun <run> --failed`, unless a higher release came out since. Fix anything else in a pull request, and start a new run.
 - When a workflow file on `main` changed during the run, start a new run too, because GitHub then refuses to publish the older commit.
 - In the job `publish`, look first with `gh release view v0.2.0 --repo mmedum/kuma`. A draft is not public, and a new run replaces it. A published release stays as it is.
 - A published release with a fault gets no other files. Make a release with a higher number.

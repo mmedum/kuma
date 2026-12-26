@@ -56,10 +56,14 @@ jobs:
       - name: Collect the licenses of the libraries
         run: |
           cargo about generate --locked --fail --output-file texts/LICENSES-LIBRARIES.txt about.hbs
-          # The library names this license only beside its Unicode tables, where cargo-about does not look.
+          # cargo-about finds neither the license of the Unicode tables in regex-syntax nor that of musl.
           manifest=$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "regex-syntax") | .manifest_path')
-          printf '\n%s\n\nUsed by:\n- the Unicode tables of regex-syntax\n\n' "$(printf '=%.0s' {1..80})" >> texts/LICENSES-LIBRARIES.txt
-          cat "$(dirname "$manifest")/src/unicode_tables/LICENSE-UNICODE" >> texts/LICENSES-LIBRARIES.txt
+          {
+            printf '\n================================================================================\nUsed by the Unicode tables of regex-syntax:\n\n'
+            cat "$(dirname "$manifest")/src/unicode_tables/LICENSE-UNICODE"
+            printf '\n================================================================================\nUsed by the programs for Linux, which hold musl:\n\n'
+            cat .github/musl-COPYRIGHT
+          } >> texts/LICENSES-LIBRARIES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" texts/LICENSES-RUST.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
