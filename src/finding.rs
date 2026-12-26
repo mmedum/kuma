@@ -79,6 +79,8 @@ pub enum Rule {
     Replacement,
     /// K031: `updated` lies before `created` or `verified`.
     DateOrder,
+    /// K032: a link on a page names a file that the store does not hold.
+    MissingLink,
 }
 
 impl Rule {
@@ -115,6 +117,7 @@ impl Rule {
             Rule::UnknownSection => "K029",
             Rule::Replacement => "K030",
             Rule::DateOrder => "K031",
+            Rule::MissingLink => "K032",
         }
     }
 }

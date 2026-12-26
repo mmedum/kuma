@@ -1105,7 +1105,7 @@ fn missing(change: &Change, forgets: bool) -> String {
         return REWORDED.to_owned();
     }
     if !answers {
-        return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it".to_owned();
+        return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it, as in `- 2026-12-20 | Builds the shed. | claude | proposed`".to_owned();
     }
     let forgets = if forgets {
         "; a new line in `erased.md` frees only what goes away"

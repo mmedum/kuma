@@ -78,7 +78,8 @@ impl std::error::Error for Error {}
 /// `selected` names the files for the rules that read one file, as paths from the store root;
 /// `None` means every file. A hidden file is read for the never rules only. Paths in fields, the
 /// sources of dated lines, the links of linked text, the links between source items and raw files,
-/// and two current versions of one item are always checked in the whole store.
+/// and two current versions of one item are always checked in the whole store. So are links to a
+/// selected file.
 pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
     let never_settings = never::read(store_dir)
         .map_err(|message| Error::Never(store_dir.join(STORE_FILE), message))?;
@@ -133,6 +134,7 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
         findings.extend(rules::missing_sources(doc, &index));
         findings.extend(rules::claims_without_source(doc, &index));
         findings.extend(rules::missing_note_links(doc, &index));
+        findings.extend(rules::missing_links(doc, &index, selected.as_deref()));
         findings.extend(linked::unlinked_text(doc, &index));
         findings.extend(rules::history_origin(doc, &index));
     }
@@ -433,14 +435,10 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 /// Turns the paths that a user gave into paths from the store root.
 ///
-/// A relative path is read from `cwd`. Each path must name a file in the store. The store and
+/// A relative path is read from the store root, as in `kuma save`. Each path must name a file in the store. The store and
 /// the folder of each path are compared as real paths, so a store reached through a symlink
 /// works.
-pub fn resolve(
-    store_dir: &Path,
-    paths: &[PathBuf],
-    cwd: &Path,
-) -> Result<Option<Vec<PathBuf>>, Error> {
+pub fn resolve(store_dir: &Path, paths: &[PathBuf]) -> Result<Option<Vec<PathBuf>>, Error> {
     if paths.is_empty() {
         return Ok(None);
     }
@@ -448,7 +446,7 @@ pub fn resolve(
     paths
         .iter()
         .map(|path| {
-            let full = normalize(&cwd.join(path));
+            let full = normalize(&store_dir.join(path));
             // The folder is made real, not the file, so that a symlink in the store stays a
             // file of the store and is reported, not followed out of it.
             let full = match (full.parent(), full.file_name()) {

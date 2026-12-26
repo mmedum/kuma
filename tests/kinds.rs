@@ -1455,9 +1455,22 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
         "--origin",
         "owner",
     ]);
-    for args in [["list", "--kind", "fac"], ["list", "--status", "cur"]] {
-        let (_, stdout, _) = store.kuma(&args);
-        assert_eq!(stdout, "", "{args:?}");
+    for (args, names) in [
+        (["list", "--kind", "fac"], "its kinds are concept"),
+        (["list", "--status", "cur"], "use proposed, current"),
+    ] {
+        let (code, stdout, stderr) = store.kuma(&args);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{args:?}");
+        assert!(stderr.contains(names), "{stderr}");
+    }
+    // A known kind and status without an item is an empty list.
+    for args in [
+        ["list", "--kind", "person"],
+        ["list", "--status", "proposed"],
+        ["list", "--status", "no kind"],
+    ] {
+        let (code, stdout, stderr) = store.kuma(&args);
+        assert_eq!((code, stdout.as_str()), (Some(0), ""), "{args:?} {stderr}");
     }
     std::os::unix::fs::symlink(
         store.root().join("facts/shoe-size.md"),

@@ -54,10 +54,10 @@ A folder without `.kuma.toml` is not a store.
 | `kuma edit` | Pulls and pushes, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull or the push fails, it says why and opens the store as it is. |
 | `kuma sync` | Pulls, joins and pushes, and prints each question of the join. `--this <key>` and `--other <key>` answer one; see [Settling a question](#settling-a-question). `--join` brings joined files that break a rule into the store; see [Correcting joined files](#correcting-joined-files). |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
-| `kuma list` | Prints the list of all items, each with its title and summary. |
+| `kuma list` | Prints the list of all items, each with its title and summary. `--kind` and `--status` limit it, and a kind or a status that does not exist is an error, because an empty list would say that Kuma holds nothing. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
 | `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. With `--file`, a source also gets a copy of that file, and with `--web-page` the text of a downloaded page; see [Raw files](#raw-files). When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
-| `kuma check` | Checks the store against Kuma's own rules. |
+| `kuma check [<path>…]` | Checks the store against Kuma's own rules. A path starts at the store root, as in every command that takes a file of the store. |
 | `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used`, `--missed` or `--checked` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
 | `kuma health` | Prints what a program can find in the whole store for Claude to look at, and the items that changed since the last health check; see [The health check](#the-health-check). |
@@ -508,9 +508,8 @@ The rest of replacement is planned; see [Status and replacement](plans/2026-12-2
 - The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner. After it, every other clone must be made again, because a clone with the old history brings the text back with its next push.
 - Deleting does not reach what a session already sent to the model's provider.
 
-After a removal, `kuma check` reports every path in a field and every source of a dated line that still points at the removed path, in the whole store.
-rumdl reports a link in a body that points at it only in the files that the save or the commit changes.
-The same commit fixes them. A line that rests on a forgotten source goes too, or names `owner` when the owner confirms it.
+After a removal, `kuma check` reports every path in a field, every source of a dated line and every link on a page that still points at the removed path, in the whole store.
+A save that deletes a file is refused while one of them is left, so the same commit fixes them. A line that rests on a forgotten source goes too, or names `owner` when the owner confirms it.
 
 ## Storage and git
 
@@ -659,7 +658,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | Check | Covers |
 |---|---|
 | rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
-| `kuma check` | The field block, the fields and values of the kind, the order of its dates, the status against `replaces` and `replaced_by`, the `##` headings, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of linked text, links in double-bracket form, the never rules, hidden characters, raw files, links in the notes of a source, and the size limits. |
+| `kuma check` | The field block, the fields and values of the kind, the order of its dates, the status against `replaces` and `replaced_by`, the `##` headings, the folder and the file name, paths in fields, dated lines with their sources and dated sections, links on a page, the links of linked text, links in double-bracket form, the never rules, hidden characters, raw files, links in the notes of a source, and the size limits. |
 
 `kuma save` also compares each changed paragraph and line with the sources that it links to, and notes with their own raw file (D-41). It prints what neither a source nor another linked item holds, and refuses nothing.
 
@@ -668,7 +667,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
 - `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
-- Paths in fields, two current versions of one item, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a change to one file breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
+- Paths in fields, two current versions of one item, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a change to one file breaks them in files that did not change. A save also checks the links on every page to a file that it deletes. A dead link on another page stops no save, and `kuma check` reports it. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
 - A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. Claude makes that item and moves the lines, and `kuma save` checks that no line is lost (D-28).
 

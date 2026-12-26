@@ -965,7 +965,9 @@ fn the_save_checks_the_named_files_against_the_last_commit() {
     assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
     assert_eq!(
         stdout,
-        format!("{decision}:13: [K006] a path in `project` names no file in the store\n")
+        format!(
+            "{decision}:13: [K006] a path in `project` names no file in the store\nnew files that this save does not name: {project}; when a line above needs one of them, save it in the same command\n"
+        )
     );
     assert_eq!(fixture.save(&[&decision, &project]).0, Some(0));
 }
@@ -1234,6 +1236,45 @@ fn a_remote_rename_of_a_file_with_unsaved_edits_stops_the_pull() {
         "{stderr}"
     );
     assert_eq!(fixture.read(&item), edited);
+}
+
+#[test]
+fn an_item_is_deleted_only_together_with_the_links_to_it() {
+    let fixture = Fixture::new();
+    let ann = fixture.new_item("person", "Ann Lee", &[]);
+    let bob = fixture.new_item("person", "Bob Roe", &[]);
+    let line = "- 2026-12-20 | Works with [Ann](ann-lee.md) | owner\n";
+    let page = fixture
+        .read(&bob)
+        .replacen("## Role\n", &format!("## Role\n\n{line}"), 1);
+    fixture.write(&bob, &page);
+    let (code, stdout, stderr) = fixture.save(&[&ann, &bob]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+
+    fs::remove_file(fixture.store().join(&ann)).unwrap();
+    let (code, stdout, _) = fixture.save(&[&ann]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with(&format!("{bob}:")) && stdout.contains("[K032]"),
+        "{stdout}"
+    );
+    // rumdl names the target of a dead link in a file of the save, so kuma does not repeat it.
+    fixture.write(&bob, &fixture.read(&bob).replace("Works", "Worked"));
+    let (code, stdout, _) = fixture.save(&[&ann, &bob, "--yes", &bob]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.contains("[MD057]") && !stdout.contains("[K032]"),
+        "{stdout}"
+    );
+
+    fixture.write(
+        &bob,
+        &fixture
+            .read(&bob)
+            .replace("[Ann](ann-lee.md)", "a carpenter"),
+    );
+    let (code, stdout, stderr) = fixture.save(&[&ann, &bob, "--yes", &bob]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
 }
 
 #[test]
@@ -2709,7 +2750,7 @@ fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
 }
 
 /// The refusal of a fact that the owner did not state, after the path of the file.
-const STATED: &str = ": the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it";
+const STATED: &str = ": the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it, as in `- 2026-12-20 | Builds the shed. | claude | proposed`";
 
 #[test]
 fn a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
@@ -3017,7 +3058,7 @@ fn notes_on_a_path_that_is_no_item_or_a_save_of_nothing_cannot_run() {
     assert_eq!(code, Some(2), "{stderr}");
     assert_eq!(
         stderr,
-        "kuma save: name the files to save; only a save with --used, --missed or --checked may name none\n"
+        "kuma save: name the files to save, also a file that --yes, --no or --withdraw names; only a save with --used, --missed or --checked may name none\n"
     );
     assert_eq!(fixture.head(), head);
 }

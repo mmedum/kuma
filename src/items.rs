@@ -16,7 +16,7 @@ use crate::check;
 use crate::defaults::{self, State};
 use crate::finding::{Finding, Severity};
 use crate::front_matter::{self, FrontMatter, Value};
-use crate::kind::{Origin, is_date};
+use crate::kind::{Origin, Status, is_date};
 use crate::kinds::{self, FieldType, FileName, Kind, Kinds, Lines, Target};
 use crate::rules::{self, RAW_BYTES, RawFile};
 use crate::save;
@@ -450,7 +450,8 @@ fn refuse_held(store_dir: &Path, bytes: &[u8]) -> Result<(), NewError> {
 /// The raw file with exactly these bytes that a source item names. One that no item names is no
 /// part of the memory yet, so it does not count.
 fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError> {
-    for item in list(store_dir, Some("source"), None).map_err(NewError::Check)? {
+    let kinds = check::load_kinds(store_dir).map_err(NewError::Check)?;
+    for item in items_of(store_dir, &kinds, Some("source"), None).map_err(NewError::Check)? {
         let full = store_dir.join(&item.path);
         let text = fs::read(&full).map_err(|error| NewError::Io(full, error))?;
         let Ok(fields) = front_matter::parse(&String::from_utf8_lossy(&text)) else {
@@ -508,7 +509,7 @@ pub fn namesakes(store_dir: &Path, path: &Path) -> Result<Vec<PathBuf>, check::E
     };
     let own = names_at(path)?;
     let mut found = Vec::new();
-    for item in list(store_dir, Some(&kind.name), None)? {
+    for item in items_of(store_dir, &kinds, Some(&kind.name), None)? {
         if item.path != path && !own.is_disjoint(&names_at(&item.path)?) {
             found.push(item.path);
         }
@@ -813,19 +814,71 @@ impl fmt::Display for Listed {
     }
 }
 
+/// Why `kuma list` printed nothing.
+#[derive(Debug)]
+pub enum ListError {
+    /// The store could not be read.
+    Check(check::Error),
+    /// The store has no readable kind of the given name.
+    Kind(NewError),
+    /// The given status does not exist.
+    Status(String),
+}
+
+impl fmt::Display for ListError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ListError::Check(error) => write!(f, "{error}"),
+            ListError::Kind(error) => write!(f, "{error}"),
+            ListError::Status(status) => write!(
+                f,
+                "there is no status `{status}`; use proposed, current, replaced, rejected or set-aside"
+            ),
+        }
+    }
+}
+
+impl From<check::Error> for ListError {
+    fn from(error: check::Error) -> Self {
+        ListError::Check(error)
+    }
+}
+
+/// What the column for the status holds when an item has none.
+const NO_STATUS: [&str; 3] = ["unreadable", "no kind", "-"];
+
 /// Every item of the store, sorted by path, limited to a kind and a status when given.
 pub fn list(
     store_dir: &Path,
     kind: Option<&str>,
     status: Option<&str>,
-) -> Result<Vec<Listed>, check::Error> {
+) -> Result<Vec<Listed>, ListError> {
     let kinds = check::load_kinds(store_dir)?;
+    if let Some(kind) = kind {
+        find_kind(&kinds, kind).map_err(ListError::Kind)?;
+    }
+    if let Some(status) = status
+        && Status::parse(status).is_none()
+        && !NO_STATUS.contains(&status)
+    {
+        return Err(ListError::Status(status.to_owned()));
+    }
+    Ok(items_of(store_dir, &kinds, kind, status)?)
+}
+
+/// The items of `list`; an unknown kind or status has none.
+fn items_of(
+    store_dir: &Path,
+    kinds: &Kinds,
+    kind: Option<&str>,
+    status: Option<&str>,
+) -> Result<Vec<Listed>, check::Error> {
     let all = store::files(store_dir)
         .map_err(|error| check::Error::Io(store_dir.to_path_buf(), error))?;
     let mut items = Vec::new();
     for path in all {
         // An item in a folder that no readable kind declares is listed, so the list stays whole.
-        let found = match store::place(&path, &kinds) {
+        let found = match store::place(&path, kinds) {
             Place::Item(position) => kinds.kinds.get(position),
             Place::NoKind => None,
             _ => continue,

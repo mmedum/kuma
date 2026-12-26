@@ -612,7 +612,7 @@ fn the_valid_source_holds_a_heading_and_a_double_bracket_link() {
 
 #[test]
 fn k008_accepts_three_related_links_and_rejects_four() {
-    let three = "- [A](a.md)\n- [B](b.md)\n- [C](c.md)";
+    let three = "- [A](../people/jane-doe.md)\n- [B](../facts/workshop-hours.md)\n- [C](../hot.md)";
     let store = Store::with_first_concept();
     store.edit(
         CONCEPT,
@@ -620,7 +620,11 @@ fn k008_accepts_three_related_links_and_rejects_four() {
         three,
     );
     assert_findings(&store.check(), &[]);
-    store.edit(CONCEPT, "- [C](c.md)", "- [C](c.md)\n- [D](d.md)");
+    store.edit(
+        CONCEPT,
+        "- [C](../hot.md)",
+        "- [C](../hot.md)\n- [D](../erased.md)",
+    );
     assert_findings(&store.check(), &[("concepts/timber.md", 27, "K008")]);
 }
 
@@ -1307,7 +1311,7 @@ fn k008_counts_reference_links_and_skips_images() {
     store.edit(
         CONCEPT,
         "- [Garden shed](../projects/garden-shed.md)",
-        "- [A][1] ![Plan](plan.png)\n- [B][2]\n- [C][3]\n\n[1]: a.md\n[2]: b.md\n[3]: c.md\n[4]: d.md",
+        "- [A][1] ![Plan](../sources/2026-12-02-shed-plan.pdf)\n- [B][2]\n- [C][3]\n\n[1]: ../people/jane-doe.md\n[2]: ../facts/workshop-hours.md\n[3]: ../hot.md\n[4]: ../erased.md",
     );
     assert_findings(&store.check(), &[]);
     store.edit(CONCEPT, "- [C][3]", "- [C][3]\n- [D][4]");
@@ -1416,7 +1420,7 @@ fn the_command_exits_2_for_a_file_that_does_not_exist() {
 }
 
 #[test]
-fn the_command_resolves_dot_dot_in_a_path() {
+fn the_command_reads_a_path_from_the_store_root_and_resolves_dot_dot() {
     let store = Store::valid();
     for path in [PERSON, FACT] {
         store.edit(path, "status: current", "status: nonsense");
@@ -1424,7 +1428,7 @@ fn the_command_resolves_dot_dot_in_a_path() {
     let line = store.line_of(PERSON, "status: nonsense");
     let (code, stdout, stderr) = store.kuma(
         &store.file("people"),
-        &["check", "../facts/../people/jane-doe.md"],
+        &["check", "facts/../people/jane-doe.md"],
     );
     // Only the named file is checked.
     assert_eq!(code, Some(1), "stderr: {stderr}");
@@ -2057,9 +2061,9 @@ fn k008_counts_html_links_and_reads_a_heading_with_a_comment() {
     store.edit(
         CONCEPT,
         "- [Garden shed](../projects/garden-shed.md)",
-        "- [A](a.md)\n- [B](b.md)\n- [C](c.md)\n- <a href=\"d.md\">D</a>",
+        "- [A](../people/jane-doe.md)\n- [B](../facts/workshop-hours.md)\n- [C](../hot.md)\n- <a href=\"../erased.md\">D</a>",
     );
-    let line = store.line_of(CONCEPT, "- <a href=\"d.md\">D</a>");
+    let line = store.line_of(CONCEPT, "- <a href=\"../erased.md\">D</a>");
     assert_findings(&store.check(), &[("concepts/timber.md", line, "K008")]);
 }
 
@@ -3194,7 +3198,7 @@ fn k023_counts_only_a_markdown_link_that_resolves_to_the_path() {
         ("[Plan](/../sources/2026-12-02-shed-plan.md)", &["K023"]),
         (
             "[Plan](../sources/2026-12-02-shed-plan.md/extra)",
-            &["K023"],
+            &["K023", "K032"],
         ),
         (
             "[Plan](https://example.com/sources/2026-12-02-shed-plan.md)",
@@ -3680,6 +3684,44 @@ fn k027_rejects_a_link_in_notes_to_a_file_that_the_store_does_not_hold() {
     store.append(PLAN, "\n[John](../people/john-doe.md)\n");
     store.edit(PLAN, "body: notes\n", "");
     assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k032_rejects_a_link_on_a_page_to_a_file_that_the_store_does_not_hold() {
+    let store = Store::valid();
+    let held = "- 2026-12-01 | [a](../facts/workshop-hours.md#top), [b](../facts/), ![c](../sources/2026-12-02-shed-plan.pdf), [d](https://example.com/x.md), [e](#role), <mailto:a@example.com> and <a@example.com> | owner";
+    store.edit(PERSON, "- 2026-12-01 | Carpenter | owner", held);
+    assert_findings(&store.check(), &[]);
+    let line = store.line_of(PERSON, held);
+    for dead in [
+        "[f](john-doe.md)",
+        "![f](../sources/x.png)",
+        "[f](../gone/)",
+    ] {
+        store.edit(PERSON, "[e](#role)", dead);
+        assert_findings(&store.check(), &[(PERSON, line, "K032")]);
+        store.edit(PERSON, dead, "[e](#role)");
+    }
+}
+
+#[test]
+fn k032_names_a_page_that_links_to_a_deleted_file_and_skips_other_dead_links() {
+    let store = Store::valid();
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | Carpenter | owner",
+        "- 2026-12-01 | Carpenter, see [hours](../facts/workshop-hours.md) | owner\n- 2026-12-01 | Knows [John](john-doe.md) | owner",
+    );
+    let hours = store.line_of(
+        PERSON,
+        "- 2026-12-01 | Carpenter, see [hours](../facts/workshop-hours.md) | owner",
+    );
+    store.remove(FACT);
+    assert_findings(&store.check_only(&[FACT]), &[(PERSON, hours, "K032")]);
+    assert_findings(&store.check_only(&["hot.md"]), &[]);
+    let both = [(PERSON, hours, "K032"), (PERSON, hours + 1, "K032")];
+    assert_findings(&store.check_only(&[PERSON]), &both);
+    assert_findings(&store.check(), &both);
 }
 
 #[test]

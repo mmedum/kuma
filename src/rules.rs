@@ -1,8 +1,8 @@
 //! The rules of Kuma's own check, one function per rule.
 //!
-//! Each function reads one file and returns its findings. The rules for paths in fields and for
-//! the links between source items and raw files read the whole store, because a change to one
-//! file breaks rules in files that did not change.
+//! Each function reads one file and returns its findings. The rules for paths in fields, for links
+//! on a page and for the links between source items and raw files read the whole store, because a
+//! change to one file breaks rules in files that did not change.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,12 +14,14 @@ use std::sync::LazyLock;
 use pulldown_cmark::HeadingLevel;
 use regex::Regex;
 
-use crate::body::{self, Body, COMMENTS, Item, LinkForm};
+use crate::body::{self, Body, COMMENTS, Item, Link, LinkForm};
 use crate::check;
 use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter::{self, FrontMatter, ParseError, Value};
 use crate::kind::{CommitmentState, Origin, Status, is_date};
 use crate::kinds::{FieldType, FileName, Kind, Lines, Order, Target};
+use crate::linked;
+use crate::links;
 use crate::store::{self, Place};
 
 /// The most lines that a page may hold, the field block included.
@@ -1450,8 +1452,47 @@ pub fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
         .collect()
 }
 
-/// K027: a link in the notes of a source names a file that the store does not hold. rumdl finds
-/// such a link on every other page, and it does not read `sources/`.
+/// K032: a link on a page names a file that the store does not hold. K027 reads the notes of a
+/// source, and K028 reads linked text.
+///
+/// With `selected`, a page outside it is reported only for a link to a selected file, because a
+/// deletion breaks links in files that did not change.
+pub fn missing_links(doc: &Document, index: &Index, selected: Option<&[PathBuf]>) -> Vec<Finding> {
+    let Some(body) = doc
+        .body
+        .as_ref()
+        .filter(|_| !doc.holds_notes() && !links::holds_raw_text(doc))
+    else {
+        return Vec::new();
+    };
+    let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
+    let selected = selected.filter(|paths| !paths.contains(&doc.path));
+    let is_linked_text = |link: &Link| {
+        doc.kind()
+            .is_some_and(|kind| linked::is_linked(kind, &link.section))
+    };
+    let is_missing = |target: &PathBuf| {
+        // A link can name a folder of the store.
+        !index.files.iter().any(|file| file.starts_with(target))
+            && selected.is_none_or(|paths| paths.contains(target))
+    };
+    body.links
+        .iter()
+        .filter(|link| link.form != LinkForm::DoubleBracket && !is_linked_text(link))
+        .filter(|link| resolve_link(folder, &link.target).is_some_and(|path| is_missing(&path)))
+        .map(|link| {
+            // The path is left out, because it may hold a secret.
+            doc.finding(
+                link.line,
+                Rule::MissingLink,
+                "a link on this page names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, or delete it when the file was deleted".to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// K027: a link in the notes of a source names a file that the store does not hold. rumdl does not
+/// read `sources/`.
 pub fn missing_note_links(doc: &Document, index: &Index) -> Vec<Finding> {
     let Some(body) = doc.body.as_ref().filter(|_| doc.holds_notes()) else {
         return Vec::new();
