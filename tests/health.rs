@@ -200,6 +200,20 @@ fn a_finished_check_is_an_event_of_the_record_also_without_a_change() {
 }
 
 #[test]
+fn a_check_in_the_history_of_a_store_counts_by_its_trailer() {
+    let fixture = Fixture::new();
+    let read = fixture.head();
+    fixture.commit_with("2026-02-01", JANE, &format!("x\n\nChecked: {read}"));
+    assert_eq!(
+        fixture.ok("2026-02-01", &["health"]).0,
+        format!("{JANE}: changed since the check of 2026-02-01\n")
+    );
+    let (record, _) = fixture.ok("2026-02-01", &["log"]);
+    let line = format!("- 2026-02-01 | checked | {read}");
+    assert!(record.lines().any(|found| found == line), "{record}");
+}
+
+#[test]
 fn a_finished_check_covers_only_the_commit_that_it_read() {
     let fixture = Fixture::new();
     fixture.commit_with("2026-02-01", JANE, "x");

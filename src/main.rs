@@ -67,10 +67,11 @@ Examples:
   kuma save people/jane-doe.md
   kuma list
 
-'kuma new' prints the path of a file. Write in that file, then save it.
+'kuma new' prints the path of a file, which starts at the folder that 'kuma path' prints.
+Write in that file, then save it.
 'kuma <command> --help' says more about a command.")]
 struct Cli {
-    /// The store folder. By default, `KUMA_STORE`, then the `store` key of the settings file, then `~/.local/share/kuma`.
+    /// The store folder. By default, `KUMA_STORE`, then the `store` key of the settings file, then `$XDG_DATA_HOME/kuma`, else `~/.local/share/kuma`.
     #[arg(long, global = true)]
     store: Option<PathBuf>,
     #[command(subcommand)]
@@ -91,9 +92,9 @@ enum Command {
     },
     /// Create a store in a new or empty folder.
     ///
-    /// The store is a git repository. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in `~/.local/share/kuma`.
+    /// The store is a git repository. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
     ///
-    /// A folder given as PATH outside the default place is written into the settings file, so that later commands find it. One chosen with `--store` or `KUMA_STORE` is not.
+    /// When later commands would not find the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
     ///
     /// For a backup, or for a second machine, add an empty private repository as the remote with `git remote add origin <address>` in the store, and push once with `git push --set-upstream origin HEAD`. From then on, each save pushes.
     #[command(after_help = "Examples:\n  kuma init\n  kuma init ~/brain")]
@@ -135,7 +136,7 @@ enum Command {
         other: Vec<String>,
         /// Bring joined files that break a rule into the store, without a push, to correct them there.
         ///
-        /// The save that corrects them pushes. Without such files, this changes nothing.
+        /// Claude corrects them, and the save of the corrected files pushes. Without such files, the sync runs as it does without this option.
         #[arg(long)]
         correct: bool,
     },
@@ -148,7 +149,7 @@ enum Command {
     ///
     /// It prints the path of the item and the texts of the kind. Write in that file, then save it. With `--file` or `--web-page`, the second line is the path of the copy. Save both files.
     ///
-    /// The item starts `current` when the owner supplied it or when it is a topic page of Claude, else `proposed`. It is checked
+    /// The item starts `current` when the owner supplied it or when it is a topic page of Claude, else `proposed`. A kind without a status, such as `source`, gets none. The item is checked
     /// at once and not kept when it breaks a rule (exit 1). When a page of the same kind has the
     /// same title or alias, the item is made all the same, and stderr names that page.
     #[command(after_help = "\
@@ -185,6 +186,7 @@ Examples:
     /// Check, commit and push the named files.
     ///
     /// It formats and checks the files, commits them, pulls, joins the saves of other machines and pushes.
+    /// Without a remote, the commit stays on this machine and is no backup; `kuma init --help` says how to add one.
     ///
     /// Exit 0 when saved or when nothing changed, 1 when a check refuses the change or a stopped pull
     /// put a named file back, 2 when the save cannot run, and 3 when the pull or the push failed or
@@ -299,12 +301,12 @@ Examples:
 /// The groups of the commands in `kuma --help`, because clap prints one long list.
 const GROUPS: [(&str, &[&str]); 4] = [
     (
-        "Set up and look, for a person",
+        "Set up and look (for you)",
         &["init", "use", "path", "edit", "version"],
     ),
-    ("Find", &["start", "list", "links", "log"]),
-    ("Write", &["kinds", "new", "check", "save"]),
-    ("Keep in order", &["health", "sync"]),
+    ("Find (for Claude)", &["start", "list", "links", "log"]),
+    ("Write (for Claude)", &["kinds", "new", "check", "save"]),
+    ("Keep in order (for Claude)", &["health", "sync"]),
 ];
 
 /// The command line, with the commands of the help in their groups.
@@ -328,7 +330,7 @@ fn command_line() -> clap::Command {
         groups.push('\n');
     }
     command.help_template(format!(
-        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{groups}Options:\n{{options}}{{after-help}}"
+        "{{about}}\nYou talk to Claude, and Claude runs most of the commands.\n\n{{usage-heading}} {{usage}}\n\n{groups}Options:\n{{options}}{{after-help}}"
     ))
 }
 

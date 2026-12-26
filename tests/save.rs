@@ -648,7 +648,7 @@ fn save_secrets_at_warn(fixture: &Fixture) {
 }
 
 #[test]
-fn loosening_the_never_rules_needs_confirm() {
+fn loosening_the_never_rules_needs_loosen() {
     let fixture = Fixture::new();
     store_file_with(&fixture, "secrets = \"block\"", "secrets = \"off\"");
     let head = fixture.head();
@@ -666,7 +666,7 @@ fn loosening_the_never_rules_needs_confirm() {
 }
 
 #[test]
-fn lowering_secrets_from_block_needs_confirm() {
+fn lowering_secrets_from_block_needs_loosen() {
     let fixture = Fixture::new();
     store_file_with(&fixture, "secrets = \"block\"", "secrets = \"warn\"");
     let (code, stdout, _) = fixture.save(&[".kuma.toml"]);
@@ -678,7 +678,7 @@ fn lowering_secrets_from_block_needs_confirm() {
 }
 
 #[test]
-fn lowering_secrets_from_warn_needs_confirm() {
+fn lowering_secrets_from_warn_needs_loosen() {
     let fixture = Fixture::new();
     save_secrets_at_warn(&fixture);
     store_file_with(&fixture, "secrets = \"warn\"", "secrets = \"off\"");
@@ -691,7 +691,7 @@ fn lowering_secrets_from_warn_needs_confirm() {
 }
 
 #[test]
-fn a_change_from_rules_that_kuma_cannot_read_needs_confirm_unless_they_are_the_strictest() {
+fn a_change_from_rules_that_kuma_cannot_read_needs_loosen_unless_they_are_the_strictest() {
     let not_utf8 = [
         b"store_format = 1\n# \xff\n[never]\nsecrets = \"off\"\nallowed = [\"".as_slice(),
         "a".repeat(64).as_bytes(),
@@ -768,7 +768,7 @@ fn a_change_from_rules_that_kuma_cannot_read_needs_confirm_unless_they_are_the_s
 }
 
 #[test]
-fn an_allowed_hash_needs_confirm() {
+fn an_allowed_hash_needs_loosen() {
     let hash = "a".repeat(64);
     let fixture = Fixture::new();
     store_file_with(&fixture, "allowed = []", &format!("allowed = [\"{hash}\"]"));
@@ -786,7 +786,7 @@ fn an_allowed_hash_needs_confirm() {
 }
 
 #[test]
-fn tightening_the_never_rules_needs_no_confirm() {
+fn tightening_the_never_rules_needs_no_loosen() {
     let fixture = Fixture::new();
     save_secrets_at_warn(&fixture);
     store_file_with(&fixture, "secrets = \"warn\"", "secrets = \"block\"");
@@ -1071,22 +1071,24 @@ fn a_path_named_twice_is_saved_once() {
 }
 
 #[test]
-fn the_hook_confirms_only_when_the_variable_is_1() {
+fn the_hook_loosens_only_when_the_variable_is_1() {
     let fixture = Fixture::new();
     let store = fixture.store();
     store_file_with(&fixture, "secrets = \"block\"", "secrets = \"off\"");
     git(&store, &["add", ".kuma.toml"]);
-    let refused = Command::new("git")
-        .current_dir(&store)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", &store)
-        .envs(GIT_IDENTITY)
-        .env("KUMA_SAVE_LOOSEN", "0")
-        .args(["commit", "--quiet", "-m", "By hand"])
-        .output()
-        .unwrap();
-    assert!(!refused.status.success());
+    for (value, accepted) in [("0", false), ("1", true)] {
+        let commit = Command::new("git")
+            .current_dir(&store)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &store)
+            .envs(GIT_IDENTITY)
+            .env("KUMA_SAVE_LOOSEN", value)
+            .args(["commit", "--quiet", "-m", "By hand"])
+            .output()
+            .unwrap();
+        assert_eq!(commit.status.success(), accepted, "{value}: {commit:?}");
+    }
 }
 
 #[test]

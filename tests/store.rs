@@ -401,6 +401,78 @@ fn an_unknown_command_names_the_one_to_use() {
 }
 
 #[test]
+fn the_help_shows_the_commands_in_groups_and_examples() {
+    let home = Home::new();
+    for args in [&["--help"][..], &["-h"], &["help"]] {
+        let (code, stdout, stderr) = home.kuma(args);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{args:?}");
+        let lines: Vec<&str> = stdout.lines().collect();
+        let mut from = 0;
+        for start in [
+            "Set up and look",
+            "  init ",
+            "Find",
+            "  list ",
+            "Write",
+            "  save ",
+            "Keep in order",
+            "  sync ",
+            "Options:",
+            "Examples:",
+            "  kuma save people/jane-doe.md",
+        ] {
+            let found = lines[from..]
+                .iter()
+                .position(|line| line.starts_with(start));
+            from += found.unwrap_or_else(|| panic!("{args:?}: no {start:?} in\n{stdout}"));
+            if start.ends_with(' ') {
+                let about = lines[from][start.len()..].trim();
+                assert!(!about.is_empty(), "{args:?}: {start:?} says nothing");
+            }
+        }
+    }
+}
+
+#[test]
+fn both_forms_of_the_help_of_a_command_show_its_options_and_an_example() {
+    let home = Home::new();
+    for args in [["help", "save"], ["save", "--help"]] {
+        let (code, stdout, _) = home.kuma(&args);
+        assert_eq!(code, Some(0), "{args:?}");
+        for part in ["--loosen", "\n  kuma save people/jane-doe.md\n"] {
+            assert!(stdout.contains(part), "{args:?}: no {part:?} in\n{stdout}");
+        }
+    }
+}
+
+#[test]
+fn an_option_with_an_earlier_name_is_refused() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    for args in [
+        &["save", "--confirm", "hot.md"][..],
+        &["save", "--checked", "HEAD"],
+        &["sync", "--join"],
+    ] {
+        let (code, stdout, stderr) = home.kuma(args);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{args:?}");
+        assert!(stderr.contains("unexpected argument"), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn the_store_option_stands_before_or_after_the_command() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["--store", "other", "init"]).0, Some(0));
+    let expected = format!("{}\n", home.path().join("other").display());
+    for args in [["--store", "other", "path"], ["path", "--store", "other"]] {
+        let (code, stdout, stderr) = home.kuma(&args);
+        assert_eq!(code, Some(0), "{args:?}: {stderr}");
+        assert_eq!(stdout, expected, "{args:?}");
+    }
+}
+
+#[test]
 fn check_reads_a_relative_path_in_a_store_reached_through_a_symlink() {
     let home = Home::new();
     assert_eq!(home.kuma(&["init", "real"]).0, Some(0));
