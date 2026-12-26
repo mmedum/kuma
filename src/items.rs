@@ -821,7 +821,7 @@ pub enum ListError {
     Check(check::Error),
     /// The store has no readable kind of the given name.
     Kind(NewError),
-    /// The given status does not exist.
+    /// The given status does not exist, and no item has it.
     Status(String),
 }
 
@@ -832,7 +832,7 @@ impl fmt::Display for ListError {
             ListError::Kind(error) => write!(f, "{error}"),
             ListError::Status(status) => write!(
                 f,
-                "there is no status `{status}`; use proposed, current, replaced, rejected or set-aside"
+                "no item has the status `{status}`; the statuses are proposed, current, replaced, rejected and set-aside"
             ),
         }
     }
@@ -844,9 +844,6 @@ impl From<check::Error> for ListError {
     }
 }
 
-/// What the column for the status holds when an item has none.
-const NO_STATUS: [&str; 3] = ["unreadable", "no kind", "-"];
-
 /// Every item of the store, sorted by path, limited to a kind and a status when given.
 pub fn list(
     store_dir: &Path,
@@ -857,13 +854,14 @@ pub fn list(
     if let Some(kind) = kind {
         find_kind(&kinds, kind).map_err(ListError::Kind)?;
     }
-    if let Some(status) = status
-        && Status::parse(status).is_none()
-        && !NO_STATUS.contains(&status)
-    {
-        return Err(ListError::Status(status.to_owned()));
+    let items = items_of(store_dir, &kinds, kind, status)?;
+    // The column prints the field as it stands, so an item can have a status that does not exist.
+    match status {
+        Some(status) if items.is_empty() && Status::parse(status).is_none() => {
+            Err(ListError::Status(status.to_owned()))
+        }
+        _ => Ok(items),
     }
-    Ok(items_of(store_dir, &kinds, kind, status)?)
 }
 
 /// The items of `list`; an unknown kind or status has none.

@@ -1455,8 +1455,8 @@ pub fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
 /// K032: a link on a page names a file that the store does not hold. K027 reads the notes of a
 /// source, and K028 reads linked text.
 ///
-/// With `selected`, a page outside it is reported only for a link to a selected file, because a
-/// deletion breaks links in files that did not change.
+/// With `selected`, a page outside it is reported only for a link to a selected file or its folder,
+/// because a deletion breaks links in files that did not change.
 pub fn missing_links(doc: &Document, index: &Index, selected: Option<&[PathBuf]>) -> Vec<Finding> {
     let Some(body) = doc
         .body
@@ -1474,18 +1474,27 @@ pub fn missing_links(doc: &Document, index: &Index, selected: Option<&[PathBuf]>
     let is_missing = |target: &PathBuf| {
         // A link can name a folder of the store.
         !index.files.iter().any(|file| file.starts_with(target))
-            && selected.is_none_or(|paths| paths.contains(target))
+            && selected.is_none_or(|paths| paths.iter().any(|path| path.starts_with(target)))
     };
     body.links
         .iter()
         .filter(|link| link.form != LinkForm::DoubleBracket && !is_linked_text(link))
-        .filter(|link| resolve_link(folder, &link.target).is_some_and(|path| is_missing(&path)))
+        .filter(|link| match resolve_link(folder, &link.target) {
+            Some(path) => is_missing(&path),
+            // An HTML link has an empty target, and an address and a place on the page name no file.
+            None => {
+                selected.is_none()
+                    && !link.target.is_empty()
+                    && !link.target.contains(':')
+                    && !link.target.starts_with('#')
+            }
+        })
         .map(|link| {
             // The path is left out, because it may hold a secret.
             doc.finding(
                 link.line,
                 Rule::MissingLink,
-                "a link on this page names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, or delete it when the file was deleted".to_owned(),
+                "a link on this page names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, write an address as `<https://example.com/page>`, or delete the link when the file was deleted".to_owned(),
             )
         })
         .collect()

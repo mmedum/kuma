@@ -81,6 +81,24 @@ impl std::error::Error for Error {}
 /// and two current versions of one item are always checked in the whole store. So are links to a
 /// selected file.
 pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
+    run_with(store_dir, selected, selected)
+}
+
+/// Checks a change of the files `changed` in the store at `store_dir`; `whole` says that the rules
+/// for one file read every file. A dead link on a page that did not change is no fault of the change.
+pub(crate) fn run_change(
+    store_dir: &Path,
+    changed: &[PathBuf],
+    whole: bool,
+) -> Result<Report, Error> {
+    run_with(store_dir, (!whole).then_some(changed), Some(changed))
+}
+
+fn run_with(
+    store_dir: &Path,
+    selected: Option<&[PathBuf]>,
+    links_of: Option<&[PathBuf]>,
+) -> Result<Report, Error> {
     let never_settings = never::read(store_dir)
         .map_err(|message| Error::Never(store_dir.join(STORE_FILE), message))?;
     let Sorted {
@@ -134,7 +152,7 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
         findings.extend(rules::missing_sources(doc, &index));
         findings.extend(rules::claims_without_source(doc, &index));
         findings.extend(rules::missing_note_links(doc, &index));
-        findings.extend(rules::missing_links(doc, &index, selected.as_deref()));
+        findings.extend(rules::missing_links(doc, &index, links_of));
         findings.extend(linked::unlinked_text(doc, &index));
         findings.extend(rules::history_origin(doc, &index));
     }

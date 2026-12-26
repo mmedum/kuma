@@ -1238,43 +1238,137 @@ fn a_remote_rename_of_a_file_with_unsaved_edits_stops_the_pull() {
     assert_eq!(fixture.read(&item), edited);
 }
 
+/// Adds the line to the section "Role" of the person at `path`.
+fn add_role(fixture: &Fixture, path: &str, line: &str) {
+    let page = fixture.read(path);
+    let page = page.replacen("## Role\n", &format!("## Role\n\n{line}\n"), 1);
+    fixture.write(path, &page);
+}
+
+/// Whether a line of the output starts with the path and holds the code.
+fn names(stdout: &str, path: &str, code: &str) -> bool {
+    stdout
+        .lines()
+        .any(|line| line.starts_with(&format!("{path}:")) && line.contains(code))
+}
+
 #[test]
 fn an_item_is_deleted_only_together_with_the_links_to_it() {
     let fixture = Fixture::new();
     let ann = fixture.new_item("person", "Ann Lee", &[]);
     let bob = fixture.new_item("person", "Bob Roe", &[]);
-    let line = "- 2026-12-20 | Works with [Ann](ann-lee.md) | owner\n";
-    let page = fixture
-        .read(&bob)
-        .replacen("## Role\n", &format!("## Role\n\n{line}"), 1);
-    fixture.write(&bob, &page);
-    let (code, stdout, stderr) = fixture.save(&[&ann, &bob]);
+    let kim = fixture.new_item("person", "Kim Poe", &[]);
+    for page in [&bob, &kim] {
+        add_role(
+            &fixture,
+            page,
+            "- 2026-12-20 | Works with [Ann](ann-lee.md) | owner",
+        );
+    }
+    let (code, stdout, stderr) = fixture.save(&[&ann, &bob, &kim]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
 
     fs::remove_file(fixture.store().join(&ann)).unwrap();
     let (code, stdout, _) = fixture.save(&[&ann]);
     assert_eq!(code, Some(1), "{stdout}");
-    assert!(
-        stdout.starts_with(&format!("{bob}:")) && stdout.contains("[K032]"),
-        "{stdout}"
-    );
+    assert!(names(&stdout, &bob, "[K032]"), "{stdout}");
+    assert!(names(&stdout, &kim, "[K032]"), "{stdout}");
+
     // rumdl names the target of a dead link in a file of the save, so kuma does not repeat it.
     fixture.write(&bob, &fixture.read(&bob).replace("Works", "Worked"));
     let (code, stdout, _) = fixture.save(&[&ann, &bob, "--yes", &bob]);
     assert_eq!(code, Some(1), "{stdout}");
-    assert!(
-        stdout.contains("[MD057]") && !stdout.contains("[K032]"),
-        "{stdout}"
-    );
+    assert!(names(&stdout, &bob, "[MD057]"), "{stdout}");
+    assert!(!names(&stdout, &bob, "[K032]"), "{stdout}");
+    assert!(names(&stdout, &kim, "[K032]"), "{stdout}");
 
-    fixture.write(
-        &bob,
-        &fixture
-            .read(&bob)
-            .replace("[Ann](ann-lee.md)", "a carpenter"),
-    );
-    let (code, stdout, stderr) = fixture.save(&[&ann, &bob, "--yes", &bob]);
+    for page in [&bob, &kim] {
+        let text = fixture
+            .read(page)
+            .replace("[Ann](ann-lee.md)", "a carpenter");
+        fixture.write(page, &text);
+    }
+    let (code, stdout, stderr) = fixture.save(&[&ann, &bob, &kim, "--yes", &bob, "--yes", &kim]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_dead_link_of_an_earlier_commit_stops_only_a_save_of_its_page() {
+    let fixture = Fixture::new();
+    let bob = fixture.new_item("person", "Bob Roe", &[]);
+    add_role(
+        &fixture,
+        &bob,
+        "- 2026-12-20 | Works with [Ann](ann-lee.md) | owner",
+    );
+    let store = fixture.store();
+    git(&store, &["add", "."]);
+    git(
+        &store,
+        &["commit", "--quiet", "--no-verify", "-m", "By hand"],
+    );
+    for (path, more) in [
+        ("kinds/person.toml", "\n# A remark.\n"),
+        (".kuma.toml", "\n# A remark.\n"),
+        ("hot.md", "\nA remark.\n"),
+    ] {
+        fixture.write(path, &(fixture.read(path) + more));
+        let (code, stdout, stderr) = fixture.save(&[path]);
+        assert_eq!(code, Some(0), "{path}: {stdout}{stderr}");
+    }
+    add_role(&fixture, &bob, "- 2026-12-20 | Is tall | owner");
+    let (code, stdout, _) = fixture.save(&[&bob]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(names(&stdout, &bob, "[MD057]"), "{stdout}");
+}
+
+#[test]
+fn the_last_file_of_a_folder_that_a_page_links_to_is_not_deleted() {
+    let fixture = Fixture::new();
+    let bob = fixture.new_item("person", "Bob Roe", &[]);
+    let fact = fixture.new_item("fact", "Shoe size", &[]);
+    add_role(
+        &fixture,
+        &bob,
+        "- 2026-12-20 | See [the facts](../facts/) | owner",
+    );
+    let (code, stdout, stderr) = fixture.save(&[&bob, &fact]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fs::remove_file(fixture.store().join(&fact)).unwrap();
+    let (code, stdout, _) = fixture.save(&[&fact]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(names(&stdout, &bob, "[K032]"), "{stdout}");
+}
+
+#[test]
+fn a_refused_save_that_misses_a_file_names_the_new_files() {
+    let hint = "new files that this save does not name: people/ann-lee.md; when a line above needs one of them, save it in the same command";
+    for (line, code, hinted) in [
+        (
+            "- 2026-12-20 | Works with [Ann](ann-lee.md) | owner",
+            "[MD057]",
+            true,
+        ),
+        // rumdl accepts this link and finds the bare address on the same line.
+        (
+            "- 2026-12-20 | [Site](www.example.com), https://example.com | owner",
+            "[K032]",
+            true,
+        ),
+        ("- 2026-12-20 | Is tall | people/ann-lee.md", "[K025]", true),
+        ("- 2026-12-20 | Is tall", "[K009]", false),
+    ] {
+        let fixture = Fixture::new();
+        fixture.new_item("person", "Ann Lee", &[]);
+        fixture.write(".draft.md", "x\n");
+        let bob = fixture.new_item("person", "Bob Roe", &[]);
+        add_role(&fixture, &bob, line);
+        let (exit, stdout, _) = fixture.save(&[&bob]);
+        assert_eq!(exit, Some(1), "{line}: {stdout}");
+        assert!(names(&stdout, &bob, code), "{line}: {stdout}");
+        let found = stdout.lines().any(|line| line == hint);
+        assert_eq!(found, hinted, "{line}: {stdout}");
+    }
 }
 
 #[test]

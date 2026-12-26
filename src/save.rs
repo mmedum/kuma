@@ -269,16 +269,24 @@ pub fn save(
     })
 }
 
+/// What a line of rumdl holds that reports a relative link to no file.
+const DEAD_LINK: &str = ": [MD057] ";
+
 /// A refused save. When a finding misses a file, the new files that the save does not name are listed,
 /// because one of them can be the missing one.
 fn refused(store: &Path, tree: &Path, mut checked: Checked) -> Result<Outcome, Error> {
     let misses_file = |finding: &Finding| {
         matches!(
             finding.rule,
-            Rule::MissingPath | Rule::MissingSource | Rule::MissingNoteLink | Rule::MissingLink
+            Rule::MissingPath
+                | Rule::MissingSource
+                | Rule::MissingNoteLink
+                | Rule::UnlinkedText
+                | Rule::MissingLink
         )
     };
-    if !checked.findings.iter().any(misses_file) {
+    let is_dead_link = |line: &String| line.contains(DEAD_LINK);
+    if !checked.findings.iter().any(misses_file) && !checked.markdown.iter().any(is_dead_link) {
         return Ok(Outcome::Refused(checked));
     }
     let files: Vec<String> = unsaved(store)?
@@ -460,7 +468,7 @@ pub(crate) fn check_files(
     whole: bool,
 ) -> Result<Checked, Error> {
     // A deleted file stays in the list, because the items of a deleted kind need a check.
-    let mut report = check::run(tree, (!whole).then_some(changed))
+    let mut report = check::run_change(tree, changed, whole)
         .map_err(|error| check_failed(store, tree, &error))?;
     let markdown = linted(tree, changed);
     let markdown = if markdown.is_empty() {
@@ -474,7 +482,7 @@ pub(crate) fn check_files(
         finding.rule != Rule::MissingLink
             || !markdown
                 .iter()
-                .any(|line| line.starts_with(&place) && line.contains(": [MD057] "))
+                .any(|line| line.starts_with(&place) && line.contains(DEAD_LINK))
     });
     Ok(Checked {
         findings: report.findings,

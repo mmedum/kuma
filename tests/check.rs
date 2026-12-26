@@ -3194,8 +3194,14 @@ fn k023_counts_only_a_markdown_link_that_resolves_to_the_path() {
         ),
         ("![Plan](../sources/2026-12-02-shed-plan.md)", &["K023"]),
         ("[[sources/2026-12-02-shed-plan.md]]", &["K023", "K007"]),
-        ("[Plan](../../sources/2026-12-02-shed-plan.md)", &["K023"]),
-        ("[Plan](/../sources/2026-12-02-shed-plan.md)", &["K023"]),
+        (
+            "[Plan](../../sources/2026-12-02-shed-plan.md)",
+            &["K023", "K032"],
+        ),
+        (
+            "[Plan](/../sources/2026-12-02-shed-plan.md)",
+            &["K023", "K032"],
+        ),
         (
             "[Plan](../sources/2026-12-02-shed-plan.md/extra)",
             &["K023", "K032"],
@@ -3697,6 +3703,8 @@ fn k032_rejects_a_link_on_a_page_to_a_file_that_the_store_does_not_hold() {
         "[f](john-doe.md)",
         "![f](../sources/x.png)",
         "[f](../gone/)",
+        "[f](/facts/workshop-hours.md)",
+        "[f](../../outside.md)",
     ] {
         store.edit(PERSON, "[e](#role)", dead);
         assert_findings(&store.check(), &[(PERSON, line, "K032")]);

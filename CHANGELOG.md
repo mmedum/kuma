@@ -32,7 +32,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma check` refuses a `##` heading that the kind does not declare (K029). Correct the heading, or add the section to the kind.
 - `kuma check` refuses a replaced item that does not name its replacement, and two current versions of one item (K030). Until you correct two current versions, every save is refused.
 - `kuma check` refuses an item whose `updated` lies before `created` or `verified` (K031).
-- `kuma check` finds a link on a page that names no file (K032). A save that deletes a file is refused while a page links to it.
+- `kuma check` finds a link on a page that names no file (K032). Correct such links in an existing store; the next save of the page needs it.
+- `kuma save` refuses to delete a file while a page links to it.
 - `kuma check <path>` reads the path from the store root, as `kuma save` and `kuma links` do.
 - `kuma list` refuses a kind or a status that does not exist, and names the ones that do.
 - `kuma` names the command to use when you type one of another program, such as `search`, `add` or `push`.

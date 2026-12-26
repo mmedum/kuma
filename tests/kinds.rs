@@ -1457,7 +1457,7 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
     ]);
     for (args, names) in [
         (["list", "--kind", "fac"], "its kinds are concept"),
-        (["list", "--status", "cur"], "use proposed, current"),
+        (["list", "--status", "cur"], "the statuses are proposed"),
     ] {
         let (code, stdout, stderr) = store.kuma(&args);
         assert_eq!((code, stdout.as_str()), (Some(2), ""), "{args:?}");
@@ -1467,7 +1467,6 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
     for args in [
         ["list", "--kind", "person"],
         ["list", "--status", "proposed"],
-        ["list", "--status", "no kind"],
     ] {
         let (code, stdout, stderr) = store.kuma(&args);
         assert_eq!((code, stdout.as_str()), (Some(0), ""), "{args:?} {stderr}");
@@ -1479,6 +1478,13 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
     .unwrap();
     let (_, stdout, _) = store.kuma(&["list"]);
     assert_eq!(stdout, "facts/shoe-size.md\tfact\tcurrent\tShoe size\tx\n");
+    // A status that an item has can be asked for, also when it does not exist.
+    let item = store.root().join("facts/shoe-size.md");
+    let text = fs::read_to_string(&item).unwrap();
+    fs::write(&item, text.replace("status: current", "status: Current")).unwrap();
+    let (code, stdout, _) = store.kuma(&["list", "--status", "Current"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "facts/shoe-size.md\tfact\tCurrent\tShoe size\tx\n");
 }
 
 #[test]

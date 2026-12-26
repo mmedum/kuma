@@ -367,11 +367,23 @@ fn an_unknown_command_names_the_one_to_use() {
     let home = Home::new();
     for (command, tip) in [
         ("search", "kuma list"),
+        ("find", "kuma list"),
+        ("grep", "kuma list"),
         ("add", "kuma new"),
+        ("create", "kuma new"),
         ("show", "kuma path"),
+        ("cat", "kuma path"),
+        ("open", "kuma path"),
+        ("view", "kuma path"),
+        ("get", "kuma path"),
         ("delete", "kuma save"),
+        ("remove", "kuma save"),
+        ("rm", "kuma save"),
         ("commit", "kuma save"),
         ("push", "kuma sync"),
+        ("pull", "kuma sync"),
+        ("fetch", "kuma sync"),
+        ("merge", "kuma sync"),
         ("status", "kuma start core"),
         // A misspelled command keeps the suggestion by spelling.
         (&"check"[..4], "check"),
