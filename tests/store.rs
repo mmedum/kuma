@@ -363,6 +363,44 @@ fn edit_without_an_editor_is_refused() {
 }
 
 #[test]
+fn an_unknown_command_names_the_one_to_use() {
+    let home = Home::new();
+    for (command, tip) in [
+        ("search", "kuma list"),
+        ("find", "kuma list"),
+        ("grep", "kuma list"),
+        ("add", "kuma new"),
+        ("create", "kuma new"),
+        ("show", "kuma path"),
+        ("cat", "kuma path"),
+        ("open", "kuma path"),
+        ("view", "kuma path"),
+        ("get", "kuma path"),
+        ("delete", "kuma save"),
+        ("remove", "kuma save"),
+        ("rm", "kuma save"),
+        ("commit", "kuma save"),
+        ("push", "kuma sync"),
+        ("pull", "kuma sync"),
+        ("fetch", "kuma sync"),
+        ("merge", "kuma sync"),
+        ("status", "kuma start core"),
+        // A misspelled command keeps the suggestion by spelling.
+        (&"check"[..4], "check"),
+    ] {
+        let (code, stdout, stderr) = home.kuma(&[command]);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{command}");
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.contains("tip: ") && line.contains(tip)),
+            "{command}: {stderr}"
+        );
+        assert_eq!(stderr.matches("tip: ").count(), 1, "{command}: {stderr}");
+    }
+}
+
+#[test]
 fn check_reads_a_relative_path_in_a_store_reached_through_a_symlink() {
     let home = Home::new();
     assert_eq!(home.kuma(&["init", "real"]).0, Some(0));
