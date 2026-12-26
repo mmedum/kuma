@@ -583,7 +583,7 @@ Two raw files with one name are no question, because an answer would lose one of
 - The answers wait in `kuma/answers` in the git folder until the push. They hold only as long as both machines share the same last commit. A command with an answer to no question stores none of its answers. `kuma` also deletes them when the joined files break a rule, so that Claude can answer otherwise.
 - A version is not printed when its file holds a secret or hidden characters, or when that check did not run or read other bytes.
 - Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts for the lines that its question showed, but nothing that a machine forgot can come back.
-- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit, unless a yes stays for one proposal of the item and a no for another. A yes stays when the joined file states the proposal, and otherwise a no. Where an older fact has the same words, or the yes reworded the proposal, the answers to the questions that replace the line decide.
+- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit, unless a yes stays for one proposal of the item and a no for another. A yes stays when the joined file states the proposal, and otherwise a no. Where another line has the same words on another date, or the yes reworded the proposal, the answers to the questions that replace the line decide.
 
 ### Proposals in a merge
 

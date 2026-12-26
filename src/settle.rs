@@ -274,7 +274,7 @@ fn whole(contested: &Contested, path: &Path) -> &'static str {
 }
 
 /// Whether the words of a proposal tell the version with the yes from the one with the no. They do
-/// not after a yes in other words, or when `ancestor` states an older fact in the same words.
+/// not after a yes in other words, or when `ancestor` holds the same words on another date too.
 fn tells(
     ancestor: &Version,
     [this, other]: &[Version; 2],
@@ -286,7 +286,10 @@ fn tells(
     } else {
         (other, this)
     };
-    !ancestor.states(words) && yes.states(words) && !no.states(words)
+    let waiting = ancestor.waiting();
+    let same = waiting.iter().filter(|other| other[1..] == words[1..]);
+    let is_only_one = same.count() == 1 && !ancestor.states(words);
+    is_only_one && yes.states(words) && !no.states(words)
 }
 
 /// The opposite answers to the proposals that the old lines of a question hold, or to all of them
