@@ -2,7 +2,8 @@
 
 This document holds the decisions about Kuma, each with its reason.
 [The architecture](architecture.md) describes the result and cites the decisions by their number, such as D-01.
-To change an accepted decision, add a new entry that supersedes it, and name the new one in the status of the old one.
+The text of an accepted decision stays as it is, and a new entry changes it.
+When the new entry replaces the whole decision, the status of the old one becomes `superseded by` with the new number. When it changes only a part, the old one stays `accepted`.
 A new entry also names the options that it rejects, and its cost.
 
 ## Index
