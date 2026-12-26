@@ -45,7 +45,7 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
           mkdir texts
-          .github/scripts/release-notes.sh "$version" $MODE > texts/NOTES.md
+          .github/scripts/release-notes.sh "$version" "$MODE" > texts/NOTES.md
           cat texts/NOTES.md
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Install cargo-about 0.9.3
