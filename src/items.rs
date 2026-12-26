@@ -857,7 +857,11 @@ pub fn list(
     let items = items_of(store_dir, &kinds, kind, status)?;
     // The column prints the field as it stands, so an item can have a status that does not exist.
     match status {
-        Some(status) if items.is_empty() && Status::parse(status).is_none() => {
+        Some(status)
+            if items.is_empty()
+                && Status::parse(status).is_none()
+                && items_of(store_dir, &kinds, None, Some(status))?.is_empty() =>
+        {
             Err(ListError::Status(status.to_owned()))
         }
         _ => Ok(items),

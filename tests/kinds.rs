@@ -1482,6 +1482,8 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
     let item = store.root().join("facts/shoe-size.md");
     let text = fs::read_to_string(&item).unwrap();
     fs::write(&item, text.replace("status: current", "status: Current")).unwrap();
+    let (code, stdout, _) = store.kuma(&["list", "--kind", "person", "--status", "Current"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), ""));
     let (code, stdout, _) = store.kuma(&["list", "--status", "Current"]);
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "facts/shoe-size.md\tfact\tCurrent\tShoe size\tx\n");

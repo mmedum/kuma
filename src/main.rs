@@ -73,7 +73,7 @@ struct Cli {
 enum Command {
     /// Check items against Kuma's own rules. Exit 0 when no error is found, 1 when one is, 2 when the check cannot run.
     ///
-    /// Links, paths in fields and paths as the source of a dated line are checked in the whole store, because a deletion breaks them in files that did not change.
+    /// Paths in fields and as the source of a dated line are checked in the whole store, because a deletion breaks paths in files that did not change. Without PATHS, so are the links on every page.
     Check {
         /// The files to check, items or raw files, as paths from the store root, such as `people/jane-doe.md`. By default, every file in the store.
         paths: Vec<PathBuf>,
