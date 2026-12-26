@@ -7,6 +7,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode};
 
+use clap::error::{ContextKind, ContextValue};
 use clap::{Parser, Subcommand};
 use kuma::answers::{Answer, Notes};
 use kuma::check;
@@ -72,9 +73,9 @@ struct Cli {
 enum Command {
     /// Check items against Kuma's own rules. Exit 0 when no error is found, 1 when one is, 2 when the check cannot run.
     ///
-    /// Paths in fields and as the source of a dated line are checked in the whole store, because a deletion breaks paths in files that did not change.
+    /// Paths in fields and as the source of a dated line are checked in the whole store, because a deletion breaks paths in files that did not change. Without PATHS, so are the links on every page.
     Check {
-        /// The files to check, items or raw files. By default, every file in the store.
+        /// The files to check, items or raw files, as paths from the store root, such as `people/jane-doe.md`. By default, every file in the store.
         paths: Vec<PathBuf>,
     },
     /// Create a store in a new or empty folder, as a git repository. By default, in the store that kuma would use.
@@ -242,7 +243,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|error| with_own_tip(error).exit());
     let env = match Env::from_process() {
         Ok(env) => env,
         Err(error) => {
@@ -334,6 +335,43 @@ fn main() -> ExitCode {
         Command::Log { days } => run_log(flag, &env, days),
         Command::Hook { name: _ } => run_hook(&env),
     }
+}
+
+/// What to run instead of a command that other programs have and kuma does not.
+fn tip(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "search" | "find" | "grep" => {
+            "search the text of the files in the folder that 'kuma path' prints, or read 'kuma list'"
+        }
+        "add" | "create" => "'kuma new' creates an item, and 'kuma save' saves it",
+        "show" | "cat" | "open" | "view" | "get" => {
+            "read the file in the folder that 'kuma path' prints; 'kuma links' prints what points to it"
+        }
+        "delete" | "remove" | "rm" => {
+            "delete the file and the links to it, then name all of these files to 'kuma save'"
+        }
+        "commit" => "'kuma save' checks and commits files",
+        "push" | "pull" | "fetch" | "merge" => "'kuma sync' pulls, joins and pushes",
+        "status" => {
+            "'kuma start core' prints what needs attention, and 'kuma check' checks the files"
+        }
+        _ => return None,
+    })
+}
+
+/// The error with our tip for a known word, because clap suggests the command that is spelled most
+/// alike, such as `start` for `search`.
+fn with_own_tip(mut error: clap::Error) -> clap::Error {
+    if let Some(ContextValue::String(command)) = error.get(ContextKind::InvalidSubcommand)
+        && let Some(tip) = tip(command)
+    {
+        error.remove(ContextKind::SuggestedSubcommand);
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec![tip.into()]),
+        );
+    }
+    error
 }
 
 fn fail(command: &str, message: &str) -> ExitCode {
@@ -525,8 +563,7 @@ fn run_check(flag: Option<&Path>, env: &Env, paths: &[PathBuf]) -> ExitCode {
     let result = location::open(flag, env)
         .map_err(|error| error.to_string())
         .and_then(|store| {
-            let selected =
-                check::resolve(&store, paths, &env.cwd).map_err(|error| error.to_string())?;
+            let selected = check::resolve(&store, paths).map_err(|error| error.to_string())?;
             check::run(&store, selected.as_deref()).map_err(|error| error.to_string())
         });
     match result {
@@ -701,7 +738,7 @@ fn run_save(
     {
         return fail(
             "kuma save",
-            "name the files to save; only a save with --used, --missed or --checked may name none",
+            "name the files to save, also a file that --yes, --no or --withdraw names; only a save with --used, --missed or --checked may name none",
         );
     }
     let store = match location::open(flag, env) {
