@@ -4171,6 +4171,9 @@ fn the_command_that_joins_names_an_answer_that_led_to_another_question() {
     let (_, command) = run.err.split_once("run kuma ").unwrap();
     let (command, _) = command.split_once(" to correct").unwrap();
     let args: Vec<&str> = command.split(' ').collect();
+    for key in [&first[0], &second[0]] {
+        assert_eq!(command.matches(key.as_str()).count(), 1, "{command}");
+    }
     m.kuma("one", &args)
         .is(1)
         .prints("people/john-roe.md:9: [K006]")

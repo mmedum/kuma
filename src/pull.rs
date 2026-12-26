@@ -311,8 +311,9 @@ fn settled(
         }
         if !has_question {
             // The next command needs every answer, also one that led to a later question.
-            replaced.retain(|old| questions.iter().all(|one| one.key != old.key));
             questions.append(&mut replaced);
+            questions.sort_by(|one, two| one.key.cmp(&two.key));
+            questions.dedup_by(|one, two| one.key == two.key);
             // Claude can then see the questions again and answer otherwise.
             settle::forget_answers(store)?;
             return Err(stop);
