@@ -23,6 +23,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save --confirm` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one.
 - `kuma save` and `kuma edit` join the saves of two machines, line by line where both changed one page, and check the result. A conflict changes and pushes nothing.
 - `kuma sync` prints both versions of what two machines changed differently and what each machine did, and `--this <key>` or `--other <key>` keeps one. Allow `Bash(kuma sync *)` in Claude Code.
+- A new item that has the name of another machine's item gets the next free name. Its raw file and the links to it follow.
+- `kuma sync --join` brings joined files that break a rule into the store, where Claude corrects them. The save that corrects them pushes.
 - `kuma save` records your answers to proposals, and which items a session used or missed. It refuses to turn a proposal into a fact, or to delete one, without an answer; "forget this" needs none.
 - `kuma save` asks for your yes to a new fact that Claude inferred or took from outside.
 - `kuma save` asks for your yes before a rejected or replaced item is current again.

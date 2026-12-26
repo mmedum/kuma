@@ -49,18 +49,12 @@ When both changed the same line, field or text, `kuma` names the file and pushes
 kuma sync                  # Pull, join and push, and print each open question.
 kuma sync --this <key>     # Keep the version of this machine.
 kuma sync --other <key>    # Keep the version of the other machine.
+kuma sync --join           # Bring joined files that break a rule into the store, to correct them.
 ```
 
 `kuma sync` exits 0 when it is done, 1 when a question is open or the joined files break a rule, 2 when it cannot run, and 3 when the pull or the push failed.
-When the joined files break a rule, such as the size limit of a page, correct the file, save it and run `kuma sync` again.
-Two raw files with the same name, and a file that only the other machine holds, need git in the store folder:
-
-```sh
-git merge --no-ff --no-commit -s ort -X no-renames @{upstream}
-git add <file>...      # Each file that you corrected.
-git commit             # The hook checks the files.
-kuma save <file>       # Any file of the store. The save pushes the merge.
-```
+When the joined files break a rule, such as the size limit of a page, `kuma sync --join` brings them into the store without a push. Correct and save them there, and the save pushes.
+When both machines made a new item under one name, the one that is not pushed gets the next free name, such as `jane-doe-2.md`, and the links to it follow.
 
 Claude names the owner's answers to proposals with `--yes`, `--no` and `--withdraw`, and what a session used and missed with `--used` and `--missed`; the save checks the answers against the change and writes all five as trailers of the commit.
 It refuses a change that states as a fact, without an answer, what Claude inferred or took from outside, and one that changes the words of a fact.

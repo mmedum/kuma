@@ -53,7 +53,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the pre-commit hook. It refuses a folder that is not a store, and a shallow clone. |
 | `kuma path` | Prints the path of the store. |
 | `kuma edit` | Pulls and pushes, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull or the push fails, it says why and opens the store as it is. |
-| `kuma sync` | Pulls, joins and pushes, and prints each question of the join. `--this <key>` and `--other <key>` answer one; see [Settling a question](#settling-a-question). |
+| `kuma sync` | Pulls, joins and pushes, and prints each question of the join. `--this <key>` and `--other <key>` answer one; see [Settling a question](#settling-a-question). `--join` brings joined files that break a rule into the store; see [Correcting joined files](#correcting-joined-files). |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items, each with its title and summary. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
@@ -521,6 +521,7 @@ Claude commits and pushes in the store by itself.
 | A session starts | `kuma start`: fetch, and move the store folder when only the remote has new commits (D-48) |
 | `kuma edit` | Pull and push before opening |
 | Two machines changed one thing | `kuma sync`: print both versions, then join with the answers and push (D-49) |
+| The joined files break a rule | `kuma sync --join`: move the store folder to them without a push, and the save that corrects them pushes (D-51) |
 
 - When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
 - A save with nothing to do pulls only when the last fetch or push left the store and its remote apart, so it needs no network otherwise.
@@ -539,12 +540,12 @@ A pull joins the saves of two machines in memory and checks the result before an
 2. It fetches. When only this side has new commits, it pushes them.
 3. It stops when the other side changed a file that holds an edit that no save took, or added a file where one lies that git ignores, and names the file.
 4. When only the other side has new commits, it moves the store folder and the branch there. Then it runs the never rules on the files that changed and prints what they find.
-5. When both sides have new commits, it stops when their `store_format` differs. Otherwise it merges them in memory, and joins the files in which git finds a conflict; see [Joining a page](#joining-a-page).
+5. When both sides have new commits, it stops when their `store_format` differs. Otherwise it gives [a new file whose name is taken](#two-new-files-with-one-name) another one, merges both sides in memory, and joins the files in which git finds a conflict; see [Joining a page](#joining-a-page).
 6. It checks every file that differs from either side with the checks of a save, and [the proposals and answers](#proposals-in-a-merge). It formats nothing.
 7. It makes a merge commit with this side as the first parent, and pushes it.
 8. It repeats step 3 for the files that change, and moves the store folder and the branch to the merge.
 
-- A question in step 5 or an error in step 6 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until `kuma sync` has an answer to each question. What it cannot settle is in [the plan](plans/2026-12-22-merge-two-machines.md).
+- A question in step 5 or an error in step 6 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until `kuma sync` has an answer to each question, or until a save corrects the error; see [Correcting joined files](#correcting-joined-files). What `kuma` cannot settle is in [the plan](plans/2026-12-22-merge-two-machines.md).
 - A rejected push stops the pull, and `kuma` does not try again by itself.
 - After the push, this machine can stay behind: when a file is edited during the push, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
 - Edits outside the files that change stay as they are, staged or not. Nothing is stashed.
@@ -555,6 +556,20 @@ Git decides nothing that its settings can change:
 - The merge runs `git merge-tree` in an empty git folder that reads the objects of the store, without the owner's settings, attributes and `GIT_` variables. A `merge=union` in any of them would join a yes and a no.
 - The merge detects no renames, because an edit of a forgotten item could land in another item.
 - The move is `git merge --ff-only` with `--no-overwrite-ignore`, because git otherwise overwrites an ignored file without a word. Other options undo settings that stop the move or leave the branch behind, and `kuma` compares the branch with the target afterward. It names the strategy `ort` and empties `branch.<name>.mergeOptions`. Without that, the strategy `ours` there or in `pull.twohead` makes a merge that drops the changes of the other machine.
+
+### Two new files with one name
+
+Two machines can each make an item under one name, such as a page about the same person.
+The file that is on the remote keeps its name, and the one of this side gets the next free name, such as `jane-doe-2.md` (D-50).
+
+- The new name stands in a commit of its own on top of this side, which the merge then joins. Nobody else has seen the old name, because it was not pushed.
+- A name is free when no file of the ancestor, of either side or of the store folder has it. An item of `history/` is named after its page, so it follows a page that gets another name, and otherwise gets the next number.
+- The raw file of a source gets the same number as its item, also when both machines took in the same file.
+- Every field, link and source of a dated line on this side that names the old file gets the new name. The files of the other side keep theirs, because they mean the other file. The words of a dated line, code and the raw text of a source stay as they are, also when they hold the path.
+- The pull stops when it cannot change a link, such as one with a coded letter, or when an edit that no save took names the file.
+- `kuma` names both files, so that Claude reads them and writes everything on one page when they are about the same.
+
+This holds for items and their raw files. Any other file that both sides added, such as a kind file, is a question.
 
 ### Joining a page
 
@@ -568,10 +583,10 @@ The parts are each field, the text of each section, and each item of a section t
 - A field or a text that both sides changed differently is a question.
 - `kuma` names each page that it joined, so that Claude reads it and asks the owner when two lines contradict each other.
 
-A file is one question as a whole when it has another form, when one side deleted it, when both sides created it, or when it is a kind file or `.kuma.toml`.
+A file is one question as a whole when it has another form, when one side deleted it, or when it is a kind file or `.kuma.toml`.
 The same holds when a check in [Proposals in a merge](#proposals-in-a-merge) stops and no question about a part settles it.
 `kuma` also looks for questions in a file that git joined cleanly, because git joins an edit and a deletion of one line when other lines stand between them. Without a question, the file stays as git made it.
-Two raw files with one name are no question, because an answer would lose one of them.
+Two raw files with one name that no item names are no question, because an answer would lose one of them. No save makes such a file.
 
 ### Settling a question
 
@@ -585,6 +600,18 @@ Two raw files with one name are no question, because an answer would lose one of
 - Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts for the lines that its question showed, but nothing that a machine forgot can come back.
 - When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit, unless a yes stays for one proposal of the item and a no for another. A yes stays when the joined file states the proposal, and otherwise a no. Where one of the three versions holds the same words on two dates, or the yes reworded the proposal, the answers to the questions that replace the line decide.
 
+### Correcting joined files
+
+Two saves can each keep every rule and break one together. A page passes its size limit, or a new link names an item that the other machine deleted.
+The file with the error can be one that this side does not hold, so no save on this machine reaches it.
+
+`kuma sync --join` moves the store folder to the merge and pushes nothing (D-51). Claude corrects the files there, and the next save checks and pushes.
+
+- It holds back every push until the joined files pass. A merge commit that is not on the remote marks this state, so no file has to remember it. Before the push, `kuma` checks each file that differs from a side of such a merge again.
+- It does so only for an error that a save can correct. A question, a proposal or a forgotten line that would come back, a secret and hidden characters stop the merge as before.
+- When the other machine pushes meanwhile, the next pull joins its saves too, and the check still covers the files of the first merge.
+- `kuma start` says that joined files wait.
+
 ### Proposals in a merge
 
 This check runs on every merge, because git can join two changes cleanly and still lose an answer.
@@ -597,7 +624,7 @@ The merge stops when one of these is true, and `kuma sync` then asks about each 
 - **A fact would come back.** One side took a dated line away or changed its words, and the other side moved it to another file, or gave it a new date. The same words that a side adds on another date are another fact. The plain text of a page is not compared here.
 - **A fact would go away.** Both sides removed a duplicate, each from another page, so the result holds the words nowhere.
 - **A yes meets a no.** The last answer of one side to a proposal of the ancestor is a `Yes:`, and that of the other is a `No:`. A trailer names only the item, so the answer belongs to each proposal that its commit took away. A proposal that waits again has no answer. After an earlier merge, the answer that the merge kept counts, as its trailer or else its text shows. A yes and a no for two different proposals of one item stop nothing.
-- **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
+- **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. A new file that only shares its name with one of the other side does not count (D-50). The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
 - **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and the marker of a list item, a task or a quote does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
 
 The merge does not ask again for an answer that a save of either machine needed. A commit that skipped `kuma save`, or that an earlier version made, can therefore bring a fact without an answer.
@@ -695,6 +722,8 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-47 | [A joined duplicate is deleted](#d-47-a-joined-duplicate-is-deleted) | accepted |
 | D-48 | [A session starts with the newest saves and joins nothing](#d-48-a-session-starts-with-the-newest-saves-and-joins-nothing) | accepted |
 | D-49 | [A page is joined line by line, and a line is known by its text](#d-49-a-page-is-joined-line-by-line-and-a-line-is-known-by-its-text) | accepted |
+| D-50 | [The file that is not pushed gets the next free name](#d-50-the-file-that-is-not-pushed-gets-the-next-free-name) | accepted |
+| D-51 | [Joined files that break a rule are corrected in the store](#d-51-joined-files-that-break-a-rule-are-corrected-in-the-store) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1340,6 +1369,41 @@ Rejected:
 - The newest version wins: it drops what the other machine saved without a word.
 
 Cost: a question that covers several lines keeps all of one side, so Claude has to save again what is still true in the other version. Two new lines that contradict each other are not a question when no old line connects them. When one side moves a line word for word to another section, it stays there beside the other side's new version, and a line without a date also when the other side deleted it.
+
+### D-50: The file that is not pushed gets the next free name
+
+Status: accepted
+
+The path of an item is its identity, and two machines can each make a file under one path before they meet.
+A question about it kept one file and lost the other, so Claude had to save the lost one again by hand, and two raw files needed git.
+The file on the remote keeps its name, because other machines can link to it. The other file is on one machine only, so `kuma` can still change each link to it.
+A commit of its own holds the new name, so the merge, its checks and the running record read this side as they read any other.
+
+Rejected:
+
+- Joining both files line by line: two people with one name would become one page, and nothing could take them apart.
+- A name with a part that is unique to each machine: every path gets longer for a case that is rare.
+- A question that offers to keep both: the answer would always be yes.
+
+Cost: two pages about one person stay until Claude joins them. A trailer of an unpushed save, such as `Used:`, still names the old path, which then belongs to the other file. When a plain `git commit` of the owner turned a line of the page into a proposal, `kuma save` finds the line from before under the old name only, so it refuses a no that puts the line back.
+
+### D-51: Joined files that break a rule are corrected in the store
+
+Status: accepted
+
+Changes D-36: with `kuma sync --join`, the store folder moves to a merge that is not pushed.
+
+A merge that broke a rule changed nothing, so Claude could correct only a file that this machine held. An error in a file of the other machine left this one unable to push.
+In the store folder, Claude corrects the file as it corrects any other, and the save compares it with the joined text.
+It needs an option, because the store then breaks a rule until the correction, and a session should choose that moment.
+
+Rejected:
+
+- A corrected file as an argument of `kuma sync`: Claude would have to write a whole page again, and the checks of a save would not see the change.
+- Pushing the broken files and correcting them afterward: every other machine would get the error.
+- Joining so without an option: a save about something else would leave a broken store behind.
+
+Cost: until the correction, this machine pushes nothing, and an error that `kuma check` finds from any file, such as a missing path in a field, refuses every other save.
 
 ## Known weak points
 

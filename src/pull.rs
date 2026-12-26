@@ -1,7 +1,7 @@
 //! The pull and the push of a store: a merge in memory, the push of its result, and the move of the
 //! store folder to it (D-36).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -11,10 +11,11 @@ use tempfile::TempDir;
 
 use crate::answers::Notes;
 use crate::check;
-use crate::finding::Rule;
+use crate::finding::{Rule, Severity};
 use crate::join::Side;
 use crate::location::{self, STORE_FILE};
 use crate::marks;
+use crate::rename;
 use crate::save::{
     self, Begun, Checked, Error, Lock, Snapshot, feed, git, git_bytes, git_command, git_ok,
     git_ok_with_index, git_with_lock, one_line, path_of, with_input,
@@ -55,6 +56,9 @@ pub enum Sync {
     /// The changes of two machines need a decision. Nothing was pushed, and the store folder did
     /// not change.
     Unsettled(String),
+    /// The store folder holds the joined files of two machines, and they break a rule. Nothing was
+    /// pushed, and the save that corrects them pushes.
+    Held,
 }
 
 /// A pull with its push.
@@ -66,6 +70,12 @@ pub struct Pull {
     pub found: Checked,
     /// The questions of the merge, answered or not, for `kuma sync`.
     pub questions: Vec<Question>,
+    /// The new files of this machine whose name another machine took first, each with the name that
+    /// the join gives it.
+    pub renamed: BTreeMap<PathBuf, PathBuf>,
+    /// Whether [`settle()`] can bring the joined files into the store folder, where Claude corrects
+    /// what `found` names.
+    pub can_hold: bool,
 }
 
 impl From<Sync> for Pull {
@@ -74,6 +84,8 @@ impl From<Sync> for Pull {
             sync,
             found: Checked::default(),
             questions: Vec::new(),
+            renamed: BTreeMap::new(),
+            can_hold: false,
         }
     }
 }
@@ -108,10 +120,11 @@ pub fn pull(store: &Path) -> Result<Pull, Error> {
     Ok(sync(store, &begun))
 }
 
-/// Pulls and pushes with `answers` to the questions of an earlier pull, each with its key.
-pub fn settle(store: &Path, answers: &[(Side, String)]) -> Result<Pull, Error> {
+/// Pulls and pushes with `answers` to the questions of an earlier pull, each with its key. With
+/// `hold`, joined files that break a rule go into the store folder and are not pushed.
+pub fn settle(store: &Path, answers: &[(Side, String)], hold: bool) -> Result<Pull, Error> {
     let begun = save::begin(store)?;
-    Ok(sync_with(store, &begun, answers))
+    Ok(sync_with(store, &begun, answers, hold))
 }
 
 /// Pulls and pushes when the last fetch or push left the two sides apart, so that a save with
@@ -125,16 +138,15 @@ pub(crate) fn catch_up(store: &Path, begun: &Begun) -> Pull {
 
 /// Pulls and pushes.
 pub(crate) fn sync(store: &Path, begun: &Begun) -> Pull {
-    sync_with(store, begun, &[])
+    sync_with(store, begun, &[], false)
 }
 
-fn sync_with(store: &Path, begun: &Begun, answers: &[(Side, String)]) -> Pull {
+fn sync_with(store: &Path, begun: &Begun, answers: &[(Side, String)], hold: bool) -> Pull {
     if !has_upstream(store) {
         return no_upstream(store).into();
     }
-    let mut found = Checked::default();
-    let mut questions = Vec::new();
-    let sync = match join(store, begun, answers, &mut found, &mut questions) {
+    let mut pull = Pull::from(Sync::UpToDate);
+    pull.sync = match join(store, begun, (answers, hold), &mut pull) {
         Ok(sync) => sync,
         Err(Stop::Unsettled(message)) => Sync::Unsettled(message),
         Err(Stop::Retry(message)) => {
@@ -146,20 +158,19 @@ fn sync_with(store: &Path, begun: &Begun, answers: &[(Side, String)]) -> Pull {
             }
         }
     };
-    Pull {
-        sync,
-        found,
-        questions,
-    }
+    let is_open = pull.questions.iter().any(|one| one.answer.is_none());
+    pull.can_hold =
+        matches!(pull.sync, Sync::Unsettled(_)) && !is_open && can_be_corrected(&pull.found);
+    pull
 }
 
 fn join(
     store: &Path,
     begun: &Begun,
-    answers: &[(Side, String)],
-    found: &mut Checked,
-    questions: &mut Vec<Question>,
+    (answers, hold): (&[(Side, String)], bool),
+    pull: &mut Pull,
 ) -> Result<Sync, Stop> {
+    let (found, questions) = (&mut pull.found, &mut pull.questions);
     git_ok(store, ["fetch", "--quiet"])
         .map_err(|error| Stop::Retry(format!("the pull failed: {error}")))?;
     let branch = branch(store)?;
@@ -174,6 +185,13 @@ fn join(
         settle::refuse_unknown(answers, &BTreeSet::new())?;
     }
     if ancestor == other {
+        let files = held(store, &other, &this)?;
+        if !files.is_empty() {
+            *found = checked(store, &this, files)?;
+            if found.refuses() {
+                return Ok(Sync::Held);
+            }
+        }
         push(store, &branch, &this)?;
         return Ok(Sync::Pushed);
     }
@@ -181,16 +199,17 @@ fn join(
         move_to(store, begun, &branch, &this, &other)?;
         return Ok(Sync::Pulled(look_at_pulled(store, &this, &other, found)));
     }
-    let sides = Sides {
+    let mut sides = Sides {
         ancestor,
-        this,
+        this: this.clone(),
         other,
     };
     refuse_clashes(store, &changed(store, &sides.ancestor, &sides.other)?)?;
     refuse_other_format(store, &sides)?;
+    pull.renamed = rename::free(store, &mut sides)?;
     let (tree, files) = merge(store, &sides)?;
     let merged = (tree.as_str(), &files);
-    let settled = match settled(store, &sides, merged, answers, found, questions) {
+    let settled = match settled(store, &sides, merged, (answers, hold), found, questions) {
         Ok(settled) => settled,
         Err(stop) => {
             settle::hide_secrets(store, &sides, questions);
@@ -221,20 +240,26 @@ fn join(
         ],
     )?;
     let commit = commit.trim();
+    if found.refuses() {
+        move_to(store, begun, &branch, &this, commit)?;
+        settle::forget_answers(store)?;
+        return Ok(Sync::Held);
+    }
     // The push comes first, so that a crash leaves this machine behind its remote and no more.
     push(store, &branch, commit)?;
     settle::forget_answers(store)?;
-    move_to(store, begun, &branch, &sides.this, commit)?;
+    move_to(store, begun, &branch, &this, commit)?;
     Ok(Sync::Pushed)
 }
 
 /// The joined files after the answers and every check. When the join undid what a machine did, it
-/// asks first about the parts of the file and then about the whole file.
+/// asks first about the parts of the file and then about the whole file. With `hold`, it also returns
+/// files that break a rule which Claude can correct, and `found` names it.
 fn settled(
     store: &Path,
     sides: &Sides,
     merged: (&str, &BTreeSet<PathBuf>),
-    answers: &[(Side, String)],
+    (answers, hold): (&[(Side, String)], bool),
     found: &mut Checked,
     questions: &mut Vec<Question>,
 ) -> Result<Settled, Stop> {
@@ -249,8 +274,9 @@ fn settled(
         settle::refuse_unknown(answers, known)?;
         Ok(settle::keep(store, sides, answers)?)
     };
+    let mut replaced: Vec<Question> = Vec::new();
     loop {
-        questions.clear();
+        replaced.append(questions);
         let settled = settle::settle(
             store,
             sides,
@@ -279,12 +305,56 @@ fn settled(
         for file in doubtful(store, sides, &settled, found)? {
             has_question |= contested.doubtful.insert(file.clone()) || contested.whole.insert(file);
         }
+        if !has_question && hold && can_be_corrected(found) {
+            keep(&known)?;
+            return Ok(settled);
+        }
         if !has_question {
+            // The next command needs every answer, also one that led to a later question.
+            questions.append(&mut replaced);
+            questions.sort_by(|one, two| one.key.cmp(&two.key));
+            questions.dedup_by(|one, two| one.key == two.key);
             // Claude can then see the questions again and answer otherwise.
             settle::forget_answers(store)?;
             return Err(stop);
         }
     }
+}
+
+/// Whether a save can correct every error in joined files. An answer that is lost cannot come back
+/// that way, and a secret must not go into the store folder.
+fn can_be_corrected(found: &Checked) -> bool {
+    let is_never = |rule: Rule| matches!(rule, Rule::Secret | Rule::HiddenCharacters);
+    let mut errors = found.findings.iter();
+    found.refuses()
+        && found.answers.is_empty()
+        && !errors.any(|error| error.severity == Severity::Error && is_never(error.rule))
+}
+
+/// The merges of this machine that the last fetch or push did not find on the remote. `kuma` pushes a merge before it moves the store folder, unless the joined files break a
+/// rule.
+fn unpushed_merges(store: &Path, other: &str, this: &str) -> Result<Vec<String>, Error> {
+    let range = format!("{other}..{this}");
+    let merges = git_ok(store, ["rev-list", "--merges", &range])?;
+    Ok(merges.lines().map(str::to_owned).collect())
+}
+
+/// Whether the store folder holds joined files that are not pushed.
+pub(crate) fn is_held(store: &Path) -> Result<bool, Error> {
+    Ok(!unpushed_merges(store, "@{upstream}", "HEAD")?.is_empty())
+}
+
+/// The files to check before the push of joined files that broke a rule: each one that differs from
+/// a side of a merge that waits. None when this machine joined nothing that waits.
+fn held(store: &Path, other: &str, this: &str) -> Result<BTreeSet<PathBuf>, Error> {
+    let mut files = BTreeSet::new();
+    // A later merge can bring back a version that a side of an earlier one had.
+    for merge in unpushed_merges(store, other, this)? {
+        for side in git_ok(store, ["rev-parse", &format!("{merge}^@")])?.lines() {
+            files.extend(changed(store, side, this)?);
+        }
+    }
+    Ok(files)
 }
 
 pub(crate) fn commit_id(store: &Path, name: &str) -> Result<String, Error> {
@@ -333,6 +403,21 @@ pub(crate) fn changed(store: &Path, from: &str, to: &str) -> Result<BTreeSet<Pat
             to,
         ],
     )?;
+    Ok(paths_of(&names).collect())
+}
+
+/// The files of the last commit that both commits share; none without one.
+pub(crate) fn shared_files(store: &Path, one: &str, two: &str) -> Result<BTreeSet<PathBuf>, Error> {
+    let output = git(store, ["merge-base", one, two])?;
+    match output.status.code() {
+        Some(0) => listing(store, save::text(&output.stdout).trim()),
+        _ => Ok(BTreeSet::new()),
+    }
+}
+
+/// Every file of a commit.
+pub(crate) fn listing(store: &Path, commit: &str) -> Result<BTreeSet<PathBuf>, Error> {
+    let names = git_bytes(store, ["ls-tree", "-r", "-z", "--name-only", commit])?;
     Ok(paths_of(&names).collect())
 }
 
@@ -474,6 +559,21 @@ fn merge(store: &Path, sides: &Sides) -> Result<(String, BTreeSet<PathBuf>), Sto
     }
 }
 
+/// Checks `files` of a commit or a tree as a save checks its files.
+fn checked(store: &Path, tree: &str, files: BTreeSet<PathBuf>) -> Result<Checked, Stop> {
+    let whole = files.contains(Path::new(STORE_FILE));
+    let files: Vec<PathBuf> = files.into_iter().collect();
+    let snapshot = Snapshot::of_tree(store, tree)?;
+    match save::check_files(store, snapshot.tree(), &files, whole) {
+        Ok(checked) => Ok(checked),
+        // These come from the joined files, and the others from the machine.
+        Err(error @ (Error::Check(_) | Error::Rumdl(_))) => Err(Stop::Unsettled(format!(
+            "the joined files cannot be checked: {error}"
+        ))),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Checks the joined files as a save checks its files, and the proposals and answers in them.
 fn check_merged(
     store: &Path,
@@ -484,19 +584,8 @@ fn check_merged(
     let tree = settled.tree.as_str();
     let mut files = changed(store, &sides.this, tree)?;
     files.extend(changed(store, &sides.other, tree)?);
-    let list: Vec<PathBuf> = files.iter().cloned().collect();
-    let snapshot = Snapshot::of_tree(store, tree)?;
-    let whole = files.contains(Path::new(STORE_FILE));
-    *found = match save::check_files(store, snapshot.tree(), &list, whole) {
-        Ok(checked) => checked,
-        // These come from the joined files, and the others from the machine.
-        Err(error @ (Error::Check(_) | Error::Rumdl(_))) => {
-            return Err(Stop::Unsettled(format!(
-                "the joined files cannot be checked: {error}"
-            )));
-        }
-        Err(error) => return Err(error.into()),
-    };
+    files.extend(held(store, &sides.other, &sides.this)?);
+    *found = checked(store, tree, files)?;
     found.answers = marks::unsettled(store, sides, tree, &settled.answered)?;
     if found.refuses() {
         return Err(Stop::Unsettled(

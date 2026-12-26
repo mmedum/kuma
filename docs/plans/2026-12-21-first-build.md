@@ -78,7 +78,7 @@ The texts of the kinds are tested with a set of example cases whenever they chan
 
 | Fixed | Rule |
 |---|---|
-| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [Settle a question](2026-12-22-merge-two-machines.md#what-is-open). |
+| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [Two new files with one name](../architecture.md#two-new-files-with-one-name). |
 | Writes | Every write goes through `kuma save`. |
 
 ### Changing a kind

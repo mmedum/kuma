@@ -1,5 +1,6 @@
 //! The `kuma` command.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Write as _};
@@ -106,6 +107,11 @@ enum Command {
         /// Keep the version of the other machine for the question with this key. May repeat.
         #[arg(long = "other", value_name = "KEY")]
         other: Vec<String>,
+        /// Bring joined files that break a rule into the store, without a push, to correct them there.
+        ///
+        /// The save that corrects them pushes. Without such files, this changes nothing.
+        #[arg(long)]
+        join: bool,
     },
     /// Print the texts, fields and sections of every kind, and how each relates to the defaults.
     ///
@@ -267,7 +273,7 @@ fn main() -> ExitCode {
             Err(error) => fail("kuma path", &error.to_string()),
         },
         Command::Edit => run_edit(flag, &env),
-        Command::Sync { this, other } => run_sync(flag, &env, this, other),
+        Command::Sync { this, other, join } => run_sync(flag, &env, this, other, join),
         Command::Kinds => run_kinds(flag, &env),
         Command::New {
             kind,
@@ -397,10 +403,14 @@ fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
     };
     let problem = match pull::pull(&store) {
         Ok(pull) => {
-            print_checked(&pull.found);
+            print_pull(&pull.found, &pull.renamed, &pull.sync);
             match pull.sync {
                 Sync::Failed(message) | Sync::Behind(message) => Some(message),
                 Sync::Unsettled(message) => Some(format!("{message}; {UNSETTLED}")),
+                Sync::Held => {
+                    eprintln!("kuma edit: {HELD}");
+                    None
+                }
                 Sync::Pulled(remark) if !remark.is_empty() => {
                     eprintln!("kuma edit: {remark}");
                     None
@@ -422,7 +432,13 @@ fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
     }
 }
 
-fn run_sync(flag: Option<&Path>, env: &Env, this: Vec<String>, other: Vec<String>) -> ExitCode {
+fn run_sync(
+    flag: Option<&Path>,
+    env: &Env,
+    this: Vec<String>,
+    other: Vec<String>,
+    join: bool,
+) -> ExitCode {
     let store = match location::open(flag, env) {
         Ok(store) => store,
         Err(error) => return fail("kuma sync", &error.to_string()),
@@ -435,18 +451,35 @@ fn run_sync(flag: Option<&Path>, env: &Env, this: Vec<String>, other: Vec<String
         .map(|key| (Side::This, key))
         .chain(other.into_iter().map(|key| (Side::Other, key)))
         .collect();
-    let code = match pull::settle(&store, &answers) {
+    let code = match pull::settle(&store, &answers, join) {
         Ok(Pull {
             sync,
             found,
             questions,
+            renamed,
+            can_hold,
         }) => {
-            print_checked(&found);
+            print_pull(&found, &renamed, &sync);
             if let Sync::Unsettled(message) = &sync {
                 print_questions(&questions);
+                let next = if can_hold {
+                    // The join forgot the answers, because it broke a rule.
+                    let answers = questions.iter().filter_map(|question| {
+                        Some(format!(" {} {}", question.answer?.option(), question.key))
+                    });
+                    format!(
+                        "; run kuma sync{} --join to correct the joined files in the store",
+                        answers.collect::<String>()
+                    )
+                } else {
+                    String::new()
+                };
                 eprintln!(
-                    "kuma sync: {message}; nothing was pushed, the commits stay local and the store folder did not change"
+                    "kuma sync: {message}; nothing was pushed, the commits stay local and the store folder did not change{next}"
                 );
+                ExitCode::from(1)
+            } else if sync == Sync::Held {
+                eprintln!("kuma sync: {HELD}");
                 ExitCode::from(1)
             } else {
                 eprintln!("kuma sync: done{}", sync_note(&sync));
@@ -701,8 +734,13 @@ fn run_save(
             }
             ExitCode::from(1)
         }
-        Ok(Outcome::Nothing(Pull { sync, found, .. })) => {
-            print_checked(&found);
+        Ok(Outcome::Nothing(Pull {
+            sync,
+            found,
+            renamed,
+            ..
+        })) => {
+            print_pull(&found, &renamed, &sync);
             eprintln!("kuma save: nothing to do{}", sync_note(&sync));
             sync_code(&sync)
         }
@@ -710,10 +748,16 @@ fn run_save(
             commit,
             files,
             checked,
-            pull: Pull { sync, found, .. },
+            pull:
+                Pull {
+                    sync,
+                    found,
+                    renamed,
+                    ..
+                },
         }) => {
             print_checked(&checked);
-            print_checked(&found);
+            print_pull(&found, &renamed, &sync);
             let what = match files.len() {
                 0 => "the record".to_owned(),
                 1 => "1 file".to_owned(),
@@ -868,8 +912,28 @@ fn print_checked(checked: &Checked) {
     }
 }
 
+fn print_pull(found: &Checked, renamed: &BTreeMap<PathBuf, PathBuf>, sync: &Sync) {
+    print_checked(found);
+    // Until then, the store folder holds the file under its old name.
+    let next = if matches!(sync, Sync::Pushed | Sync::Held) {
+        "read both, and when they are about the same, write everything on one page"
+    } else {
+        "it has that name once the changes of both machines are joined"
+    };
+    for (old, new) in renamed {
+        println!(
+            "{}: another machine saved another file under this name, so the one of this machine gets the name {}; {next}",
+            old.display(),
+            new.display()
+        );
+    }
+}
+
 /// What becomes of changes that need a decision.
 const UNSETTLED: &str = "nothing was pushed, the commits stay local and the store folder did not change; run kuma sync to see and settle it";
+
+/// What becomes of joined files that break a rule, once they are in the store.
+const HELD: &str = "the store holds the joined files of two machines, which need the changes that the lines above name, so nothing was pushed; correct and save them";
 
 fn sync_note(sync: &Sync) -> String {
     match sync {
@@ -885,12 +949,13 @@ fn sync_note(sync: &Sync) -> String {
             "; every commit is pushed, but this machine lacks the newest changes, because {message}; the next save tries again"
         ),
         Sync::Unsettled(message) => format!("; {message}; {UNSETTLED}"),
+        Sync::Held => format!("; {HELD}"),
     }
 }
 
 fn sync_code(sync: &Sync) -> ExitCode {
     match sync {
-        Sync::Failed(_) | Sync::Behind(_) | Sync::Unsettled(_) => ExitCode::from(3),
+        Sync::Failed(_) | Sync::Behind(_) | Sync::Unsettled(_) | Sync::Held => ExitCode::from(3),
         Sync::Pushed | Sync::Pulled(_) | Sync::UpToDate | Sync::NoRemote => ExitCode::SUCCESS,
     }
 }
