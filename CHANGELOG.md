@@ -20,11 +20,12 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma check` checks the items against Kuma's rules, and finds secrets, also in hidden files.
 - `kuma check` finds hidden characters, which can carry an instruction that you do not see (K026). They refuse a page and only warn in a file that you handed over.
 - `kuma save` formats, checks and commits the named files, then pulls and pushes.
-- `kuma save --confirm` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one.
+- `kuma save --loosen` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one. Write `--loosen` for `--confirm` in the `ask` line of your Claude Code settings.
+- `kuma --help` shows the commands in groups, and the help of each command holds an example.
 - `kuma save` and `kuma edit` join the saves of two machines, line by line where both changed one page, and check the result. A conflict changes and pushes nothing.
 - `kuma sync` prints both versions of what two machines changed differently and what each machine did, and `--this <key>` or `--other <key>` keeps one. Allow `Bash(kuma sync *)` in Claude Code.
 - A new item that has the name of another machine's item gets the next free name. Its raw file and the links to it follow.
-- `kuma sync --join` brings joined files that break a rule into the store, where Claude corrects them. The save that corrects them pushes.
+- `kuma sync --correct` brings joined files that break a rule into the store, where Claude corrects them. The save that corrects them pushes.
 - `kuma save` records your answers to proposals, and which items a session used or missed. It refuses to turn a proposal into a fact, or to delete one, without an answer; "forget this" needs none.
 - `kuma save` asks for your yes to a new fact that Claude inferred or took from outside.
 - `kuma save` asks for your yes before a rejected or replaced item is current again.
@@ -48,7 +49,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A session starts with the newest saves of your other machines, or says why they can be missing.
 - A Claude Code plugin gives every session the memory and tells Claude how to use it. The README lists the permissions to add.
 - `kuma start` says when a check is due that you asked for, such as a price in March. A store made earlier needs revision 3 of `person`, `project` and `concept`, and every machine this `kuma` first.
-- `kuma health` prints what to look at in the whole store and what changed since the last check, which `kuma save --checked` records. Allow `Bash(kuma health *)`.
+- `kuma health` prints what to look at in the whole store and what changed since the last check, which `kuma save --health-done` records. Allow `Bash(kuma health *)`.
 - Claude asks about an open proposal at most once in a session, and only when it fits the work.
 - Claude works each new thing into the pages that it matters for, names what contradicts, and saves a good answer as a topic page or as part of one.
 - `kuma --version` names the commit of the build, and `kuma version` also says whether a newer release exists.

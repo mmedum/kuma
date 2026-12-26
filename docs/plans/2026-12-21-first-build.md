@@ -239,7 +239,7 @@ These rows and rules move into [Security](../security.md) in the change that bui
 
 ### The never rules
 
-The ask rule `Bash(kuma *--confirm*)` from the README covers `kuma save --confirm`, so that a dialog shows the exact change.
+The ask rule `Bash(kuma *--loosen*)` from the README covers `kuma save --loosen`, so that a dialog shows the exact change.
 
 ## Storage and git
 

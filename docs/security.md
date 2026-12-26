@@ -29,14 +29,14 @@ The store holds no secret, only a reference to where it is kept, such as "in the
 - A finding prints the SHA-256 of the matched text, so that the owner can allow a false alarm. The hash of a short number, such as a PIN, can be reversed by trying every number. An allowed hash stays in `.kuma.toml` after the text is deleted, so remove it there too; the git history keeps both.
 
 Claude changes neither the level nor the allowance list without the owner's yes, and a hook in the store enforces part of that (D-32).
-The hook refuses a commit that lowers the level in `[never]` or adds to the allowance list, unless the variable `KUMA_SAVE_CONFIRM` is `1`.
-`kuma save --confirm` sets that variable for its commit, because git gives a hook no other word of the option.
+The hook refuses a commit that lowers the level in `[never]` or adds to the allowance list, unless the variable `KUMA_SAVE_LOOSEN` is `1`.
+`kuma save --loosen` sets that variable for its commit, because git gives a hook no other word of the option.
 When the last commit holds no `[never]` table that `kuma` can read, the hook compares the change with the strictest rules: `block`, and an empty allowance list.
 A change that makes a rule stricter needs no guard.
 It checks the whole store again, and the same commit fixes the old findings.
 The hook guards against a mistake, not against an agent that sets out to get around it.
 The same holds for the ask rule in the README: Claude Code compares the text of a command with it, so an unusual way to write the command opens no dialog.
-The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passes the hook without a dialog.
+The ask rule does not match `KUMA_SAVE_LOOSEN=1 git commit` either, which passes the hook without a dialog.
 
 ## What Kuma trusts
 

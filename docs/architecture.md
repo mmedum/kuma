@@ -52,20 +52,22 @@ A folder without `.kuma.toml` is not a store.
 | `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the pre-commit hook. It refuses a folder that is not a store, and a shallow clone. |
 | `kuma path` | Prints the path of the store. |
 | `kuma edit` | Pulls and pushes, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull or the push fails, it says why and opens the store as it is. |
-| `kuma sync` | Pulls, joins and pushes, and prints each question of the join. `--this <key>` and `--other <key>` answer one; see [Settling a question](#settling-a-question). `--join` brings joined files that break a rule into the store; see [Correcting joined files](#correcting-joined-files). |
+| `kuma sync` | Pulls, joins and pushes, and prints each question of the join. `--this <key>` and `--other <key>` answer one; see [Settling a question](#settling-a-question). `--correct` brings joined files that break a rule into the store; see [Correcting joined files](#correcting-joined-files). |
 | `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
 | `kuma list` | Prints the list of all items, each with its title and summary. `--kind` and `--status` limit it, and a kind or a status that does not exist is an error, because an empty list would say that Kuma holds nothing. |
 | `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
 | `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. With `--file`, a source also gets a copy of that file, and with `--web-page` the text of a downloaded page; see [Raw files](#raw-files). When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
 | `kuma check [<path>…]` | Checks the store against Kuma's own rules. A path starts at the store root, as in every command that takes a file of the store. |
-| `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used`, `--missed` or `--checked` names none. |
+| `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used`, `--missed` or `--health-done` names none. |
 | `kuma log` | Prints the running record, derived from the git history. |
 | `kuma health` | Prints what a program can find in the whole store for Claude to look at, and the items that changed since the last health check; see [The health check](#the-health-check). |
 | `kuma start [core\|index]` | Prints what Claude reads when a session starts; see [The start of a session](#the-start-of-a-session). |
 | `kuma version` | Prints the version, and looks whether a newer release exists. `kuma --version` prints the version only. |
 
-The first four commands are for the owner: two for setup and two for optional browsing.
+`kuma --help` shows the commands in groups.
+The first group is for a person who sets Kuma up or looks into it: `init`, `use`, `path`, `edit` and `version`.
 Claude runs the others (D-21).
+D-55 says why the commands are flat and what an option is called.
 
 ### The store
 
@@ -192,7 +194,7 @@ Claude edits the items that no longer fit, as ordinary edits.
 The change to the kind and the edits to its items land in one commit.
 `kuma` never rewrites items by itself (D-08).
 
-A change that lowers the level in `[never]` or adds to the allowance list needs `kuma save --confirm`; see [The never rules](security.md#the-never-rules).
+A change that lowers the level in `[never]` or adds to the allowance list needs `kuma save --loosen`; see [The never rules](security.md#the-never-rules).
 The owner's yes for the other changes to the rules is planned; see [Changing a kind](plans/2026-12-21-first-build.md#changing-a-kind) in the plan.
 
 `kuma save` and the store's pre-commit hook read the kind files as the commit holds them, not as they are on disk; the `kuma check` command reads the disk.
@@ -325,14 +327,14 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 
 - The list of events is closed, and a line has no free note.
 - `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
-- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`, and `--checked <commit>` for a finished health check. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
+- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`, and `--health-done <commit>` for a finished health check. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
 - `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact that the owner did not state, or changed words of a fact. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
 - On a commitment that stays, `kuma save` tells the answers apart by the added line with the same opening date and text. `--yes` needs the proposed state. `--no` and `--withdraw` need the exact line, with its state and source, that the file last held without a mark. `kuma save` reads that line from the git history, because the proposal can stand in its place in the last commit.
 - `kuma save` refuses a change that needs an answer and has none; see [What needs the owner's answer](#what-needs-the-owners-answer).
 - `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves for a proposal that repeats another in other words, or with another date or source, and for one that Claude rewords or finds wrong. A withdrawal counts as neither a yes nor a no.
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
-- A save with only `--used`, `--missed` and `--checked` makes a commit without a change to a file.
-- No option of `kuma save` other than `--confirm` starts with `--confirm`, so that the ask rule `Bash(kuma *--confirm*)` matches no other option.
+- A save with only `--used`, `--missed` and `--health-done` makes a commit without a change to a file.
+- No option of `kuma save` other than `--loosen` starts with `--loosen`, so that the ask rule `Bash(kuma *--loosen*)` matches no other option.
 - The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file differs from the last commit after the formatting, followed by the trailers. The commit that joins two machines is `Merge the saves of another machine`.
 - `kuma log` shows the trailers of a merge commit and no other event of it, because the commits that it joins hold the others.
 - `kuma log` shows an answer only when the diff of its commit holds something that it can be about, because anyone can write a trailer. For a merge commit, the diff against any of its parents counts, and the one against the last commit that they share, because a no that the merge keeps shows only there. This test is weaker than the one of `kuma save`, so that an answer that an earlier version accepted still shows, except an answer for a change that `kuma` does not read as a change of a fact or a proposal. A merge keeps the commits of both machines, so the trailers survive when two machines made the same change. Two machines that record the same answer count it twice; this is accepted.
@@ -476,7 +478,7 @@ The command and the check follow these rules:
 - No line repeats a text of the store, because a commit by hand can hold a secret that `kuma check` never refused.
 - Each line is a hint, so the command exits 0 also when it finds something. Two people can share a name, and a translated quote is rightly absent from its source. Such a line shows at each check.
 - Claude then reads the items that changed and the ones that they link to or that link to them. It corrects links and linked text by itself, and asks the owner about every fact.
-- `kuma save --checked <commit>` records the finished check, also when nothing changed. It names the commit that `kuma health` read and printed, because another session or machine can save something while Claude reads. The next check starts from the commits that this one did not read, so it also names the pages that Claude corrected in this one.
+- `kuma save --health-done <commit>` records the finished check, also when nothing changed. It names the commit that `kuma health` read and printed, because another session or machine can save something while Claude reads. The next check starts from the commits that this one did not read, so it also names the pages that Claude corrected in this one.
 - `kuma start core` says that a check is due after 10 new items, or after 30 days in which an item changed, and not in the 7 days after a check. These numbers have no measured values behind them.
 
 ### The plugin
@@ -523,7 +525,7 @@ Claude commits and pushes in the store by itself.
 | A session starts | `kuma start`: fetch, and move the store folder when only the remote has new commits (D-48) |
 | `kuma edit` | Pull and push before opening |
 | Two machines changed one thing | `kuma sync`: print both versions, then join with the answers and push (D-49) |
-| The joined files break a rule | `kuma sync --join`: move the store folder to them without a push, and the save that corrects them pushes (D-51) |
+| The joined files break a rule | `kuma sync --correct`: move the store folder to them without a push, and the save that corrects them pushes (D-51) |
 
 - When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
 - A save with nothing to do pulls only when the last fetch or push left the store and its remote apart, so it needs no network otherwise.
@@ -607,7 +609,7 @@ Two raw files with one name that no item names are no question, because an answe
 Two saves can each keep every rule and break one together. A page passes its size limit, or a new link names an item that the other machine deleted.
 The file with the error can be one that this side does not hold, so no save on this machine reaches it.
 
-`kuma sync --join` moves the store folder to the merge and pushes nothing (D-51). Claude corrects the files there, and the next save checks and pushes.
+`kuma sync --correct` moves the store folder to the merge and pushes nothing (D-51). Claude corrects the files there, and the next save checks and pushes.
 
 - It holds back every push until the joined files pass. A merge commit that is not on the remote marks this state, so no file has to remember it. Before the push, `kuma` checks each file that differs from a side of such a merge again.
 - It does so only for an error that a save can correct. A question, a proposal or a forgotten line that would come back, a secret and hidden characters stop the merge as before.

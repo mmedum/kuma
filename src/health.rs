@@ -54,7 +54,7 @@ pub struct Health {
     pub last: Option<String>,
     /// How many sources no other item than a source uses.
     pub unused_sources: usize,
-    /// The commit that the check read, for `kuma save --checked`.
+    /// The commit that the check read, for `kuma save --health-done`.
     pub commit: String,
     /// How many texts have a quote or a number whose source kuma cannot read.
     pub not_compared: usize,
