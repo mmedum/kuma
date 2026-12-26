@@ -271,8 +271,8 @@ fn whole(contested: &Contested, path: &Path) -> &'static str {
     }
 }
 
-/// The opposite answers that each question decides, by proposal. The old lines of a question can hold
-/// a proposal that another question shows; then only the one that shows it decides.
+/// The opposite answers that each question decides, by proposal. A question that shows the
+/// proposal in one of its versions decides, and without one each whose old lines hold it.
 fn decided<'a>(
     contested: &'a Contested,
     path: &Path,
@@ -291,12 +291,17 @@ fn decided<'a>(
         .zip(&versions)
         .map(|((question, old), sides)| {
             let is_whole = question.part == whole(contested, path);
-            let opposed = contested.answers.get(path);
-            let mut answers = opposed.map_or_else(BTreeMap::new, |opposed| {
-                opposed.answers((!is_whole).then_some(old))
-            });
+            let Some(opposed) = contested.answers.get(path) else {
+                return BTreeMap::new();
+            };
+            let replaced = opposed.answers((!is_whole).then_some(old));
+            let mut answers = opposed.answers(None);
             answers.retain(|words, _| {
-                holds(sides, words) || !versions.iter().any(|sides| holds(sides, words))
+                if versions.iter().any(|sides| holds(sides, words)) {
+                    holds(sides, words)
+                } else {
+                    replaced.contains_key(words)
+                }
             });
             answers
         })

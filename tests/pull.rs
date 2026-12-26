@@ -3688,6 +3688,49 @@ fn a_yes_is_recorded_when_another_question_is_open() {
 }
 
 #[test]
+fn the_question_that_shows_a_moved_yes_decides_the_answer() {
+    let text = |agreed: &[&str], topics: &str| {
+        page("Jane Doe", agreed, &[]).replace("## Topics\n", &format!("## Topics\n\n{topics}\n"))
+    };
+    let cash = "- 2030-01-06 | Pays in cash. | owner";
+    for (agreed, topics, trailer) in [
+        ("--this", "--this", "Yes"),
+        ("--other", "--this", "Yes"),
+        ("--this", "--other", "No"),
+        ("--other", "--other", "No"),
+    ] {
+        let m = Machines::with(&[(JANE, &text(&[OAK_ASKED], "Some text."))]);
+        m.save("two", &[(JANE, &text(&[], "Some text."))], &["--no", JANE])
+            .is(0);
+        m.save(
+            "two",
+            &[(JANE, &text(&[cash], "Some text two."))],
+            &["--yes", JANE],
+        )
+        .is(0);
+        m.save(
+            "one",
+            &[(JANE, &text(&[OAK], "Some text."))],
+            &["--yes", JANE],
+        )
+        .is(3);
+        let moved = format!("Some text one.\n\n{OAK}");
+        m.save("one", &[(JANE, &text(&[], &moved))], &["--yes", JANE])
+            .is(3);
+        let run = m.kuma("one", &["sync"]).is(1);
+        assert_eq!(run.out.matches("the owner's yes to a proposal").count(), 1);
+        let keys = run.keys();
+        m.kuma("one", &["sync", agreed, &keys[0], topics, &keys[1]])
+            .is(0);
+        assert_eq!(
+            m.git("one", &["log", "-1", "--format=%B"]),
+            format!("Merge the saves of another machine\n\n{trailer}: people/jane-doe.md"),
+            "{agreed} {topics}"
+        );
+    }
+}
+
+#[test]
 fn an_answer_does_not_outlive_its_join() {
     let (m, _) = disputed();
     let keys = m.kuma("one", &["sync"]).is(1).keys();
