@@ -166,7 +166,7 @@ pub(crate) fn settle(
         };
         explain(contested, path, versions, &mut asked);
         let joined = Content(result.as_deref());
-        let texts = [this, other, joined].map(Content::text);
+        let texts = [ancestor, this, other, joined].map(Content::text);
         let answer = final_answer(contested, path, texts, &asked);
         results.push((path, result));
         settled
@@ -273,15 +273,20 @@ fn whole(contested: &Contested, path: &Path) -> &'static str {
     }
 }
 
-/// Whether the words of a proposal tell the version with the yes from the one with the no. An older
-/// fact in the same words, or a yes in other words, makes both look alike.
-fn tells([this, other]: &[Version; 2], words: &[String], answer_of_this: Answer) -> bool {
+/// Whether the words of a proposal tell the version with the yes from the one with the no. They do
+/// not after a yes in other words, or when `ancestor` states an older fact in the same words.
+fn tells(
+    ancestor: &Version,
+    [this, other]: &[Version; 2],
+    words: &[String],
+    answer_of_this: Answer,
+) -> bool {
     let (yes, no) = if answer_of_this == Answer::Yes {
         (this, other)
     } else {
         (other, this)
     };
-    yes.states(words) && !no.states(words)
+    !ancestor.states(words) && yes.states(words) && !no.states(words)
 }
 
 /// The opposite answers to the proposals that the old lines of a question hold, or to all of them
@@ -301,15 +306,16 @@ fn replaced<'a>(
 fn final_answer(
     contested: &Contested,
     path: &Path,
-    [this, other, joined]: [Option<&str>; 3],
+    [ancestor, this, other, joined]: [Option<&str>; 4],
     asked: &[(Question, Version)],
 ) -> Option<Answer> {
     let opposed = contested.answers.get(path)?;
     let read = |text: Option<&str>| text.map_or_else(Version::default, Version::read);
-    let (sides, joined) = ([read(this), read(other)], read(joined));
+    let (ancestor, joined) = (read(ancestor), read(joined));
+    let sides = [read(this), read(other)];
     let mut finals = Vec::new();
     for (words, answers) in opposed.answers(None) {
-        if tells(&sides, words, answers.0) {
+        if tells(&ancestor, &sides, words, answers.0) {
             let stays = joined.states(words);
             finals.push(if stays { Answer::Yes } else { Answer::No });
             continue;
@@ -333,11 +339,13 @@ fn final_answer(
 fn opposites(
     contested: &Contested,
     path: &Path,
+    ancestor: Content,
     asked: &[(Question, Version)],
 ) -> Vec<BTreeSet<bool>> {
     let Some(opposed) = contested.answers.get(path) else {
         return vec![BTreeSet::new(); asked.len()];
     };
+    let ancestor = ancestor.text().map_or_else(Version::default, Version::read);
     let shown: Vec<[Version; 2]> = asked
         .iter()
         .map(|(question, _)| {
@@ -346,10 +354,12 @@ fn opposites(
         .collect();
     let mut found = vec![BTreeSet::new(); asked.len()];
     for (words, (this, _)) in opposed.answers(None) {
-        let is_shown = shown.iter().any(|sides| tells(sides, words, this));
+        let is_shown = shown
+            .iter()
+            .any(|sides| tells(&ancestor, sides, words, this));
         for ((one, sides), found) in asked.iter().zip(&shown).zip(&mut found) {
             let is_about = if is_shown {
-                tells(sides, words, this)
+                tells(&ancestor, sides, words, this)
             } else {
                 replaced(contested, opposed, one).contains_key(words)
             };
@@ -370,7 +380,7 @@ fn explain(
 ) {
     const MACHINES: [&str; 2] = ["This machine", "The other machine"];
     let forgot = contested.forgetting.get(path).copied().unwrap_or_default();
-    let opposites = opposites(contested, path, asked);
+    let opposites = opposites(contested, path, ancestor, asked);
     for ((question, _), opposites) in asked.iter_mut().zip(opposites) {
         for ((machine, side), forgot) in MACHINES.iter().zip([this, other]).zip(forgot) {
             let is_deleted = ancestor.0.is_some() && side.0.is_none();

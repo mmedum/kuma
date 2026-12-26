@@ -3732,14 +3732,16 @@ fn the_question_that_shows_a_moved_yes_decides_the_answer() {
 
 #[test]
 fn an_older_fact_in_the_same_words_does_not_decide_an_answer() {
+    const OLD: &str = "- 2029-12-01 | Oak. | claude";
     let text = |agreed: &[&str], topics: &str| {
-        let old = "- 2029-12-01 | Oak. | claude";
         page("Jane Doe", agreed, &[])
-            .replace("## Topics\n", &format!("## Topics\n\n{topics}\n\n{old}\n"))
+            .replace("## Topics\n", &format!("## Topics\n\n{topics}\n\n{OLD}\n"))
     };
     let yes = ["--yes", JANE];
     let cash = "- 2030-01-06 | Pays in cash. | owner";
-    for confirmed in [OAK, "- 2030-01-06 | Oak table. | claude"] {
+    let table = "- 2030-01-06 | Oak table. | claude";
+    // The machine with the no keeps the older fact, or takes it away too.
+    for (confirmed, kept) in [(OAK, OLD), (table, OLD), (OAK, ""), (table, "")] {
         for (agreed, topics, trailer) in [("--this", "--other", "Yes"), ("--other", "--this", "No")]
         {
             let m = Machines::with(&[]);
@@ -3748,8 +3750,12 @@ fn an_older_fact_in_the_same_words_does_not_decide_an_answer() {
             m.kuma("one", &["sync"]).is(0);
             m.save("two", &[(JANE, &text(&[], "Some text."))], &["--no", JANE])
                 .is(0);
-            m.save("two", &[(JANE, &text(&[cash], "Some text two."))], &yes)
-                .is(0);
+            m.save(
+                "two",
+                &[(JANE, &text(&[cash], "Some text two.").replace(OLD, kept))],
+                &yes,
+            )
+            .is(0);
             m.save("one", &[(JANE, &text(&[confirmed], "Some text."))], &yes)
                 .is(3);
             m.save(
@@ -3768,7 +3774,7 @@ fn an_older_fact_in_the_same_words_does_not_decide_an_answer() {
             assert_eq!(
                 m.git("one", &["log", "-1", "--format=%B"]),
                 format!("Merge the saves of another machine\n\n{trailer}: people/jane-doe.md"),
-                "{confirmed} {agreed} {topics}"
+                "{confirmed} {kept:?} {agreed} {topics}"
             );
         }
     }
