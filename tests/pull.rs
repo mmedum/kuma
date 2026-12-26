@@ -3731,6 +3731,79 @@ fn the_question_that_shows_a_moved_yes_decides_the_answer() {
 }
 
 #[test]
+fn an_older_fact_in_the_same_words_does_not_decide_an_answer() {
+    let text = |agreed: &[&str], topics: &str| {
+        let old = "- 2029-12-01 | Oak. | claude";
+        page("Jane Doe", agreed, &[])
+            .replace("## Topics\n", &format!("## Topics\n\n{topics}\n\n{old}\n"))
+    };
+    let yes = ["--yes", JANE];
+    let cash = "- 2030-01-06 | Pays in cash. | owner";
+    for confirmed in [OAK, "- 2030-01-06 | Oak table. | claude"] {
+        for (agreed, topics, trailer) in [("--this", "--other", "Yes"), ("--other", "--this", "No")]
+        {
+            let m = Machines::with(&[]);
+            m.save("two", &[(JANE, &text(&[OAK_ASKED], "Some text."))], &yes)
+                .is(0);
+            m.kuma("one", &["sync"]).is(0);
+            m.save("two", &[(JANE, &text(&[], "Some text."))], &["--no", JANE])
+                .is(0);
+            m.save("two", &[(JANE, &text(&[cash], "Some text two."))], &yes)
+                .is(0);
+            m.save("one", &[(JANE, &text(&[confirmed], "Some text."))], &yes)
+                .is(3);
+            m.save(
+                "one",
+                &[(JANE, &text(&[confirmed], "Some text one."))],
+                &yes,
+            )
+            .is(3);
+            let run = m.kuma("one", &["sync"]).is(1);
+            let (first, last) = run.out.split_once("the section \"Topics\"").unwrap();
+            assert!(first.contains("the owner's yes to a proposal"));
+            assert!(!last.contains("the owner's yes to a proposal"));
+            let keys = run.keys();
+            m.kuma("one", &["sync", agreed, &keys[0], topics, &keys[1]])
+                .is(0);
+            assert_eq!(
+                m.git("one", &["log", "-1", "--format=%B"]),
+                format!("Merge the saves of another machine\n\n{trailer}: people/jane-doe.md"),
+                "{confirmed} {agreed} {topics}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_yes_stays_with_its_line_when_no_question_shows_it() {
+    let yes = ["--yes", JANE];
+    let cash = "- 2030-01-06 | Pays in cash. | owner";
+    let card = "- 2030-01-06 | Pays by card. | owner";
+    for answer in ["--this", "--other"] {
+        let m = Machines::with(&[(JANE, &page("Jane Doe", &[OAK_ASKED], &[]))]);
+        m.save(
+            "two",
+            &[(JANE, &page("Jane Doe", &[], &[]))],
+            &["--no", JANE],
+        )
+        .is(0);
+        m.save("two", &[(JANE, &page("Jane Doe", &[cash], &[]))], &[])
+            .is(0);
+        m.save("one", &[(JANE, &page("Jane Doe", &[OAK], &[]))], &yes)
+            .is(3);
+        m.save("one", &[(JANE, &page("Jane Doe", &[card], &[OAK]))], &[])
+            .is(3);
+        let keys = m.kuma("one", &["sync"]).is(1).keys();
+        m.kuma("one", &["sync", answer, &keys[0]]).is(0);
+        assert!(m.read("one", JANE).contains(OAK));
+        assert_eq!(
+            m.git("one", &["log", "-1", "--format=%B"]),
+            "Merge the saves of another machine\n\nYes: people/jane-doe.md"
+        );
+    }
+}
+
+#[test]
 fn an_answer_does_not_outlive_its_join() {
     let (m, _) = disputed();
     let keys = m.kuma("one", &["sync"]).is(1).keys();

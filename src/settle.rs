@@ -16,7 +16,7 @@ use crate::hidden::hidden;
 use crate::join::{self, Rules, Side};
 use crate::kinds::{Kinds, Lines};
 use crate::location::STORE_FILE;
-use crate::marks::{Answered, Contested};
+use crate::marks::{Answered, Contested, Opposed};
 use crate::pull::{self, Sides, Stop};
 use crate::save::{self, Error, Snapshot, git_command, git_ok_with_index, one_line, with_input};
 use crate::store::{self, Place};
@@ -164,9 +164,11 @@ pub(crate) fn settle(
             asked = vec![(question, Version::default())];
             version.0.map(<[u8]>::to_vec)
         };
-        results.push((path, result));
         explain(contested, path, versions, &mut asked);
-        let answer = final_answer(contested, path, &asked);
+        let joined = Content(result.as_deref());
+        let texts = [this, other, joined].map(Content::text);
+        let answer = final_answer(contested, path, texts, &asked);
+        results.push((path, result));
         settled
             .finals
             .extend(answer.map(|answer| (answer, path.clone())));
@@ -271,55 +273,52 @@ fn whole(contested: &Contested, path: &Path) -> &'static str {
     }
 }
 
-/// The opposite answers that each question decides, by proposal. A question that shows the
-/// proposal in one of its versions decides, and without one each whose old lines hold it.
-fn decided<'a>(
-    contested: &'a Contested,
-    path: &Path,
-    asked: &[(Question, Version)],
-) -> Vec<BTreeMap<&'a Vec<String>, (Answer, Answer)>> {
-    let versions: Vec<[Version; 2]> = asked
-        .iter()
-        .map(|(question, _)| {
-            [&question.this, &question.other].map(|text| read_part(&question.part, text))
-        })
-        .collect();
-    let holds =
-        |sides: &[Version; 2], words: &[String]| sides.iter().any(|side| side.states(words));
-    asked
-        .iter()
-        .zip(&versions)
-        .map(|((question, old), sides)| {
-            let is_whole = question.part == whole(contested, path);
-            let Some(opposed) = contested.answers.get(path) else {
-                return BTreeMap::new();
-            };
-            let replaced = opposed.answers((!is_whole).then_some(old));
-            let mut answers = opposed.answers(None);
-            answers.retain(|words, _| {
-                if versions.iter().any(|sides| holds(sides, words)) {
-                    holds(sides, words)
-                } else {
-                    replaced.contains_key(words)
-                }
-            });
-            answers
-        })
-        .collect()
+/// Whether the words of a proposal tell the version with the yes from the one with the no. An older
+/// fact in the same words, or a yes in other words, makes both look alike.
+fn tells([this, other]: &[Version; 2], words: &[String], answer_of_this: Answer) -> bool {
+    let (yes, no) = if answer_of_this == Answer::Yes {
+        (this, other)
+    } else {
+        (other, this)
+    };
+    yes.states(words) && !no.states(words)
 }
 
-/// The owner's yes or no that stays for the proposals of a file, from the questions about them.
+/// The opposite answers to the proposals that the old lines of a question hold, or to all of them
+/// for a question about the whole file.
+fn replaced<'a>(
+    contested: &Contested,
+    opposed: &'a Opposed,
+    (question, old): &(Question, Version),
+) -> BTreeMap<&'a Vec<String>, (Answer, Answer)> {
+    let is_whole = question.part == whole(contested, &question.path);
+    opposed.answers((!is_whole).then_some(old))
+}
+
+/// The owner's yes or no that stays for the proposals of a file: a yes when the joined file states
+/// the proposal, and else a no. Where its words do not tell, the questions about it decide.
 /// When a yes stays for one and a no for another, the merge names neither.
 fn final_answer(
     contested: &Contested,
     path: &Path,
+    [this, other, joined]: [Option<&str>; 3],
     asked: &[(Question, Version)],
 ) -> Option<Answer> {
+    let opposed = contested.answers.get(path)?;
+    let read = |text: Option<&str>| text.map_or_else(Version::default, Version::read);
+    let (sides, joined) = ([read(this), read(other)], read(joined));
     let mut finals = Vec::new();
-    for ((question, _), answers) in asked.iter().zip(decided(contested, path, asked)) {
-        let side = question.answer;
-        for (this, other) in answers.into_values() {
-            finals.push(if side? == Side::This { this } else { other });
+    for (words, answers) in opposed.answers(None) {
+        if tells(&sides, words, answers.0) {
+            let stays = joined.states(words);
+            finals.push(if stays { Answer::Yes } else { Answer::No });
+            continue;
+        }
+        for one in asked {
+            if replaced(contested, opposed, one).contains_key(words) {
+                let is_this = one.0.answer? == Side::This;
+                finals.push(if is_this { answers.0 } else { answers.1 });
+            }
         }
     }
     let first = *finals.first()?;
@@ -327,6 +326,39 @@ fn final_answer(
         .iter()
         .all(|answer| *answer == first)
         .then_some(first)
+}
+
+/// Whether the yes of each opposite pair that a question is about is that of this machine. A
+/// question that shows the proposal comes before one that only replaces it.
+fn opposites(
+    contested: &Contested,
+    path: &Path,
+    asked: &[(Question, Version)],
+) -> Vec<BTreeSet<bool>> {
+    let Some(opposed) = contested.answers.get(path) else {
+        return vec![BTreeSet::new(); asked.len()];
+    };
+    let shown: Vec<[Version; 2]> = asked
+        .iter()
+        .map(|(question, _)| {
+            [&question.this, &question.other].map(|text| read_part(&question.part, text))
+        })
+        .collect();
+    let mut found = vec![BTreeSet::new(); asked.len()];
+    for (words, (this, _)) in opposed.answers(None) {
+        let is_shown = shown.iter().any(|sides| tells(sides, words, this));
+        for ((one, sides), found) in asked.iter().zip(&shown).zip(&mut found) {
+            let is_about = if is_shown {
+                tells(sides, words, this)
+            } else {
+                replaced(contested, opposed, one).contains_key(words)
+            };
+            if is_about {
+                found.insert(this == Answer::Yes);
+            }
+        }
+    }
+    found
 }
 
 /// Notes on each question what the machines did, because the two versions do not show why they differ.
@@ -338,8 +370,8 @@ fn explain(
 ) {
     const MACHINES: [&str; 2] = ["This machine", "The other machine"];
     let forgot = contested.forgetting.get(path).copied().unwrap_or_default();
-    let decided = decided(contested, path, asked);
-    for ((question, _), answers) in asked.iter_mut().zip(decided) {
+    let opposites = opposites(contested, path, asked);
+    for ((question, _), opposites) in asked.iter_mut().zip(opposites) {
         for ((machine, side), forgot) in MACHINES.iter().zip([this, other]).zip(forgot) {
             let is_deleted = ancestor.0.is_some() && side.0.is_none();
             // The save can hold several files, and the record does not say which one it was about.
@@ -352,11 +384,7 @@ fn explain(
             };
             question.notes.push(format!("{machine} {what}."));
         }
-        let answers: BTreeSet<bool> = answers
-            .values()
-            .map(|(this, _)| *this == Answer::Yes)
-            .collect();
-        for is_yes in answers {
+        for is_yes in opposites {
             let [this, other] = if is_yes { ["yes", "no"] } else { ["no", "yes"] };
             question.notes.push(format!(
                 "This machine saved the owner's {this} to a proposal, and the other machine the owner's {other}."
