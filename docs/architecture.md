@@ -577,12 +577,13 @@ Two raw files with one name are no question, because an answer would lose one of
 
 `kuma sync` prints a key, the file, the part and both versions of each question. `--this <key>` keeps the version of this machine and `--other <key>` that of the other one.
 
+- A question also says when one machine saved the owner's yes to a proposal and the other the no, and which machine forgot something in a save that changed the file, or deleted the file in a save without a "forget this". Claude then needs no git command to find it. An answer that only one machine saved is not named.
 - An answer chooses between two saved versions, so it cannot invent a third one. A correction is a save afterward.
 - The key is made from the file, the part and both versions, so an answer never takes a text that Claude has not seen.
 - The answers wait in `kuma/answers` in the git folder until the push. They hold only as long as both machines share the same last commit. A command with an answer to no question stores none of its answers. `kuma` also deletes them when the joined files break a rule, so that Claude can answer otherwise.
 - A version is not printed when its file holds a secret or hidden characters, or when that check did not run or read other bytes.
 - Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts for the lines that its question showed, but nothing that a machine forgot can come back.
-- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit, unless a yes stays for one proposal of the item and a no for another.
+- When one machine holds the owner's yes and the other the no, the answer that stays becomes a trailer of the merge commit, unless a yes stays for one proposal of the item and a no for another. A yes stays when the joined file states the proposal, and otherwise a no. Where one of the three versions holds the same words on two dates, or the yes reworded the proposal, the answers to the questions that replace the line decide.
 
 ### Proposals in a merge
 

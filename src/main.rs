@@ -468,6 +468,9 @@ fn print_questions(questions: &[Question]) {
             question.part,
             key = question.key
         );
+        for note in &question.notes {
+            println!("  {note}");
+        }
         for (whose, text) in [("this", &question.this), ("the other", &question.other)] {
             println!("  The version of {whose} machine:");
             if text.is_empty() {

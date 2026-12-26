@@ -409,6 +409,13 @@ impl Version {
         facts.any(|line| line.parts[1..] == words[1..])
     }
 
+    /// How many lines have these parts, as [`Version::waiting`] gives them, on any date and with or
+    /// without a mark.
+    pub(crate) fn count(&self, words: &[String]) -> usize {
+        let lines = self.lines.iter().map(Line::unmarked);
+        lines.filter(|line| line[1..] == words[1..]).count()
+    }
+
     /// Each line as its parts without the date and the mark, so that a line whose date was renewed
     /// or whose proposal was answered is known again.
     pub(crate) fn undated(&self) -> BTreeSet<Vec<String>> {

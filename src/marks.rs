@@ -23,6 +23,9 @@ pub(crate) struct Contested {
     pub(crate) answers: BTreeMap<PathBuf, Opposed>,
     /// The files in which one machine forgot something and that the other one changed.
     pub(crate) forgotten: BTreeSet<PathBuf>,
+    /// The files that a save with a "forget this" changed, each with whether this machine made such
+    /// a save and whether the other one did.
+    pub(crate) forgetting: BTreeMap<PathBuf, [bool; 2]>,
     /// The files in which the join without a question undid what a machine did.
     pub(crate) doubtful: BTreeSet<PathBuf>,
     /// The files in which the questions about the parts did not help either.
@@ -79,14 +82,17 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
         answers: opposite_answers(store, sides, [&this, &other])?,
         ..Contested::default()
     };
-    for (commits, others) in [
-        (&this, changed(&sides.other)?),
-        (&other, changed(&sides.this)?),
+    for (side, commits, others) in [
+        (0, &this, changed(&sides.other)?),
+        (1, &other, changed(&sides.this)?),
     ] {
         for commit in commits.iter().filter(|commit| commit.forgets) {
             let files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
             let both = files.intersection(&others);
             contested.forgotten.extend(both.cloned());
+            for file in files {
+                contested.forgetting.entry(file).or_default()[side] = true;
+            }
         }
     }
     contested.forgotten.remove(Path::new("erased.md"));
