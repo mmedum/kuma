@@ -90,18 +90,22 @@ fn is_newer(release: Release) -> bool {
 /// The newest release in the repository of `kuma`.
 fn look(limit: Duration) -> Result<Option<Release>, Error> {
     let end = Instant::now() + limit;
-    let temp = std::env::temp_dir();
-    let io_error = |error| Error::Io(temp.clone(), error);
-    // The settings of a repository around the current folder can change what git does.
-    let folder = tempfile::tempdir().map_err(io_error)?;
-    let file = tempfile::NamedTempFile::new().map_err(io_error)?;
+    let io_error = |error| Error::Io(std::env::temp_dir(), error);
+    let temp = std::path::absolute(std::env::temp_dir()).map_err(io_error)?;
+    let folder = tempfile::tempdir_in(&temp).map_err(io_error)?;
+    let file = tempfile::NamedTempFile::new_in(&temp).map_err(io_error)?;
     let mut command = save::git_command(folder.path());
     command
+        // The question needs no account, and the owner's settings and `.netrc` can add one. The
+        // settings of the system stay, because Git for Windows keeps its certificates there.
+        .env("HOME", folder.path())
+        .env("XDG_CONFIG_HOME", folder.path())
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .env_remove("GIT_CONFIG_COUNT")
+        // A repository around the folder can add settings too.
         .env("GIT_CEILING_DIRECTORIES", &temp)
-        // The question needs no account. The longest address wins, so this one keeps a rule of the
-        // owner for all of GitHub from asking through ssh with their key.
-        .args(["-c", "credential.helper=", "-c"])
-        .arg(format!("url.{REPOSITORY}.insteadOf={REPOSITORY}"))
+        // On macOS, the settings of the system name the keychain.
+        .args(["-c", "credential.helper="])
         .args(["ls-remote", "--tags", "--refs", REPOSITORY, "v*"])
         .stdout(Stdio::from(file.reopen().map_err(io_error)?));
     if let Some(problem) = refresh::run_unattended(folder.path(), command, end)? {

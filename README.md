@@ -120,7 +120,7 @@ On Windows, add the same lines with `PowerShell` in the place of `Bash`, because
 
 Start a new session and talk to Claude as usual. You can say "remember this", "forget this" and "wrap up".
 Update the plugin with `claude plugin marketplace update kuma` and `claude plugin update kuma@kuma`.
-When a newer release of `kuma` exists, Claude says so at the start of a session and offers the update. `kuma` asks GitHub for it at most once a day. To turn that off, write `look_for_releases = false` into the settings file, `~/.config/kuma/config.toml`.
+When a newer release of `kuma` exists, Claude says so at the start of a session and offers the update. `kuma` asks GitHub for it once a day, without your account. To turn that off, write `look_for_releases = false` into the settings file, `~/.config/kuma/config.toml`.
 The plugin does not reach cloud sessions, because the store is on your machine.
 
 ## A store

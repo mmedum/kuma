@@ -82,7 +82,7 @@ impl Machines {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", self.home.path())
             .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_SYSTEM", self.path("system"))
             .env("GIT_ALLOW_PROTOCOL", "file:ssh")
             .env("GIT_AUTHOR_NAME", "Kuma Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
@@ -4624,7 +4624,7 @@ impl Machines {
             self.git("releases", &["commit", "-q", "--allow-empty", "-m", "One"]);
             let setting = format!("url.{}.insteadOf", self.path("releases").display());
             let github = "https://github.com/mmedum/kuma";
-            self.git(".", &["config", "--global", &setting, github]);
+            self.git(".", &["config", "--system", &setting, github]);
         }
         for tag in tags {
             self.git("releases", &["tag", tag]);
@@ -4647,7 +4647,7 @@ fn the_version_names_the_commit_of_the_build() {
     let expected = if root.join(".git").exists() {
         let log = Command::new("git")
             .current_dir(root)
-            .args(["log", "-1", "--format=%h, %cs"])
+            .args(["log", "-1", "--no-show-signature", "--format=%h, %cs"])
             .output()
             .unwrap();
         let commit = String::from_utf8(log.stdout).unwrap();
@@ -4742,39 +4742,39 @@ fn a_slow_look_for_a_release_ends_before_the_hook() {
 }
 
 #[test]
-fn the_look_for_a_release_uses_no_ssh_key_and_no_repository_around_it() {
+fn the_look_for_a_release_leaves_the_settings_of_the_owner_out() {
     let m = Machines::with(&[]);
-    // Many owners reach all of GitHub through ssh.
-    let ssh = m.script("ssh", &format!("touch '{}'", m.path("asked").display()));
-    m.git(
-        ".",
-        &[
-            "config",
-            "--global",
-            "core.sshCommand",
-            ssh.to_str().unwrap(),
-        ],
-    );
-    let setting = "url.git@github.com:.insteadOf";
-    m.git(".", &["config", "--global", setting, "https://github.com/"]);
-    m.kuma("one", &["version"]).is(2);
-    assert!(!m.path("asked").exists());
-
-    m.git(".", &["config", "--global", "--unset", setting]);
     m.release(&["v900.1.0"]);
-    fs::write(m.path("gitconfig"), "").unwrap();
-    m.git(".", &["init", "-q", "around"]);
+    m.kuma("one", &["version"]).is(0).prints("Kuma 900.1.0");
+    // From here on, only a setting that must not count leads to the releases, and git refuses
+    // the address on GitHub.
+    fs::remove_file(m.path("system")).unwrap();
     let setting = format!("url.{}.insteadOf", m.path("releases").display());
-    m.git(
-        "around",
-        &["config", &setting, "https://github.com/mmedum/kuma"],
-    );
-    let around = m.path("around");
-    m.kuma_with("one", &[("TMPDIR", around.to_str().unwrap())], &["version"])
-        .is(2);
-    let mut inside = m.command(env!("CARGO_BIN_EXE_kuma"), "around");
-    let output = inside.arg("version").output().unwrap();
-    assert_eq!(output.status.code(), Some(2));
+    let github = "https://github.com/mmedum/kuma";
+    m.git(".", &["init", "-q", "around"]);
+    m.git("around", &["config", &setting, github]);
+    m.write(".", "around/sub/file", "");
+    let run = |folder: &str, vars: &[(&str, &str)]| {
+        let mut command = m.command(env!("CARGO_BIN_EXE_kuma"), folder);
+        let output = command.envs(vars.iter().copied()).arg("version").output();
+        assert_eq!(output.unwrap().status.code(), Some(2), "{folder} {vars:?}");
+    };
+    run("around", &[]);
+    run("around", &[("TMPDIR", "sub")]);
+    run(".", &[("TMPDIR", m.path("around").to_str().unwrap())]);
+    let count = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", setting.as_str()),
+        ("GIT_CONFIG_VALUE_0", github),
+    ];
+    run(".", &count);
+    m.git(".", &["config", "--global", &setting, github]);
+    run(".", &[]);
+    // The same settings in the home folder, where most owners have them.
+    fs::rename(m.path("gitconfig"), m.path(".gitconfig")).unwrap();
+    let mut command = m.command(env!("CARGO_BIN_EXE_kuma"), ".");
+    let output = command.env_remove("GIT_CONFIG_GLOBAL").arg("version");
+    assert_eq!(output.output().unwrap().status.code(), Some(2));
 }
 
 #[test]
