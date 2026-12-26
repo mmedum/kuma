@@ -564,7 +564,7 @@ The parts are each field, the text of each section, and each item of a section t
 - A part that one side changed takes that change. A line that one side added stays, and a line that one side took away goes.
 - `updated` takes the later date.
 - A new dated line stands in the order that the kind declares, after the lines with the same date. Another new line follows the line that it follows on the other side.
-- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, without words of one or two letters, and without such a line every new one counts. In another section, to which the line can have moved, only the words count. When the versions differ, they are a question.
+- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, and without such a line every new one counts. In another section, to which the line can have moved, only the words count. A word of one or two Latin letters, such as "a", counts only when one of the lines has no other word. When the versions differ, they are a question.
 - A field or a text that both sides changed differently is a question.
 - `kuma` names each page that it joined, so that Claude reads it and asks the owner when two lines contradict each other.
 
@@ -577,7 +577,7 @@ Two raw files with one name are no question, because an answer would lose one of
 
 `kuma sync` prints a key, the file, the part and both versions of each question. `--this <key>` keeps the version of this machine and `--other <key>` that of the other one.
 
-- A question also says which machine saved the owner's yes or no to a proposal, forgot something in the file, or deleted the file without a "forget this". Claude then needs no git command to find it.
+- A question also says when one machine saved the owner's yes to a proposal and the other the no, and which machine forgot something in a save that changed the file, or deleted the file without a "forget this". Claude then needs no git command to find it. An answer that only one machine saved is not named.
 - An answer chooses between two saved versions, so it cannot invent a third one. A correction is a save afterward.
 - The key is made from the file, the part and both versions, so an answer never takes a text that Claude has not seen.
 - The answers wait in `kuma/answers` in the git folder until the push. They hold only as long as both machines share the same last commit. A command with an answer to no question stores none of its answers. `kuma` also deletes them when the joined files break a rule, so that Claude can answer otherwise.

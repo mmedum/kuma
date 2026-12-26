@@ -165,7 +165,7 @@ pub(crate) fn settle(
             version.0.map(<[u8]>::to_vec)
         };
         results.push((path, result));
-        explain(contested, path, [this, other], &mut asked);
+        explain(contested, path, versions, &mut asked);
         let answer = final_answer(contested, path, &asked);
         settled
             .finals
@@ -298,24 +298,24 @@ fn final_answer(
 fn explain(
     contested: &Contested,
     path: &Path,
-    sides: [Content; 2],
+    [ancestor, this, other]: [Content; 3],
     asked: &mut [(Question, Version)],
 ) {
     const MACHINES: [&str; 2] = ["This machine", "The other machine"];
-    let forgot = contested.forgotten.get(path).copied();
+    let forgot = contested.forgotten.get(path).copied().unwrap_or_default();
     for (question, old) in asked {
         let is_whole = question.part == whole(contested, path);
-        for (machine, forgot) in MACHINES.iter().zip(forgot.unwrap_or_default()) {
-            if forgot {
-                let note = format!("{machine} forgot something in this file.");
-                question.notes.push(note);
-            }
-        }
-        for (machine, side) in MACHINES.iter().zip(sides) {
-            if side.0.is_none() && forgot.is_none() {
-                let note = format!("{machine} deleted the file without a \"forget this\".");
-                question.notes.push(note);
-            }
+        for ((machine, side), forgot) in MACHINES.iter().zip([this, other]).zip(forgot) {
+            let is_deleted = ancestor.0.is_some() && side.0.is_none();
+            // The save can hold several files, and the record does not say which one it was about.
+            let what = if forgot {
+                "forgot something in a save that changed this file"
+            } else if is_deleted {
+                "deleted the file without a \"forget this\""
+            } else {
+                continue;
+            };
+            question.notes.push(format!("{machine} {what}."));
         }
         let Some(opposed) = contested.answers.get(path) else {
             continue;

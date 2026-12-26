@@ -183,7 +183,7 @@ When `kuma kinds` calls the kind edited or made in this store, propose to add on
 ## Settle what two machines changed
 
 When `kuma save` says that a page was joined line by line, read the page. When two lines contradict each other, ask the owner which one holds.
-When it says that the changes of both machines do not fit together, run `kuma sync`. It prints each question with a key and both versions, and changes nothing. It also says which machine saved a yes or a no, forgot something or deleted the file, so do not look for that with `git`, which asks the owner for permission.
+When it says that the changes of both machines do not fit together, run `kuma sync`. It prints each question with a key and both versions, and changes nothing. It also says when one machine saved the owner's yes and the other the no, and which machine forgot something or deleted the file. When you need to know more, ask the owner instead of running `git`, which asks for permission.
 
 1. When the versions say the same in other words, or one only adds to the other, choose yourself: `kuma sync --this <key>` keeps the version of this machine and `kuma sync --other <key>` that of the other one.
 2. When two facts exclude each other, or the owner said yes on one machine and no on the other, show both versions and ask the owner.

@@ -268,7 +268,7 @@ fn has_same_date(one: &str, two: &str) -> bool {
 }
 
 /// Whether two lines share at least half of the words of the shorter one. A word of one or two
-/// letters, such as "a", does not count.
+/// Latin letters, such as "a", counts only when one of the lines has no other word.
 fn has_like_words(one: &str, two: &str) -> bool {
     let words = |line: &str| -> BTreeSet<String> {
         // The source is the same on many lines, and so is the state of a commitment.
@@ -285,11 +285,17 @@ fn has_like_words(one: &str, two: &str) -> bool {
             _ => line,
         };
         text.split(|c: char| !c.is_alphanumeric())
-            .filter(|word| word.chars().count() > 2 || word.contains(char::is_numeric))
+            .filter(|word| !word.is_empty())
             .map(str::to_lowercase)
             .collect()
     };
-    let (first, second) = (words(one), words(two));
+    // A short word says much in a language such as Korean, so only Latin letters are left out.
+    let counts = |word: &String| word.len() > 2 || !word.chars().all(|c| c.is_ascii_alphabetic());
+    let (mut first, mut second) = (words(one), words(two));
+    if first.iter().any(counts) && second.iter().any(counts) {
+        first.retain(counts);
+        second.retain(counts);
+    }
     let shared = first.intersection(&second).count();
     shared > 0 && 2 * shared >= first.len().min(second.len())
 }
@@ -696,6 +702,25 @@ mod tests {
     }
 
     #[test]
+    fn short_words_make_lines_alike_only_without_longer_ones() {
+        for (one, two, is_like) in [
+            ("A carpenter.", "Prefers a call to a mail.", false),
+            ("We go to Oslo", "Come up to me so we go", false),
+            ("Buy a 9 mm drill", "A 12 mm board", false),
+            ("Paint 12", "A 12 mm board", true),
+            ("Go to UK", "Go to US", true),
+            ("Go to UK", "Go to Oslo", true),
+            ("회의 취소 확정", "회의 취소 보류", true),
+            ("회의 취소 요청했습니다", "회의 취소 보류했습니다", true),
+            ("Nails", "Roof", false),
+            ("...", "Roof", false),
+        ] {
+            let [one, two] = [one, two].map(|text| format!("- 2026-12-05 | {text} | owner"));
+            assert_eq!(super::has_like_words(&one, &two), is_like, "{one} / {two}");
+        }
+    }
+
+    #[test]
     fn only_the_lines_that_can_be_one_line_are_disputed() {
         const PAINT: &str = "- 2026-12-03 | Paint | claude | proposed";
         const OAK: &str = "- 2026-12-05 | Oak | owner";
@@ -730,29 +755,6 @@ mod tests {
         let one = with(&[(OAK, &format!("{near}\n{far}"))]);
         let (_, asked) = joined(&base, &one, &gone, Side::This).unwrap();
         assert_eq!(asked, [format!("the section \"Agreed\": {near} / ")]);
-
-        // A short word that two lines share says nothing, and a number does.
-        for (new, is_like) in [
-            ("A roof", false),
-            ("Buy a 9 mm drill", false),
-            ("Paint 12", true),
-            ("A 12", true),
-        ] {
-            let base = with(&[(OAK, "- 2026-12-05 | A 12 mm board | owner"), (PAINT, "")]);
-            let line = format!("- 2026-12-09 | {new} | owner");
-            let entry = format!("## Entries\n\n{line}\n");
-            let one = base
-                .replace("- 2026-12-05 | A 12 mm board | owner", "")
-                .replace("## Entries\n", &entry);
-            let other = base
-                .replace("- 2026-12-05 | A 12 mm board | owner", "")
-                .replace(
-                    "## Entries\n",
-                    "## Entries\n\n- 2026-12-01 | Else | owner\n",
-                );
-            let (_, asked) = joined(&base, &one, &other, Side::This).unwrap();
-            assert_eq!(!asked.is_empty(), is_like, "{new}: {asked:?}");
-        }
 
         // Of two lines with one date, that of this side stands first.
         let entry = |text: &str| format!("## Entries\n\n- 2026-12-05 | {text} | owner\n");
