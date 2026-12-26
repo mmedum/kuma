@@ -7,7 +7,7 @@ use std::path::Path;
 
 use regex::Regex;
 
-const ARCHITECTURE: &str = "docs/architecture.md";
+const DECISIONS: &str = "docs/decisions.md";
 
 /// The files whose citations the gate reads, as paths from the repository root.
 fn sources(root: &Path) -> Vec<String> {
@@ -80,7 +80,7 @@ fn anchors(text: &str) -> BTreeSet<String> {
 
 /// Every break of the docs rules in the given files, one line each.
 /// files maps a path from the repository root to its text; exists says whether a path exists.
-/// fewer is the least number of decisions that the architecture must hold, because a gate that
+/// fewer is the least number of decisions that the file must hold, because a gate that
 /// reads nothing finds nothing.
 fn check(
     files: &BTreeMap<String, String>,
@@ -88,8 +88,8 @@ fn check(
     fewer: usize,
 ) -> Vec<String> {
     let mut found = Vec::new();
-    let Some(arch) = files.get(ARCHITECTURE) else {
-        return vec![format!("{ARCHITECTURE} is missing")];
+    let Some(decisions) = files.get(DECISIONS) else {
+        return vec![format!("{DECISIONS} is missing")];
     };
 
     // The decision entries: ID, title and status line.
@@ -97,11 +97,11 @@ fn check(
     let status =
         Regex::new(r"^Status: (accepted|rejected|deprecated|superseded by (D-\d{2}))$").unwrap();
     let mut entries: BTreeMap<String, (String, String)> = BTreeMap::new();
-    let heads: Vec<_> = entry.captures_iter(arch).collect();
+    let heads: Vec<_> = entry.captures_iter(decisions).collect();
     for c in &heads {
         let id = c[1].to_string();
         let start = c.get(0).unwrap().end();
-        let first = arch[start..]
+        let first = decisions[start..]
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty())
@@ -123,7 +123,7 @@ fn check(
     }
     if entries.len() < fewer {
         found.push(format!(
-            "{ARCHITECTURE} holds {} decisions, fewer than {fewer}",
+            "{DECISIONS} holds {} decisions, fewer than {fewer}",
             entries.len()
         ));
     }
@@ -131,7 +131,10 @@ fn check(
     let row =
         Regex::new(r"(?m)^\| *(D-\d{2}) *\| *\[([^\]]+)\]\(#([^)]+)\) *\| *([^|]+?) *\|$").unwrap();
     let mut rows: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for c in row.captures_iter(arch) {
+    for c in row.captures_iter(decisions) {
+        if !c[3].starts_with(&format!("{}-", c[1].to_lowercase())) {
+            found.push(format!("{}: the index row links to #{}", &c[1], &c[3]));
+        }
         if rows
             .insert(c[1].to_string(), (c[2].to_string(), c[4].to_string()))
             .is_some()
@@ -152,6 +155,11 @@ fn check(
         }
     }
 
+    for (file, text) in files.iter().filter(|(file, _)| *file != DECISIONS) {
+        for c in entry.captures_iter(text) {
+            found.push(format!("{file}: holds the entry of {}", &c[1]));
+        }
+    }
     for (file, text) in files {
         cites(file, text, &entries, files, exists, &mut found);
     }
@@ -299,7 +307,7 @@ fn the_gate_reads_the_docs_and_the_code_and_skips_itself() {
     );
 }
 
-const VALID: &str = "# Arch
+const VALID: &str = "# Decisions
 
 See [the plan](plans/p.md#later), [again](plans/p.md#later-1), [D-01](#d-01-one), [mail](mailto:a@example.com) and [web](https://example.com/x.md).
 Paths: `src/lib.rs`, `docs/plans/`, `tests/t.rs`, `docs/plans/p.md`, `.github/w.yml`, `src/<x>.rs`, `src/*.rs` and `kinds/<kind>.toml`.
@@ -309,7 +317,7 @@ An example link: `[Jane](../people/jane.md)`.
 [Jane](../people/jane.md)
 ```
 
-## Decisions
+## Index
 
 | ID | Decision | Status |
 |---|---|---|
@@ -355,9 +363,9 @@ const PLAN: &str = "# P
 ```
 ";
 
-fn run(arch: &str, other: &str) -> Vec<String> {
+fn run(decisions: &str, other: &str) -> Vec<String> {
     let files: BTreeMap<String, String> = [
-        (ARCHITECTURE.to_string(), arch.to_string()),
+        (DECISIONS.to_string(), decisions.to_string()),
         ("docs/plans/p.md".to_string(), PLAN.to_string()),
         ("src/lib.rs".to_string(), other.to_string()),
     ]
@@ -369,7 +377,7 @@ fn run(arch: &str, other: &str) -> Vec<String> {
             "docs/plans",
             "tests/t.rs",
             ".github/w.yml",
-            ARCHITECTURE,
+            DECISIONS,
         ]
         .contains(&p)
     };
@@ -377,7 +385,7 @@ fn run(arch: &str, other: &str) -> Vec<String> {
 }
 
 /// Each case: the text of VALID to replace, its replacement, the other file, and the one finding.
-const CASES: [(&str, &str, &str, &str); 19] = [
+const CASES: [(&str, &str, &str, &str); 21] = [
     (
         "Status: accepted\n\nText.",
         "Status: accepted extra\n\nText.",
@@ -451,6 +459,18 @@ const CASES: [(&str, &str, &str, &str); 19] = [
         "links to #d-01-on, which has no such heading",
     ),
     (
+        "[One](#d-01-one) | accepted |",
+        "[One](#d-04-four) | accepted |",
+        "",
+        "D-01: the index row links to #d-04-four",
+    ),
+    (
+        "",
+        "",
+        "### D-01: One\n",
+        "src/lib.rs: holds the entry of D-01",
+    ),
+    (
         "| D-03 |",
         "| D-01 | [One](#d-01-one) | accepted |\n| D-03 |",
         "",
@@ -499,25 +519,25 @@ fn the_gate_accepts_a_valid_doc_and_reports_each_break_once() {
     assert_eq!(run(VALID, "// (D-01)\n"), Vec::<String>::new());
     assert_eq!(
         check(&BTreeMap::new(), &|_| true, 0),
-        ["docs/architecture.md is missing"]
+        ["docs/decisions.md is missing"]
     );
-    let files = BTreeMap::from([(ARCHITECTURE.to_string(), VALID.to_string())]);
+    let files = BTreeMap::from([(DECISIONS.to_string(), VALID.to_string())]);
     assert_eq!(
         check(&files, &|_| true, 6),
-        ["docs/architecture.md holds 5 decisions, fewer than 6"]
+        ["docs/decisions.md holds 5 decisions, fewer than 6"]
     );
     for (from, to, other, expected) in CASES {
-        let arch = if from.is_empty() {
+        let decisions = if from.is_empty() {
             VALID.to_string()
         } else {
             VALID.replacen(from, to, 1)
         };
         assert!(
-            !(arch == VALID && other.is_empty()),
+            !(decisions == VALID && other.is_empty()),
             "the case for {expected:?} changes nothing"
         );
         let found = run(
-            &arch,
+            &decisions,
             if other.is_empty() {
                 "// (D-01)\n"
             } else {
