@@ -172,6 +172,8 @@ fn names(
             .collect();
         names.extend(group.into_iter().zip(free(&stems, 2)));
     }
+    // As text, 10 comes before 2.
+    histories.sort_by_key(|document| (document.path.as_os_str().len(), &document.path));
     for document in histories {
         let fields = document.front_matter.as_ref().ok();
         let Some(page) = fields.and_then(|fields| fields.text("page")) else {

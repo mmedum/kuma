@@ -274,8 +274,9 @@ fn settled(
         settle::refuse_unknown(answers, known)?;
         Ok(settle::keep(store, sides, answers)?)
     };
+    let mut replaced: Vec<Question> = Vec::new();
     loop {
-        questions.clear();
+        replaced.append(questions);
         let settled = settle::settle(
             store,
             sides,
@@ -309,6 +310,9 @@ fn settled(
             return Ok(settled);
         }
         if !has_question {
+            // The next command needs every answer, also one that led to a later question.
+            replaced.retain(|old| questions.iter().all(|one| one.key != old.key));
+            questions.append(&mut replaced);
             // Claude can then see the questions again and answer otherwise.
             settle::forget_answers(store)?;
             return Err(stop);

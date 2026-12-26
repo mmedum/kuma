@@ -4126,6 +4126,58 @@ fn a_raw_file_follows_its_item_to_the_new_name() {
 }
 
 #[test]
+fn history_items_keep_their_order_under_a_new_name() {
+    let m = Machines::with(&[]);
+    let (jane, _) = two_janes(&m, "- 2030-01-07 | Built the shed. | owner");
+    let name = |number: usize| format!("history/people-jane-doe-{number}.md");
+    let items: Vec<_> = (1..=10)
+        .map(|number| (name(number), history(&format!("number {number}"))))
+        .collect();
+    let mut files: Vec<(&str, &str)> = items.iter().map(|(a, b)| (&**a, &**b)).collect();
+    files.push((JANE, &jane));
+    m.save("one", &files, &[]).is(0);
+    for number in [1, 2, 10] {
+        let text = m.read("one", &format!("history/people-jane-doe-2-{number}.md"));
+        assert!(text.contains(&format!("by number {number}.")), "{text}");
+    }
+}
+
+#[test]
+fn the_command_that_joins_names_an_answer_that_led_to_another_question() {
+    let shed = "- 2030-01-05 | Likes oak. | owner | proposed";
+    let kim = "people/kim-poe.md";
+    let m = Machines::with(&[
+        (JANE, &page("Jane Doe", &[], &[shed])),
+        (JOHN, &page("John Roe", &[], &[])),
+        (kim, &page("Kim Poe", &[], &[])),
+    ]);
+    let jane = page("Jane Doe", &[], &[]);
+    let john = |lines: &[&str], alias: &str| {
+        page("John Roe", &[], lines).replace("aliases: []", &format!("aliases: [{alias}]"))
+    };
+    m.save(
+        "two",
+        &[(JANE, &jane), (JOHN, &john(&[shed], "Two")), (kim, "")],
+        &[],
+    )
+    .is(0);
+    let john = john(&[], "One").replace("rests_on: []", "rests_on: [people/kim-poe.md]");
+    m.save("one", &[(JANE, &jane), (JOHN, &john)], &["--no", JANE])
+        .is(3);
+    let first = m.kuma("one", &["sync"]).is(1).keys();
+    let second = m.kuma("one", &["sync", "--this", &first[0]]).is(1).keys();
+    assert_ne!(first, second);
+    let run = m.kuma("one", &["sync", "--this", &second[0]]).is(1);
+    let (_, command) = run.err.split_once("run kuma ").unwrap();
+    let (command, _) = command.split_once(" to correct").unwrap();
+    let args: Vec<&str> = command.split(' ').collect();
+    m.kuma("one", &args)
+        .is(1)
+        .prints("people/john-roe.md:9: [K006]")
+        .says(HELD);
+}
+
+#[test]
 fn a_raw_file_gets_another_name_also_when_its_item_keeps_its_own() {
     let m = Machines::with(&[]);
     let raw = "sources/2030-01-10-note.txt";
