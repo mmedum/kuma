@@ -91,7 +91,8 @@ fn is_newer(release: Release) -> bool {
 fn look(limit: Duration) -> Result<Option<Release>, Error> {
     let end = Instant::now() + limit;
     let io_error = |error| Error::Io(std::env::temp_dir(), error);
-    let temp = std::path::absolute(std::env::temp_dir()).map_err(io_error)?;
+    // An empty variable gives an empty path, which has no absolute form.
+    let temp = std::path::absolute(Path::new(".").join(std::env::temp_dir())).map_err(io_error)?;
     let folder = tempfile::tempdir_in(&temp).map_err(io_error)?;
     let file = tempfile::NamedTempFile::new_in(&temp).map_err(io_error)?;
     let mut command = save::git_command(folder.path());
@@ -102,6 +103,7 @@ fn look(limit: Duration) -> Result<Option<Release>, Error> {
         .env("XDG_CONFIG_HOME", folder.path())
         .env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("NETRC")
         // A repository around the folder can add settings too.
         .env("GIT_CEILING_DIRECTORIES", &temp)
         // On macOS, the settings of the system name the keychain.

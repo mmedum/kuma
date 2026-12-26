@@ -1424,7 +1424,7 @@ Rejected:
 - A look only when somebody asks: nobody asks about an update that they do not know of.
 - The web interface of GitHub: it needs a client for the web in the program, and it limits the number of questions.
 
-Cost: GitHub sees the address of the machine about once a day, until `look_for_releases = false` stands in the settings. The look leaves the owner's git settings out, because they can add an account, so it finds a proxy only in the settings of the system or in a variable such as `https_proxy`. Two sessions that start at the same moment can both ask. After a look that failed, the next one comes on the next day. The plugin has no number and follows the newest commit, so it can name a command that the newest release does not have.
+Cost: GitHub sees the address of the machine about once a day, until `look_for_releases = false` stands in the settings. The look leaves the owner's git settings out, because they can add an account, so it finds a proxy or a certificate only in the settings of the system or in a variable such as `https_proxy` or `GIT_SSL_CAINFO`. Two sessions that start at the same moment can both ask. After a look that failed, the next one comes on the next day. The plugin has no number and follows the newest commit, so it can name a command that the newest release does not have.
 
 ## Known weak points
 

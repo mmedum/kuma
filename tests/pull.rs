@@ -4745,7 +4745,11 @@ fn a_slow_look_for_a_release_ends_before_the_hook() {
 fn the_look_for_a_release_leaves_the_settings_of_the_owner_out() {
     let m = Machines::with(&[]);
     m.release(&["v900.1.0"]);
-    m.kuma("one", &["version"]).is(0).prints("Kuma 900.1.0");
+    for temp in [m.path("one").to_str().unwrap(), ""] {
+        m.kuma_with("one", &[("TMPDIR", temp)], &["version"])
+            .is(0)
+            .prints("Kuma 900.1.0");
+    }
     // From here on, only a setting that must not count leads to the releases, and git refuses
     // the address on GitHub.
     fs::remove_file(m.path("system")).unwrap();
