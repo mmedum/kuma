@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use pulldown_cmark::HeadingLevel;
 use regex::Regex;
 
-use crate::body::{self, Body, COMMENTS, LinkForm};
+use crate::body::{self, Body, COMMENTS, Item, LinkForm};
 use crate::check;
 use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter::{self, FrontMatter, ParseError, Value};
@@ -887,23 +887,23 @@ pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
 /// A line counts in every section and also when K009 rejects it, because a relation that is left
 /// out looks like none.
 pub(crate) fn sources(body: &Body) -> Vec<PathBuf> {
-    body.items
-        .iter()
-        .filter_map(|item| {
-            let line = COMMENTS.replace_all(&item.text, "");
-            let (_, line) = line.split_once(' ')?;
-            let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
-            while parts.last().is_some_and(|last| MARKS.contains(last)) {
-                parts.pop();
-            }
-            let source = *parts.last()?;
-            (parts.len() >= 3
-                && DATE_SHAPE.is_match(parts[0])
-                && !source.contains(':')
-                && is_store_path(source))
-            .then(|| PathBuf::from(source))
-        })
-        .collect()
+    body.items.iter().filter_map(source_of).collect()
+}
+
+/// The path in the store that a dated line names as its source.
+pub(crate) fn source_of(item: &Item) -> Option<PathBuf> {
+    let line = COMMENTS.replace_all(&item.text, "");
+    let (_, line) = line.split_once(' ')?;
+    let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
+    while parts.last().is_some_and(|last| MARKS.contains(last)) {
+        parts.pop();
+    }
+    let source = *parts.last()?;
+    (parts.len() >= 3
+        && DATE_SHAPE.is_match(parts[0])
+        && !source.contains(':')
+        && is_store_path(source))
+    .then(|| PathBuf::from(source))
 }
 
 /// K012: a page over 500 lines or 40,000 characters.

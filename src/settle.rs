@@ -480,7 +480,7 @@ fn join_page(
 }
 
 /// The tree with the given files in place of its own; `None` deletes one.
-fn write_tree(
+pub(crate) fn write_tree(
     store: &Path,
     tree: &str,
     files: &[(&PathBuf, Option<Vec<u8>>)],

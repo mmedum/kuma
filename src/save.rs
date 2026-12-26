@@ -716,6 +716,11 @@ pub fn unpushed(store: &Path) -> Result<Option<String>, Error> {
             _ => None,
         });
     }
+    if pull::is_held(store)? {
+        return Ok(Some(
+            "The saves of two machines are joined here and not pushed. Run `kuma sync`, and correct what it names.".to_owned(),
+        ));
+    }
     let count = git_ok(store, ["rev-list", "--count", "@{upstream}..HEAD"])?;
     Ok(match count.trim() {
         "0" => None,
