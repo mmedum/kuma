@@ -100,7 +100,7 @@ Past about 30 kinds, the start of a session loads only the names and the cues (D
 |---|---|
 | `type` | It never changes. |
 | `created` | It never changes. |
-| `updated` | The date of the last change to the body or to a field other than `verified`. |
+| `updated` | The date of the last change to the item, `verified` included. |
 | `origin` | It never changes. |
 
 `kuma save` sets `updated`.
@@ -192,7 +192,7 @@ The copy stays on the machine.
 ## Aging
 
 A kind sets its own limits.
-How the rules that name a default kind work with other kinds is open ([#14](https://github.com/mmedum/kuma/issues/14)).
+How a rule that names a default kind works with other kinds is decided when the rule is built.
 The default kinds have these:
 
 | What ages | Limit |

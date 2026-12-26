@@ -20,7 +20,7 @@ use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter::{self, FrontMatter, ParseError, Value};
 use crate::kind::{CommitmentState, Origin, Status, is_date};
 use crate::kinds::{FieldType, FileName, Kind, Lines, Order, Target};
-use crate::store::Place;
+use crate::store::{self, Place};
 
 /// The most lines that a page may hold, the field block included.
 pub const PAGE_LINES: usize = 500;
@@ -707,6 +707,58 @@ pub fn line_order(doc: &Document) -> Vec<Finding> {
     findings
 }
 
+/// K029: a `##` heading names no section that the kind declares.
+///
+/// The rules for dated lines and linked text find their section by its name, so a misspelled
+/// heading would turn them off. A kind without sections, such as `history`, allows every heading.
+pub fn unknown_sections(doc: &Document) -> Vec<Finding> {
+    let (Some(body), Some(kind), Place::Item(_)) = (doc.readable_body(), doc.kind(), doc.place)
+    else {
+        return Vec::new();
+    };
+    if kind.sections.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<String> = kind.sections.iter().map(|s| s.name.clone()).collect();
+    body.headings
+        .iter()
+        .filter(|heading| heading.level == HeadingLevel::H2 && kind.section(&heading.text).is_none())
+        .map(|heading| {
+            doc.finding(
+                heading.line,
+                Rule::UnknownSection,
+                format!(
+                    "a {} has no section with this heading; use {}, or a smaller heading in free text",
+                    kind.name,
+                    quoted(&names)
+                ),
+            )
+        })
+        .collect()
+}
+
+/// K031: `updated` lies before `created` or `verified`. A date that does not exist is K004's.
+pub fn date_order(doc: &Document) -> Vec<Finding> {
+    let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
+        return Vec::new();
+    };
+    let date = |key: &str| fm.text(key).filter(|date| is_date(date));
+    let (Some(field), Some(updated)) = (fm.get("updated"), date("updated")) else {
+        return Vec::new();
+    };
+    ["created", "verified"]
+        .into_iter()
+        .filter(|key| kind.allows(key) && date(key).is_some_and(|date| date > updated))
+        .map(|key| {
+            doc.finding(
+                field.line,
+                Rule::DateOrder,
+                format!("`updated` lies before `{key}`; correct the date that is wrong"),
+            )
+        })
+        .collect()
+}
+
 /// K024: a proposed line repeats another proposed line of the same item word for word.
 ///
 /// Claude withdraws a proposal that repeats another in other words with `kuma save --withdraw`
@@ -947,7 +999,7 @@ pub fn core_too_long(doc: &Document) -> Vec<Finding> {
 }
 
 /// Every rule that reads one markdown file.
-pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 16] = [
+pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 19] = [
     field_block,
     not_utf8,
     missing_fields,
@@ -962,6 +1014,9 @@ pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 16] = [
     dated_section_content,
     line_order,
     duplicate_proposals,
+    unknown_sections,
+    date_order,
+    half_replacement,
     page_too_long,
     core_too_long,
 ];
@@ -1113,6 +1168,96 @@ pub struct Index {
     pub files: BTreeSet<PathBuf>,
     /// The kinds, which [`Place::Item`] indexes.
     pub kinds: Vec<Rc<Kind>>,
+}
+
+/// The status of `doc`, when its kind carries one.
+fn status(doc: &Document) -> Option<&str> {
+    doc.kind().filter(|kind| kind.status)?;
+    doc.front_matter.as_ref().ok()?.text("status")
+}
+
+/// The paths in the field `key` of `doc`, when its kind declares it as a path.
+fn paths_in<'a>(doc: &'a Document, key: &str) -> Vec<&'a Path> {
+    let declared = doc.kind().and_then(|kind| kind.field(key));
+    let (Some(FieldType::Path), Ok(fm)) =
+        (declared.map(|field| field.field_type), &doc.front_matter)
+    else {
+        return Vec::new();
+    };
+    match fm.get(key).map(|field| &field.value) {
+        Some(Value::Text(path)) => vec![Path::new(path)],
+        Some(Value::List(paths)) => paths.iter().map(Path::new).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// K030: an item names itself in `replaces` or `replaced_by`, or is `replaced` and names no item
+/// that took its place.
+pub fn half_replacement(doc: &Document) -> Vec<Finding> {
+    let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
+        return Vec::new();
+    };
+    let finding = |key: &str, message: String| {
+        let line = fm.get(key).map_or(1, |field| field.line);
+        doc.finding(line, Rule::Replacement, message)
+    };
+    let mut findings: Vec<Finding> = ["replaces", "replaced_by"]
+        .into_iter()
+        .filter(|key| paths_in(doc, key).contains(&doc.path.as_path()))
+        .map(|key| finding(key, format!("`{key}` names the item itself")))
+        .collect();
+    let names_new = kind
+        .field("replaced_by")
+        .is_some_and(|field| field.field_type == FieldType::Path);
+    if status(doc) == Some("replaced") && names_new && paths_in(doc, "replaced_by").is_empty() {
+        findings.push(finding(
+            "status",
+            "a replaced item names the item that took its place in `replaced_by`; when there is none, delete this item, or ask the owner which status it takes"
+                .to_owned(),
+        ));
+    }
+    findings
+}
+
+/// K030: an item is `current` although another `current` item names it in `replaces`.
+///
+/// The finding stands in the old item, so that `kuma new` can create the new one first. A proposed
+/// item may name a current one, because the old one holds until the owner's yes.
+pub fn two_current(docs: &[Document]) -> Vec<Finding> {
+    let current: BTreeMap<&Path, &Document> = docs
+        .iter()
+        .filter(|doc| status(doc) == Some("current"))
+        .map(|doc| (doc.path.as_path(), doc))
+        .collect();
+    let mut findings = Vec::new();
+    for new in current.values() {
+        for old in paths_in(new, "replaces") {
+            let Some(old) = current.get(old).filter(|old| old.path != new.path) else {
+                continue;
+            };
+            // A target of another kind is K006's.
+            let accepted = match (new.kind(), old.kind()) {
+                (Some(kind), found) => kind
+                    .field("replaces")
+                    .is_some_and(|field| accepts(&field.target, kind, found, false)),
+                _ => false,
+            };
+            if !accepted {
+                continue;
+            }
+            let fields = old.front_matter.as_ref().ok();
+            let line = fields.and_then(|fields| fields.get("status"));
+            findings.push(old.finding(
+                line.map_or(1, |field| field.line),
+                Rule::Replacement,
+                format!(
+                    "this item and `{}`, which replaces it, are both `current`; one of them takes another status",
+                    store::portable(&new.path).display()
+                ),
+            ));
+        }
+    }
+    findings
 }
 
 /// K023: a path in `rests_on` has no link in the section that the kind declares for it, such as

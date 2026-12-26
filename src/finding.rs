@@ -73,6 +73,12 @@ pub enum Rule {
     /// K028: a paragraph or a list item of linked text links to no other item that can support it,
     /// or to a file that the store does not hold.
     UnlinkedText,
+    /// K029: a `##` heading names no section that the kind declares.
+    UnknownSection,
+    /// K030: `status`, `replaces` and `replaced_by` contradict each other.
+    Replacement,
+    /// K031: `updated` lies before `created` or `verified`.
+    DateOrder,
 }
 
 impl Rule {
@@ -106,6 +112,9 @@ impl Rule {
             Rule::HiddenCharacters => "K026",
             Rule::MissingNoteLink => "K027",
             Rule::UnlinkedText => "K028",
+            Rule::UnknownSection => "K029",
+            Rule::Replacement => "K030",
+            Rule::DateOrder => "K031",
         }
     }
 }

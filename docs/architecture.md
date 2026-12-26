@@ -73,7 +73,7 @@ Claude runs the others (D-21).
 | Path in the store | Content |
 |---|---|
 | `.kuma.toml` | The format of the store and the level of the never rules. See [The store file](#the-store-file). |
-| `.rumdl.toml` | The markdown rules of the items. Which other tool files a store gets is open ([#8](https://github.com/mmedum/kuma/issues/8)). |
+| `.rumdl.toml` | The markdown rules of the items. |
 | `.gitattributes` | The git settings for line ends: LF for text on every system, and the files in `sources/` byte for byte, because Git for Windows can change line ends, and settings for every repository can change other bytes. |
 | `kinds/` | Two files per kind: `<kind>.toml`, the definition, and `<kind>.md`, the template. |
 | One folder per kind, such as `people/` | The items. One item is one file, directly in the folder of its kind. |
@@ -149,7 +149,7 @@ A kind is a TOML definition plus a markdown template (D-06).
 | Three texts | What it is, when Claude creates one, and the file name rule. |
 | Fields | For each: its type, one value or a list, required or not, and the allowed values. |
 | Reference fields | A field that holds the path of another item names the kind that it may point to. |
-| Sections | The sections of the body, which of them hold dated lines or linked text, the order of dated lines where it is not newest first, the section that a line moves to when it is no longer true, and whether the dates are days on which to look again. Whether an undeclared section is an error is open ([#11](https://github.com/mmedum/kuma/issues/11)). |
+| Sections | The sections of the body, which of them hold dated lines or linked text, the order of dated lines where it is not newest first, the section that a line moves to when it is no longer true, and whether the dates are days on which to look again. A `##` heading that the kind does not declare is an error, unless the kind declares no section (D-54). |
 | Status | Whether its items carry `status`. |
 | Verified | Whether its items carry `verified`. |
 | Page or single item | Whether its items are pages, which have the size limits of a page. |
@@ -220,7 +220,7 @@ It rejects anything that two YAML readers could read differently, such as `title
 | `title` | The only place for the title. The body has no level-1 heading. How other markdown programs show such an item is not checked ([#15](https://github.com/mmedum/kuma/issues/15)). |
 | `summary` | One line that names what is inside. |
 | `created` | The date of creation. |
-| `updated` | A date. `kuma new` sets it to the day of creation. Nothing compares the dates of an item with each other ([#12](https://github.com/mmedum/kuma/issues/12)). |
+| `updated` | A date. `kuma new` sets it to the day of creation. It never lies before `created` or `verified`. The check compares no date with the clock, because a machine with a wrong clock would refuse every save. |
 | `origin` | Who first supplied it: `owner`, `claude` or `external`. |
 | `status` | On kinds that carry it. See [Status and replacement](#status-and-replacement). |
 | `verified` | On kinds that carry it. The date on which the owner confirmed the item or Claude checked it against a live source. Required when `status` is `current`. |
@@ -496,8 +496,10 @@ The command and the check follow these rules:
 - The review queue is the set of `proposed` items.
 - `rejected` means that the owner said no to a proposed item. It needs a yes to be `current` again, and so does a `replaced` item.
 - A proposed item that a corrected one takes the place of goes to `replaced`, with `--withdraw`.
+- An item with the status `replaced` names the item that took its place in `replaced_by`, when its kind has that field, and no item names itself.
+- The item that a `current` one names in `replaces` is not `current` itself. A proposed item may name a current one, because the old one holds until the owner's yes.
 
-The check does not verify that `replaces`, `replaced_by` and `status` agree ([#9](https://github.com/mmedum/kuma/issues/9)).
+`kuma check` refuses an item that breaks one of the last two rules.
 The rest of replacement is planned; see [Status and replacement](plans/2026-12-21-first-build.md#status-and-replacement) in the plan.
 
 ## Forgetting and removing
@@ -658,7 +660,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | Check | Covers |
 |---|---|
 | rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
-| `kuma check` | The field block, the fields and values of the kind, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of linked text, links in double-bracket form, the never rules, hidden characters, raw files, links in the notes of a source, and the size limits. |
+| `kuma check` | The field block, the fields and values of the kind, the order of its dates, the status against `replaces` and `replaced_by`, the `##` headings, the folder and the file name, paths in fields, dated lines with their sources and dated sections, the links of linked text, links in double-bracket form, the never rules, hidden characters, raw files, links in the notes of a source, and the size limits. |
 
 `kuma save` also compares each changed paragraph and line with the sources that it links to, and notes with their own raw file (D-41). It prints what neither a source nor another linked item holds, and refuses nothing.
 
@@ -667,7 +669,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
 - `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
-- Paths in fields, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
+- Paths in fields, two current versions of one item, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a change to one file breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
 - A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. Claude makes that item and moves the lines, and `kuma save` checks that no line is lost (D-28).
 
@@ -728,6 +730,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-51 | [Joined files that break a rule are corrected in the store](#d-51-joined-files-that-break-a-rule-are-corrected-in-the-store) | accepted |
 | D-52 | [A session start names a newer release](#d-52-a-session-start-names-a-newer-release) | accepted |
 | D-53 | [The tag of a release is made last](#d-53-the-tag-of-a-release-is-made-last) | accepted |
+| D-54 | [A heading that the kind does not declare is an error](#d-54-a-heading-that-the-kind-does-not-declare-is-an-error) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1446,6 +1449,22 @@ Rejected:
 
 Cost: macOS and Windows warn about a program that a browser downloaded. A release waits when GitHub has no free Mac. The Intel program for macOS is tested through Rosetta, not on an Intel Mac. Nothing builds a program for Windows on ARM.
 
+### D-54: A heading that the kind does not declare is an error
+
+Status: accepted
+
+The rules for dated lines, commitments and linked text find a section by the text of its `##` heading.
+Under a misspelled heading, such as "Agree" for "Agreed", none of them runs, and nothing says so.
+`kuma check` therefore refuses a `##` heading that the kind does not declare, and names the ones that it does.
+A kind without sections, such as `history` and `source`, takes every heading.
+
+Rejected:
+
+- A warning: a save goes through with one, and the lines stay without their rules.
+- An error only for a heading that looks like a declared one: it needs a measure of likeness, and it misses a heading in other words.
+
+Cost: a new section goes into the kind before a page can use it. A change to a kind that drops a section also changes every page that has it. Below a `##` heading inside a quote the same rules stop, so a quoted heading needs a smaller level.
+
 ## Known weak points
 
 The limits of the protection are in [Security](security.md#what-kuma-does-not-protect).
@@ -1466,6 +1485,7 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - No study compares these choices for a store that an agent maintains for one person.
 - The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. The merge (D-36) joins the commits of two machines, not two edits in one working folder. This is accepted for the first version.
 - The other machine does not see that a conflict waits, and can contradict an answer that waits.
+- When two machines each replace the same item, both new items stay `current`, and `kuma check` does not name them. The question of the merge shows only the two paths in `replaced_by`.
 - A clean merge can hold an unmarked line twice, and `kuma` does not notice. This includes a check that two machines moved to different days.
 - Nothing tells whether Claude looked before it set the next day of a check.
 - An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.

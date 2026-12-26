@@ -487,7 +487,7 @@ fn k001_rejects_a_file_without_a_field_block() {
 #[test]
 fn k002_rejects_a_level_one_heading() {
     let store = Store::valid();
-    store.edit(PERSON, "---\n\n## Role", "---\n# Jane Doe\n## Current");
+    store.edit(PERSON, "---\n\n## Role", "---\n# Jane Doe\n## Role");
     assert_findings(&store.check(), &[("people/jane-doe.md", 13, "K002")]);
 }
 
@@ -1284,7 +1284,7 @@ fn k002_rejects_a_level_one_heading_in_every_form() {
         store.edit(
             PERSON,
             "---\n\n## Role",
-            &format!("---\n\n{heading}\n\n## Current"),
+            &format!("---\n\n{heading}\n\n## Role"),
         );
         assert_findings(&store.check(), &[("people/jane-doe.md", 14, "K002")]);
     }
@@ -2667,8 +2667,11 @@ fn k025_rejects_a_source_that_the_store_does_not_hold() {
 
     // A list item in a section of free text is no dated line, and neither is one in raw text.
     let store = Store::valid();
-    for path in [PROJECT, SOURCE] {
-        store.append(path, "\n## Notes\n\n- 2026-12-01 | Edited | src/main.rs\n");
+    for (path, heading) in [(PROJECT, "Purpose"), (SOURCE, "Notes")] {
+        store.append(
+            path,
+            &format!("\n## {heading}\n\n- 2026-12-01 | Edited | src/main.rs\n"),
+        );
     }
     assert_findings(&store.check(), &[]);
 }
@@ -2737,7 +2740,7 @@ fn k026_rejects_hidden_characters_on_a_page() {
     // One finding for a file, with the first line. The core and the kinds reach every session.
     let store = Store::valid();
     store.edit(PERSON, sentence, &format!("{sentence} {}", tags("ab")));
-    store.append(PERSON, &format!("\n## Notes\n\nMore {}\n", tags("cde")));
+    store.append(PERSON, &format!("\n## Topics\n\nMore {}\n", tags("cde")));
     store.append("hot.md", &format!("\nCore {}\n", tags("a")));
     store.edit(
         "kinds/person.toml",
@@ -3885,5 +3888,184 @@ fn k019_keeps_moves_to_and_due_to_sections_of_dated_lines() {
             .map(|f| (f.path.as_path(), f.rule.code()))
             .collect();
         assert_eq!(found, [(Path::new("kinds/person.toml"), "K019")], "{new}");
+    }
+}
+
+#[test]
+fn k029_rejects_a_heading_that_the_kind_does_not_declare() {
+    for (path, old, new) in [
+        (PERSON, "## Agreed", "## Agreement"),
+        (PERSON, "## Agreed", "## agreed"),
+        (DECISION, "## Reason", "## Why"),
+        // The line below such a heading is in no section of dated lines.
+        (
+            PERSON,
+            "- 2026-12-01 | She builds the shed in March. | owner",
+            "## Promised\n\n- She builds the shed in March.",
+        ),
+        // Every form of a heading opens a section.
+        (DECISION, "## Reason", "> ## Quoted"),
+        (DECISION, "## Reason", "Underlined\n---"),
+    ] {
+        let store = Store::valid();
+        store.edit(path, old, new);
+        let line = store.line_of(path, new.lines().next().unwrap());
+        assert_findings(&store.check(), &[(path, line, "K029")]);
+    }
+
+    let store = Store::valid();
+    store.edit(DECISION, "## Decision", "## Choice");
+    store.edit(DECISION, "## Reason", "## Why");
+    let lines = ["## Choice", "## Why"].map(|heading| store.line_of(DECISION, heading));
+    let expected = lines.map(|line| (DECISION, line, "K029"));
+    assert_findings(&store.check(), &expected);
+}
+
+#[test]
+fn k029_accepts_a_smaller_heading_and_a_kind_without_sections() {
+    for (path, old, new) in [
+        (DECISION, "## Reason", "## Reason <!-- why -->"),
+        (
+            DECISION,
+            "Larch lasts outdoors without treatment.",
+            "### Weather\n\nLarch lasts outdoors without treatment.",
+        ),
+        (
+            HISTORY,
+            "- 2026-11-20",
+            "## A heading of the page\n\n- 2026-11-20",
+        ),
+        (
+            PLAN,
+            "The plan shows a shed of 3 by 4 meters.",
+            "## Size\n\nThe plan shows a shed of 3 by 4 meters.",
+        ),
+    ] {
+        let store = Store::valid();
+        store.edit(path, old, new);
+        if path == PLAN {
+            store.edit(PLAN, "author: Jane Doe", "author: Jane Doe\nbody: notes");
+        }
+        assert_findings(&store.check(), &[]);
+    }
+}
+
+/// The valid store with a second fact, which `replaces` the first one. The first fact has the
+/// status `old` and the second one the status `new`.
+fn with_replaced_fact(old: &str, new: &str) -> Store {
+    let store = Store::valid();
+    let fact = fs::read_to_string(store.file(FACT)).unwrap();
+    store.write(
+        "facts/new-hours.md",
+        &fact
+            .replace("title: Workshop hours", "title: New hours")
+            .replace("status: current", &format!("status: {new}"))
+            .replace("replaces:", &format!("replaces: {FACT}")),
+    );
+    store.edit(FACT, "status: current", &format!("status: {old}"));
+    if new == "replaced" {
+        store.edit(
+            "facts/new-hours.md",
+            "replaced_by:",
+            &format!("replaced_by: {FACT}"),
+        );
+    }
+    if old == "replaced" {
+        store.edit(FACT, "replaced_by:", "replaced_by: facts/new-hours.md");
+    }
+    store
+}
+
+#[test]
+fn k030_rejects_a_replacement_that_contradicts_itself() {
+    for (path, old, new) in [
+        (FACT, "status: current", "status: replaced"),
+        (PERSON, "status: current", "status: replaced"),
+        (FACT, "replaces:", "replaces: facts/workshop-hours.md"),
+        (FACT, "replaced_by:", "replaced_by: facts/workshop-hours.md"),
+        (
+            SOURCE,
+            "origin: owner",
+            "origin: owner\nreplaced_by: sources/2026-12-01-larch-article.md",
+        ),
+    ] {
+        let store = Store::valid();
+        store.edit(path, old, new);
+        let line = store.line_of(path, new.lines().last().unwrap());
+        assert_findings(&store.check(), &[(path, line, "K030")]);
+        // It stops no save of another file.
+        assert_findings(&store.check_only(&[PROJECT]), &[]);
+    }
+}
+
+#[test]
+fn k030_rejects_two_current_versions_and_accepts_the_other_states() {
+    for (old, new, found) in [
+        ("current", "current", true),
+        ("replaced", "current", false),
+        // The old version holds until the owner's yes to the new one.
+        ("current", "proposed", false),
+        ("current", "rejected", false),
+        ("current", "replaced", false),
+        ("rejected", "current", false),
+        ("proposed", "current", false),
+    ] {
+        let store = with_replaced_fact(old, new);
+        let line = store.line_of(FACT, &format!("status: {old}"));
+        let expected: &[(&str, usize, &str)] = if found { &[(FACT, line, "K030")] } else { &[] };
+        assert_findings(&store.check(), expected);
+        // A change to either version breaks the rule.
+        assert_findings(&store.check_only(&[PERSON]), expected);
+    }
+
+    // A kind can hold a list of older versions.
+    let store = with_replaced_fact("current", "current");
+    store.edit(
+        "kinds/fact.toml",
+        "[fields.replaces]\n",
+        "[fields.replaces]\nlist = true\n",
+    );
+    store.edit(FACT, "replaces:", "replaces: []");
+    let replaces = format!("replaces: {FACT}");
+    store.edit(
+        "facts/new-hours.md",
+        &replaces,
+        &format!("replaces: [{FACT}]"),
+    );
+    let line = store.line_of(FACT, "status: current");
+    let report = store.check_only(&[FACT, "facts/new-hours.md"]);
+    assert_findings(&report, &[(FACT, line, "K030")]);
+}
+
+#[test]
+fn a_field_that_the_kind_lacks_gives_only_k014() {
+    for (path, field) in [
+        (SOURCE, "status: replaced"),
+        (PERSON, "verified: 2026-12-02"),
+    ] {
+        let store = Store::valid();
+        store.edit(path, "origin: owner", &format!("origin: owner\n{field}"));
+        let line = store.line_of(path, field);
+        assert_findings(&store.check(), &[(path, line, "K014")]);
+    }
+}
+
+#[test]
+fn k031_rejects_an_update_before_the_creation_or_the_confirmation() {
+    for (path, old, new, found) in [
+        (PERSON, "updated: 2026-12-01", "updated: 2026-11-30", 1),
+        (SOURCE, "updated: 2026-12-01", "updated: 2026-11-30", 1),
+        (FACT, "verified: 2026-12-01", "verified: 2026-12-02", 1),
+        // The day lies before both.
+        (FACT, "updated: 2026-12-01", "updated: 2026-11-30", 2),
+        (FACT, "updated: 2026-12-01", "updated: 2026-12-02", 0),
+        (FACT, "verified: 2026-12-01", "verified: 2026-11-30", 0),
+    ] {
+        let store = Store::valid();
+        store.edit(path, old, new);
+        let text = fs::read_to_string(store.file(path)).unwrap();
+        let updated = text.lines().find(|line| line.starts_with("updated: "));
+        let line = store.line_of(path, updated.unwrap());
+        assert_findings(&store.check(), &vec![(path, line, "K031"); found]);
     }
 }
