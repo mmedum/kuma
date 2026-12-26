@@ -6,10 +6,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Parser, Tag};
 
-use crate::body::{self, LinkForm};
-use crate::kinds::{self, FileName, Kinds};
+use crate::body;
+use crate::kinds::{self, FieldType, FileName, Kinds};
 use crate::links;
 use crate::pull::{self, Sides, Stop};
 use crate::rules::{self, Document};
@@ -24,8 +24,8 @@ const MESSAGE: &str = "Give a file another name, because another machine took it
 pub(crate) type Names = BTreeMap<PathBuf, PathBuf>;
 
 /// Puts a commit on top of this side that renames each new item whose name the other side gave to
-/// a different file. The raw file of a source and every link follow, and a link that
-/// cannot follow stops the pull.
+/// a different file. Its raw file, its history items and every link follow, and a link that cannot
+/// follow stops the pull.
 pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
     let taken = clashes(store, sides)?;
     if taken.is_empty() {
@@ -38,7 +38,7 @@ pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
         return Ok(names);
     }
     let texts = relinked(&documents, &names)?;
-    refuse_unsaved(store, &names, &texts)?;
+    refuse_unsaved(store, &kinds, &names, &texts)?;
     let mut files: BTreeMap<&PathBuf, Option<Vec<u8>>> = BTreeMap::new();
     for (path, bytes) in save::files_at(store, &sides.this, |path| names.contains_key(path))? {
         if let Some((old, new)) = names.get_key_value(&path) {
@@ -81,21 +81,26 @@ fn clashes(store: &Path, sides: &Sides) -> Result<BTreeSet<PathBuf>, Error> {
 /// The items, the core and the erased list of a commit.
 fn documents(store: &Path, commit: &str, kinds: &Kinds) -> Result<Vec<Document>, Error> {
     let kind_names = Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
-    let files = save::files_at(store, commit, |path| {
-        store::is_markdown(path) && !store::is_hidden(path) && !store::is_kind_file(path)
-    })?;
-    let read = |(path, bytes): (PathBuf, Vec<u8>)| {
-        let place = store::place(&path, kinds);
-        let kind = match place {
-            Place::Item(position) => kinds.kinds.get(position).cloned(),
-            _ => None,
-        };
-        // A file that is no text has no link that kuma reads, and no save takes it.
+    let files = save::files_at(store, commit, is_document)?;
+    // A file that is no text has no link that kuma reads, and no save takes it.
+    let read = |(path, bytes)| {
         let text = String::from_utf8(bytes).ok()?;
-        let names = Rc::clone(&kind_names);
-        Some(Document::new(path, place, text, true, kind, names))
+        Some(document(path, text, kinds, &kind_names))
     };
     Ok(files.into_iter().filter_map(read).collect())
+}
+
+fn is_document(path: &Path) -> bool {
+    store::is_markdown(path) && !store::is_hidden(path) && !store::is_kind_file(path)
+}
+
+fn document(path: PathBuf, text: String, kinds: &Kinds, names: &Rc<Vec<String>>) -> Document {
+    let place = store::place(&path, kinds);
+    let kind = match place {
+        Place::Item(position) => kinds.kinds.get(position).cloned(),
+        _ => None,
+    };
+    Document::new(path, place, text, true, kind, Rc::clone(names))
 }
 
 /// The raw file that a source item names.
@@ -107,7 +112,8 @@ fn raw_of(document: &Document) -> Option<PathBuf> {
 }
 
 /// A free name for each file in `taken` that is an item or the raw file of one. An item and its raw
-/// file get the same number, as `kuma new` gives them.
+/// file get the same number, as `kuma new` gives them. A history item is named after its page, so it
+/// follows the page.
 fn names(
     store: &Path,
     sides: &Sides,
@@ -117,63 +123,77 @@ fn names(
     let old = pull::listing(store, &sides.ancestor)?;
     let mut used = pull::listing(store, &sides.this)?;
     let is_new = |raw: &PathBuf| used.contains(raw) && !old.contains(raw);
-    let mut groups: Vec<(bool, Vec<PathBuf>)> = Vec::new();
+    let mut groups: Vec<Vec<PathBuf>> = Vec::new();
+    let mut histories: Vec<&Document> = Vec::new();
     for document in documents {
         let Some(kind) = &document.kind else {
             continue;
         };
-        let mut group = Vec::new();
+        if kind.file_name == FileName::Numbered {
+            histories.push(document);
+            continue;
+        }
         let raw = raw_of(document).filter(is_new);
         if taken.contains(&document.path) {
-            group.push(document.path.clone());
-            group.extend(raw);
+            groups.push(std::iter::once(document.path.clone()).chain(raw).collect());
         } else {
-            group.extend(raw.filter(|raw| taken.contains(raw)));
-        }
-        if !group.is_empty() {
-            groups.push((kind.file_name == FileName::Numbered, group));
+            groups.extend(raw.filter(|raw| taken.contains(raw)).map(|raw| vec![raw]));
         }
     }
     used.extend(old);
     used.extend(pull::listing(store, &sides.other)?);
-    let mut names = Names::new();
-    for (is_numbered, group) in groups {
-        // Two items can name one raw file.
-        let group: Vec<PathBuf> = group
-            .into_iter()
-            .filter(|path| !names.contains_key(path))
-            .collect();
-        let mut number = 1;
-        let free = loop {
-            number += 1;
-            let new: Vec<PathBuf> = group
+    // The first numbers from `from` on that nobody holds, also in no file that no save took.
+    let mut free = |stems: &[(PathBuf, String)], from: usize| -> Vec<PathBuf> {
+        let mut number = from;
+        loop {
+            let new: Vec<PathBuf> = stems
                 .iter()
-                .map(|path| numbered(path, number, is_numbered))
+                .map(|(path, stem)| numbered(path, stem, number))
                 .collect();
-            // A file that no save took holds its name too.
             let is_free = |path: &PathBuf| {
                 !used.contains(path) && std::fs::symlink_metadata(store.join(path)).is_err()
             };
             if new.iter().all(is_free) {
-                break new;
+                used.extend(new.iter().cloned());
+                return new;
             }
+            number += 1;
+        }
+    };
+    let mut names = Names::new();
+    for mut group in groups {
+        // Two items can name one raw file.
+        group.retain(|path| !names.contains_key(path));
+        let stem =
+            |path: &PathBuf| save::text(path.file_stem().unwrap_or_default().as_encoded_bytes());
+        let stems: Vec<_> = group
+            .iter()
+            .map(|path| (path.clone(), stem(path)))
+            .collect();
+        names.extend(group.into_iter().zip(free(&stems, 2)));
+    }
+    for document in histories {
+        let fields = document.front_matter.as_ref().ok();
+        let Some(page) = fields.and_then(|fields| fields.text("page")) else {
+            continue;
         };
-        used.extend(free.iter().cloned());
-        names.extend(group.into_iter().zip(free));
+        let new_page = names.get(Path::new(page));
+        if new_page.is_none() && !taken.contains(&document.path) {
+            continue;
+        }
+        let page = new_page.map_or_else(|| page.to_owned(), |page| page.display().to_string());
+        let stems = [(document.path.clone(), rules::history_stem(&page))];
+        names.extend(
+            free(&stems, 1)
+                .into_iter()
+                .map(|new| (document.path.clone(), new)),
+        );
     }
     Ok(names)
 }
 
-/// The path with a number behind its name, or in place of the one there when `is_numbered`.
-fn numbered(path: &Path, number: usize, is_numbered: bool) -> PathBuf {
-    let text = |part: Option<&std::ffi::OsStr>| {
-        part.map_or_else(String::new, |part| part.to_string_lossy().into_owned())
-    };
-    let stem = text(path.file_stem());
-    let stem = match stem.rsplit_once('-') {
-        Some((page, _)) if is_numbered => page,
-        _ => &stem,
-    };
+/// The path with another stem and a number behind it.
+fn numbered(path: &Path, stem: &str, number: usize) -> PathBuf {
     let extension = path
         .extension()
         .map_or_else(String::new, |part| format!(".{}", part.to_string_lossy()));
@@ -184,6 +204,7 @@ fn numbered(path: &Path, number: usize, is_numbered: bool) -> PathBuf {
 /// its link would then lead to the file of the other machine.
 fn refuse_unsaved(
     store: &Path,
+    kinds: &Kinds,
     names: &Names,
     texts: &BTreeMap<&PathBuf, String>,
 ) -> Result<(), Stop> {
@@ -195,7 +216,16 @@ fn refuse_unsaved(
             let name = old.file_name().unwrap_or_default();
             text.contains(&*name.to_string_lossy())
         };
-        if names.contains_key(&path) || texts.contains_key(&path) || names.keys().any(is_naming) {
+        // A link can write the name with coded letters.
+        let is_linking = || {
+            let document = document(path.clone(), text.clone(), kinds, &Rc::default());
+            is_document(&path) && !renamed_targets(&document, names).is_empty()
+        };
+        if names.contains_key(&path)
+            || texts.contains_key(&path)
+            || names.keys().any(is_naming)
+            || is_linking()
+        {
             found.insert(path);
         }
     }
@@ -209,6 +239,12 @@ fn refuse_unsaved(
     )))
 }
 
+/// The renamed files that a document points to under their old names.
+fn renamed_targets(document: &Document, names: &Names) -> BTreeSet<PathBuf> {
+    let targets = links::targets(document).into_iter().map(|(_, path)| path);
+    targets.filter(|path| names.contains_key(path)).collect()
+}
+
 /// The text of each document that points to a renamed file, with the new names.
 fn relinked<'a>(
     documents: &'a [Document],
@@ -216,12 +252,7 @@ fn relinked<'a>(
 ) -> Result<BTreeMap<&'a PathBuf, String>, Stop> {
     let mut texts = BTreeMap::new();
     for document in documents {
-        let old: BTreeSet<PathBuf> = links::targets(document)
-            .into_iter()
-            .map(|(_, path)| path)
-            .filter(|path| names.contains_key(path))
-            .collect();
-        if old.is_empty() {
+        if renamed_targets(document, names).is_empty() {
             continue;
         }
         let read = |text: String| {
@@ -237,11 +268,7 @@ fn relinked<'a>(
         };
         let result = read(text);
         // A link in a rare form, such as one with a coded letter, does not follow.
-        let left = links::targets(&result).into_iter();
-        let left: BTreeSet<PathBuf> = left
-            .map(|(_, path)| path)
-            .filter(|path| names.contains_key(path))
-            .collect();
+        let left = renamed_targets(&result, names);
         if !left.is_empty() {
             return Err(Stop::Unsettled(format!(
                 "both machines have another file under the name {}, and kuma cannot change the link to it in {}; write that link in its plain form and save",
@@ -254,54 +281,56 @@ fn relinked<'a>(
     Ok(texts)
 }
 
-/// The text with the new paths in the fields and in the sources of the dated lines.
+/// The text with the new paths in the fields and in the sources of the dated lines. The words of a
+/// line stay, also when they hold a path.
 fn with_new_paths(document: &Document, names: &Names) -> String {
-    let mut lines: BTreeSet<usize> = BTreeSet::new();
+    let mut lines: Vec<String> = document
+        .text
+        .split_inclusive('\n')
+        .map(str::to_owned)
+        .collect();
     if let Ok(fields) = &document.front_matter {
-        let kind = document.kind.as_ref();
-        let is_path = |key: &str| {
-            let field = kind.and_then(|kind| kind.field(key));
-            field.is_some_and(|field| field.field_type == kinds::FieldType::Path)
-        };
-        let fields = fields.fields.iter().filter(|field| is_path(&field.key));
-        lines.extend(fields.map(|field| field.line));
-    }
-    if let Some(body) = &document.body {
-        for item in &body.items {
-            let is_renamed = |path: &PathBuf| names.contains_key(path);
-            if rules::source_of(item).as_ref().is_some_and(is_renamed) {
-                lines.extend(item.line..=item.last_line);
+        for field in &fields.fields {
+            let declared = document
+                .kind
+                .as_ref()
+                .and_then(|kind| kind.field(&field.key));
+            if declared.is_some_and(|declared| declared.field_type == FieldType::Path) {
+                let line = &mut lines[field.line - 1];
+                for (old, new) in names {
+                    while let Some(at) = last_path(line, old) {
+                        line.replace_range(at, &new.to_string_lossy());
+                    }
+                }
             }
         }
     }
-    let mut result = String::new();
-    for (index, line) in document.text.split_inclusive('\n').enumerate() {
-        let mut line = line.to_owned();
-        if lines.contains(&(index + 1)) {
-            for (old, new) in names {
-                line = with_new_path(&line, &old.to_string_lossy(), &new.to_string_lossy());
+    let body = document.body.as_ref();
+    for item in body
+        .filter(|_| !links::holds_raw_text(document))
+        .map_or(&[][..], |body| &body.items)
+    {
+        let source = rules::source_of(item);
+        if let Some((old, new)) = source.and_then(|path| names.get_key_value(&path)) {
+            // The source is the last path of the item.
+            for line in lines[item.line - 1..item.last_line].iter_mut().rev() {
+                if let Some(at) = last_path(line, old) {
+                    line.replace_range(at, &new.to_string_lossy());
+                    break;
+                }
             }
         }
-        result.push_str(&line);
     }
-    result
+    lines.concat()
 }
 
-/// The line with `new` in place of each `old` that is no part of a longer path.
-fn with_new_path(line: &str, old: &str, new: &str) -> String {
+/// Where a line holds this path last, and not as a part of a longer one.
+fn last_path(line: &str, path: &Path) -> Option<Range<usize>> {
     let is_path = |c: char| c.is_alphanumeric() || "-_/.%".contains(c);
-    let mut result = String::new();
-    let mut rest = line;
-    while let Some(start) = rest.find(old) {
-        let (before, found) = rest.split_at(start);
-        let after = &found[old.len()..];
-        let is_whole = !before.ends_with(is_path) && !after.starts_with(is_path);
-        result.push_str(before);
-        result.push_str(if is_whole { new } else { old });
-        rest = after;
-    }
-    result.push_str(rest);
-    result
+    let path = path.to_string_lossy();
+    line.rmatch_indices(&*path)
+        .map(|(start, _)| start..start + path.len())
+        .find(|at| !line[..at.start].ends_with(is_path) && !line[at.end..].starts_with(is_path))
 }
 
 /// The text with the new names in the links of the body.
@@ -342,8 +371,19 @@ fn with_new_links(document: &Document, names: &Names) -> String {
     }
     for (event, range) in parser.into_offset_iter() {
         if let Event::Start(tag @ (Tag::Link { .. } | Tag::Image { .. })) = event {
-            let (form, target) = body::link_of(&tag);
-            if form != LinkForm::DoubleBracket {
+            let (_, target) = body::link_of(&tag);
+            // The last address in the text of a reference link can be that of an image in it.
+            let is_inline = matches!(
+                tag,
+                Tag::Link {
+                    link_type: LinkType::Inline,
+                    ..
+                } | Tag::Image {
+                    link_type: LinkType::Inline,
+                    ..
+                }
+            );
+            if is_inline {
                 let address = body[range.clone()].rfind("](");
                 rename(&target, range, address);
             }

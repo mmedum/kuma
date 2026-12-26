@@ -448,7 +448,8 @@ fn name_problem(
         ),
         FileName::Numbered => {
             let page = field("page")?;
-            let prefix = page.strip_suffix(".md")?.replace('/', "-");
+            page.strip_suffix(".md")?;
+            let prefix = history_stem(page);
             let number = stem
                 .strip_prefix(prefix.as_str())
                 .and_then(|rest| rest.strip_prefix('-'));
@@ -459,6 +460,11 @@ fn name_problem(
         }
         FileName::ShortName => None,
     }
+}
+
+/// The name of the history items of a page, without the number.
+pub(crate) fn history_stem(page: &str) -> String {
+    page.strip_suffix(".md").unwrap_or(page).replace('/', "-")
 }
 
 /// K017: a file name does not follow the naming rule of its folder.

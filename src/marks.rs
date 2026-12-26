@@ -82,12 +82,15 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
         answers: opposite_answers(store, sides, [&this, &other])?,
         ..Contested::default()
     };
-    for (side, commits, others) in [
-        (0, &this, changed(&sides.other)?),
-        (1, &other, changed(&sides.this)?),
+    for (side, commits, others, against) in [
+        (0, &this, changed(&sides.other)?, &sides.other),
+        (1, &other, changed(&sides.this)?, &sides.this),
     ] {
         for commit in commits.iter().filter(|commit| commit.forgets) {
-            let files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
+            let mut files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
+            // A file that the machines did not share then is another one than theirs of that name.
+            let shared = pull::shared_files(store, &commit.id, against)?;
+            files.retain(|file| shared.contains(file));
             let both = files.intersection(&others);
             contested.forgotten.extend(both.cloned());
             for file in files {

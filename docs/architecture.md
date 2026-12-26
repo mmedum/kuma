@@ -563,9 +563,9 @@ Two machines can each make an item under one name, such as a page about the same
 The file that is on the remote keeps its name, and the one of this side gets the next free name, such as `jane-doe-2.md` (D-50).
 
 - The new name stands in a commit of its own on top of this side, which the merge then joins. Nobody else has seen the old name, because it was not pushed.
-- A name is free when no file of the ancestor, of either side or of the store folder has it. An item of `history/` gets the next number instead of a second one.
+- A name is free when no file of the ancestor, of either side or of the store folder has it. An item of `history/` is named after its page, so it follows a page that gets another name, and otherwise gets the next number.
 - The raw file of a source gets the same number as its item, also when both machines took in the same file.
-- Every field, link and source of a dated line on this side that names the old file gets the new name. The files of the other side keep theirs, because they mean the other file. A path in plain text or in code stays as it is.
+- Every field, link and source of a dated line on this side that names the old file gets the new name. The files of the other side keep theirs, because they mean the other file. The words of a dated line, code and the raw text of a source stay as they are, also when they hold the path.
 - The pull stops when it cannot change a link, such as one with a coded letter, or when an edit that no save took names the file.
 - `kuma` names both files, so that Claude reads them and writes everything on one page when they are about the same.
 
@@ -624,7 +624,7 @@ The merge stops when one of these is true, and `kuma sync` then asks about each 
 - **A fact would come back.** One side took a dated line away or changed its words, and the other side moved it to another file, or gave it a new date. The same words that a side adds on another date are another fact. The plain text of a page is not compared here.
 - **A fact would go away.** Both sides removed a duplicate, each from another page, so the result holds the words nowhere.
 - **A yes meets a no.** The last answer of one side to a proposal of the ancestor is a `Yes:`, and that of the other is a `No:`. A trailer names only the item, so the answer belongs to each proposal that its commit took away. A proposal that waits again has no answer. After an earlier merge, the answer that the merge kept counts, as its trailer or else its text shows. A yes and a no for two different proposals of one item stop nothing.
-- **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
+- **A forgotten line can come back.** A "forget this" of one side changed a file, other than `erased.md`, that the other side changed too, also when that change has nothing to do with the forgotten text. A new file that only shares its name with one of the other side does not count (D-50). The same holds for a file of the result with a dated line that the "forget this" took away and that the last commit of that side does not hold there. For this comparison the date and the mark do not count.
 - **Another forgotten text can come back.** A file of the result holds a plain line, a `title` or a `summary` that the "forget this" took away and that the last commit of that side holds in no file. The three are compared with each other, and the marker of a list item, a task or a quote does not count. Headings, other fields and lines with only links are left out, because many items hold the same ones.
 
 The merge does not ask again for an answer that a save of either machine needed. A commit that skipped `kuma save`, or that an earlier version made, can therefore bring a fact without an answer.
@@ -1385,7 +1385,7 @@ Rejected:
 - A name with a part that is unique to each machine: every path gets longer for a case that is rare.
 - A question that offers to keep both: the answer would always be yes.
 
-Cost: two pages about one person stay until Claude joins them. A trailer of an unpushed save, such as `Used:`, still names the old path, which then belongs to the other file.
+Cost: two pages about one person stay until Claude joins them. A trailer of an unpushed save, such as `Used:`, still names the old path, which then belongs to the other file. When a plain `git commit` of the owner turned a line of the page into a proposal, `kuma save` finds the line from before under the old name only, so it refuses a no that puts the line back.
 
 ### D-51: Joined files that break a rule are corrected in the store
 

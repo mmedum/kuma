@@ -404,6 +404,15 @@ pub(crate) fn changed(store: &Path, from: &str, to: &str) -> Result<BTreeSet<Pat
     Ok(paths_of(&names).collect())
 }
 
+/// The files of the last commit that both commits share; none without one.
+pub(crate) fn shared_files(store: &Path, one: &str, two: &str) -> Result<BTreeSet<PathBuf>, Error> {
+    let output = git(store, ["merge-base", one, two])?;
+    match output.status.code() {
+        Some(0) => listing(store, save::text(&output.stdout).trim()),
+        _ => Ok(BTreeSet::new()),
+    }
+}
+
 /// Every file of a commit.
 pub(crate) fn listing(store: &Path, commit: &str) -> Result<BTreeSet<PathBuf>, Error> {
     let names = git_bytes(store, ["ls-tree", "-r", "-z", "--name-only", commit])?;

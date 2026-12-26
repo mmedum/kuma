@@ -3982,7 +3982,7 @@ fn a_new_item_gets_the_next_name_when_another_machine_took_it() {
     m.save("two", &[("people/kim-poe.md", &kim)], &[]).is(0);
     let john = page(
         "John Roe",
-        &["- 2030-01-06 | Met people/jane-doe.md-like carpenters. | people/jane-doe.md"],
+        &["- 2030-01-06 | Wrote `people/jane-doe.md` and people/jane-doe.md. | people/jane-doe.md"],
         &[],
     )
     .replace("rests_on: []", "rests_on: [people/jane-doe.md]")
@@ -4013,7 +4013,7 @@ fn a_new_item_gets_the_next_name_when_another_machine_took_it() {
         "rests_on: [people/jane-doe-2.md]",
         "Knows [jane-doe.md](jane-doe-2.md#role), [her](../people/jane-doe-2.md \"Jane\") and [Jane][1].",
         "[1]: jane-doe-2.md\n",
-        "- 2030-01-06 | Met people/jane-doe.md-like carpenters. | people/jane-doe-2.md\n",
+        "- 2030-01-06 | Wrote `people/jane-doe.md` and people/jane-doe.md. | people/jane-doe-2.md\n",
     ] {
         assert!(john.contains(text), "no {text:?} in {john}");
     }
@@ -4090,14 +4090,16 @@ fn a_raw_file_follows_its_item_to_the_new_name() {
     }
 }
 
+/// A history item of Jane Doe.
+fn history(name: &str) -> String {
+    format!(
+        "---\ntype: history\ntitle: Jane Doe, older\nsummary: Older lines.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: owner\npage: {JANE}\n---\n\n## Entries\n\n- 2029-01-07 | Saved by {name}. | owner\n"
+    )
+}
+
 #[test]
 fn a_history_item_gets_the_next_number() {
     let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
-    let history = |name: &str| {
-        format!(
-            "---\ntype: history\ntitle: Jane Doe, older\nsummary: Older lines.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: owner\npage: {JANE}\n---\n\n## Entries\n\n- 2029-01-07 | Saved by {name}. | owner\n"
-        )
-    };
     let first = "history/people-jane-doe-1.md";
     m.save("two", &[(first, &history("two"))], &[]).is(0);
     m.save("one", &[(first, &history("one"))], &[]).is(0);
@@ -4110,15 +4112,111 @@ fn a_history_item_gets_the_next_number() {
 }
 
 #[test]
+fn a_history_item_follows_its_page() {
+    let first = "history/people-jane-doe-1.md";
+    for both in [false, true] {
+        let m = Machines::with(&[]);
+        let (jane, _) = two_janes(&m, "- 2030-01-07 | Built the shed. | owner");
+        if both {
+            m.save("two", &[(first, &history("two"))], &[]).is(0);
+        }
+        m.save("one", &[(JANE, &jane), (first, &history("one"))], &[])
+            .is(0);
+        assert_eq!(
+            m.read("one", "history/people-jane-doe-2-1.md"),
+            history("one").replace("jane-doe.md", "jane-doe-2.md")
+        );
+        assert_eq!(m.path("one").join(first).exists(), both);
+        m.kuma("one", &["check"]).is(0);
+    }
+}
+
+#[test]
+fn a_link_to_another_item_and_a_raw_text_stay() {
+    let fact = |name: &str| {
+        format!(
+            "---\ntype: fact\ntitle: {name}\nsummary: A fact.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nverified: 2026-12-20\nreplaces:\nreplaced_by:\n---\n\n{name}\n"
+        )
+    };
+    let facts = [fact("First"), fact("Second")];
+    let m = Machines::with(&[
+        ("facts/jane-doe.md", &facts[0]),
+        ("facts/jane-doe-2.md", &facts[1]),
+    ]);
+    let (jane, _) = two_janes(&m, "- 2030-01-07 | Built the shed. | owner");
+    let links = "[![Jane](../facts/jane-doe.md)][j]\n\n[j]: jane-doe.md\n";
+    let john = page("John Roe", &[], &[]).replace("## Topics\n", &format!("## Topics\n\n{links}"));
+    m.save("one", &[(JANE, &jane), (JOHN, &john)], &[]).is(0);
+    let changed = john.replace("[j]: jane-doe.md", "[j]: jane-doe-2.md");
+    assert_eq!(m.read("one", JOHN), changed);
+
+    // The raw text of a source holds what somebody else wrote.
+    let bill = |title: &str, replaced_by: &str, text: &str| {
+        format!(
+            "---\ntype: source\ntitle: {title}\nsummary: A bill.\ncreated: 2030-01-02\nupdated: 2030-01-02\norigin: owner\nreplaced_by:{replaced_by}\n---\n\n{text}\n"
+        )
+    };
+    let new = "sources/2030-01-02-new.md";
+    let line = format!("- 2030-01-02 | As written there. | {new}");
+    let m = Machines::with(&[]);
+    m.save("two", &[(new, &bill("Two", "", "Twenty euro."))], &[])
+        .is(0);
+    let old = "sources/2030-01-02-old.md";
+    m.save(
+        "one",
+        &[
+            (new, &bill("One", "", "Ten euro.")),
+            (old, &bill("Old", &format!(" {new}"), &line)),
+        ],
+        &[],
+    )
+    .is(0);
+    assert_eq!(
+        m.read("one", old),
+        bill("Old", " sources/2030-01-02-new-2.md", &line)
+    );
+}
+
+#[test]
+fn forgetting_something_in_a_new_file_asks_nothing_about_the_file_of_the_other_machine() {
+    for whole in [false, true] {
+        let m = Machines::with(&[]);
+        let shed = "- 2030-01-07 | Built the shed. | owner";
+        let ill = page("Jane Doe", &[], &[shed, "- 2030-01-06 | Is ill. | owner"]);
+        let well = page("Jane Doe", &[], &[shed]);
+        m.git("one", &["remote", "set-url", "origin", "nowhere"]);
+        m.save("one", &[(JANE, &ill)], &[]).is(3);
+        let erased = m.erased("one");
+        let kept = if whole { "" } else { well.as_str() };
+        m.save("one", &[(JANE, kept), ("erased.md", &erased)], &[])
+            .is(3);
+        if whole {
+            m.save("one", &[(JANE, &well)], &[]).is(3);
+        }
+        m.git("one", &["remote", "set-url", "origin", "../remote.git"]);
+        let (_, other_jane) = two_janes(&m, "");
+        m.kuma("one", &["sync"]).is(0);
+        assert_eq!(m.read("one", JANE), other_jane);
+        assert_eq!(m.read("one", "people/jane-doe-2.md"), well);
+        assert_eq!(m.head("one"), m.remote());
+    }
+}
+
+#[test]
 fn an_unsaved_link_to_a_file_without_its_name_yet_stops_the_pull() {
     let m = Machines::with(&[(JOHN, &page("John Roe", &[], &[]))]);
     let (jane, _) = two_janes(&m, "- 2030-01-07 | Built the shed. | owner");
     let john = page("John Roe", &[], &[]).replace("rests_on: []", "rests_on: [people/jane-doe.md]");
-    m.write("one", JOHN, &john);
     let remote = m.remote();
-    m.save("one", &[(JANE, &jane)], &[])
-        .is(3)
-        .says("save people/john-roe.md first");
+    // A link can write the name with coded letters.
+    let coded =
+        page("John Roe", &[], &[]).replace("## Topics\n", "## Topics\n\n[J](jane%2Ddoe.md)\n");
+    for text in [&coded, &john] {
+        m.write("one", JOHN, text);
+        m.save("one", &[(JANE, &jane)], &[])
+            .is(3)
+            .says("save people/john-roe.md first");
+    }
     assert_eq!(m.remote(), remote);
     assert_eq!(m.read("one", JANE), jane);
     m.save("one", &[(JOHN, &john)], &[]).is(0);
