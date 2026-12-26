@@ -11,7 +11,7 @@ This repository holds nothing about any user: no names, paths, emails or items.
 
 `docs/architecture.md` is the design. Where the code and the design differ, ask the owner which one is right.
 `docs/security.md` holds the never rules, the trust boundaries and the known limits of the protection.
-`docs/release.md` holds the steps of a release. Make one only after the owner's yes.
+`docs/release.md` holds the steps of a release. Start one only after the owner's yes, and never push a `v*` tag by hand (D-53).
 `docs/plans/` holds the plans for work that the code does not have, each named with its start date.
 Add a line under "Unreleased" in `CHANGELOG.md` for each change that a user of the program sees.
 
@@ -59,7 +59,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
   Run it with `--no-cache` and `--deny-config-warnings`, and gate on `rumdl check`, because `rumdl fmt` exits 0 with findings left.
 - `kuma` drives git through the `git` command, not a git crate.
 - `kuma check` calls the `betterleaks` command at the version that `src/betterleaks.rs` pins (D-19).
-  Raise `VERSION` and `RULES_HASH` there together with every install step in `.github/workflows/code.yml`.
+  Raise `VERSION` and `RULES_HASH` there together with the versions and checksums in `.github/scripts/install-checkers.sh`.
 - Each rule of `kuma check` has a code from K001 in `src/finding.rs`. A code never changes meaning, so a new rule gets the next free code.
 - Each rule has a test in `tests/check.rs` that breaks one valid store minimally and expects exactly one finding.
   The valid store itself must pass with no finding, so every rule has an accepted input and a rejected one.
@@ -79,6 +79,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
   They set `GIT_ALLOW_PROTOCOL=file:ssh`, so that no test asks GitHub for a release.
   Tests that commit set a git identity in the environment, because the cleared environment has none; this also keeps a developer's commit signing out.
 - A workflow installs each tool at a pinned version; `.github/scripts/install-pinned.sh` also verifies a SHA-256 checksum.
+  `.github/scripts/install-checkers.sh` holds the versions of rumdl and betterleaks for every system.
   Actions are pinned by commit hash, so a version bump changes the hash and the comment beside it.
 
 ## Items

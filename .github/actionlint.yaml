@@ -1,4 +1,5 @@
 self-hosted-runner:
-  # GitHub hosts this runner, but actionlint 1.7.12 does not know its label.
+  # GitHub hosts these runners, but actionlint 1.7.12 does not know their labels.
   labels:
     - ubuntu-26.04
+    - ubuntu-26.04-arm

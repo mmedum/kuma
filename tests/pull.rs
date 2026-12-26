@@ -4672,7 +4672,9 @@ fn version_names_the_newest_release_by_number() {
     m.kuma("one", &["version"])
         .is(0)
         .prints("\nKuma 900.10.0 is out.")
-        .prints("--tag v900.10.0 --locked");
+        .prints("--tag v900.10.0 --locked")
+        .prints("https://github.com/mmedum/kuma/releases/tag/v900.10.0 ")
+        .prints("`claude plugin update kuma@kuma`");
     fs::remove_dir_all(m.path("releases")).unwrap();
     m.kuma("one", &["version"])
         .is(2)
@@ -4687,7 +4689,9 @@ fn a_session_start_names_a_newer_release_and_looks_once_a_day() {
         "{OUT}900.1.0 is out, and this machine has {}. ",
         env!("CARGO_PKG_VERSION")
     );
-    assert!(m.start_on("2030-01-10").contains(&first));
+    let text = m.start_on("2030-01-10");
+    assert!(text.contains(&first), "{text}");
+    assert!(text.contains("/releases/tag/v900.1.0 "), "{text}");
     m.release(&["v900.2.0"]);
     let same_day = m.start_on("2030-01-10");
     assert!(same_day.contains(&first), "{same_day}");

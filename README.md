@@ -10,8 +10,18 @@ The program holds nothing about the person who uses it. Each user creates a stor
 
 `kuma` runs on Linux, macOS and Windows.
 
+With [Rust](https://rustup.rs):
+
 ```sh
-cargo install --path .
+cargo install --git https://github.com/mmedum/kuma --locked
+```
+
+Without Rust, download the program for your system from the [releases](https://github.com/mmedum/kuma/releases), and put it in a folder on `PATH`.
+macOS and Windows warn about it when a browser downloaded it, because it is not signed. On macOS, allow it under Privacy & Security in the system settings.
+This command of the [GitHub command line](https://cli.github.com) checks that the file comes from this repository:
+
+```sh
+gh attestation verify <file> --repo mmedum/kuma
 ```
 
 `kuma init` needs git with a name and an email for commits, and `kuma edit` needs `VISUAL` or `EDITOR` set.
@@ -153,6 +163,7 @@ just check    # Run the checks that need the tools above.
 just --list   # Show every recipe.
 ```
 
+[docs/release.md](docs/release.md) holds the steps of a release.
 The pre-commit hook runs the markdown check on every commit, the TOML check when a TOML file is staged, and the Rust checks when a Rust file is staged.
 GitHub Actions runs every check again, including typos, actionlint and cargo-deny.
 

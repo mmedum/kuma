@@ -727,6 +727,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-50 | [The file that is not pushed gets the next free name](#d-50-the-file-that-is-not-pushed-gets-the-next-free-name) | accepted |
 | D-51 | [Joined files that break a rule are corrected in the store](#d-51-joined-files-that-break-a-rule-are-corrected-in-the-store) | accepted |
 | D-52 | [A session start names a newer release](#d-52-a-session-start-names-a-newer-release) | accepted |
+| D-53 | [The tag of a release is made last](#d-53-the-tag-of-a-release-is-made-last) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1425,6 +1426,25 @@ Rejected:
 - The web interface of GitHub: it needs a client for the web in the program, and it limits the number of questions.
 
 Cost: GitHub sees the address of the machine about once a day, until `look_for_releases = false` stands in the settings. The look leaves the owner's git settings out, because they can add an account, so it finds a proxy or a certificate only in the settings of the system or in a variable such as `https_proxy` or `GIT_SSL_CAINFO`. Two sessions that start at the same moment can both ask. After a look that failed, the next one comes on the next day. The plugin has no number and follows the newest commit, so it can name a command that the newest release does not have.
+
+### D-53: The tag of a release is made last
+
+Status: accepted
+
+Every machine offers a release as soon as its tag exists (D-52), and a machine without Rust needs a finished program.
+A workflow that a person starts on `main` therefore takes the number from `Cargo.toml`, runs every test, builds the programs, tests each of them, and only then publishes a draft, which makes the tag.
+A run that fails leaves no tag, so its number stays free.
+GitHub locks the files and the tag of a published release, and proves which commit and workflow made each program.
+
+Rejected:
+
+- A tag that starts the workflow, as many projects do: a tag whose tests fail is already offered to every machine, and it blocks its number.
+- `cargo-dist`: its large workflow needs regular upgrades, for more kinds of installers than `kuma` needs.
+- Signing for macOS and Windows: Apple takes a fee each year, and Windows warns about a new signed program too.
+- A rule on GitHub that protects the tags too: the lock covers each tag of a release, and a tag pushed by mistake must be easy to remove.
+- A second approval on GitHub: the owner approves the release in the conversation, and one person would approve twice.
+
+Cost: macOS and Windows warn about a program that a browser downloaded. A release waits when GitHub has no free Mac. The Intel program for macOS is tested through Rosetta, not on an Intel Mac. Nothing builds a program for Windows on ARM.
 
 ## Known weak points
 

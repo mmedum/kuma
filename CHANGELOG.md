@@ -44,6 +44,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - Claude works each new thing into the pages that it matters for, names what contradicts, and saves a good answer as a topic page or as part of one.
 - `kuma --version` names the commit of the build, and `kuma version` also says whether a newer release exists.
 - Claude says at the start of a session when a newer release exists, and offers the update. `look_for_releases = false` in the settings turns it off.
+- Each release has finished programs for Linux, macOS and Windows, so an installation needs no Rust.
 - `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.
 
 [Unreleased]: https://github.com/mmedum/kuma/commits/main
