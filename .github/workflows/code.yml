@@ -2,6 +2,8 @@ name: code
 
 on:
   pull_request:
+  # The release workflow runs these jobs too.
+  workflow_call:
   push:
     branches: [main]
   schedule:
@@ -31,16 +33,8 @@ jobs:
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: just@1.60.0,tombi@1.12.2,typos@1.53.0,cargo-deny@0.22.3
-      - name: Install rumdl 0.4.4
-        run: >
-          .github/scripts/install-pinned.sh rumdl
-          https://github.com/rvben/rumdl/releases/download/v0.4.4/rumdl-v0.4.4-x86_64-unknown-linux-musl.tar.gz
-          790ee6380c6dc5488f66eb8bfdcf0148132641cd797db89f2b7ad75a950f88c0
-      - name: Install betterleaks 2.0.3
-        run: >
-          .github/scripts/install-pinned.sh betterleaks
-          https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_x64.tar.gz
-          08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac
+      - name: Install rumdl and betterleaks
+        run: .github/scripts/install-checkers.sh
       - name: Install actionlint 1.7.12
         run: >
           .github/scripts/install-pinned.sh actionlint
@@ -71,23 +65,7 @@ jobs:
         # The machine can come with an older stable, which only the update replaces.
         run: rustup update --no-self-update stable && rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install rumdl 0.4.4 and betterleaks 2.0.3 on macOS
-        if: runner.os == 'macOS'
-        run: |
-          .github/scripts/install-pinned.sh rumdl \
-            https://github.com/rvben/rumdl/releases/download/v0.4.4/rumdl-v0.4.4-aarch64-apple-darwin.tar.gz \
-            6ee1a1063538cc8d999634d050540ce52f9dc4b166fc667d140d5703bfd0ff92
-          .github/scripts/install-pinned.sh betterleaks \
-            https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_darwin_arm64.tar.gz \
-            66b4ee570aeb0a8183503c89f39c5f619a526756ddc07ceaf67e7903754b7fce
-      - name: Install rumdl 0.4.4 and betterleaks 2.0.3 on Windows
-        if: runner.os == 'Windows'
-        run: |
-          .github/scripts/install-pinned.sh rumdl \
-            https://github.com/rvben/rumdl/releases/download/v0.4.4/rumdl-v0.4.4-x86_64-pc-windows-msvc.zip \
-            30eff563102c7d9012294ca371e7230ffba347dc3f61a389a6ddcee57b31e519
-          .github/scripts/install-pinned.sh betterleaks \
-            https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_windows_x64.zip \
-            16a54819cfa171e42f71ff2814ae88c4bd6d29761b53d2c62b0d0b50f059b2f6
+      - name: Install rumdl and betterleaks
+        run: .github/scripts/install-checkers.sh
       # The other test files need Unix.
       - run: cargo test --all-features --locked --no-fail-fast ${{ runner.os == 'Windows' && '--lib --test platforms' || '' }}

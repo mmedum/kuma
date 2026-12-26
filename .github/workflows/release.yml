@@ -1,0 +1,184 @@
+name: release
+
+# docs/release.md says how to start a release.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release. Without it, the run only tests and builds.
+        type: boolean
+        default: false
+  pull_request:
+    # A change to one of these can break a release.
+    paths:
+      - .github/scripts/**
+      - .github/workflows/release.yml
+      - about.*
+      - build.rs
+      - Cargo.lock
+      - Cargo.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  # Two runs that publish would make the same draft.
+  group: release-${{ github.event_name == 'pull_request' && github.ref || inputs.publish && 'publish' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.notes.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the latest stable Rust
+        run: rustup update --no-self-update stable && rustup toolchain install && rustc --version
+      - name: Write the notes, and stop when the commit is not ready
+        id: notes
+        env:
+          MODE: ${{ inputs.publish && '--publish' || '' }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          mkdir texts
+          .github/scripts/release-notes.sh "$version" $MODE > texts/NOTES.md
+          cat texts/NOTES.md
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install cargo-about 0.9.3
+        run: >
+          .github/scripts/install-pinned.sh cargo-about
+          https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz
+          3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+      - name: Collect the licenses of the libraries
+        run: |
+          cargo about generate --locked --fail --output-file texts/LICENSES-LIBRARIES.txt about.hbs
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" texts/LICENSES-RUST.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: texts
+          path: texts
+          if-no-files-found: error
+          overwrite: true
+
+  # On a pull request, the code workflow runs by itself.
+  tests:
+    if: github.event_name != 'pull_request'
+    needs: check
+    uses: ./.github/workflows/code.yml
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-26.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-26.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-26
+          # The tests of this one run through Rosetta.
+          - target: x86_64-apple-darwin
+            os: macos-26
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+            # Windows does not come with the C runtime of Visual Studio.
+            rustflags: -C target-feature=+crt-static
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      # No cache here, because another run could have changed what it holds.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the latest stable Rust with the target
+        run: |
+          rustup update --no-self-update stable
+          rustup toolchain install
+          rustup target add "$TARGET"
+          rustc --version
+      - name: Install rumdl and betterleaks
+        run: .github/scripts/install-checkers.sh
+      # The tests run the same file that the archive gets.
+      - name: Build the program and test it
+        run: cargo test --release --locked --target "$TARGET" --test platforms
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: texts
+          path: texts
+      - name: Pack the program
+        run: |
+          name=kuma-v$VERSION-$TARGET
+          mkdir -p "dist/$name"
+          cp README.md LICENSE texts/LICENSES-* "dist/$name"
+          if [ "$RUNNER_OS" = Windows ]; then program=kuma.exe; else program=kuma; fi
+          cp "target/$TARGET/release/$program" "dist/$name"
+          shown=$("dist/$name/$program" --version)
+          echo "$shown"
+          case $shown in
+          "kuma $VERSION (${GITHUB_SHA:0:7}"*) ;;
+          *) echo "the program does not name version $VERSION and commit $GITHUB_SHA" >&2; exit 1 ;;
+          esac
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$name.zip" "$name"; else tar -czf "$name.tar.gz" "$name"; fi
+          rm -r "$name"
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-${{ matrix.target }}
+          path: dist
+          if-no-files-found: error
+          overwrite: true
+
+  # Only this job can write, and it runs no code of a library.
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [check, tests, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: texts
+          path: texts
+      - name: Write the checksums
+        working-directory: dist
+        run: |
+          sha256sum kuma-* > SHA256SUMS
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 5
+      - name: Prove which commit and workflow made the programs
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/kuma-*
+      - name: Publish
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: .github/scripts/publish-release.sh "$VERSION" texts/NOTES.md dist/*

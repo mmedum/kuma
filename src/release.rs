@@ -48,10 +48,10 @@ impl Release {
         (release.to_string() == text).then_some(release)
     }
 
-    /// The commands that bring this release to a machine.
+    /// What brings this release to a machine.
     pub fn update(self) -> String {
         format!(
-            "`cargo install --git {REPOSITORY} --tag v{self} --locked`, then `claude plugin marketplace update kuma` and `claude plugin update kuma@kuma`"
+            "`cargo install --git {REPOSITORY} --tag v{self} --locked`, or put the program from {REPOSITORY}/releases/tag/v{self} in the place of the old one when it came as a download, then `claude plugin marketplace update kuma` and `claude plugin update kuma@kuma`"
         )
     }
 }

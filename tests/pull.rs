@@ -4672,7 +4672,8 @@ fn version_names_the_newest_release_by_number() {
     m.kuma("one", &["version"])
         .is(0)
         .prints("\nKuma 900.10.0 is out.")
-        .prints("--tag v900.10.0 --locked");
+        .prints("--tag v900.10.0 --locked")
+        .prints("https://github.com/mmedum/kuma/releases/tag/v900.10.0 ");
     fs::remove_dir_all(m.path("releases")).unwrap();
     m.kuma("one", &["version"])
         .is(2)
