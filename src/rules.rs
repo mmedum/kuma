@@ -20,7 +20,7 @@ use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter::{self, FrontMatter, ParseError, Value};
 use crate::kind::{CommitmentState, Origin, Status, is_date};
 use crate::kinds::{FieldType, FileName, Kind, Lines, Order, Target};
-use crate::store::Place;
+use crate::store::{self, Place};
 
 /// The most lines that a page may hold, the field block included.
 pub const PAGE_LINES: usize = 500;
@@ -753,7 +753,7 @@ pub fn date_order(doc: &Document) -> Vec<Finding> {
             doc.finding(
                 field.line,
                 Rule::DateOrder,
-                format!("`updated` lies before `{key}`; set it to the day of the last change"),
+                format!("`updated` lies before `{key}`; correct the date that is wrong"),
             )
         })
         .collect()
@@ -999,7 +999,7 @@ pub fn core_too_long(doc: &Document) -> Vec<Finding> {
 }
 
 /// Every rule that reads one markdown file.
-pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 18] = [
+pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 19] = [
     field_block,
     not_utf8,
     missing_fields,
@@ -1016,6 +1016,7 @@ pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 18] = [
     duplicate_proposals,
     unknown_sections,
     date_order,
+    half_replacement,
     page_too_long,
     core_too_long,
 ];
@@ -1161,8 +1162,6 @@ pub struct Index {
     pub origins: BTreeMap<PathBuf, String>,
     /// Every item that waits for the owner's answer, or that the owner rejected.
     pub unconfirmed: BTreeSet<PathBuf>,
-    /// Every item with the status `current`.
-    pub current: BTreeSet<PathBuf>,
     /// Every raw file in `sources/`.
     pub raws: BTreeSet<PathBuf>,
     /// Every file, hidden ones included, which a dated line may name as its source.
@@ -1171,57 +1170,91 @@ pub struct Index {
     pub kinds: Vec<Rc<Kind>>,
 }
 
-/// K030: `status`, `replaces` and `replaced_by` contradict each other.
-///
-/// A proposed item may name a current one in `replaces`, because the old one holds until the
-/// owner's yes. A path that names no file is K006's.
-pub fn replacement(doc: &Document, index: &Index) -> Vec<Finding> {
+/// The status of `doc`, when its kind carries one.
+fn status(doc: &Document) -> Option<&str> {
+    doc.kind().filter(|kind| kind.status)?;
+    doc.front_matter.as_ref().ok()?.text("status")
+}
+
+/// The paths in the field `key` of `doc`, when its kind declares it as a path.
+fn paths_in<'a>(doc: &'a Document, key: &str) -> Vec<&'a Path> {
+    let declared = doc.kind().and_then(|kind| kind.field(key));
+    let (Some(FieldType::Path), Ok(fm)) =
+        (declared.map(|field| field.field_type), &doc.front_matter)
+    else {
+        return Vec::new();
+    };
+    match fm.get(key).map(|field| &field.value) {
+        Some(Value::Text(path)) => vec![Path::new(path)],
+        Some(Value::List(paths)) => paths.iter().map(Path::new).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// K030: an item names itself in `replaces` or `replaced_by`, or is `replaced` and names no item
+/// that took its place.
+pub fn half_replacement(doc: &Document) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };
-    let is_path = |key: &str| {
-        kind.field(key)
-            .is_some_and(|field| field.field_type == FieldType::Path)
-    };
-    let names = |key: &str, wanted: &dyn Fn(&Path) -> bool| match fm.get(key).map(|f| &f.value) {
-        Some(Value::Text(path)) => wanted(Path::new(path)),
-        Some(Value::List(paths)) => paths.iter().any(|path| wanted(Path::new(path))),
-        _ => false,
-    };
-    let status = kind.status.then(|| fm.text("status")).flatten();
-    let mut findings = Vec::new();
-    let mut add = |key: &str, message: String| {
+    let finding = |key: &str, message: String| {
         let line = fm.get(key).map_or(1, |field| field.line);
-        findings.push(doc.finding(line, Rule::Replacement, message));
+        doc.finding(line, Rule::Replacement, message)
     };
-    for key in ["replaces", "replaced_by"] {
-        if is_path(key) && names(key, &|path| path == doc.path) {
-            add(key, format!("`{key}` names the item itself"));
-        }
-    }
-    if status == Some("replaced") && is_path("replaced_by") && !names("replaced_by", &|_| true) {
-        add(
+    let mut findings: Vec<Finding> = ["replaces", "replaced_by"]
+        .into_iter()
+        .filter(|key| paths_in(doc, key).contains(&doc.path.as_path()))
+        .map(|key| finding(key, format!("`{key}` names the item itself")))
+        .collect();
+    let names_new = kind
+        .field("replaced_by")
+        .is_some_and(|field| field.field_type == FieldType::Path);
+    if status(doc) == Some("replaced") && names_new && paths_in(doc, "replaced_by").is_empty() {
+        findings.push(finding(
             "status",
-            "a replaced item names the item that replaces it in `replaced_by`".to_owned(),
-        );
+            "a replaced item names the item that took its place in `replaced_by`".to_owned(),
+        ));
     }
-    // A target that the field does not accept is K006's.
-    let still_current = |path: &Path| {
-        let found = match index.places.get(path) {
-            Some(Place::Item(position)) => index.kinds.get(*position).map(Rc::as_ref),
-            _ => None,
-        };
-        let accepted = kind
-            .field("replaces")
-            .is_some_and(|field| accepts(&field.target, kind, found, false));
-        path != doc.path && accepted && index.current.contains(path)
-    };
-    if status == Some("current") && is_path("replaces") && names("replaces", &still_current) {
-        add(
-            "replaces",
-            "the item in `replaces` is still `current`; set it to `replaced`, with `replaced_by`"
-                .to_owned(),
-        );
+    findings
+}
+
+/// K030: an item is `current` although another `current` item names it in `replaces`.
+///
+/// The finding stands in the old item, so that `kuma new` can create the new one first. A proposed
+/// item may name a current one, because the old one holds until the owner's yes.
+pub fn two_current(docs: &[Document]) -> Vec<Finding> {
+    let current: BTreeMap<&Path, &Document> = docs
+        .iter()
+        .filter(|doc| status(doc) == Some("current"))
+        .map(|doc| (doc.path.as_path(), doc))
+        .collect();
+    let mut findings = Vec::new();
+    for new in current.values() {
+        for old in paths_in(new, "replaces") {
+            let Some(old) = current.get(old).filter(|old| old.path != new.path) else {
+                continue;
+            };
+            // A target of another kind is K006's.
+            let accepted = match (new.kind(), old.kind()) {
+                (Some(kind), found) => kind
+                    .field("replaces")
+                    .is_some_and(|field| accepts(&field.target, kind, found, false)),
+                _ => false,
+            };
+            if !accepted {
+                continue;
+            }
+            let fields = old.front_matter.as_ref().ok();
+            let line = fields.and_then(|fields| fields.get("status"));
+            findings.push(old.finding(
+                line.map_or(1, |field| field.line),
+                Rule::Replacement,
+                format!(
+                    "this item and `{}`, which replaces it, are both `current`; one of them takes another status",
+                    store::portable(&new.path).display()
+                ),
+            ));
+        }
     }
     findings
 }

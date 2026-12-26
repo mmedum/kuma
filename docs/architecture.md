@@ -496,7 +496,7 @@ The command and the check follow these rules:
 - The review queue is the set of `proposed` items.
 - `rejected` means that the owner said no to a proposed item. It needs a yes to be `current` again, and so does a `replaced` item.
 - A proposed item that a corrected one takes the place of goes to `replaced`, with `--withdraw`.
-- An item with the status `replaced` names the item that took its place in `replaced_by`, and no item names itself.
+- An item with the status `replaced` names the item that took its place in `replaced_by`, when its kind has that field, and no item names itself.
 - The item that a `current` one names in `replaces` is not `current` itself. A proposed item may name a current one, because the old one holds until the owner's yes.
 
 `kuma check` refuses an item that breaks one of the last two rules.
@@ -669,7 +669,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
 - `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
-- Paths in fields, the status of the item that another one replaces, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
+- Paths in fields, two current versions of one item, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
 - A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. Claude makes that item and moves the lines, and `kuma save` checks that no line is lost (D-28).
 
@@ -1454,7 +1454,7 @@ Cost: macOS and Windows warn about a program that a browser downloaded. A releas
 Status: accepted
 
 The rules for dated lines, commitments and linked text find a section by the text of its `##` heading.
-Under a misspelled heading, such as "Agred", none of them runs, and nothing says so.
+Under a misspelled heading, such as "Agree" for "Agreed", none of them runs, and nothing says so.
 `kuma check` therefore refuses a `##` heading that the kind does not declare, and names the ones that it does.
 A kind without sections, such as `history` and `source`, takes every heading.
 

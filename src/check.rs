@@ -135,7 +135,6 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
         findings.extend(rules::missing_note_links(doc, &index));
         findings.extend(linked::unlinked_text(doc, &index));
         findings.extend(rules::history_origin(doc, &index));
-        findings.extend(rules::replacement(doc, &index));
     }
     for raw in raws.iter().filter(|raw| is_selected(&raw.path)) {
         files_checked += 1;
@@ -145,6 +144,7 @@ pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Err
         }
     }
     findings.extend(rules::raw_links(&documents, &raws));
+    findings.extend(rules::two_current(&documents));
     findings.extend(
         texts
             .iter()
@@ -311,14 +311,6 @@ fn index(documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
                 let fields = doc.front_matter.as_ref().ok();
                 let status = fields.and_then(|fields| fields.text("status"));
                 matches!(status, Some("proposed" | "set-aside" | "rejected"))
-            })
-            .map(|doc| doc.path.clone())
-            .collect(),
-        current: documents
-            .iter()
-            .filter(|doc| {
-                let fields = doc.front_matter.as_ref().ok();
-                fields.and_then(|fields| fields.text("status")) == Some("current")
             })
             .map(|doc| doc.path.clone())
             .collect(),

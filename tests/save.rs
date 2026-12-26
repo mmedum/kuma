@@ -1369,6 +1369,59 @@ fn an_answer_that_the_change_does_not_show_is_refused() {
 }
 
 #[test]
+fn a_heading_of_a_kind_without_sections_counts_as_words() {
+    let fixture = Fixture::without_remote();
+    let definition = fixture.read("kinds/fact.toml");
+    let fields = definition.split("[[sections]]").next().unwrap();
+    fixture.write("kinds/fact.toml", fields);
+    let template = fixture.read("kinds/fact.md");
+    let block = template.split("\n## ").next().unwrap();
+    fixture.write("kinds/fact.md", block);
+    let (code, stdout, stderr) = fixture.save(&["kinds/fact.toml", "kinds/fact.md"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+
+    let fact = fixture.new_item("fact", "Oak", &[]);
+    let base = fixture.read(&fact);
+    // Nothing stands below the heading, so only its own words change.
+    let page = |heading: &str| format!("{base}\nOak\n\n## {heading}\n");
+    let (allowed, forbidden) = (page("Allowed above"), page("Forbidden above"));
+    fixture.write(&fact, &allowed);
+    let (code, stdout, stderr) = fixture.save(&[&fact]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write(&fact, &forbidden);
+    let (code, stdout, _) = fixture.save(&[&fact]);
+    assert_eq!(code, Some(1), "{stdout}");
+    let (code, stdout, stderr) = fixture.save(&[&fact, "--yes", &fact]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_new_version_of_a_fact_is_created_first_and_saved_with_the_old_one() {
+    let fixture = Fixture::new();
+    let old = fixture.new_item("fact", "Shoe size", &[]);
+    assert_eq!(fixture.save(&[&old]).0, Some(0));
+    let new = fixture.new_item("fact", "New shoe size", &[&format!("replaces={old}")]);
+
+    // Two current versions are no fact.
+    let head = fixture.head();
+    let (code, stdout, _) = fixture.save(&[&new]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with(&format!("{old}:")) && stdout.contains("[K030]"),
+        "{stdout}"
+    );
+    assert_eq!(fixture.head(), head);
+
+    let replaced = fixture
+        .read(&old)
+        .replace("status: current", "status: replaced")
+        .replace("replaced_by:", &format!("replaced_by: {new}"));
+    fixture.write(&old, &replaced);
+    let (code, stdout, stderr) = fixture.save(&[&new, &old]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
 fn a_status_that_leaves_proposed_needs_an_answer() {
     let cases = [
         ("current", &[][..], Some(1)),
