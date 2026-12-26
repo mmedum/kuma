@@ -4043,6 +4043,41 @@ fn a_new_name_is_one_that_nobody_holds() {
 }
 
 #[test]
+fn a_new_name_is_not_one_that_both_machines_deleted() {
+    let second = "people/jane-doe-2.md";
+    let m = Machines::with(&[(second, &page("Jane Doe", &[], &[]))]);
+    let (jane, _) = two_janes(&m, "- 2030-01-07 | Built the shed. | owner");
+    m.save("two", &[(second, "")], &[]).is(0);
+    m.save("one", &[(second, ""), (JANE, &jane)], &[]).is(0);
+    assert_eq!(m.read("one", "people/jane-doe-3.md"), jane);
+    assert!(!m.path("one").join(second).exists());
+}
+
+#[test]
+fn a_new_name_is_announced_before_the_file_has_it() {
+    let (m, _) = broken();
+    let kim = "people/kim-poe.md";
+    let line = |name: &str| {
+        page(
+            "Kim Poe",
+            &[],
+            &[&format!("- 2030-01-07 | By {name}. | owner")],
+        )
+    };
+    m.save("two", &[(kim, &line("two"))], &[]).is(0);
+    let name = "gets the name people/kim-poe-2.md; ";
+    let later = format!("{name}it has that name once the changes of both machines are joined\n");
+    m.save("one", &[(kim, &line("one"))], &[])
+        .is(3)
+        .prints(&later);
+    assert_eq!(m.read("one", kim), line("one"));
+    m.kuma("one", &["sync", "--join"])
+        .is(1)
+        .prints(&format!("{name}read both, "));
+    assert_eq!(m.read("one", "people/kim-poe-2.md"), line("one"));
+}
+
+#[test]
 fn three_machines_keep_their_items_of_one_name() {
     let m = Machines::with(&[]);
     m.git(".", &["clone", "-q", "remote.git", "three"]);
@@ -4088,6 +4123,31 @@ fn a_raw_file_follows_its_item_to_the_new_name() {
         );
         m.kuma("one", &["check"]).is(0);
     }
+}
+
+#[test]
+fn a_raw_file_gets_another_name_also_when_its_item_keeps_its_own() {
+    let m = Machines::with(&[]);
+    let raw = "sources/2030-01-10-note.txt";
+    for (name, item) in [("two", "two"), ("one", "mine")] {
+        let file = m.path(&format!("{name}.txt"));
+        fs::write(&file, name).unwrap();
+        let args = ["new", "source", "--title", "Note", "--origin", "owner"];
+        let file = ["--summary", "A note.", "--file", file.to_str().unwrap()];
+        m.kuma(name, &[&args[..], &file].concat()).is(0);
+        let item = format!("sources/2030-01-10-{item}.md");
+        let made = m.path(name).join("sources/2030-01-10-note.md");
+        fs::rename(made, m.path(name).join(&item)).unwrap();
+        m.kuma(name, &["save", &item, raw]).is(0);
+    }
+    assert_eq!(m.read("one", raw), "two");
+    assert_eq!(m.read("one", "sources/2030-01-10-note-2.txt"), "one");
+    let item = m.read("one", "sources/2030-01-10-mine.md");
+    assert!(
+        item.contains("\nfile: sources/2030-01-10-note-2.txt\n"),
+        "{item}"
+    );
+    assert_eq!(m.head("one"), m.remote());
 }
 
 /// A history item of Jane Doe.
@@ -4218,6 +4278,15 @@ fn an_unsaved_link_to_a_file_without_its_name_yet_stops_the_pull() {
             .says("save people/john-roe.md first");
     }
     assert_eq!(m.remote(), remote);
+    // The last save of this file holds the link, and the edit takes it out.
+    m.git("one", &["remote", "set-url", "origin", "nowhere"]);
+    m.kuma("one", &["save", JOHN]).is(3);
+    m.git("one", &["remote", "set-url", "origin", "../remote.git"]);
+    m.write("one", JOHN, &page("John Roe", &[], &[]));
+    m.kuma("one", &["sync"])
+        .is(3)
+        .says("save people/john-roe.md first");
+    assert_eq!(m.remote(), remote);
     assert_eq!(m.read("one", JANE), jane);
     m.save("one", &[(JOHN, &john)], &[]).is(0);
     assert_eq!(
@@ -4276,6 +4345,8 @@ fn a_file_of_the_other_machine_is_corrected_in_the_store() {
     assert_eq!(m.status("one"), "");
     let note = "The saves of two machines are joined here and not pushed.";
     m.kuma("one", &["start"]).is(0).prints(note);
+    let edit = m.kuma_with("one", &[("EDITOR", "true")], &["edit"]).is(0);
+    assert_eq!(edit.err, format!("kuma edit: {HELD}\n"));
 
     // Neither a sync nor the save of another file pushes the broken page.
     m.kuma("one", &["sync"]).is(1).says(HELD);
@@ -4309,6 +4380,51 @@ fn a_correction_waits_while_the_other_machine_saves_more() {
     let jane = jane.replace("[John Roe](john-roe.md)", "John Roe");
     m.save("one", &[(JANE, &jane)], &[]).is(0);
     assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn no_broken_page_is_pushed_from_joined_files_that_wait() {
+    // The page of this machine links to one that the other machine deleted.
+    let linked = page(
+        "Jane Doe",
+        &[],
+        &["- 2030-01-07 | Met [John](john-roe.md). | owner"],
+    );
+    let m = Machines::with(&[(JOHN, &page("John Roe", &[], &[]))]);
+    m.save("two", &[(JOHN, "")], &[]).is(0);
+    m.save("one", &[(JANE, &linked)], &[]).is(3);
+    let remote = m.remote();
+    m.kuma("one", &["sync", "--join"]).is(1).says(HELD);
+    m.kuma("one", &["sync"]).is(1).says(HELD);
+    assert_eq!(m.remote(), remote);
+
+    // A second join brings back a link that the first side of the first join held too.
+    let (kim, lee) = ("people/kim-poe.md", "people/lee-fox.md");
+    let plain = linked.replace("[John](john-roe.md)", "John");
+    let friend = page(
+        "Kim Poe",
+        &[],
+        &["- 2030-01-07 | Met [Lee](lee-fox.md). | owner"],
+    );
+    let m = Machines::with(&[
+        (JOHN, &page("John Roe", &[], &[])),
+        (lee, &page("Lee Fox", &[], &[])),
+        (JANE, &linked),
+    ]);
+    m.save("two", &[(JANE, &plain), (kim, &friend)], &[]).is(0);
+    m.save("one", &[(lee, "")], &[]).is(3);
+    m.kuma("one", &["sync", "--join"]).is(1).says(HELD);
+    m.save("two", &[(JANE, &linked)], &[]).is(0);
+    let remote = m.remote();
+    let friend = friend.replace("[Lee](lee-fox.md)", "Lee");
+    m.save("one", &[(kim, &friend), (JOHN, "")], &[]).is(3);
+    for args in [&["sync", "--join"][..], &["sync"]] {
+        m.kuma("one", args)
+            .is(1)
+            .prints("people/jane-doe.md:26:")
+            .says(HELD);
+        assert_eq!(m.remote(), remote);
+    }
 }
 
 #[test]
@@ -4346,6 +4462,36 @@ fn only_a_rule_that_a_save_can_correct_brings_the_files_into_the_store() {
     let run = m.kuma("one", &["sync", "--join"]).is(1).prints("[K010]");
     assert!(!run.err.contains("--join"), "{}", run.err);
     assert_eq!(m.head("one"), head);
+
+    // So do hidden characters.
+    let m = Machines::with(&[]);
+    m.commit("two", &[("hot.md", &m.core("A\u{202e}B"))], "By hand");
+    m.git("two", &["push", "-q"]);
+    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
+        .is(3);
+    let head = m.head("one");
+    let run = m.kuma("one", &["sync", "--join"]).is(1).prints("[K026]");
+    assert!(!run.err.contains("--join"), "{}", run.err);
+    assert_eq!(m.head("one"), head);
+
+    // A secret that the owner's settings allow with a warning stops nothing.
+    let m = Machines::with(&[(JOHN, &page("John Roe", &[], &[]))]);
+    m.save("one", &[(".kuma.toml", &warns)], &["--confirm"])
+        .is(0);
+    m.kuma("two", &["sync"]).is(0);
+    let jane = page(
+        "Jane Doe",
+        &[],
+        &["- 2030-01-07 | Met [John](john-roe.md). | owner"],
+    );
+    let core = m.core(&fake_token());
+    m.save("two", &[(JANE, &jane), ("hot.md", &core)], &[])
+        .is(0);
+    m.save("one", &[(JOHN, "")], &[]).is(3);
+    m.kuma("one", &["sync", "--join"])
+        .is(1)
+        .prints("[K010]")
+        .says(HELD);
 }
 
 #[test]
@@ -4378,11 +4524,27 @@ fn answers_and_a_correction_settle_a_join_together() {
     let jane = |path: &str| {
         page("Jane Doe", &[], &[]).replace("rests_on: []", &format!("rests_on: [{path}]"))
     };
-    m.save("two", &[(JOHN, ""), (JANE, &jane(JANE))], &[]).is(0);
+    let kim = ("people/kim-poe.md", &*page("Kim Poe", &[], &[]));
+    m.save("two", &[(JOHN, ""), (JANE, &jane(JANE)), kim], &[])
+        .is(0);
     m.save("one", &[(JANE, &jane(JOHN))], &[]).is(3);
     let remote = m.remote();
     let keys = m.kuma("one", &["sync"]).is(1).keys();
-    m.kuma("one", &["sync", "--this", &keys[0], "--join"])
+    // The next command holds the answer, because kuma forgot it.
+    m.kuma("one", &["sync", "--this", &keys[0]])
+        .is(1)
+        .prints("people/jane-doe.md:9: [K006]")
+        .says(&format!(
+            "; run kuma sync --this {} --join to correct",
+            keys[0]
+        ));
+
+    // An answer stays when the store folder cannot change.
+    let people = m.path("one/people");
+    fs::set_permissions(&people, fs::Permissions::from_mode(0o555)).unwrap();
+    m.kuma("one", &["sync", "--this", &keys[0], "--join"]).is(3);
+    fs::set_permissions(&people, fs::Permissions::from_mode(0o755)).unwrap();
+    m.kuma("one", &["sync", "--join"])
         .is(1)
         .prints("people/jane-doe.md:9: [K006]")
         .says(HELD);

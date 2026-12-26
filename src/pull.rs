@@ -326,15 +326,11 @@ fn can_be_corrected(found: &Checked) -> bool {
         && !errors.any(|error| error.severity == Severity::Error && is_never(error.rule))
 }
 
-/// The merges of this machine that the last fetch or push did not find on the remote, the oldest
-/// first. `kuma` pushes a merge before it moves the store folder, unless the joined files break a
+/// The merges of this machine that the last fetch or push did not find on the remote. `kuma` pushes a merge before it moves the store folder, unless the joined files break a
 /// rule.
 fn unpushed_merges(store: &Path, other: &str, this: &str) -> Result<Vec<String>, Error> {
     let range = format!("{other}..{this}");
-    let merges = git_ok(
-        store,
-        ["rev-list", "--merges", "--topo-order", "--reverse", &range],
-    )?;
+    let merges = git_ok(store, ["rev-list", "--merges", &range])?;
     Ok(merges.lines().map(str::to_owned).collect())
 }
 
@@ -344,14 +340,15 @@ pub(crate) fn is_held(store: &Path) -> Result<bool, Error> {
 }
 
 /// The files to check before the push of joined files that broke a rule: each one that differs from
-/// either side. None when this machine joined nothing that waits.
+/// a side of a merge that waits. None when this machine joined nothing that waits.
 fn held(store: &Path, other: &str, this: &str) -> Result<BTreeSet<PathBuf>, Error> {
-    let merges = unpushed_merges(store, other, this)?;
-    let Some(oldest) = merges.first() else {
-        return Ok(BTreeSet::new());
-    };
-    let mut files = changed(store, &format!("{oldest}^1"), this)?;
-    files.extend(changed(store, other, this)?);
+    let mut files = BTreeSet::new();
+    // A later merge can bring back a version that a side of an earlier one had.
+    for merge in unpushed_merges(store, other, this)? {
+        for side in git_ok(store, ["rev-parse", &format!("{merge}^@")])?.lines() {
+            files.extend(changed(store, side, this)?);
+        }
+    }
     Ok(files)
 }
 

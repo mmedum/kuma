@@ -607,7 +607,7 @@ The file with the error can be one that this side does not hold, so no save on t
 
 `kuma sync --join` moves the store folder to the merge and pushes nothing (D-51). Claude corrects the files there, and the next save checks and pushes.
 
-- It holds back every push until the joined files pass. A merge commit that is not on the remote marks this state, so no file has to remember it. Before the push, `kuma` checks each file that differs from either side again.
+- It holds back every push until the joined files pass. A merge commit that is not on the remote marks this state, so no file has to remember it. Before the push, `kuma` checks each file that differs from a side of such a merge again.
 - It does so only for an error that a save can correct. A question, a proposal or a forgotten line that would come back, a secret and hidden characters stop the merge as before.
 - When the other machine pushes meanwhile, the next pull joins its saves too, and the check still covers the files of the first merge.
 - `kuma start` says that joined files wait.

@@ -403,7 +403,7 @@ fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
     };
     let problem = match pull::pull(&store) {
         Ok(pull) => {
-            print_pull(&pull.found, &pull.renamed);
+            print_pull(&pull.found, &pull.renamed, &pull.sync);
             match pull.sync {
                 Sync::Failed(message) | Sync::Behind(message) => Some(message),
                 Sync::Unsettled(message) => Some(format!("{message}; {UNSETTLED}")),
@@ -459,13 +459,20 @@ fn run_sync(
             renamed,
             can_hold,
         }) => {
-            print_pull(&found, &renamed);
+            print_pull(&found, &renamed, &sync);
             if let Sync::Unsettled(message) = &sync {
                 print_questions(&questions);
                 let next = if can_hold {
-                    "; run kuma sync --join to correct the joined files in the store"
+                    // The join forgot the answers, because it broke a rule.
+                    let answers = questions.iter().filter_map(|question| {
+                        Some(format!(" {} {}", question.answer?.option(), question.key))
+                    });
+                    format!(
+                        "; run kuma sync{} --join to correct the joined files in the store",
+                        answers.collect::<String>()
+                    )
                 } else {
-                    ""
+                    String::new()
                 };
                 eprintln!(
                     "kuma sync: {message}; nothing was pushed, the commits stay local and the store folder did not change{next}"
@@ -733,7 +740,7 @@ fn run_save(
             renamed,
             ..
         })) => {
-            print_pull(&found, &renamed);
+            print_pull(&found, &renamed, &sync);
             eprintln!("kuma save: nothing to do{}", sync_note(&sync));
             sync_code(&sync)
         }
@@ -750,7 +757,7 @@ fn run_save(
                 },
         }) => {
             print_checked(&checked);
-            print_pull(&found, &renamed);
+            print_pull(&found, &renamed, &sync);
             let what = match files.len() {
                 0 => "the record".to_owned(),
                 1 => "1 file".to_owned(),
@@ -905,11 +912,17 @@ fn print_checked(checked: &Checked) {
     }
 }
 
-fn print_pull(found: &Checked, renamed: &BTreeMap<PathBuf, PathBuf>) {
+fn print_pull(found: &Checked, renamed: &BTreeMap<PathBuf, PathBuf>, sync: &Sync) {
     print_checked(found);
+    // Until then, the store folder holds the file under its old name.
+    let next = if matches!(sync, Sync::Pushed | Sync::Held) {
+        "read both, and when they are about the same, write everything on one page"
+    } else {
+        "it has that name once the changes of both machines are joined"
+    };
     for (old, new) in renamed {
         println!(
-            "{}: another machine saved another file under this name, so the one of this machine gets the name {}; read both, and when they are about the same, write everything on one page",
+            "{}: another machine saved another file under this name, so the one of this machine gets the name {}; {next}",
             old.display(),
             new.display()
         );
