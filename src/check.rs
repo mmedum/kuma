@@ -77,8 +77,8 @@ impl std::error::Error for Error {}
 ///
 /// `selected` names the files for the rules that read one file, as paths from the store root;
 /// `None` means every file. A hidden file is read for the never rules only. Paths in fields, the
-/// sources of dated lines, the links of linked text and the links between source items and raw files
-/// are always checked in the whole store.
+/// sources of dated lines, the links of linked text, the links between source items and raw files,
+/// and two current versions of one item are always checked in the whole store.
 pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
     let never_settings = never::read(store_dir)
         .map_err(|message| Error::Never(store_dir.join(STORE_FILE), message))?;

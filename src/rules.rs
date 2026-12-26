@@ -1212,7 +1212,8 @@ pub fn half_replacement(doc: &Document) -> Vec<Finding> {
     if status(doc) == Some("replaced") && names_new && paths_in(doc, "replaced_by").is_empty() {
         findings.push(finding(
             "status",
-            "a replaced item names the item that took its place in `replaced_by`".to_owned(),
+            "a replaced item names the item that took its place in `replaced_by`; when there is none, delete this item, or ask the owner which status it takes"
+                .to_owned(),
         ));
     }
     findings

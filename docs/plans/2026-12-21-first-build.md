@@ -100,7 +100,7 @@ Past about 30 kinds, the start of a session loads only the names and the cues (D
 |---|---|
 | `type` | It never changes. |
 | `created` | It never changes. |
-| `updated` | The date of the last change to the body or to a field other than `verified`. |
+| `updated` | The date of the last change to the item, `verified` included. |
 | `origin` | It never changes. |
 
 `kuma save` sets `updated`.

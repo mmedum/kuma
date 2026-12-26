@@ -669,7 +669,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
 - `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
 - Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
-- Paths in fields, two current versions of one item, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a removal breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
+- Paths in fields, two current versions of one item, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a change to one file breaks them in files that did not change. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
 - A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. Claude makes that item and moves the lines, and `kuma save` checks that no line is lost (D-28).
 
@@ -1485,6 +1485,7 @@ The limits of the protection are in [Security](security.md#what-kuma-does-not-pr
 - No study compares these choices for a store that an agent maintains for one person.
 - The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. The merge (D-36) joins the commits of two machines, not two edits in one working folder. This is accepted for the first version.
 - The other machine does not see that a conflict waits, and can contradict an answer that waits.
+- When two machines each replace the same item, both new items stay `current`, and `kuma check` does not name them. The question of the merge shows only the two paths in `replaced_by`.
 - A clean merge can hold an unmarked line twice, and `kuma` does not notice. This includes a check that two machines moved to different days.
 - Nothing tells whether Claude looked before it set the next day of a check.
 - An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.
