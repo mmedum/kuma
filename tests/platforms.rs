@@ -34,6 +34,7 @@ fn run(home: &Path, vars: &[(&str, &str)], args: &[&str]) -> Output {
         .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, home)
         .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ALLOW_PROTOCOL", "file:ssh")
         .env("GIT_AUTHOR_NAME", "Kuma Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
         .env("GIT_COMMITTER_NAME", "Kuma Test")

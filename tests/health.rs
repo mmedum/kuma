@@ -71,6 +71,7 @@ impl Fixture {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", self.home.path())
             .env("TZ", "UTC")
+            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
             .env("GIT_AUTHOR_NAME", "Kuma Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
             .env("GIT_COMMITTER_NAME", "Kuma Test")

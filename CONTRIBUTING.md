@@ -6,7 +6,7 @@ Report a vulnerability as [SECURITY.md](SECURITY.md) says, not in an issue.
 
 ## Report a bug
 
-Give the commit of `kuma`, the command, its output and its exit code.
+Give the output of `kuma --version`, the command, its output and its exit code.
 Use a made-up store and fake tokens, because issues are public and a store is private.
 
 ## Make a change

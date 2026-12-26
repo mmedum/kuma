@@ -42,6 +42,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma health` prints what to look at in the whole store and what changed since the last check, which `kuma save --checked` records. Allow `Bash(kuma health *)`.
 - Claude asks about an open proposal at most once in a session, and only when it fits the work.
 - Claude works each new thing into the pages that it matters for, names what contradicts, and saves a good answer as a topic page or as part of one.
+- `kuma --version` names the commit of the build, and `kuma version` also says whether a newer release exists.
+- Claude says at the start of a session when a newer release exists, and offers the update. `look_for_releases = false` in the settings turns it off.
 - `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.
 
 [Unreleased]: https://github.com/mmedum/kuma/commits/main

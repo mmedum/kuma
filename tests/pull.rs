@@ -82,7 +82,8 @@ impl Machines {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", self.home.path())
             .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_SYSTEM", self.path("system"))
+            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
             .env("GIT_AUTHOR_NAME", "Kuma Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
             .env("GIT_COMMITTER_NAME", "Kuma Test")
@@ -4608,4 +4609,208 @@ fn answers_and_a_correction_settle_a_join_together() {
     m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
         .is(0);
     assert_eq!(m.head("one"), m.remote());
+}
+
+// The look for a newer release of kuma.
+
+/// The start of the line about a newer release in the text of a session start.
+const OUT: &str = "- Kuma ";
+
+impl Machines {
+    /// Makes a repository with `tags` answer in the place of the one on GitHub.
+    fn release(&self, tags: &[&str]) {
+        if !self.path("releases").exists() {
+            self.git(".", &["init", "-q", "releases"]);
+            self.git("releases", &["commit", "-q", "--allow-empty", "-m", "One"]);
+            let setting = format!("url.{}.insteadOf", self.path("releases").display());
+            let github = "https://github.com/mmedum/kuma";
+            self.git(".", &["config", "--system", &setting, github]);
+        }
+        for tag in tags {
+            self.git("releases", &["tag", tag]);
+        }
+    }
+
+    /// What the hook for the core prints on `day`.
+    fn start_on(&self, day: &str) -> String {
+        self.kuma_with("one", &[("KUMA_TODAY", day)], &["start", "core"])
+            .is(0)
+            .out
+    }
+}
+
+#[test]
+fn the_version_names_the_commit_of_the_build() {
+    let m = Machines::with(&[]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The hook of this repository tests a copy of the index, which has no commit.
+    let expected = if root.join(".git").exists() {
+        let log = Command::new("git")
+            .current_dir(root)
+            .args(["log", "-1", "--no-show-signature", "--format=%h, %cs"])
+            .output()
+            .unwrap();
+        let commit = String::from_utf8(log.stdout).unwrap();
+        format!("kuma {} ({})\n", env!("CARGO_PKG_VERSION"), commit.trim())
+    } else {
+        format!("kuma {}\n", env!("CARGO_PKG_VERSION"))
+    };
+    let mut command = m.command(env!("CARGO_BIN_EXE_kuma"), ".");
+    let output = command.arg("--version").output().unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+#[test]
+fn version_names_the_newest_release_by_number() {
+    let m = Machines::with(&[]);
+    m.release(&["v0.0.1", concat!("v", env!("CARGO_PKG_VERSION"))]);
+    m.kuma("one", &["version"])
+        .is(0)
+        .prints("\nNo newer release exists.\n");
+    // A test version and a tag of another kind are no release.
+    m.release(&["v900.9.0", "v900.10.0", "v901.0.0-rc.1", "v902", "x903.0.0"]);
+    m.kuma("one", &["version"])
+        .is(0)
+        .prints("\nKuma 900.10.0 is out.")
+        .prints("--tag v900.10.0 --locked");
+    fs::remove_dir_all(m.path("releases")).unwrap();
+    m.kuma("one", &["version"])
+        .is(2)
+        .says("cannot look for a newer release");
+}
+
+#[test]
+fn a_session_start_names_a_newer_release_and_looks_once_a_day() {
+    let m = Machines::with(&[]);
+    m.release(&["v900.1.0"]);
+    let first = format!(
+        "{OUT}900.1.0 is out, and this machine has {}. ",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(m.start_on("2030-01-10").contains(&first));
+    m.release(&["v900.2.0"]);
+    let same_day = m.start_on("2030-01-10");
+    assert!(same_day.contains(&first), "{same_day}");
+    let next_day = m.start_on("2030-01-11");
+    assert!(next_day.contains("- Kuma 900.2.0 is out"), "{next_day}");
+    // A look that fails keeps what an earlier one found.
+    fs::remove_dir_all(m.path("releases")).unwrap();
+    let failed = m.start_on("2030-01-12");
+    assert!(failed.contains("- Kuma 900.2.0 is out"), "{failed}");
+}
+
+#[test]
+fn a_session_start_is_silent_without_a_newer_release() {
+    let m = Machines::with(&[]);
+    // Nothing answers yet, because the tests refuse the protocol of GitHub.
+    let text = m.start_on("2030-01-10");
+    assert!(!text.contains(OUT), "{text}");
+    m.release(&[concat!("v", env!("CARGO_PKG_VERSION"))]);
+    let text = m.start_on("2030-01-11");
+    assert!(!text.contains(OUT), "{text}");
+}
+
+#[test]
+fn a_setting_turns_the_look_for_a_release_off() {
+    let m = Machines::with(&[]);
+    m.release(&["v900.1.0"]);
+    for (setting, looks) in [
+        ("look_for_releases = false\n", false),
+        // Settings that cannot be read may hold the same wish.
+        ("look_for_releases = 0\n", false),
+        ("look_for_releases = true\n", true),
+        // The release that the line above found stays unnamed.
+        ("look_for_releases = false\n", false),
+    ] {
+        m.write(".", ".config/kuma/config.toml", setting);
+        let text = m.start_on("2030-01-10");
+        assert_eq!(text.contains(OUT), looks, "{setting}{text}");
+    }
+}
+
+#[test]
+fn a_slow_look_for_a_release_ends_before_the_hook() {
+    let m = Machines::with(&[]);
+    let path = m.git_that("*' ls-remote '*|*' fetch '*", "exec sleep 30");
+    // The fetch is slow too, and each may take 3 seconds.
+    let begin = std::time::Instant::now();
+    let run = m.kuma_with("one", &[("PATH", &path)], &["start", "core"]);
+    let run = run.is(0).prints("\nThe core page,");
+    assert!(!run.out.contains(OUT), "{}", run.out);
+    let took = begin.elapsed().as_secs();
+    assert!((3..6).contains(&took), "{took} seconds");
+}
+
+#[test]
+fn the_look_for_a_release_leaves_the_settings_of_the_owner_out() {
+    let m = Machines::with(&[]);
+    m.release(&["v900.1.0"]);
+    for temp in [m.path("one").to_str().unwrap(), ""] {
+        m.kuma_with("one", &[("TMPDIR", temp)], &["version"])
+            .is(0)
+            .prints("Kuma 900.1.0");
+    }
+    // From here on, only a setting that must not count leads to the releases, and git refuses
+    // the address on GitHub.
+    fs::remove_file(m.path("system")).unwrap();
+    let setting = format!("url.{}.insteadOf", m.path("releases").display());
+    let github = "https://github.com/mmedum/kuma";
+    m.git(".", &["init", "-q", "around"]);
+    m.git("around", &["config", &setting, github]);
+    m.write(".", "around/sub/file", "");
+    let run = |folder: &str, vars: &[(&str, &str)]| {
+        let mut command = m.command(env!("CARGO_BIN_EXE_kuma"), folder);
+        let output = command.envs(vars.iter().copied()).arg("version").output();
+        assert_eq!(output.unwrap().status.code(), Some(2), "{folder} {vars:?}");
+    };
+    run("around", &[]);
+    run("around", &[("TMPDIR", "sub")]);
+    run(".", &[("TMPDIR", m.path("around").to_str().unwrap())]);
+    let count = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", setting.as_str()),
+        ("GIT_CONFIG_VALUE_0", github),
+    ];
+    run(".", &count);
+    m.git(".", &["config", "--global", &setting, github]);
+    run(".", &[]);
+    // The same settings in the home folder, where most owners have them.
+    fs::rename(m.path("gitconfig"), m.path(".gitconfig")).unwrap();
+    let mut command = m.command(env!("CARGO_BIN_EXE_kuma"), ".");
+    let output = command.env_remove("GIT_CONFIG_GLOBAL").arg("version");
+    assert_eq!(output.output().unwrap().status.code(), Some(2));
+}
+
+#[test]
+fn a_session_start_does_not_look_when_it_cannot_note_the_day() {
+    let m = Machines::with(&[]);
+    m.release(&["v900.1.0"]);
+    fs::create_dir_all(m.path("one/.git/kuma/release/full")).unwrap();
+    let text = m.start_on("2030-01-10");
+    assert!(!text.contains(OUT), "{text}");
+}
+
+#[test]
+fn version_shows_no_control_character_of_the_server() {
+    let m = Machines::with(&[]);
+    let path = m.git_that("*' ls-remote '*", "printf 'a\\033[31mb' >&2; exit 1");
+    m.kuma_with("one", &[("PATH", &path)], &["version"])
+        .is(2)
+        .says("a [31mb");
+}
+
+#[test]
+fn a_look_for_a_release_that_fails_comes_once_a_day_and_not_for_the_index() {
+    let m = Machines::with(&[]);
+    let looks = m.path("looks");
+    let script = format!("echo look >> '{}'; exit 1", looks.display());
+    let path = m.git_that("*' ls-remote '*", &script);
+    m.kuma_with("one", &[("PATH", &path)], &["start", "index"])
+        .is(0);
+    assert!(!looks.exists());
+    for _ in 0..2 {
+        m.kuma_with("one", &[("PATH", &path)], &["start", "core"])
+            .is(0);
+    }
+    assert_eq!(m.read(".", "looks"), "look\n");
 }

@@ -3280,6 +3280,7 @@ fn run_kuma_with(
         .current_dir(store.root())
         .env_clear()
         .env("PATH", path)
+        .env("GIT_ALLOW_PROTOCOL", "file:ssh")
         .envs(vars.iter().copied())
         .args(["--store", store.root().to_str().unwrap()])
         .args(args)

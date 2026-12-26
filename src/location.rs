@@ -308,6 +308,8 @@ impl std::error::Error for Error {}
 pub struct Settings {
     /// The store, an absolute path.
     pub store: Option<PathBuf>,
+    /// Whether the start of a session looks for a newer release of kuma. By default, it does.
+    pub look_for_releases: Option<bool>,
 }
 
 /// Reads the settings file. A missing file gives empty settings.
@@ -335,6 +337,12 @@ pub fn read_settings(file: &Path) -> Result<Settings, Error> {
                 settings.store = Some(path);
             }
             ("store", _) => return Err(bad("`store` must be a string".to_owned())),
+            ("look_for_releases", toml::Value::Boolean(looks)) => {
+                settings.look_for_releases = Some(looks);
+            }
+            ("look_for_releases", _) => {
+                return Err(bad("`look_for_releases` must be true or false".to_owned()));
+            }
             (other, _) => return Err(bad(format!("unknown key `{other}`"))),
         }
     }

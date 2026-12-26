@@ -20,6 +20,7 @@ use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::pull::{self, Pull, Sync};
 use kuma::record;
 use kuma::refresh;
+use kuma::release;
 use kuma::save::{self, Checked, Outcome};
 use kuma::settle::Question;
 use kuma::start::{self, Start};
@@ -58,7 +59,7 @@ fn check_write(result: io::Result<()>, stream: &str) {
 
 /// Creates, checks and saves the items of a Kuma store.
 #[derive(Parser)]
-#[command(version, about)]
+#[command(version = release::VERSION, about)]
 struct Cli {
     /// The store folder. By default, `KUMA_STORE`, then the `store` key of the settings file, then `~/.local/share/kuma`.
     #[arg(long, global = true)]
@@ -227,6 +228,8 @@ enum Command {
         #[arg(value_parser = ["core", "index"])]
         part: Option<String>,
     },
+    /// Print the version, and look whether a newer release exists. Exit 2 when the look fails.
+    Version,
     /// Print every item, one per line: path, kind, status, title and summary, separated by tabs.
     List {
         /// Only items of this kind.
@@ -327,6 +330,7 @@ fn main() -> ExitCode {
         }
         Command::Health => run_health(flag, &env),
         Command::Start { part } => run_start(flag, &env, part.as_deref()),
+        Command::Version => run_version(),
         Command::Log { days } => run_log(flag, &env, days),
         Command::Hook { name: _ } => run_hook(&env),
     }
@@ -965,15 +969,31 @@ fn run_start(flag: Option<&Path>, env: &Env, part: Option<&str>) -> ExitCode {
         Ok(store) => store,
         Err(error) => return start_without_store(part, &error.to_string()),
     };
-    let refreshed = refresh::refresh(&store, part != Some("index"));
+    let tells = part != Some("index");
+    let today = today().ok();
+    // Settings that cannot be read may turn the look off.
+    let looks = tells
+        && env
+            .settings_file()
+            .and_then(|file| location::read_settings(&file))
+            .is_ok_and(|settings| settings.look_for_releases != Some(false));
+    // Both wait for the network, and the hook ends after 10 seconds.
+    let (refreshed, newer) = std::thread::scope(|scope| {
+        let newer = scope.spawn(|| {
+            let today = today.as_deref().filter(|_| looks)?;
+            release::note(&store, today)
+        });
+        let refreshed = refresh::refresh(&store, tells);
+        (refreshed, newer.join().ok().flatten())
+    });
     let start = match Start::read(&store) {
         Ok(start) => start,
         Err(error) => return start_without_store(part, &error.to_string()),
     };
-    if part != Some("index") {
+    if tells {
         print!(
             "{}",
-            start.core(today().ok().as_deref(), refreshed.text.clone())
+            start.core(today.as_deref(), refreshed.text.clone(), newer)
         );
     }
     if part.is_none() {
@@ -983,6 +1003,24 @@ fn run_start(flag: Option<&Path>, env: &Env, part: Option<&str>) -> ExitCode {
         print!("{}", start.index());
     }
     refreshed.told();
+    ExitCode::SUCCESS
+}
+
+fn run_version() -> ExitCode {
+    println!("kuma {}", release::VERSION);
+    match release::newer() {
+        Ok(Some(release)) => println!(
+            "Kuma {release} is out. To update, run {}.",
+            release.update()
+        ),
+        Ok(None) => println!("No newer release exists."),
+        Err(error) => {
+            return fail(
+                "kuma version",
+                &format!("cannot look for a newer release: {error}"),
+            );
+        }
+    }
     ExitCode::SUCCESS
 }
 

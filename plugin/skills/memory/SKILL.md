@@ -11,6 +11,7 @@ Run each `kuma` command on its own and from any folder, without `cd` or `git`, b
 At the start of the session, `kuma start` printed the path of the store, the core, the kinds and the pages.
 When that text is missing, run `kuma start`.
 It also brings in what the owner's other machines saved. When it says that such saves can be missing, tell the owner in one line, with the reason.
+When it says that a newer Kuma is out, offer the update in one line, and run its commands only after the owner's yes. When the owner asks whether Kuma is up to date, run `kuma version`.
 When `kuma` is not found or cannot read the store, tell the owner once and go on without it.
 
 ## Look things up

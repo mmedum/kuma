@@ -79,6 +79,7 @@ impl Fixture {
             .env("HOME", self.home.path())
             .envs(GIT_IDENTITY)
             .env("KUMA_TODAY", "2026-12-20")
+            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
             .envs(vars.iter().copied())
             .args(args)
             .output()

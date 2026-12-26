@@ -39,7 +39,7 @@ The program and the store are separate repositories, so that the program can be 
 | Path | Content |
 |---|---|
 | `~/.local/share/kuma` | The default store, in the XDG data folder. `XDG_DATA_HOME` moves it. |
-| `~/.config/kuma/config.toml` | The settings of one machine: the absolute path of the store. `XDG_CONFIG_HOME` moves it. |
+| `~/.config/kuma/config.toml` | The settings of one machine: `store`, the absolute path of the store, and `look_for_releases`, which `false` turns off. `XDG_CONFIG_HOME` moves it. |
 
 `kuma` looks for the store in this order: the `--store` option, the `KUMA_STORE` variable, the settings file, the default path.
 A `KUMA_STORE` that names a missing folder is an error.
@@ -63,6 +63,7 @@ A folder without `.kuma.toml` is not a store.
 | `kuma log` | Prints the running record, derived from the git history. |
 | `kuma health` | Prints what a program can find in the whole store for Claude to look at, and the items that changed since the last health check; see [The health check](#the-health-check). |
 | `kuma start [core\|index]` | Prints what Claude reads when a session starts; see [The start of a session](#the-start-of-a-session). |
+| `kuma version` | Prints the version, and looks whether a newer release exists. `kuma --version` prints the version only. |
 
 The first four commands are for the owner: two for setup and two for optional browsing.
 Claude runs the others (D-21).
@@ -455,7 +456,8 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - A fetch that needs more than its 3 seconds brings nothing, so a large save of another machine comes with the next save that changes something, which has no such limit. The text also names each file that [the undo of a stopped move](#a-crash) set aside.
 - When the look brings nothing for a reason that the owner can act on, the text gives that reason in at most 300 characters: this machine has commits that are not joined, an unsaved edit is in the way, another `kuma` command is at work, or the fetch failed. The rest of the text is then the last commit of this machine.
 - The fetch gets 3 seconds and runs apart from the terminal, so that it cannot take what the owner types. `kuma` asks git and ssh for no password prompt; an ssh command of the owner keeps its own options. The two hooks run at the same time, so the second one waits up to 5 seconds for the lock and takes over the result of the first. A save waits as long. The wait and the fetch take at most 7 seconds together.
-- The look changes nothing for a store without a remote, and a session that runs on sees the saves of other machines only when it saves or after a compaction.
+- When a newer release of `kuma` exists, the text names it with the commands of the update, and tells Claude to offer it. `kuma` looks once a day for each store, for at most 3 seconds and at the same time as the fetch, and keeps the day and the newest release in the git folder of the store. A look that fails says nothing (D-52).
+- The look for saves changes nothing for a store without a remote, and a session that runs on sees the saves of other machines only when it saves or after a compaction.
 
 ### The health check
 
@@ -724,6 +726,7 @@ The pre-commit hook of the store runs the same checks on a plain `git commit`.
 | D-49 | [A page is joined line by line, and a line is known by its text](#d-49-a-page-is-joined-line-by-line-and-a-line-is-known-by-its-text) | accepted |
 | D-50 | [The file that is not pushed gets the next free name](#d-50-the-file-that-is-not-pushed-gets-the-next-free-name) | accepted |
 | D-51 | [Joined files that break a rule are corrected in the store](#d-51-joined-files-that-break-a-rule-are-corrected-in-the-store) | accepted |
+| D-52 | [A session start names a newer release](#d-52-a-session-start-names-a-newer-release) | accepted |
 
 ### D-01: The program and the store are separate repositories
 
@@ -1404,6 +1407,24 @@ Rejected:
 - Joining so without an option: a save about something else would leave a broken store behind.
 
 Cost: until the correction, this machine pushes nothing, and an error that `kuma check` finds from any file, such as a missing path in a field, refuses every other save.
+
+### D-52: A session start names a newer release
+
+Status: accepted
+
+The version number stays the same between two releases, so it cannot tell which build a machine has, and nobody sees that a machine is behind.
+The version therefore names the commit that the program is built from, and `kuma start` compares its number with the release tags of the public repository.
+`kuma` asks through `git ls-remote`, because it needs git anyway and the question names neither the owner nor the store.
+Claude offers the update and runs it after a yes, because a program that changes by itself can break a machine while nobody looks.
+
+Rejected:
+
+- An update without a question: the reason above.
+- A comparison with the newest commit: the owner would hear of every small merge.
+- A look only when somebody asks: nobody asks about an update that they do not know of.
+- The web interface of GitHub: it needs a client for the web in the program, and it limits the number of questions.
+
+Cost: GitHub sees the address of the machine about once a day, until `look_for_releases = false` stands in the settings. The look leaves the owner's git settings out, because they can add an account, so it finds a proxy or a certificate only in the settings of the system or in a variable such as `https_proxy` or `GIT_SSL_CAINFO`. Two sessions that start at the same moment can both ask. After a look that failed, the next one comes on the next day. The plugin has no number and follows the newest commit, so it can name a command that the newest release does not have.
 
 ## Known weak points
 

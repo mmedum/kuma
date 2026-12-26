@@ -55,6 +55,7 @@ impl Home {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .envs(GIT_IDENTITY)
             .env("HOME", self.path())
+            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
             .envs(vars.iter().copied())
             .args(args)
             .output()
@@ -278,6 +279,7 @@ fn settings_with_a_relative_path_or_an_unknown_key_are_refused() {
     for (settings, expected) in [
         ("store = \"brain\"\n", "must be an absolute path"),
         ("store = 1\n", "must be a string"),
+        ("look_for_releases = \"no\"\n", "must be true or false"),
         ("machine = \"laptop\"\n", "unknown key `machine`"),
         ("store = \n", "line 1"),
     ] {

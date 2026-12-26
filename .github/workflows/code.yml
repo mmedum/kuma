@@ -56,7 +56,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2025"]' || '["macos-26", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # On macOS the tests alone take about 20 minutes, because each one starts many programs.
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
