@@ -53,6 +53,7 @@ The ask rule does not match `KUMA_SAVE_CONFIRM=1 git commit` either, which passe
 | The program to its public repository | Code, docs and examples | The repository holds nothing about any user. Tests use made-up people and fake tokens. |
 
 `kuma` opens no network connection itself; git makes the pull and the push.
+Git also asks GitHub for the release tags of `kuma`, at most once a day at the start of a session and for each `kuma version`. The question holds nothing about the owner or the store. Only tags of the form `v1.2.3` count, so no other text from there reaches Claude (D-52).
 
 ## What Kuma does not protect
 

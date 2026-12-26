@@ -22,6 +22,7 @@ pub mod never;
 pub mod pull;
 pub mod record;
 pub mod refresh;
+pub mod release;
 mod rename;
 pub mod rules;
 pub mod save;

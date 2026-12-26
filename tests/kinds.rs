@@ -48,6 +48,7 @@ impl Store {
             .envs(GIT_IDENTITY)
             .env("HOME", self.home.path())
             .env("KUMA_TODAY", "2026-12-20")
+            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
             .args(args)
             .output()
             .unwrap();
@@ -66,6 +67,7 @@ impl Store {
             .envs(GIT_IDENTITY)
             .env("HOME", self.home.path())
             .env("KUMA_TODAY", today)
+            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
             .args(args)
             .output()
             .unwrap();

@@ -36,6 +36,7 @@ kuma list              # Print every item with its title and summary.
 kuma log --days 7              # Print the running record of the last 7 days, derived from git.
 kuma health            # Print what to look at in the whole store, and what changed since the last health check.
 kuma start             # Print what Claude reads when a session starts, after it fetched the newest saves of your other machines.
+kuma version           # Print the version, and look whether a newer release exists.
 ```
 
 `kuma save` exits 0 when it saved or when nothing changed, 1 when a check refuses the change, 2 when it cannot run, and 3 when the pull or the push failed or the changes of two machines do not fit together.
@@ -102,7 +103,8 @@ Name your own path when the store is not in the default place.
       "Bash(kuma path *)",
       "Bash(kuma save *)",
       "Bash(kuma start *)",
-      "Bash(kuma sync *)"
+      "Bash(kuma sync *)",
+      "Bash(kuma version *)"
     ],
     "ask": ["Bash(kuma *--confirm*)"]
   }
@@ -118,6 +120,7 @@ On Windows, add the same lines with `PowerShell` in the place of `Bash`, because
 
 Start a new session and talk to Claude as usual. You can say "remember this", "forget this" and "wrap up".
 Update the plugin with `claude plugin marketplace update kuma` and `claude plugin update kuma@kuma`.
+When a newer release of `kuma` exists, Claude says so at the start of a session and offers the update. `kuma` asks GitHub for it at most once a day. To turn that off, write `look_for_releases = false` into the settings file, `~/.config/kuma/config.toml`.
 The plugin does not reach cloud sessions, because the store is on your machine.
 
 ## A store

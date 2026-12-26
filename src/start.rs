@@ -71,7 +71,8 @@ impl Start<'_> {
     /// `today`, a date as YYYY-MM-DD, tells which checks are due, and whether one of the whole
     /// store is; without it, nothing about that shows.
     /// `news` is what [`crate::refresh::refresh`] returned.
-    pub fn core(&self, today: Option<&str>, news: Option<String>) -> String {
+    /// `newer` is what [`crate::release::note`] returned.
+    pub fn core(&self, today: Option<&str>, news: Option<String>, newer: Option<String>) -> String {
         let mut out = format!(
             "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n\nWhen the conversation was compacted, load the skill `kuma:memory` again before you save, record an answer or forget something, because Claude Code keeps only its first part.\n",
             self.store.display()
@@ -79,6 +80,7 @@ impl Start<'_> {
         let mut notes = self.notes(today);
         // The news come first, because the rest of the text can rest on them.
         notes.splice(0..0, news);
+        notes.extend(newer);
         if !notes.is_empty() {
             out.push('\n');
         }

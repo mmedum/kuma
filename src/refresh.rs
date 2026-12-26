@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,9 @@ const LOOK_LIMIT: Duration = Duration::from_secs(7);
 
 /// How long the result of one look counts for the other part of `kuma start`.
 const SAME_START: Duration = Duration::from_secs(5);
+
+/// Why a command stopped at its limit.
+const TOO_LONG: &str = "git took too long";
 
 /// The most changed files for the check here, because the check has to end before the hook.
 const CHECKED_FILES: usize = 200;
@@ -181,7 +184,7 @@ fn lacks(store: &Path, commit: &str) -> bool {
         .is_ok_and(|output| output.status.code() == Some(1))
 }
 
-fn write(path: &Path, text: &str) -> Result<(), Error> {
+pub(crate) fn write(path: &Path, text: &str) -> Result<(), Error> {
     let draft = path.with_extension("draft");
     path.parent()
         .map_or(Ok(()), fs::create_dir_all)
@@ -308,29 +311,47 @@ fn is_small(store: &Path, commit: &str, files: &BTreeSet<PathBuf>) -> bool {
 
 /// Fetches from the remote, and returns why that failed.
 fn fetch(store: &Path, end: Instant) -> Result<Option<String>, Error> {
-    let errors =
-        tempfile::NamedTempFile::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
-    let output = errors
-        .reopen()
-        .map_err(|error| Error::Io(errors.path().to_path_buf(), error))?;
     let (remote, name) = pull::upstream(store, &pull::branch(store)?)?;
     let mut command = save::git_command(store);
     command
         .args(["fetch", "--quiet", "--no-auto-maintenance"])
         // By name, git reports a branch that is gone and asks no other remote.
         .args([&remote, &name])
+        .stdout(Stdio::null());
+    let end = end.min(Instant::now() + FETCH_LIMIT);
+    let problem = run_unattended(store, command, end)?;
+    Ok(problem.map(|problem| match problem.as_str() {
+        TOO_LONG => {
+            "the fetch took too long, and the next save of a change fetches without a limit"
+                .to_owned()
+        }
+        problem => format!("the fetch failed: {problem}"),
+    }))
+}
+
+/// Runs a git command of `folder` that needs the network until `end`, and returns why it failed.
+pub(crate) fn run_unattended(
+    folder: &Path,
+    mut command: Command,
+    end: Instant,
+) -> Result<Option<String>, Error> {
+    let errors =
+        tempfile::NamedTempFile::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+    let output = errors
+        .reopen()
+        .map_err(|error| Error::Io(errors.path().to_path_buf(), error))?;
+    command
         // Nobody sits at a hook, so no window and no prompt may ask for a password.
         .env("GIT_ASKPASS", "")
         .env("SSH_ASKPASS_REQUIRE", "never")
         .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
         // The ssh of a stopped git can live on, and kuma would wait for the end of a pipe.
         .stderr(output);
     let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
         .iter()
         .any(|name| std::env::var_os(name).is_some())
-        || save::git(store, ["config", "core.sshCommand"])?
+        || save::git(folder, ["config", "core.sshCommand"])?
             .status
             .success();
     if !own_ssh {
@@ -343,7 +364,6 @@ fn fetch(store: &Path, end: Instant) -> Result<Option<String>, Error> {
     let mut child = command
         .spawn()
         .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    let end = end.min(Instant::now() + FETCH_LIMIT);
     loop {
         let status = child
             .try_wait()
@@ -355,19 +375,15 @@ fn fetch(store: &Path, end: Instant) -> Result<Option<String>, Error> {
             let message = fs::read(errors.path()).unwrap_or_default();
             let message = save::one_line(&message);
             // With `--quiet`, git names no reference that it refuses to change.
-            let message = if message.is_empty() {
-                "git gave no reason"
+            return Ok(Some(if message.is_empty() {
+                "git gave no reason".to_owned()
             } else {
-                &message
-            };
-            return Ok(Some(format!("the fetch failed: {message}")));
+                message
+            }));
         }
         if Instant::now() >= end {
             stop(&mut child);
-            return Ok(Some(
-                "the fetch took too long, and the next save of a change fetches without a limit"
-                    .to_owned(),
-            ));
+            return Ok(Some(TOO_LONG.to_owned()));
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -379,7 +395,7 @@ fn stop(child: &mut Child) {
     {
         let group = format!("-{}", child.id());
         let signal = |name: &str| {
-            let _ = std::process::Command::new("sh")
+            let _ = Command::new("sh")
                 .args(["-c", "kill -s \"$1\" -- \"$2\"", "sh", name, &group])
                 .stderr(Stdio::null())
                 .status();

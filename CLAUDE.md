@@ -11,6 +11,7 @@ This repository holds nothing about any user: no names, paths, emails or items.
 
 `docs/architecture.md` is the design. Where the code and the design differ, ask the owner which one is right.
 `docs/security.md` holds the never rules, the trust boundaries and the known limits of the protection.
+`docs/release.md` holds the steps of a release. Make one only after the owner's yes.
 `docs/plans/` holds the plans for work that the code does not have, each named with its start date.
 Add a line under "Unreleased" in `CHANGELOG.md` for each change that a user of the program sees.
 
@@ -47,7 +48,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 ## The Rust program
 
 - One package at the root: `src/lib.rs` holds the logic and `src/main.rs` stays a thin entry point, so tests call the library directly.
-- `src/location.rs` finds, opens and creates a store; `src/check.rs` and `src/rules.rs` hold `kuma check`; `src/save.rs` holds `kuma save` and the store's pre-commit hook; `src/pull.rs` holds the pull, the push and the undo of a move, `src/join.rs` the join of a page line by line, `src/settle.rs` the questions of a merge and their answers, `src/rename.rs` the new name of a file whose name another machine took, and `src/marks.rs` the rules for proposals in a merge; `src/answers.rs` checks the answers that a save names, and `src/words.rs` the words of the facts outside the dated lines; `src/compare.rs` compares changed text with its sources; `src/linked.rs` checks the links of a topic page; `src/web_page.rs` reads the text of a web page; `src/record.rs` derives `kuma log` from git; `src/links.rs` computes `kuma links`; `src/health.rs` finds what `kuma health` prints and whether a check is due; `src/start.rs` writes `kuma start`, and `src/refresh.rs` looks for the saves of other machines before it.
+- `src/location.rs` finds, opens and creates a store; `src/check.rs` and `src/rules.rs` hold `kuma check`; `src/save.rs` holds `kuma save` and the store's pre-commit hook; `src/pull.rs` holds the pull, the push and the undo of a move, `src/join.rs` the join of a page line by line, `src/settle.rs` the questions of a merge and their answers, `src/rename.rs` the new name of a file whose name another machine took, and `src/marks.rs` the rules for proposals in a merge; `src/answers.rs` checks the answers that a save names, and `src/words.rs` the words of the facts outside the dated lines; `src/compare.rs` compares changed text with its sources; `src/linked.rs` checks the links of a topic page; `src/web_page.rs` reads the text of a web page; `src/record.rs` derives `kuma log` from git; `src/links.rs` computes `kuma links`; `src/health.rs` finds what `kuma health` prints and whether a check is due; `src/start.rs` writes `kuma start`, and `src/refresh.rs` looks for the saves of other machines before it; `src/release.rs` looks for a newer release, and `build.rs` puts the commit into the version.
 - `plugin/` is the Claude Code plugin, listed in `.claude-plugin/marketplace.json`. Keep its skill in step with the commands. Check a change with `claude plugin validate plugin` and a real session on a throwaway store.
 - Lints live in `Cargo.toml`: `unsafe` is forbidden, `clippy::pedantic` warns, and `unwrap`, `expect`, `dbg!` and `todo!` are denied.
   `clippy.toml` allows `unwrap` and `expect` in test code: `#[test]` functions, `#[cfg(test)]` modules and the files in `tests/`.
@@ -75,6 +76,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 - The macOS tests run after a merge and once a week, not on a pull request, because GitHub can take longer than 15 minutes to start a Mac. Look at the run on `main` after each merge. Run a macOS job that got no machine again with `gh run rerun <run> --failed`, and fix a failing test in a new pull request.
 - Make a path from the store root with `store::portable` or from text with `/`, so that every machine writes the same path.
 - Tests that run the `kuma` binary clear the environment or pass `--store`, so that a developer's own store and settings never take part.
+  They set `GIT_ALLOW_PROTOCOL=file:ssh`, so that no test asks GitHub for a release.
   Tests that commit set a git identity in the environment, because the cleared environment has none; this also keeps a developer's commit signing out.
 - A workflow installs each tool at a pinned version; `.github/scripts/install-pinned.sh` also verifies a SHA-256 checksum.
   Actions are pinned by commit hash, so a version bump changes the hash and the comment beside it.
