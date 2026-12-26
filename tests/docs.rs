@@ -132,6 +132,9 @@ fn check(
         Regex::new(r"(?m)^\| *(D-\d{2}) *\| *\[([^\]]+)\]\(#([^)]+)\) *\| *([^|]+?) *\|$").unwrap();
     let mut rows: BTreeMap<String, (String, String)> = BTreeMap::new();
     for c in row.captures_iter(decisions) {
+        if !c[3].starts_with(&format!("{}-", c[1].to_lowercase())) {
+            found.push(format!("{}: the index row links to #{}", &c[1], &c[3]));
+        }
         if rows
             .insert(c[1].to_string(), (c[2].to_string(), c[4].to_string()))
             .is_some()
@@ -152,6 +155,11 @@ fn check(
         }
     }
 
+    for (file, text) in files.iter().filter(|(file, _)| *file != DECISIONS) {
+        for c in entry.captures_iter(text) {
+            found.push(format!("{file}: holds the entry of {}", &c[1]));
+        }
+    }
     for (file, text) in files {
         cites(file, text, &entries, files, exists, &mut found);
     }
@@ -377,7 +385,7 @@ fn run(decisions: &str, other: &str) -> Vec<String> {
 }
 
 /// Each case: the text of VALID to replace, its replacement, the other file, and the one finding.
-const CASES: [(&str, &str, &str, &str); 19] = [
+const CASES: [(&str, &str, &str, &str); 21] = [
     (
         "Status: accepted\n\nText.",
         "Status: accepted extra\n\nText.",
@@ -449,6 +457,18 @@ const CASES: [(&str, &str, &str, &str); 19] = [
         "[One](#d-01-on) | accepted |",
         "",
         "links to #d-01-on, which has no such heading",
+    ),
+    (
+        "[One](#d-01-one) | accepted |",
+        "[One](#d-04-four) | accepted |",
+        "",
+        "D-01: the index row links to #d-04-four",
+    ),
+    (
+        "",
+        "",
+        "### D-01: One\n",
+        "src/lib.rs: holds the entry of D-01",
     ),
     (
         "| D-03 |",

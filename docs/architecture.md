@@ -5,7 +5,7 @@ The memory is a set of markdown files in a git repository, called the store.
 The `kuma` program creates, checks and saves the items in the store.
 
 This document states what Kuma is and why it is built this way.
-Each decision has an entry `D-NN` in [Decisions](decisions.md), with the options that it rejected.
+Each decision has an entry `D-NN` in [Decisions](decisions.md).
 Open questions are GitHub issues of this repository.
 [Security](security.md) states what the store must not hold, what Kuma trusts and what it does not protect.
 The [first-build plan](plans/2026-12-21-first-build.md) holds the parts of the design that the code does not have.

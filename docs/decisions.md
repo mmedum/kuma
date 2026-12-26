@@ -1,8 +1,9 @@
 # Kuma: decisions
 
-This document holds each decision about Kuma, with its reason, the options that it rejected and its cost.
+This document holds the decisions about Kuma, each with its reason.
 [The architecture](architecture.md) describes the result and cites the decisions by their number, such as D-01.
-An accepted decision is never rewritten. A new entry supersedes it, and the status of the old one names the new one.
+To change an accepted decision, add a new entry that supersedes it, and name the new one in the status of the old one.
+A new entry also names the options that it rejects, and its cost.
 
 ## Index
 
