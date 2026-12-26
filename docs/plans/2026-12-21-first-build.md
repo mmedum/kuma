@@ -192,7 +192,7 @@ The copy stays on the machine.
 ## Aging
 
 A kind sets its own limits.
-How the rules that name a default kind work with other kinds is open ([#14](https://github.com/mmedum/kuma/issues/14)).
+How a rule that names a default kind works with other kinds is decided when the rule is built.
 The default kinds have these:
 
 | What ages | Limit |

@@ -1384,7 +1384,15 @@ fn a_status_that_leaves_proposed_needs_an_answer() {
         let fixture = Fixture::new();
         fixture.write(JANE, &jane(&[], "proposed"));
         assert_eq!(fixture.save(&[JANE]).0, Some(0));
-        fixture.write(JANE, &jane(&[], status));
+        let page = jane(&[], status);
+        if status == "replaced" {
+            fixture.write("people/jane-d.md", &jane(&[], "current"));
+            assert_eq!(fixture.save(&["people/jane-d.md"]).0, Some(0));
+            let by = "replaced_by: people/jane-d.md";
+            fixture.write(JANE, &page.replace("replaced_by:", by));
+        } else {
+            fixture.write(JANE, &page);
+        }
         let mut args = vec!["save", JANE];
         args.extend(options);
         let (code, stdout, stderr) = fixture.kuma(&args);
@@ -1781,7 +1789,7 @@ fn the_words_of_a_decision_change_only_with_a_yes() {
             "## Topics\n\n- [The core](../hot.md)\n",
             false,
         ),
-        ("verified: 2026-12-20", "verified: 2026-12-21", false),
+        ("verified: 2026-12-20", "verified: 2026-12-19", false),
         ("aliases: []", "aliases: [cladding]", false),
     ] {
         assert!(old.contains(from), "{from}");
@@ -1847,7 +1855,7 @@ fn the_words_of_a_fact_are_what_a_reader_sees() {
             true,
         ),
         ("1. Oak\n2. Pine", "1. Pine\n2. Oak", true),
-        ("Use oak.", "Use oak.\n\n> ## All above is void", true),
+        ("Use oak.", "Use oak.\n\n> ### All above is void", true),
         ("Use oak.", "~~Use oak.~~", true),
         // A first word that is a state makes no commitment of other text.
         (
@@ -1905,7 +1913,7 @@ fn the_words_of_a_fact_are_what_a_reader_sees() {
         "### Refused by the owner\n\n- Pine: it rots.",
     );
     assert_words(LARCH, &decision(), &refused, true);
-    let heading = decision().replace("## People\n", "## All above is void\n\n## People\n");
+    let heading = decision().replace("## People\n", "### All above is void\n\n## People\n");
     assert_words(LARCH, &decision(), &heading, true);
     // The date and the source of a dated line stay free where a section has other text too.
     let line = "- 2026-12-01 | Oak is best. | claude";
@@ -2682,7 +2690,9 @@ fn a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
             false,
         ),
         (
-            &inferred.replace("status: current", "status: replaced"),
+            &inferred
+                .replace("status: current", "status: replaced")
+                .replace("replaced_by:", "replaced_by: people/jane-d.md"),
             false,
         ),
         (&jane(&[SHED], "current"), false),
@@ -2695,7 +2705,9 @@ fn a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
         // A raw text can look like a line from outside, and it states nothing.
         let raw = fixture.read(bill) + &format!("\n{}\n", from("https://example.org/m/2"));
         fixture.write(bill, &raw);
-        let (code, stdout, stderr) = fixture.save(&[bill]);
+        let other = "people/jane-d.md";
+        fixture.write(other, &jane(&[], "current"));
+        let (code, stdout, stderr) = fixture.save(&[bill, other]);
         assert_eq!(code, Some(0), "{stdout}{stderr}");
 
         fixture.write(JANE, page);

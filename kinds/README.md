@@ -33,7 +33,7 @@ kuma rejects a key that this table does not list.
 | `required` | `true` when an item must give it a value. |
 | `values` | For text: the allowed values. |
 | `target` | For a path: `item` (the default), `same` for the same kind, `page`, `raw`, or the name of a kind. |
-| `[[sections]] name` | The text of a `##` heading. |
+| `[[sections]] name` | The text of a `##` heading. A kind that declares sections allows no other `##` heading in its items. |
 | `lines` | `free` (the default), `linked`, `dated` or `commitments`. In `linked` text, each paragraph and list item links to another item or starts with `No source:`. |
 | `moves_to` | For dated lines: the other section of dated lines that takes the ones which are no longer true, such as "Earlier". |
 | `due` | For dated lines: `true` when the date of a line is the day of the next look, so that `kuma start` counts the line from that day on. |

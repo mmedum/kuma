@@ -29,6 +29,9 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` asks for your yes to a new fact that Claude inferred or took from outside.
 - `kuma save` asks for your yes before a rejected or replaced item is current again.
 - A dated line takes an address such as `<https://example.com/page>` as its source.
+- `kuma check` refuses a `##` heading that the kind does not declare (K029). Correct the heading, or add the section to the kind.
+- `kuma check` refuses a replaced item that does not name its replacement, and a current item that replaces another current one (K030).
+- `kuma check` refuses an item whose `updated` lies before `created` or `verified` (K031).
 - `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines; until then every save is refused.
 - A topic page explains its topic in text that links to its sources (K028), and Claude writes it without your answer. A store made earlier needs revision 2 of the kind `concept`, and every machine needs this `kuma` first.
 - A line that is no longer true moves to "Earlier" on the page of a person or a project. A store made earlier needs revision 2 of both kinds.
