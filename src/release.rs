@@ -68,11 +68,12 @@ pub fn note(store: &Path, today: &str) -> Option<String> {
     let text = fs::read_to_string(&path).unwrap_or_default();
     let (day, known) = text.split_once('\n').unwrap_or_default();
     let mut newest = Release::read(known);
-    if day != today {
+    // The day is written first, because every session would look again without it.
+    if day != today && refresh::write(&path, &format!("{today}\n{known}")).is_ok() {
         newest = look(START_LIMIT).ok().flatten().or(newest);
-        let known = newest.map_or_else(String::new, |release| release.to_string());
-        // Without the note, the next session looks again.
-        let _ = refresh::write(&path, &format!("{today}\n{known}"));
+        if let Some(release) = newest {
+            let _ = refresh::write(&path, &format!("{today}\n{release}"));
+        }
     }
     let newest = newest.filter(|release| is_newer(*release))?;
     Some(format!(
@@ -89,16 +90,22 @@ fn is_newer(release: Release) -> bool {
 /// The newest release in the repository of `kuma`.
 fn look(limit: Duration) -> Result<Option<Release>, Error> {
     let end = Instant::now() + limit;
-    // No repository there can change what git does, as one in the current folder can.
-    let folder = std::env::temp_dir();
-    let io_error = |error| Error::Io(folder.clone(), error);
+    let temp = std::env::temp_dir();
+    let io_error = |error| Error::Io(temp.clone(), error);
+    // The settings of a repository around the current folder can change what git does.
+    let folder = tempfile::tempdir().map_err(io_error)?;
     let file = tempfile::NamedTempFile::new().map_err(io_error)?;
-    let mut command = save::git_command(&folder);
+    let mut command = save::git_command(folder.path());
     command
+        .env("GIT_CEILING_DIRECTORIES", &temp)
+        // The question needs no account. The longest address wins, so this one keeps a rule of the
+        // owner for all of GitHub from asking through ssh with their key.
+        .args(["-c", "credential.helper=", "-c"])
+        .arg(format!("url.{REPOSITORY}.insteadOf={REPOSITORY}"))
         .args(["ls-remote", "--tags", "--refs", REPOSITORY, "v*"])
         .stdout(Stdio::from(file.reopen().map_err(io_error)?));
-    if let Some(problem) = refresh::run_unattended(&folder, command, end)? {
-        return Err(Error::Git(problem));
+    if let Some(problem) = refresh::run_unattended(folder.path(), command, end)? {
+        return Err(Error::Git(refresh::short(&problem)));
     }
     let list = fs::read(file.path()).map_err(io_error)?;
     let list = save::text(&list);

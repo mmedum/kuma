@@ -456,7 +456,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 - A fetch that needs more than its 3 seconds brings nothing, so a large save of another machine comes with the next save that changes something, which has no such limit. The text also names each file that [the undo of a stopped move](#a-crash) set aside.
 - When the look brings nothing for a reason that the owner can act on, the text gives that reason in at most 300 characters: this machine has commits that are not joined, an unsaved edit is in the way, another `kuma` command is at work, or the fetch failed. The rest of the text is then the last commit of this machine.
 - The fetch gets 3 seconds and runs apart from the terminal, so that it cannot take what the owner types. `kuma` asks git and ssh for no password prompt; an ssh command of the owner keeps its own options. The two hooks run at the same time, so the second one waits up to 5 seconds for the lock and takes over the result of the first. A save waits as long. The wait and the fetch take at most 7 seconds together.
-- When a newer release of `kuma` exists, the text names it with the commands of the update, and tells Claude to offer it. `kuma` looks at most once a day, for at most 3 seconds and at the same time as the fetch, and keeps the day and the newest release in the git folder of the store. A look that fails says nothing (D-52).
+- When a newer release of `kuma` exists, the text names it with the commands of the update, and tells Claude to offer it. `kuma` looks at most once a day for each store, for at most 3 seconds and at the same time as the fetch, and keeps the day and the newest release in the git folder of the store. A look that fails says nothing (D-52).
 - The look for saves changes nothing for a store without a remote, and a session that runs on sees the saves of other machines only when it saves or after a compaction.
 
 ### The health check
@@ -1424,7 +1424,7 @@ Rejected:
 - A look only when somebody asks: nobody asks about an update that they do not know of.
 - The web interface of GitHub: it needs a client for the web in the program, and it limits the number of questions.
 
-Cost: GitHub sees the address of the machine about once a day, until `look_for_releases = false` stands in the settings. After a look that failed, the next one comes on the next day. The plugin has no number and follows the newest commit, so it can name a command that the newest release does not have.
+Cost: GitHub sees the address of the machine about once a day, until `look_for_releases = false` stands in the settings. A look uses the proxy of the owner's git settings, but no account. After a look that failed, the next one comes on the next day. The plugin has no number and follows the newest commit, so it can name a command that the newest release does not have.
 
 ## Known weak points
 

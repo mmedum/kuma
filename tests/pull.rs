@@ -4719,6 +4719,8 @@ fn a_setting_turns_the_look_for_a_release_off() {
         // Settings that cannot be read may hold the same wish.
         ("look_for_releases = 0\n", false),
         ("look_for_releases = true\n", true),
+        // The release that the line above found stays unnamed.
+        ("look_for_releases = false\n", false),
     ] {
         m.write(".", ".config/kuma/config.toml", setting);
         let text = m.start_on("2030-01-10");
@@ -4729,11 +4731,82 @@ fn a_setting_turns_the_look_for_a_release_off() {
 #[test]
 fn a_slow_look_for_a_release_ends_before_the_hook() {
     let m = Machines::with(&[]);
-    let path = m.git_that("*' ls-remote '*", "exec sleep 30");
+    let path = m.git_that("*' ls-remote '*|*' fetch '*", "exec sleep 30");
+    // The fetch is slow too, and each may take 3 seconds.
     let begin = std::time::Instant::now();
     let run = m.kuma_with("one", &[("PATH", &path)], &["start", "core"]);
     let run = run.is(0).prints("\nThe core page,");
     assert!(!run.out.contains(OUT), "{}", run.out);
     let took = begin.elapsed().as_secs();
-    assert!((3..7).contains(&took), "{took} seconds");
+    assert!((3..6).contains(&took), "{took} seconds");
+}
+
+#[test]
+fn the_look_for_a_release_uses_no_ssh_key_and_no_repository_around_it() {
+    let m = Machines::with(&[]);
+    // Many owners reach all of GitHub through ssh.
+    let ssh = m.script("ssh", &format!("touch '{}'", m.path("asked").display()));
+    m.git(
+        ".",
+        &[
+            "config",
+            "--global",
+            "core.sshCommand",
+            ssh.to_str().unwrap(),
+        ],
+    );
+    let setting = "url.git@github.com:.insteadOf";
+    m.git(".", &["config", "--global", setting, "https://github.com/"]);
+    m.kuma("one", &["version"]).is(2);
+    assert!(!m.path("asked").exists());
+
+    m.git(".", &["config", "--global", "--unset", setting]);
+    m.release(&["v900.1.0"]);
+    fs::write(m.path("gitconfig"), "").unwrap();
+    m.git(".", &["init", "-q", "around"]);
+    let setting = format!("url.{}.insteadOf", m.path("releases").display());
+    m.git(
+        "around",
+        &["config", &setting, "https://github.com/mmedum/kuma"],
+    );
+    let around = m.path("around");
+    m.kuma_with("one", &[("TMPDIR", around.to_str().unwrap())], &["version"])
+        .is(2);
+    let mut inside = m.command(env!("CARGO_BIN_EXE_kuma"), "around");
+    let output = inside.arg("version").output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn a_session_start_does_not_look_when_it_cannot_note_the_day() {
+    let m = Machines::with(&[]);
+    m.release(&["v900.1.0"]);
+    fs::create_dir_all(m.path("one/.git/kuma/release/full")).unwrap();
+    let text = m.start_on("2030-01-10");
+    assert!(!text.contains(OUT), "{text}");
+}
+
+#[test]
+fn version_shows_no_control_character_of_the_server() {
+    let m = Machines::with(&[]);
+    let path = m.git_that("*' ls-remote '*", "printf 'a\\033[31mb' >&2; exit 1");
+    m.kuma_with("one", &[("PATH", &path)], &["version"])
+        .is(2)
+        .says("a [31mb");
+}
+
+#[test]
+fn a_look_for_a_release_that_fails_comes_once_a_day_and_not_for_the_index() {
+    let m = Machines::with(&[]);
+    let looks = m.path("looks");
+    let script = format!("echo look >> '{}'; exit 1", looks.display());
+    let path = m.git_that("*' ls-remote '*", &script);
+    m.kuma_with("one", &[("PATH", &path)], &["start", "index"])
+        .is(0);
+    assert!(!looks.exists());
+    for _ in 0..2 {
+        m.kuma_with("one", &[("PATH", &path)], &["start", "core"])
+            .is(0);
+    }
+    assert_eq!(m.read(".", "looks"), "look\n");
 }

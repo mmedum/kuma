@@ -19,14 +19,12 @@ fn commit() -> Option<String> {
     if !Path::new(".git").exists() {
         return None;
     }
-    // The second file changes with each commit. Cargo runs this again each time when one is missing.
+    // The second file changes with each commit. Cargo runs this again for each build when it is missing.
     for name in ["HEAD", "logs/HEAD"] {
         let path = git(&["rev-parse", "--git-path", name])?;
-        if Path::new(&path).exists() {
-            println!("cargo:rerun-if-changed={path}");
-        }
+        println!("cargo:rerun-if-changed={path}");
     }
-    git(&["log", "-1", "--format=%h, %cs"])
+    git(&["log", "-1", "--no-show-signature", "--format=%h, %cs"])
 }
 
 fn git(arguments: &[&str]) -> Option<String> {

@@ -9,6 +9,8 @@ Every machine compares its number with these tags (D-52), so never move or delet
 
 3. In `CHANGELOG.md`, put the heading `## [0.2.0] - YYYY-MM-DD` under `## [Unreleased]`, above the entries of the release. Point its link to `https://github.com/mmedum/kuma/releases/tag/v0.2.0`.
 
+   For the first release, also name the supported version in `SECURITY.md`, which says that `kuma` has no release.
+
 4. Open a pull request, and merge it after the owner's yes.
 
 5. Tag the merge, and publish the part of the changelog as the notes:

@@ -99,7 +99,7 @@ fn missing(reason: &str) -> String {
 }
 
 /// The start of a message on one line, without characters that nobody sees.
-fn short(message: &str) -> String {
+pub(crate) fn short(message: &str) -> String {
     let mut seen = message
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
