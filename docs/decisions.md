@@ -2,7 +2,7 @@
 
 This document holds the decisions about Kuma, each with its reason.
 [The architecture](architecture.md) describes the result and cites the decisions by their number, such as D-01.
-The text of an accepted decision stays as it is, and a new entry changes it.
+The text of an accepted decision stays as it is, apart from a pointer to a newer one. A new entry makes the change.
 When the new entry replaces the whole decision, the status of the old one becomes `superseded by` with the new number. When it changes only a part, the old one stays `accepted`.
 A new entry also names the options that it rejects, and its cost.
 
