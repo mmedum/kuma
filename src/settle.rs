@@ -274,7 +274,7 @@ fn whole(contested: &Contested, path: &Path) -> &'static str {
 }
 
 /// Whether the words of a proposal tell the version with the yes from the one with the no. They do
-/// not after a yes in other words, or when `ancestor` holds the same words on another date too.
+/// not after a yes in other words, or when one version holds the same words on two dates.
 fn tells(
     ancestor: &Version,
     [this, other]: &[Version; 2],
@@ -286,10 +286,8 @@ fn tells(
     } else {
         (other, this)
     };
-    let waiting = ancestor.waiting();
-    let same = waiting.iter().filter(|other| other[1..] == words[1..]);
-    let is_only_one = same.count() == 1 && !ancestor.states(words);
-    is_only_one && yes.states(words) && !no.states(words)
+    let counts = [ancestor, yes, no].map(|version| version.count(words));
+    counts == [1, 1, 0] && yes.states(words)
 }
 
 /// The opposite answers to the proposals that the old lines of a question hold, or to all of them
@@ -342,13 +340,15 @@ fn final_answer(
 fn opposites(
     contested: &Contested,
     path: &Path,
-    ancestor: Content,
+    versions: [Content; 3],
     asked: &[(Question, Version)],
 ) -> Vec<BTreeSet<bool>> {
     let Some(opposed) = contested.answers.get(path) else {
         return vec![BTreeSet::new(); asked.len()];
     };
-    let ancestor = ancestor.text().map_or_else(Version::default, Version::read);
+    let [ancestor, this, other] =
+        versions.map(|version| version.text().map_or_else(Version::default, Version::read));
+    let sides = [this, other];
     let shown: Vec<[Version; 2]> = asked
         .iter()
         .map(|(question, _)| {
@@ -357,9 +357,10 @@ fn opposites(
         .collect();
     let mut found = vec![BTreeSet::new(); asked.len()];
     for (words, (this, _)) in opposed.answers(None) {
-        let is_shown = shown
-            .iter()
-            .any(|sides| tells(&ancestor, sides, words, this));
+        let is_shown = tells(&ancestor, &sides, words, this)
+            && shown
+                .iter()
+                .any(|sides| tells(&ancestor, sides, words, this));
         for ((one, sides), found) in asked.iter().zip(&shown).zip(&mut found) {
             let is_about = if is_shown {
                 tells(&ancestor, sides, words, this)
@@ -383,7 +384,7 @@ fn explain(
 ) {
     const MACHINES: [&str; 2] = ["This machine", "The other machine"];
     let forgot = contested.forgetting.get(path).copied().unwrap_or_default();
-    let opposites = opposites(contested, path, ancestor, asked);
+    let opposites = opposites(contested, path, [ancestor, this, other], asked);
     for ((question, _), opposites) in asked.iter_mut().zip(opposites) {
         for ((machine, side), forgot) in MACHINES.iter().zip([this, other]).zip(forgot) {
             let is_deleted = ancestor.0.is_some() && side.0.is_none();

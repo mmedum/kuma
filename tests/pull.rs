@@ -3804,6 +3804,28 @@ fn a_proposal_in_the_same_words_does_not_decide_an_answer() {
 }
 
 #[test]
+fn a_later_fact_in_the_same_words_does_not_decide_an_answer() {
+    let later = "- 2030-01-08 | Oak. | claude";
+    let jane = |agreed: &[&str], entries: &[&str]| page("Jane Doe", agreed, entries);
+    let yes = ["--yes", JANE];
+    for (answer, trailer) in [("--this", "Yes"), ("--other", "No")] {
+        let m = Machines::with(&[(JANE, &jane(&[OAK_ASKED], &[]))]);
+        m.save("two", &[(JANE, &jane(&[], &[]))], &["--no", JANE])
+            .is(0);
+        m.save("one", &[(JANE, &jane(&[OAK], &[]))], &yes).is(3);
+        m.save("one", &[(JANE, &jane(&[OAK], &[later]))], &yes)
+            .is(3);
+        let keys = m.kuma("one", &["sync"]).is(1).keys();
+        assert_eq!(keys.len(), 1);
+        m.kuma("one", &["sync", answer, &keys[0]]).is(0);
+        assert_eq!(
+            m.git("one", &["log", "-1", "--format=%B"]),
+            format!("Merge the saves of another machine\n\n{trailer}: people/jane-doe.md")
+        );
+    }
+}
+
+#[test]
 fn a_yes_stays_with_its_line_when_no_question_shows_it() {
     let yes = ["--yes", JANE];
     let cash = "- 2030-01-06 | Pays in cash. | owner";
