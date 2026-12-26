@@ -267,7 +267,8 @@ fn has_same_date(one: &str, two: &str) -> bool {
     date(one).is_some() && date(one) == date(two)
 }
 
-/// Whether two lines share at least half of the words of the shorter one.
+/// Whether two lines share at least half of the words of the shorter one. A word of one or two
+/// letters, such as "a", does not count.
 fn has_like_words(one: &str, two: &str) -> bool {
     let words = |line: &str| -> BTreeSet<String> {
         // The source is the same on many lines, and so is the state of a commitment.
@@ -284,7 +285,7 @@ fn has_like_words(one: &str, two: &str) -> bool {
             _ => line,
         };
         text.split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
+            .filter(|word| word.chars().count() > 2 || word.contains(char::is_numeric))
             .map(str::to_lowercase)
             .collect()
     };
@@ -729,6 +730,29 @@ mod tests {
         let one = with(&[(OAK, &format!("{near}\n{far}"))]);
         let (_, asked) = joined(&base, &one, &gone, Side::This).unwrap();
         assert_eq!(asked, [format!("the section \"Agreed\": {near} / ")]);
+
+        // A short word that two lines share says nothing, and a number does.
+        for (new, is_like) in [
+            ("A roof", false),
+            ("Buy a 9 mm drill", false),
+            ("Paint 12", true),
+            ("A 12", true),
+        ] {
+            let base = with(&[(OAK, "- 2026-12-05 | A 12 mm board | owner"), (PAINT, "")]);
+            let line = format!("- 2026-12-09 | {new} | owner");
+            let entry = format!("## Entries\n\n{line}\n");
+            let one = base
+                .replace("- 2026-12-05 | A 12 mm board | owner", "")
+                .replace("## Entries\n", &entry);
+            let other = base
+                .replace("- 2026-12-05 | A 12 mm board | owner", "")
+                .replace(
+                    "## Entries\n",
+                    "## Entries\n\n- 2026-12-01 | Else | owner\n",
+                );
+            let (_, asked) = joined(&base, &one, &other, Side::This).unwrap();
+            assert_eq!(!asked.is_empty(), is_like, "{new}: {asked:?}");
+        }
 
         // Of two lines with one date, that of this side stands first.
         let entry = |text: &str| format!("## Entries\n\n- 2026-12-05 | {text} | owner\n");

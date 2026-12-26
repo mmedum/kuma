@@ -564,7 +564,7 @@ The parts are each field, the text of each section, and each item of a section t
 - A part that one side changed takes that change. A line that one side added stays, and a line that one side took away goes.
 - `updated` takes the later date.
 - A new dated line stands in the order that the kind declares, after the lines with the same date. Another new line follows the line that it follows on the other side.
-- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, and without such a line every new one counts. In another section, to which the line can have moved, only the words count. When the versions differ, they are a question.
+- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, without words of one or two letters, and without such a line every new one counts. In another section, to which the line can have moved, only the words count. When the versions differ, they are a question.
 - A field or a text that both sides changed differently is a question.
 - `kuma` names each page that it joined, so that Claude reads it and asks the owner when two lines contradict each other.
 
@@ -577,6 +577,7 @@ Two raw files with one name are no question, because an answer would lose one of
 
 `kuma sync` prints a key, the file, the part and both versions of each question. `--this <key>` keeps the version of this machine and `--other <key>` that of the other one.
 
+- A question also says which machine saved the owner's yes or no to a proposal, forgot something in the file, or deleted the file without a "forget this". Claude then needs no git command to find it.
 - An answer chooses between two saved versions, so it cannot invent a third one. A correction is a save afterward.
 - The key is made from the file, the part and both versions, so an answer never takes a text that Claude has not seen.
 - The answers wait in `kuma/answers` in the git folder until the push. They hold only as long as both machines share the same last commit. A command with an answer to no question stores none of its answers. `kuma` also deletes them when the joined files break a rule, so that Claude can answer otherwise.
@@ -1328,7 +1329,7 @@ Changes D-36: `kuma` joins the lines of a page itself, and the command that sett
 Every update of a page adds a line at the top of a section, so two machines that work on one page conflict each time in git, although nothing contradicts.
 `kuma` therefore joins the page part by part, and asks only about a part that both machines changed.
 A changed line is an old line that is gone and a new one, so `kuma` asks when both machines took the same line away and wrote different ones.
-In a simulation of 40,000 pairs of random edits, about 1 pair in 80 got a question that it did not need. In 17 pairs, both versions of a line stayed without a question, because both sides had moved it and one had also rewritten it.
+In a simulation of 40,000 pairs of random edits, which counted short words too, about 1 pair in 80 got a question that it did not need. In 17 pairs, both versions of a line stayed without a question, because both sides had moved it and one had also rewritten it.
 A dated line that one side deleted and the other moved stops at the check of the facts and proposals, which asks.
 An answer chooses one of the two versions, because a text that neither machine saved has passed no check.
 

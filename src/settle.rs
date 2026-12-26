@@ -40,6 +40,8 @@ pub struct Question {
     pub path: PathBuf,
     /// The part, such as `the section "Role"`.
     pub part: String,
+    /// What each machine did, as sentences without any text of the file.
+    pub notes: Vec<String>,
     /// The version of this machine, for the reader.
     pub this: String,
     /// The version of the other machine, for the reader.
@@ -100,7 +102,7 @@ pub(crate) fn settle(
     all.extend(
         contested
             .forgotten
-            .iter()
+            .keys()
             .chain(&contested.doubtful)
             .chain(&contested.whole)
             .cloned(),
@@ -163,6 +165,7 @@ pub(crate) fn settle(
             version.0.map(<[u8]>::to_vec)
         };
         results.push((path, result));
+        explain(contested, path, [this, other], &mut asked);
         let answer = final_answer(contested, path, &asked);
         settled
             .finals
@@ -224,7 +227,7 @@ fn join_parts(
     answers: &BTreeMap<String, Side>,
     asked: &mut Vec<(Question, Version)>,
 ) -> Option<String> {
-    if contested.forgotten.contains(path) || contested.whole.contains(path) {
+    if contested.forgotten.contains_key(path) || contested.whole.contains(path) {
         return None;
     }
     let mut ask = |part: &str, [old, one, two]: [&str; 3]| {
@@ -257,7 +260,7 @@ fn read_part(part: &str, text: &str) -> Version {
 
 /// The name of the question about a whole file, which says why the file needs an answer.
 fn whole(contested: &Contested, path: &Path) -> &'static str {
-    if contested.forgotten.contains(path) {
+    if contested.forgotten.contains_key(path) {
         FORGOTTEN
     } else if contested.answers.contains_key(path) {
         ANSWERED
@@ -291,6 +294,46 @@ fn final_answer(
         .then_some(first)
 }
 
+/// Notes on each question what the machines did, because the two versions do not show why they differ.
+fn explain(
+    contested: &Contested,
+    path: &Path,
+    sides: [Content; 2],
+    asked: &mut [(Question, Version)],
+) {
+    const MACHINES: [&str; 2] = ["This machine", "The other machine"];
+    let forgot = contested.forgotten.get(path).copied();
+    for (question, old) in asked {
+        let is_whole = question.part == whole(contested, path);
+        for (machine, forgot) in MACHINES.iter().zip(forgot.unwrap_or_default()) {
+            if forgot {
+                let note = format!("{machine} forgot something in this file.");
+                question.notes.push(note);
+            }
+        }
+        for (machine, side) in MACHINES.iter().zip(sides) {
+            if side.0.is_none() && forgot.is_none() {
+                let note = format!("{machine} deleted the file without a \"forget this\".");
+                question.notes.push(note);
+            }
+        }
+        let Some(opposed) = contested.answers.get(path) else {
+            continue;
+        };
+        let answers = opposed.answers((!is_whole).then_some(old));
+        let answers: BTreeSet<bool> = answers
+            .values()
+            .map(|(this, _)| *this == Answer::Yes)
+            .collect();
+        for is_yes in answers {
+            let [this, other] = if is_yes { ["yes", "no"] } else { ["no", "yes"] };
+            question.notes.push(format!(
+                "This machine saved the owner's {this} to a proposal, and the other machine the owner's {other}."
+            ));
+        }
+    }
+}
+
 /// A question, with its answer if Claude gave one.
 fn question(
     path: &Path,
@@ -320,6 +363,7 @@ fn question(
         key,
         path: path.to_owned(),
         part: part.to_owned(),
+        notes: Vec::new(),
         this: this.to_owned(),
         other: other.to_owned(),
     }
