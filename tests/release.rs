@@ -29,13 +29,16 @@ const READY: &str = "# Changelog
 const TWO: &str = "### Added\n\n- Two.\n";
 
 /// A program that keeps one release in files, as `gh` keeps it on GitHub: `state`, `files` and
-/// `deleted`. An old draft has the ID 7.
+/// `deleted`. The draft 7 is left from an earlier run.
 const GH: &str = r#"#!/bin/sh
 set -eu
 case "$*" in
 *releases/tags/v0.2.0*) cat locked ;;
-*"DELETE repos/o/r/releases/7") echo 7 >> deleted ;;
-"api --paginate repos/o/r/releases "*) echo 7 ;;
+"api --method DELETE repos/o/r/releases/"*) echo "${4##*/}" >> deleted ;;
+"api --paginate repos/o/r/releases "*)
+    [ ! -e unlisted ] || exit 1
+    printf '%s\n' "5 false v0.1.0" "6 true v0.3.0" "7 true v0.2.0"
+    ;;
 "release create v0.2.0 --draft --target abc --title kuma 0.2.0 --notes-file notes "*)
     echo draft > state
     [ ! -e broken ] || exit 1
@@ -92,6 +95,16 @@ fn repository(changelog: &str, tags: &[&str]) -> tempfile::TempDir {
     folder
 }
 
+/// Puts `GH` into the folder, and returns the `PATH` that finds it first.
+fn stand_in(folder: &Path, locked: &str) -> String {
+    let bin = folder.join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("gh"), GH).unwrap();
+    fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(folder.join("locked"), locked).unwrap();
+    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
+}
+
 /// What a run printed, or `None` when it failed.
 fn printed(output: &Output) -> Option<String> {
     let text = String::from_utf8(output.stdout.clone()).unwrap();
@@ -104,6 +117,8 @@ fn only_a_commit_that_is_ready_gets_released() {
     let open = READY.replace("[Unreleased]\n", "[Unreleased]\n\n- Three.\n");
     let undated = READY.replace("[0.2.0] - 2030-01-10", "[0.2.0]");
     let empty = READY.replace("### Added\n\n- Two.\n", "");
+    let unfilled = READY.replace("2030-01-10", "YYYY-MM-DD");
+    let longer = READY.replace("2030-01-10", "2030-01-10 (soon)");
     let test = READY.replace("[0.2.0] -", "[0.2.0-rc.1] -");
     for (case, changelog, version, git_ref, tags, ready) in [
         (
@@ -111,10 +126,17 @@ fn only_a_commit_that_is_ready_gets_released() {
             READY,
             "0.2.0",
             main,
-            &["v0.1.0", "v0.2.0-rc.1"][..],
+            &["v0.1.0", "v0.1.9", "v0.2.0-rc.1", "v0.3.0-rc.1"][..],
             true,
         ),
-        ("another branch", READY, "0.2.0", "refs/heads/x", &[], false),
+        (
+            "another branch",
+            READY,
+            "0.2.0",
+            "refs/heads/main-2",
+            &[],
+            false,
+        ),
         (
             "a tag that exists",
             READY,
@@ -125,6 +147,16 @@ fn only_a_commit_that_is_ready_gets_released() {
         ),
         ("entries that wait", &open, "0.2.0", main, &[], false),
         ("no date", &undated, "0.2.0", main, &[], false),
+        ("no real date", &unfilled, "0.2.0", main, &[], false),
+        ("text after the date", &longer, "0.2.0", main, &[], false),
+        (
+            "a higher release",
+            READY,
+            "0.2.0",
+            main,
+            &["v0.10.0"],
+            false,
+        ),
         ("no entries", &empty, "0.2.0", main, &[], false),
         ("no part", READY, "0.3.0", main, &[], false),
         ("a test version", &test, "0.2.0-rc.1", main, &[], false),
@@ -143,10 +175,12 @@ fn only_a_commit_that_is_ready_gets_released() {
 #[test]
 fn a_run_that_publishes_nothing_takes_the_entries_that_exist() {
     let open = READY.replace("[Unreleased]\n", "[Unreleased]\n\n- Three.\n");
+    let linked = READY.replace(TWO, "- See [a].\n[a]: https://example.com/a\n- Four.\n");
     for (changelog, version, expected) in [
         (open.as_str(), "0.2.0", Some(TWO)),
         (&open, "0.3.0", Some("- Three.\n")),
-        // The links at the end belong to no part.
+        (&linked, "0.2.0", Some("- See [a].\n- Four.\n")),
+        // The addresses at the end belong to no part.
         (READY, "0.1.0", Some("- One.\n")),
         (READY, "0.3.0", None),
     ] {
@@ -162,25 +196,30 @@ fn a_run_that_publishes_nothing_takes_the_entries_that_exist() {
 
 #[test]
 fn a_release_is_published_with_its_files_or_not_at_all() {
-    for (case, tags, locked, broken, passes, state) in [
-        ("ready", &[][..], "true", false, true, "published\n"),
-        ("a tag that exists", &["v0.2.0"], "true", false, false, ""),
-        ("an upload that fails", &[], "true", true, false, "draft\n"),
-        ("no lock", &[], "false", false, false, "published\n"),
+    let other = &["v0.2.0-rc.1"][..];
+    for (case, tags, locked, fails, passes, state) in [
+        ("ready", other, "true", "", true, "published\n"),
+        ("a tag that exists", &["v0.2.0"], "true", "", false, ""),
+        ("no list of drafts", other, "true", "unlisted", false, ""),
+        (
+            "an upload that fails",
+            other,
+            "true",
+            "broken",
+            false,
+            "draft\n",
+        ),
+        ("no lock", other, "false", "", false, "published\n"),
     ] {
         let folder = repository("", tags);
         let path = folder.path();
-        fs::create_dir(path.join("bin")).unwrap();
-        fs::write(path.join("bin/gh"), GH).unwrap();
-        fs::set_permissions(path.join("bin/gh"), fs::Permissions::from_mode(0o755)).unwrap();
-        fs::write(path.join("locked"), locked).unwrap();
-        if broken {
-            fs::write(path.join("broken"), "").unwrap();
+        let search = stand_in(path, locked);
+        if !fails.is_empty() {
+            fs::write(path.join(fails), "").unwrap();
         }
-        let search = std::env::var("PATH").unwrap();
         let output = script("publish-release.sh", path)
             .args(["0.2.0", "notes", "a.tar.gz", "b.zip"])
-            .env("PATH", format!("{}:{search}", path.join("bin").display()))
+            .env("PATH", search)
             .env("GH_REPO", "o/r")
             .env("GITHUB_SHA", "abc")
             .output()
@@ -192,5 +231,29 @@ fn a_release_is_published_with_its_files_or_not_at_all() {
             assert_eq!(read("files"), "a.tar.gz b.zip\n");
             assert_eq!(read("deleted"), "7\n");
         }
+    }
+}
+
+#[test]
+fn nothing_is_released_when_the_remote_does_not_answer() {
+    for (name, args) in [
+        ("release-notes.sh", &["0.2.0", "--publish"][..]),
+        ("publish-release.sh", &["0.2.0", "notes", "a.zip"]),
+    ] {
+        let folder = repository(READY, &[]);
+        let path = folder.path();
+        let away = ["remote", "set-url", "origin", "./away"];
+        assert!(command("git", path).args(away).status().unwrap().success());
+        let search = stand_in(path, "true");
+        let output = script(name, path)
+            .args(args)
+            .env("PATH", search)
+            .env("GH_REPO", "o/r")
+            .env("GITHUB_REF", "refs/heads/main")
+            .env("GITHUB_SHA", "abc")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{name}: {output:?}");
+        assert!(!path.join("state").exists(), "{name}: {output:?}");
     }
 }

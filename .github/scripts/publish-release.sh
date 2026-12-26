@@ -19,8 +19,8 @@ found=$(git ls-remote --tags origin "refs/tags/$tag")
 [ -z "$found" ] || fail "the tag $tag exists already"
 
 # A run that failed can leave its draft behind.
-drafts=$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\") | .id")
-for draft in $drafts; do
+releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | "\(.id) \(.draft) \(.tag_name)"')
+for draft in $(printf '%s\n' "$releases" | awk -v tag="$tag" '$2 == "true" && $3 == tag { print $1 }'); do
     gh api --method DELETE "repos/$GH_REPO/releases/$draft"
 done
 

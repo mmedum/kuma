@@ -56,6 +56,10 @@ jobs:
       - name: Collect the licenses of the libraries
         run: |
           cargo about generate --locked --fail --output-file texts/LICENSES-LIBRARIES.txt about.hbs
+          # The library names this license only beside its Unicode tables, where cargo-about does not look.
+          manifest=$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "regex-syntax") | .manifest_path')
+          printf '\n%s\n\nUsed by:\n- the Unicode tables of regex-syntax\n\n' "$(printf '=%.0s' {1..80})" >> texts/LICENSES-LIBRARIES.txt
+          cat "$(dirname "$manifest")/src/unicode_tables/LICENSE-UNICODE" >> texts/LICENSES-LIBRARIES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" texts/LICENSES-RUST.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -75,28 +79,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-26.04
-          - target: aarch64-unknown-linux-musl
-            os: ubuntu-26.04-arm
-          - target: aarch64-apple-darwin
-            os: macos-26
-          # The tests of this one run through Rosetta.
-          - target: x86_64-apple-darwin
-            os: macos-26
-          - target: x86_64-pc-windows-msvc
-            os: windows-2025
-            # Windows does not come with the C runtime of Visual Studio.
-            rustflags: -C target-feature=+crt-static
-    runs-on: ${{ matrix.os }}
+        # A pull request leaves macOS out, because GitHub can take longer than 15 minutes to start one.
+        target: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-msvc"]'
+          || '["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"]') }}
+    # The tests of the Intel program for macOS run through Rosetta.
+    runs-on: >-
+      ${{ contains(matrix.target, 'apple') && 'macos-26'
+      || contains(matrix.target, 'windows') && 'windows-2025'
+      || startsWith(matrix.target, 'aarch64') && 'ubuntu-26.04-arm'
+      || 'ubuntu-26.04' }}
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
     env:
       CARGO_BUILD_WARNINGS: deny
-      RUSTFLAGS: ${{ matrix.rustflags }}
+      # Windows does not come with the C runtime of Visual Studio.
+      RUSTFLAGS: ${{ contains(matrix.target, 'windows') && '-C target-feature=+crt-static' || '' }}
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.check.outputs.version }}
     steps:

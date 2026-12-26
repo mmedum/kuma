@@ -1434,13 +1434,14 @@ Status: accepted
 Every machine offers a release as soon as its tag exists (D-52), and a machine without Rust needs a finished program.
 A workflow that a person starts on `main` therefore takes the number from `Cargo.toml`, runs every test, builds the programs, tests each of them, and only then publishes a draft, which makes the tag.
 A run that fails leaves no tag, so its number stays free.
-GitHub locks a published release with its files and its tag, and proves which commit and workflow made each program.
+GitHub locks the files and the tag of a published release, and proves which commit and workflow made each program.
 
 Rejected:
 
 - A tag that starts the workflow, as many projects do: a tag whose tests fail is already offered to every machine, and it blocks its number.
 - `cargo-dist`: its large workflow needs regular upgrades, for more kinds of installers than `kuma` needs.
 - Signing for macOS and Windows: Apple takes a fee each year, and Windows warns about a new signed program too.
+- A rule on GitHub that protects the tags too: the lock covers each tag of a release, and a tag pushed by mistake must be easy to remove.
 - A second approval on GitHub: the owner approves the release in the conversation, and one person would approve twice.
 
 Cost: macOS and Windows warn about a program that a browser downloaded. A release waits when GitHub has no free Mac. The Intel program for macOS is tested through Rosetta, not on an Intel Mac. Nothing builds a program for Windows on ARM.

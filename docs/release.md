@@ -14,20 +14,20 @@ Every machine compares its number with the tags (D-52), so make no release tag b
 
    For the first release, also name the supported version in `SECURITY.md`, which says that `kuma` has no release.
 
-4. Open a pull request, and merge it after the owner's yes to the release. The pull request also runs the workflow, which then publishes nothing.
+4. Open a pull request, and merge it after the owner's yes to the release. The pull request also runs the workflow without the Mac programs, and publishes nothing.
 
-5. Check that GitHub locks a release and its tag. The first command prints `true`, and the second one prints `v* tags`:
+5. Check that immutable releases are on. This prints `true`:
 
    ```sh
    gh api repos/mmedum/kuma/immutable-releases --jq .enabled
-   gh api repos/mmedum/kuma/rulesets --jq '.[] | select(.target == "tag" and .enforcement == "active") | .name'
    ```
 
-6. Start the workflow on `main`, and wait for its end. The Mac tests take about 20 minutes:
+   The workflow cannot look this up itself. Without it, the release is published without a lock, and its number is used up.
+
+6. Start the workflow on `main`. The command prints the address of the run, which ends with its number. Wait for the end, and merge nothing until then. The Mac tests take about 20 minutes:
 
    ```sh
    gh workflow run release.yml --ref main -f publish=true
-   gh run list --workflow release.yml --limit 1
    gh run watch <run> --exit-status
    ```
 
@@ -41,23 +41,18 @@ Every machine compares its number with the tags (D-52), so make no release tag b
 
 ## When a run fails
 
-- Before the job `publish`, nothing is public. Run it again with `gh run rerun <run> --failed` when GitHub had no free machine. Fix anything else in a pull request and start the workflow again; the number stays the same.
+- Before the job `publish`, no release and no tag exists, and the number stays free. The programs of a run are no secret: anyone with an account on GitHub can download them from it.
+- When GitHub had no free machine, run the rest again with `gh run rerun <run> --failed`. Fix anything else in a pull request, and start a new run.
+- When a workflow file on `main` changed during the run, start a new run too, because GitHub then refuses to publish the older commit.
 - In the job `publish`, look first with `gh release view v0.2.0 --repo mmedum/kuma`. A draft is not public, and a new run replaces it. A published release stays as it is.
 - A published release with a fault gets no other files. Make a release with a higher number.
 
-## Settings on GitHub
+## The setting on GitHub
 
-Both are settings of the repository, so no file here holds them. Turn them on once:
+Immutable releases lock the files and the tag of each published release. No file here can hold this setting. Turn it on once:
 
 ```sh
 gh api --method PUT repos/mmedum/kuma/immutable-releases
-gh api --method POST repos/mmedum/kuma/rulesets --input - <<'JSON'
-{
-  "name": "v* tags",
-  "target": "tag",
-  "enforcement": "active",
-  "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
-  "rules": [{ "type": "update" }, { "type": "deletion" }]
-}
-JSON
 ```
+
+A run without `-f publish=true` tests and builds everything, the Mac programs too, and publishes nothing.
