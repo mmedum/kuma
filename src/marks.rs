@@ -21,9 +21,11 @@ type Mark = (PathBuf, Vec<String>);
 pub(crate) struct Contested {
     /// The items with a proposal to which one machine saved the owner's yes and the other the no.
     pub(crate) answers: BTreeMap<PathBuf, Opposed>,
-    /// The files in which one machine forgot something and that the other one changed, each with
-    /// whether this machine forgot and whether the other one did.
-    pub(crate) forgotten: BTreeMap<PathBuf, [bool; 2]>,
+    /// The files in which one machine forgot something and that the other one changed.
+    pub(crate) forgotten: BTreeSet<PathBuf>,
+    /// The files that a save with a "forget this" changed, each with whether this machine made such
+    /// a save and whether the other one did.
+    pub(crate) forgetting: BTreeMap<PathBuf, [bool; 2]>,
     /// The files in which the join without a question undid what a machine did.
     pub(crate) doubtful: BTreeSet<PathBuf>,
     /// The files in which the questions about the parts did not help either.
@@ -86,8 +88,10 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
     ] {
         for commit in commits.iter().filter(|commit| commit.forgets) {
             let files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
-            for file in files.intersection(&others) {
-                contested.forgotten.entry(file.clone()).or_default()[side] = true;
+            let both = files.intersection(&others);
+            contested.forgotten.extend(both.cloned());
+            for file in files {
+                contested.forgetting.entry(file).or_default()[side] = true;
             }
         }
     }

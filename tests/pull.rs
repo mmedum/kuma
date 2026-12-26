@@ -3530,8 +3530,8 @@ fn a_question_says_what_each_machine_did() {
     for (forgets, this, other) in [
         (
             false,
-            "  This machine deleted the file without a \"forget this\".\n",
-            "  The other machine deleted the file without a \"forget this\".\n",
+            "  This machine deleted the file in a save without a \"forget this\".\n",
+            "  The other machine deleted the file in a save without a \"forget this\".\n",
         ),
         (
             true,
@@ -3565,7 +3565,7 @@ fn a_question_says_what_each_machine_did() {
 #[test]
 fn a_question_names_every_reason_and_no_false_one() {
     const FORGOT: &str = "forgot something in a save that changed this file.";
-    const DELETED: &str = "deleted the file without a \"forget this\".";
+    const DELETED: &str = "deleted the file in a save without a \"forget this\".";
     const YES_NO: &str = "  This machine saved the owner's yes to a proposal, and the other machine the owner's no.\n";
     const NO_YES: &str = "  This machine saved the owner's no to a proposal, and the other machine the owner's yes.\n";
     let both = page("Jane Doe", &[OAK_ASKED, ASH_ASKED], &[]);
@@ -3621,9 +3621,19 @@ fn a_question_names_every_reason_and_no_false_one() {
         &format!("  This machine {DELETED}\n  The other machine {FORGOT}\n"),
     );
 
+    // A save with a "forget this" deleted the page, which the other machine did not change.
+    let debt = "- 2030-01-04 | Owes money. | owner";
+    let john = |lines: &[&str]| page("John Roe", lines, &[]);
+    let m = Machines::with(&[(JANE, &jane(&[debt])), (JOHN, &john(&[debt]))]);
+    let erased = m.erased("one");
+    m.save("two", &[(JOHN, &john(&[]))], &["--yes", JOHN]).is(0);
+    m.save("one", &[(JANE, ""), ("erased.md", &erased)], &[])
+        .is(3);
+    asks(&m, &format!("  This machine {FORGOT}\n"));
+
     // A machine that never had the page did not delete it.
     let m = Machines::with(&[(JANE, &jane(&[OAK_ASKED]))]);
-    let john = page("John Roe", &[OAK_ASKED], &[]);
+    let john = john(&[OAK_ASKED]);
     m.save("two", &[(JANE, &jane(&[])), (JOHN, &john)], &[])
         .is(0);
     m.save("one", &[(JANE, &jane(&[]))], &["--no", JANE]).is(3);
@@ -3631,8 +3641,8 @@ fn a_question_names_every_reason_and_no_false_one() {
 }
 
 #[test]
-fn a_short_word_does_not_mix_two_questions() {
-    // The role and the proposal share only the word "a".
+fn a_yes_is_recorded_when_another_question_is_open() {
+    // The role and the proposal share only the word "a", so they look like versions of one line.
     let text = |role: &str, entries: &[&str]| {
         page("Jane Doe", &[], entries).replace(
             "## Role\n",
@@ -3662,7 +3672,12 @@ fn a_short_word_does_not_mix_two_questions() {
         &["--yes", JANE],
     )
     .is(3);
-    let keys = m.kuma("one", &["sync"]).is(1).keys();
+    let run = m.kuma("one", &["sync"]).is(1);
+    let keys = run.keys();
+    // Only the question that shows the proposal names the yes and the no.
+    let (_, entries) = run.out.split_once("the section \"Entries\"").unwrap();
+    assert_eq!(run.out.matches("the owner's yes to a proposal").count(), 1);
+    assert!(entries.contains("the owner's yes to a proposal"));
     m.kuma("one", &["sync", "--other", &keys[0], "--this", &keys[1]])
         .is(0);
     assert_eq!(m.read("one", JANE), text("Carpenter from Oslo.", &[line]));

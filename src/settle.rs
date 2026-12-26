@@ -102,7 +102,7 @@ pub(crate) fn settle(
     all.extend(
         contested
             .forgotten
-            .keys()
+            .iter()
             .chain(&contested.doubtful)
             .chain(&contested.whole)
             .cloned(),
@@ -227,7 +227,7 @@ fn join_parts(
     answers: &BTreeMap<String, Side>,
     asked: &mut Vec<(Question, Version)>,
 ) -> Option<String> {
-    if contested.forgotten.contains_key(path) || contested.whole.contains(path) {
+    if contested.forgotten.contains(path) || contested.whole.contains(path) {
         return None;
     }
     let mut ask = |part: &str, [old, one, two]: [&str; 3]| {
@@ -260,7 +260,7 @@ fn read_part(part: &str, text: &str) -> Version {
 
 /// The name of the question about a whole file, which says why the file needs an answer.
 fn whole(contested: &Contested, path: &Path) -> &'static str {
-    if contested.forgotten.contains_key(path) {
+    if contested.forgotten.contains(path) {
         FORGOTTEN
     } else if contested.answers.contains_key(path) {
         ANSWERED
@@ -271,6 +271,38 @@ fn whole(contested: &Contested, path: &Path) -> &'static str {
     }
 }
 
+/// The opposite answers that each question decides, by proposal. The old lines of a question can hold
+/// a proposal that another question shows; then only the one that shows it decides.
+fn decided<'a>(
+    contested: &'a Contested,
+    path: &Path,
+    asked: &[(Question, Version)],
+) -> Vec<BTreeMap<&'a Vec<String>, (Answer, Answer)>> {
+    let versions: Vec<[Version; 2]> = asked
+        .iter()
+        .map(|(question, _)| {
+            [&question.this, &question.other].map(|text| read_part(&question.part, text))
+        })
+        .collect();
+    let holds =
+        |sides: &[Version; 2], words: &[String]| sides.iter().any(|side| side.states(words));
+    asked
+        .iter()
+        .zip(&versions)
+        .map(|((question, old), sides)| {
+            let is_whole = question.part == whole(contested, path);
+            let opposed = contested.answers.get(path);
+            let mut answers = opposed.map_or_else(BTreeMap::new, |opposed| {
+                opposed.answers((!is_whole).then_some(old))
+            });
+            answers.retain(|words, _| {
+                holds(sides, words) || !versions.iter().any(|sides| holds(sides, words))
+            });
+            answers
+        })
+        .collect()
+}
+
 /// The owner's yes or no that stays for the proposals of a file, from the questions about them.
 /// When a yes stays for one and a no for another, the merge names neither.
 fn final_answer(
@@ -278,12 +310,10 @@ fn final_answer(
     path: &Path,
     asked: &[(Question, Version)],
 ) -> Option<Answer> {
-    let opposed = contested.answers.get(path)?;
     let mut finals = Vec::new();
-    for (question, old) in asked {
-        let is_whole = question.part == whole(contested, path);
+    for ((question, _), answers) in asked.iter().zip(decided(contested, path, asked)) {
         let side = question.answer;
-        for (this, other) in opposed.answers((!is_whole).then_some(old)).into_values() {
+        for (this, other) in answers.into_values() {
             finals.push(if side? == Side::This { this } else { other });
         }
     }
@@ -302,25 +332,21 @@ fn explain(
     asked: &mut [(Question, Version)],
 ) {
     const MACHINES: [&str; 2] = ["This machine", "The other machine"];
-    let forgot = contested.forgotten.get(path).copied().unwrap_or_default();
-    for (question, old) in asked {
-        let is_whole = question.part == whole(contested, path);
+    let forgot = contested.forgetting.get(path).copied().unwrap_or_default();
+    let decided = decided(contested, path, asked);
+    for ((question, _), answers) in asked.iter_mut().zip(decided) {
         for ((machine, side), forgot) in MACHINES.iter().zip([this, other]).zip(forgot) {
             let is_deleted = ancestor.0.is_some() && side.0.is_none();
             // The save can hold several files, and the record does not say which one it was about.
             let what = if forgot {
                 "forgot something in a save that changed this file"
             } else if is_deleted {
-                "deleted the file without a \"forget this\""
+                "deleted the file in a save without a \"forget this\""
             } else {
                 continue;
             };
             question.notes.push(format!("{machine} {what}."));
         }
-        let Some(opposed) = contested.answers.get(path) else {
-            continue;
-        };
-        let answers = opposed.answers((!is_whole).then_some(old));
         let answers: BTreeSet<bool> = answers
             .values()
             .map(|(this, _)| *this == Answer::Yes)
