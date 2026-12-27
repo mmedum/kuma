@@ -3,7 +3,12 @@
 This page holds the help of every `kuma` command.
 `just commands` writes it from `src/main.rs`, so change the text there.
 
+Stores information as markdown files in git, and finds it again.
 You talk to Claude, and Claude runs most of the commands.
+
+```text
+kuma [OPTIONS] <COMMAND>
+```
 
 ```sh
 kuma init
@@ -16,11 +21,14 @@ kuma list
 Write in that file, then save it.
 'kuma <command> --help' says more about a command.
 
+A command exits 0 when it did its work and 2 when it cannot run.
+The help of a command names any other exit code.
+
 ## For every command
 
 - `--store <STORE>`: The store folder. By default, `KUMA_STORE`, then the `store` key of the settings file, then `$XDG_DATA_HOME/kuma`, else `~/.local/share/kuma`.
 
-`-h` prints a short help, and `--help` prints all of it.
+`-h` prints a short help, `--help` prints all of it, and `kuma --version` prints the version.
 
 ## Set up and look (for you)
 
@@ -28,7 +36,7 @@ Write in that file, then save it.
 
 Create a store in a new or empty folder.
 
-The store is a git repository. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
+The store is a git repository. A folder that holds files is refused. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
 
 When neither the settings file nor the default leads to the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
 
@@ -49,7 +57,7 @@ kuma init ~/brain
 
 Use a store that exists, such as a clone on a second machine.
 
-It writes the folder into the settings file, and installs the pre-commit hook of the store.
+It writes the folder into the settings file, and installs the pre-commit hook of the store. It refuses a folder that is not a store, and a shallow clone.
 
 ```text
 kuma use [OPTIONS] <PATH>
@@ -115,7 +123,7 @@ It first brings the store to the newest save of the other machines, unless that 
 kuma start [OPTIONS] [PART]
 ```
 
-- `[PART]`: Only `core`, the core page and what needs attention, or only `index`, the kinds and the pages. Each part is at most 10,000 characters, the limit of one hook.
+- `[PART]`: Only `core`, the core page and what needs attention, or only `index`, the kinds and the pages. Each part is at most 10,000 characters, the limit of one hook. [possible values: core, index]
 
 ```sh
 kuma start
@@ -209,7 +217,7 @@ kuma new [OPTIONS] --title <TITLE> --summary <SUMMARY> --origin <ORIGIN> <KIND>
 - `--field <KEY=VALUE>`: A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat.
 - `--name <NAME>`: The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
 - `--file <PATH>`: A file that a source keeps unchanged. kuma copies it beside the item and fills `file` and `sha256`. A markdown file is kept as `.txt`.
-- `--web-page <PATH>`: An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`.
+- `--web-page <PATH>`: An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`, and does not go together with `--file`.
 
 ```sh
 kuma new person --title "Jane Doe" --summary "The carpenter." --origin owner

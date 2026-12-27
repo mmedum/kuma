@@ -46,14 +46,14 @@ A folder without `.kuma.toml` is not a store.
 
 ### Commands
 
-[The command page](commands.md) holds every command with its options, exit codes and examples.
+[The command page](commands.md) holds every command with its options and examples, and the exit codes.
 It is the help of the program: `just commands` writes it, and a test fails when the two differ.
-These points of the design are not in the help:
+These points give a reason, or lead to a part of this document:
 
-- `kuma init` refuses a folder that is a store and points to `kuma use`. `kuma use` refuses a shallow clone, because the running record comes from the whole history.
+- `kuma init` refuses a folder that is a store and points to `kuma use`.
+- `kuma use` refuses a shallow clone, because the running record comes from the whole history.
 - `kuma list` refuses a kind or a status that does not exist, because an empty list would say that Kuma holds nothing.
 - `kuma new` creates an item also when a page has the same title or alias, because two people can share a name.
-- Every command that takes a file of the store reads its path from the store root.
 - These commands have a section of their own: [`kuma sync`](#settling-a-question), with its option [`--correct`](#correcting-joined-files), [`kuma links`](#links), [`kuma new` with a file or a web page](#raw-files), [`kuma health`](#the-health-check) and [`kuma start`](#the-start-of-a-session).
 
 `kuma --help` shows the commands in groups.
