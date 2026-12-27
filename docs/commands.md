@@ -36,7 +36,7 @@ The help of a command names any other exit code.
 
 Create a store in a new or empty folder.
 
-The store is a git repository. A folder that holds files is refused. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
+The store is a git repository with the default kinds and a pre-commit hook, which runs the checks. A folder that holds files is refused. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
 
 When neither the settings file nor the default leads to the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
 
@@ -85,7 +85,7 @@ kuma path
 
 Open the store in your editor, after a pull and a push.
 
-The editor is $VISUAL, else $EDITOR. When the pull or the push fails, it says why and opens the store as it is.
+The editor is $VISUAL, else $EDITOR. When the pull or the push fails, it says why, opens the store as it is and still exits 0. It exits 2 when the editor fails.
 
 ```text
 kuma edit [OPTIONS]
@@ -257,7 +257,7 @@ Exit 0 when saved or when nothing changed, 1 when a check refuses the change or 
 kuma save [OPTIONS] [PATHS]...
 ```
 
-- `[PATHS]...`: The files to save, as paths from the store root, such as `people/jane-doe.md`. A deleted file is named too. Only these files go into the commit. None are needed when the save carries only `--used`, `--missed` or `--health-done`.
+- `[PATHS]...`: The files to save, as paths from the store root, such as `people/jane-doe.md`. Each ITEM below is such a path too. A deleted file is named too. Only these files go into the commit. None are needed when the save carries only `--used`, `--missed` or `--health-done`.
 - `--loosen`: Let the change loosen the rules for secrets in `.kuma.toml`; only with the owner's yes.
 - `--yes <ITEM>`: An item in which the owner said yes to a proposal, to a new fact that the owner did not state, to other words of a fact or its removal, or to a rejected or replaced item that is current again. Name its file in the save too. May repeat.
 - `--no <ITEM>`: An item in which the owner said no to a proposal, a deleted one included. Name its file in the save too. May repeat.

@@ -95,7 +95,7 @@ enum Command {
     },
     /// Create a store in a new or empty folder.
     ///
-    /// The store is a git repository. A folder that holds files is refused. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
+    /// The store is a git repository with the default kinds and a pre-commit hook, which runs the checks. A folder that holds files is refused. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
     ///
     /// When neither the settings file nor the default leads to the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
     ///
@@ -118,7 +118,7 @@ enum Command {
     Path,
     /// Open the store in your editor, after a pull and a push.
     ///
-    /// The editor is $VISUAL, else $EDITOR. When the pull or the push fails, it says why and opens the store as it is.
+    /// The editor is $VISUAL, else $EDITOR. When the pull or the push fails, it says why, opens the store as it is and still exits 0. It exits 2 when the editor fails.
     #[command(after_help = "Example:\n  kuma edit")]
     Edit,
     /// Join the saves of other machines, and settle what both sides changed.
@@ -201,7 +201,8 @@ Examples:
   kuma save projects/shed.md people/jane-doe.md --used facts/workshop-hours.md
   kuma save facts/shoe-size.md --yes facts/shoe-size.md")]
     Save {
-        /// The files to save, as paths from the store root, such as `people/jane-doe.md`. A
+        /// The files to save, as paths from the store root, such as `people/jane-doe.md`. Each ITEM
+        /// below is such a path too. A
         /// deleted file is named too. Only these files go into the commit. None are needed when
         /// the save carries only `--used`, `--missed` or `--health-done`.
         paths: Vec<PathBuf>,
@@ -1010,8 +1011,9 @@ fn since(days: u32) -> Result<String, String> {
     let today: jiff::civil::Date = today()?
         .parse()
         .map_err(|error| format!("cannot read today's date: {error}"))?;
-    today
-        .checked_sub(jiff::Span::new().days(i64::from(days) - 1))
+    jiff::Span::new()
+        .try_days(i64::from(days) - 1)
+        .and_then(|span| today.checked_sub(span))
         .map(|date| date.to_string())
         .map_err(|error| format!("cannot count back {days} days: {error}"))
 }
