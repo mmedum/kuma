@@ -144,11 +144,15 @@ fn rename(
     let pair = |(old, new): (&PathBuf, &PathBuf)| format!("{}\t{}", old.display(), new.display());
     let pairs: Vec<String> = names.iter().map(pair).collect();
     let pairs = pairs.join("\n");
-    let mut arguments = vec!["commit-tree", &tree, "-p", &sides.this];
-    arguments.extend(["-m", MESSAGE, "-m", &pairs]);
-    arguments.extend(with.iter().flat_map(|commit| ["-p", commit]));
-    let commit = save::git_ok(store, arguments)?;
-    commit.trim().clone_into(&mut sides.this);
+    let mut command = save::git_command(store);
+    command.args(["commit-tree", &tree, "-p", &sides.this, "-F", "-"]);
+    command.args(with.iter().flat_map(|commit| ["-p", commit]));
+    // A command line has a limit that many names pass.
+    let commit = save::with_input(&mut command, format!("{MESSAGE}\n\n{pairs}\n").as_bytes())?;
+    pull::succeed("git commit-tree", &commit)?;
+    save::text(&commit.stdout)
+        .trim()
+        .clone_into(&mut sides.this);
     Ok(())
 }
 

@@ -208,7 +208,12 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
             for renaming in &renamings {
                 let parent = &renaming.parents[0];
                 if save::git_ok(store, ["merge-base", &commit.id, parent])?.trim() == commit.id {
-                    let new = |file| renaming.names.get(&file).cloned().unwrap_or(file);
+                    // A file made after a deletion is another one of that name.
+                    let old = deleted(store, &commit.id, parent)?;
+                    let new = |file| match renaming.names.get(&file) {
+                        Some(new) if !old.contains(&file) => new.clone(),
+                        _ => file,
+                    };
                     files = files.into_iter().map(new).collect();
                 }
             }
@@ -235,35 +240,46 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
 
 /// The files that the commits between `ancestor` and `side` deleted and made again.
 fn remade(store: &Path, ancestor: &str, side: &str) -> Result<BTreeSet<PathBuf>, Error> {
-    let named = |filter: &str| -> Result<BTreeSet<PathBuf>, Error> {
-        let names = save::git_bytes(
-            store,
-            [
-                "log",
-                "-z",
-                "--no-color",
-                "--no-show-signature",
-                "--diff-merges=off",
-                // A new name is no deletion.
-                "--invert-grep",
-                "--fixed-strings",
-                "--grep",
-                rename::MESSAGE,
-                "--format=",
-                "--name-only",
-                "--no-renames",
-                filter,
-                &format!("{ancestor}..{side}"),
-            ],
-        )?;
-        Ok(pull::paths_of(&names).collect())
-    };
-    let mut files = named("--diff-filter=D")?;
+    let mut files = deleted(store, ancestor, side)?;
     if !files.is_empty() {
-        let added = named("--diff-filter=A")?;
+        // Also a file that got its name because another machine took the first one.
+        let added = named_by_log(store, &["--diff-filter=A"], ancestor, side)?;
         files.retain(|file| added.contains(file));
     }
     Ok(files)
+}
+
+/// The files that a commit between `ancestor` and `side` deleted. A new name is no deletion.
+fn deleted(store: &Path, ancestor: &str, side: &str) -> Result<BTreeSet<PathBuf>, Error> {
+    let options = [
+        "--diff-filter=D",
+        "--invert-grep",
+        "--fixed-strings",
+        "--grep",
+        rename::MESSAGE,
+    ];
+    named_by_log(store, &options, ancestor, side)
+}
+
+fn named_by_log(
+    store: &Path,
+    options: &[&str],
+    ancestor: &str,
+    side: &str,
+) -> Result<BTreeSet<PathBuf>, Error> {
+    let range = format!("{ancestor}..{side}");
+    let log = [
+        "log",
+        "-z",
+        "--no-color",
+        "--no-show-signature",
+        "--diff-merges=off",
+        "--format=",
+        "--name-only",
+        "--no-renames",
+    ];
+    let names = save::git_bytes(store, log.iter().chain(options).chain([&range.as_str()]))?;
+    Ok(pull::paths_of(&names).collect())
 }
 
 /// The files that a merge between `ancestor` and `side` took from the parent that kept the old one,

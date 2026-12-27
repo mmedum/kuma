@@ -4422,6 +4422,78 @@ fn a_forgotten_line_of_a_page_with_a_new_name_is_a_question_only_there() {
 }
 
 #[test]
+fn a_new_name_can_be_that_of_a_page_that_was_deleted() {
+    let senior = "- 2030-01-01 | Bakes bread. | owner";
+    let start = "- 2030-01-02 | Is ill. | owner";
+    let text = |line: &str| page("Jane Doe", &[line], &[]);
+    let old = page("Jane Doe", &[start, senior], &[]);
+    let m = Machines::with(&[(JANE, &old), (SECOND_JANE, &text(senior))]);
+    m.git(".", &["clone", "-q", "remote.git", "three"]);
+    let erased = m.erased("one");
+    m.save("one", &[(JANE, &text(senior)), ("erased.md", &erased)], &[])
+        .is(0);
+    let yes = ["--yes", JANE, "--yes", SECOND_JANE];
+    m.save("one", &[(JANE, ""), (SECOND_JANE, "")], &yes).is(0);
+    m.kuma("two", &["sync"]).is(0);
+    m.save(
+        "two",
+        &[(JANE, &text("- 2030-01-05 | Flies. | owner"))],
+        &[],
+    )
+    .is(0);
+    m.save(
+        "one",
+        &[(JANE, &text("- 2030-01-06 | Nurses. | owner"))],
+        &[],
+    )
+    .is(0);
+    assert!(m.read("one", SECOND_JANE).contains("Nurses"));
+
+    // Machine three still holds both old pages.
+    let debt = page(
+        "Jane Doe",
+        &["- 2030-01-08 | Has a debt. | owner", senior],
+        &[],
+    );
+    let more = page(
+        "Jane Doe",
+        &["- 2030-01-08 | Moved to Oslo. | owner", start, senior],
+        &[],
+    );
+    m.save("three", &[(SECOND_JANE, &debt), (JANE, &more)], &[])
+        .is(3);
+    let asked = m.kuma("three", &["sync"]).is(1);
+    assert_eq!(asked.keys().len(), 2, "{}", asked.out);
+    let made = "The other machine deleted the file and made another one under its name.";
+    assert_eq!(asked.out.matches(made).count(), 2, "{}", asked.out);
+    let forgets = "The other machine forgot something in a save that changed this file.";
+    let old_page = asked.out.find(&format!("{JANE}: both machines")).unwrap();
+    let found: Vec<usize> = asked.out.match_indices(forgets).map(|(at, _)| at).collect();
+    assert!(found.len() == 1 && found[0] > old_page, "{}", asked.out);
+}
+
+#[test]
+fn any_number_of_files_can_get_another_name() {
+    let m = Machines::with(&[]);
+    // Their names together are longer than Linux takes in one argument.
+    let name = |number: u16| format!("people/{}-of-person-{number}.md", "long-name".repeat(23));
+    for store in ["two", "one"] {
+        for number in 0..300 {
+            let line = format!("- 2030-01-05 | Is number {number} of {store}. | owner");
+            let title = format!("Person {number}");
+            m.write(store, &name(number), &page(&title, &[&line], &[]));
+        }
+        m.git(store, &["add", "people"]);
+        m.git(store, &["commit", "-q", "--no-verify", "-m", "People"]);
+        m.kuma(store, &["sync"]).is(0);
+    }
+    let new = name(299).replace(".md", "-2.md");
+    assert!(m.read("one", &name(299)).contains("Is number 299 of two."));
+    assert!(m.read("one", &new).contains("Is number 299 of one."));
+    assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
 fn a_page_that_is_deleted_behind_its_new_name_gets_no_message() {
     let m = Machines::with(&[]);
     let [_, other] = behind_the_new_name(&m);

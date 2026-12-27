@@ -79,7 +79,7 @@ The parts are each field, the text of each section, and each item of a section t
 - A part that one side changed takes that change. A line that one side added stays, and a line that one side took away goes.
 - `updated` takes the later date.
 - A new dated line stands in the order that the kind declares, after the lines with the same date. Another new line follows the line that it follows on the other side.
-- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, and without such a line every new one counts. In another section, to which the line can have moved, only the words count, also when only one side changed that section. When the versions differ, they are a question. A proposal is left to [the answers of the owner](#proposals-in-a-merge).
+- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, and without such a line every new one counts. In another section, to which the line can have moved, more than half of the words must be the same, also when only one side changed that section. There, a new line does not count when it is at least as much like a line that its own side took out of that section. When the versions differ, they are a question. A proposal is left to [the answers of the owner](#proposals-in-a-merge).
 - A field or a text that both sides changed differently is a question.
 - `kuma` names each page that it joined, so that Claude reads it and asks the owner when two lines contradict each other.
 
