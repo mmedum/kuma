@@ -1553,7 +1553,7 @@ pub fn history_origin(doc: &Document, index: &Index) -> Vec<Finding> {
 mod tests {
     use super::{LineForm, dated_line_error};
 
-    /// Lines with their form and whether they are valid, from "Dated lines" in docs/architecture.md.
+    /// Lines with their form and whether they are valid, from "Dated lines" in docs/format.md.
     const DATED_LINES: [(&str, LineForm, bool); 53] = [
         (
             "- 2026-12-01 | x | <https://a.example/b>",

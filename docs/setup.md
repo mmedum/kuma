@@ -1,7 +1,6 @@
 # Setting up Kuma
 
-The steps in [the README](../README.md#set-up) are enough for most machines.
-This page holds what only some machines or people need.
+This page holds what the steps in [the README](../README.md#set-up) leave out.
 
 ## Tell git who you are
 
@@ -22,9 +21,31 @@ In PowerShell, write `$HOME` for `~` in each command.
 
 ## Install betterleaks
 
-[The release page](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3) has one file per system, such as `darwin_arm64` for a Mac with an Apple chip, `linux_x64` or `windows_x64`.
-The program is named `betterleaks`, on Windows `betterleaks.exe`. It goes into `.cargo/bin` in your home folder, where Rust also puts `kuma`. A file manager can hide that folder, because its name starts with a period.
-When macOS blocks the program, allow it under Privacy & Security in the system settings.
+Run the command for your system. It puts the program into `~/.cargo/bin`, where Rust also puts `kuma`.
+
+Linux:
+
+```sh
+curl -fsSL https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_x64.tar.gz | tar -xz -C ~/.cargo/bin betterleaks
+```
+
+macOS:
+
+```sh
+curl -fsSL https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_darwin_arm64.tar.gz | tar -xz -C ~/.cargo/bin betterleaks
+```
+
+Windows, in PowerShell:
+
+```powershell
+curl.exe -fsSL -o betterleaks.zip https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_windows_x64.zip
+Expand-Archive betterleaks.zip -DestinationPath betterleaks
+Move-Item betterleaks/betterleaks.exe $HOME/.cargo/bin
+```
+
+On another processor, write `linux_arm64`, `darwin_x64` for a Mac with an Intel chip, or `windows_arm64`.
+[The release page](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3) also has the checksums.
+When macOS blocks a file that you downloaded with a browser, allow it under Privacy & Security in the system settings.
 
 ## The permission block
 

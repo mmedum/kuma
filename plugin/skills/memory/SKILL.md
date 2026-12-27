@@ -183,7 +183,7 @@ After the yes, and only when `kuma kinds` calls the kind unedited:
 From revision 2 to 3 of `concept`, `person` and `project`, only the section "Check again" is new, so skip steps 1 and 4 and save only the kind files. The same holds from revision 1 to 2 of `history`, where only a text differs. A page gets the heading with its first check. When the owner uses the store on several machines, `kuma` must be new on each of them first.
 When `kuma kinds` calls the kind edited or made in this store, propose to add only the section, as the default has it.
 
-## Settle what two machines changed
+## Settle what two saves changed
 
 When `kuma save` says that a page was joined line by line, read the page. When two lines contradict each other, ask the owner which one holds.
 When it says that the changes of both machines do not fit together, run `kuma sync`. It prints each question with a key and both versions, and changes nothing. It also says when one machine saved the owner's yes and the other the no, and which machine forgot something or deleted the file. When you need to know more, ask the owner instead of running `git`, which asks for permission.
