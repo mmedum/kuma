@@ -121,7 +121,10 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
     let log = log.strip_prefix('\u{1}').unwrap_or(&log);
     let mut commits: Vec<Commit> = log.split("\n\u{1}").filter_map(read_commit).collect();
     drop_unproven_answers(store, &mut commits)?;
-    add_long_proposals(store, &mut commits)?;
+    // Both versions of every file of a long history would take much memory at once.
+    for commits in commits.chunks_mut(100) {
+        add_long_proposals(store, commits)?;
+    }
     Ok(commits)
 }
 
@@ -136,10 +139,9 @@ fn add_long_proposals(store: &Path, commits: &mut [Commit]) -> Result<(), Error>
     };
     let mut objects = Vec::new();
     for commit in commits.iter() {
-        // The first commit has no parent, and git finds no file under an empty name.
-        let parent = commit.parents.first().map_or("", String::as_str);
         for path in files_of(commit) {
-            objects.push(format!("{parent}:{path}"));
+            let parent = commit.parents.first();
+            objects.extend(parent.map(|parent| format!("{parent}:{path}")));
             objects.push(format!("{}:{path}", commit.id));
         }
     }
@@ -153,7 +155,13 @@ fn add_long_proposals(store: &Path, commits: &mut [Commit]) -> Result<(), Error>
         // A line that another file of the commit loses moved, as to a history item.
         let mut gone = BTreeSet::new();
         for path in files_of(commit) {
-            let (old, new) = (proposed(), proposed());
+            let is_first = commit.parents.is_empty();
+            let old = if is_first {
+                BTreeSet::new()
+            } else {
+                proposed()
+            };
+            let new = proposed();
             gone.extend(old.difference(&new).cloned());
             if commit.long.contains(&path) {
                 added.push((path, &new - &old));
@@ -429,10 +437,8 @@ static COMMENTS: LazyLock<Regex> =
 
 /// Whether a line can be the end of a proposed dated line that starts on an earlier line.
 fn ends_proposal(line: &str) -> bool {
-    line.contains("proposed") && {
-        let line = normal(line);
-        line.ends_with("proposed") && !line.starts_with("- ") && !line.starts_with("status:")
-    }
+    let text = line.trim_start();
+    line.contains("proposed") && !text.starts_with("- ") && !text.starts_with("status:")
 }
 
 /// Whether an added line proposes: a `status: proposed` field, or a dated line marked

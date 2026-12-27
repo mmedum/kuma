@@ -3493,6 +3493,10 @@ fn the_log_counts_a_proposal_that_goes_over_two_lines() {
         ),
         // Markdown reads each of these as one line, too.
         (
+            "- 2026-12-20 | She builds the shed\n  in March. | claude | proposed <!-- asked\n  twice -->",
+            true,
+        ),
+        (
             "- 2026-12-20 | The shed is done in\n  2027. Then she paints it. | claude | proposed",
             true,
         ),
@@ -3605,6 +3609,29 @@ fn the_log_counts_a_long_proposal_that_loses_a_line_and_no_comment_beside_one() 
             "{after}: {stdout}"
         );
     }
+}
+
+#[test]
+fn the_log_counts_a_long_proposal_of_the_first_commit() {
+    let long = "- 2026-12-20 | She builds the shed\n  in March. | claude | proposed";
+    let fixture = Fixture::without_remote();
+    fixture.write(JANE, &jane(&[long], "current"));
+    assert_eq!(fixture.save(&[JANE]).0, Some(0));
+    let store = fixture.store();
+    let no_hooks = "core.hooksPath=/dev/null";
+    git(
+        &store,
+        &["-c", no_hooks, "checkout", "--quiet", "--orphan", "fresh"],
+    );
+    git(
+        &store,
+        &["-c", no_hooks, "commit", "--quiet", "--message=All"],
+    );
+    let (_, stdout, _) = fixture.kuma(&["log"]);
+    assert!(
+        stdout.contains(&format!("| proposed | {JANE}\n")),
+        "{stdout}"
+    );
 }
 
 #[test]
