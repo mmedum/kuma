@@ -12,6 +12,7 @@ This repository holds nothing about any user: no names, paths, emails or items.
 `docs/architecture.md` is the design. Where the code and the design differ, ask the owner which one is right.
 `docs/decisions.md` holds the decisions, D-01 and on. Add each new one there, and never rewrite the text of an accepted one. Only its status and a note about a newer entry may change.
 `docs/security.md` holds the never rules, the trust boundaries and the known limits of the protection.
+`docs/commands.md` holds the help of every command; never edit it by hand.
 `docs/release.md` holds the steps of a release. Start one only after the owner's yes, and never push a `v*` tag by hand (D-53).
 `docs/plans/` holds the plans for work that the code does not have, each named with its start date.
 Add a line under "Unreleased" in `CHANGELOG.md` for each change that a user of the program sees.
@@ -23,6 +24,7 @@ just setup             # Turn on the pre-commit hook; once per clone.
 just check             # fmt, clippy, test, doc, rumdl and tombi; needs the Rust toolchain, rumdl, tombi and betterleaks.
 just ci                # Adds typos, actionlint and cargo-deny; these run in CI, not locally.
 just markdown          # rumdl check of the whole repository.
+just commands          # Write docs/commands.md from the help in src/main.rs, after each change to the help.
 cargo test <name>      # Run the tests whose name contains <name>.
 cargo run -- --store <folder> check   # Kuma's own check of a store: exit 0 when clean, 1 on an error, 2 when it cannot run.
 ```

@@ -200,7 +200,7 @@ Examples:
     Save {
         /// The files to save, as paths from the store root, such as `people/jane-doe.md`. A
         /// deleted file is named too. Only these files go into the commit. None are needed when
-        /// the save carries only --used, --missed or --health-done.
+        /// the save carries only `--used`, `--missed` or `--health-done`.
         paths: Vec<PathBuf>,
         /// Let the change loosen the rules for secrets in `.kuma.toml`; only with the owner's yes.
         #[arg(long)]
@@ -1241,6 +1241,7 @@ fn run_list(flag: Option<&Path>, env: &Env, kind: Option<&str>, status: Option<&
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fmt::Write as _;
 
     use super::{GROUPS, command_line};
 
@@ -1302,5 +1303,92 @@ mod tests {
                 panic!("{line}: {error}");
             }
         }
+    }
+
+    /// A help text as markdown. clap drops the last period of a text with one paragraph.
+    fn sentences(text: Option<&clap::builder::StyledStr>) -> String {
+        let text = text.map_or_default(ToString::to_string);
+        let text = text.trim();
+        if text.ends_with(['.', ':']) {
+            text.to_owned()
+        } else {
+            format!("{text}.")
+        }
+    }
+
+    /// The examples of a command as a code block, and the text after them.
+    fn examples(command: &clap::Command) -> String {
+        let text = command.get_after_help().unwrap().to_string();
+        let (list, rest) = text.split_once("\n\n").unwrap_or((&text, ""));
+        let lines: Vec<&str> = list.lines().skip(1).map(str::trim).collect();
+        let mut block = format!("```sh\n{}\n```\n", lines.join("\n"));
+        if !rest.is_empty() {
+            let _ = write!(block, "\n{rest}\n");
+        }
+        block
+    }
+
+    /// The arguments of a command as a list, without those that every command takes.
+    fn arguments(command: &clap::Command, global: bool) -> String {
+        let mut list = String::new();
+        for arg in command.get_arguments() {
+            if arg.is_global_set() != global || ["help", "version"].contains(&arg.get_id().as_str())
+            {
+                continue;
+            }
+            let text = sentences(arg.get_long_help().or(arg.get_help()));
+            let text = text.replace("\n\n", " ");
+            let _ = writeln!(list, "- `{arg}`: {text}");
+        }
+        list
+    }
+
+    /// `docs/commands.md`, made from the same texts as the help.
+    fn command_reference() -> String {
+        let mut command = command_line();
+        command.build();
+        let mut page = String::from(
+            "# Commands\n\n\
+             This page holds the help of every `kuma` command.\n\
+             `just commands` writes it from `src/main.rs`, so change the text there.\n\n\
+             You talk to Claude, and Claude runs most of the commands.\n\n",
+        );
+        let _ = write!(page, "{}\n## For every command\n\n", examples(&command));
+        let _ = writeln!(page, "{}", arguments(&command, true));
+        page.push_str("`-h` prints a short help, and `--help` prints all of it.\n");
+        for (title, names) in GROUPS {
+            let _ = write!(page, "\n## {title}\n");
+            for name in names {
+                let found = command.find_subcommand_mut(name).unwrap();
+                let usage = found.render_usage().to_string();
+                let usage = usage.trim_start_matches("Usage: ");
+                let about = sentences(found.get_long_about().or(found.get_about()));
+                let _ = write!(
+                    page,
+                    "\n### `kuma {name}`\n\n{about}\n\n```text\n{usage}\n```\n\n"
+                );
+                let list = arguments(found, false);
+                if !list.is_empty() {
+                    let _ = writeln!(page, "{list}");
+                }
+                page.push_str(&examples(found));
+            }
+        }
+        page
+    }
+
+    #[test]
+    fn the_command_page_holds_the_help_of_every_command() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/commands.md");
+        let expected = command_reference();
+        if std::env::var_os("KUMA_WRITE_DOCS").is_some() {
+            std::fs::write(file, &expected).unwrap();
+        }
+        let found = std::fs::read_to_string(file).unwrap_or_default();
+        let differs = expected.lines().zip(found.lines()).find(|(a, b)| a != b);
+        assert!(
+            found == expected,
+            "docs/commands.md is not the help; run `just commands`. The first line of the help that differs: {differs:?}"
+        );
     }
 }
