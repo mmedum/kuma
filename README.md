@@ -49,7 +49,7 @@ You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tel
    cargo install rumdl --locked
    ```
 
-2. Download [betterleaks 2.0.3](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3), which finds keys and tokens before they are saved. Unpack it, and move the program to `~/.cargo/bin`. Kuma accepts only this version. [Which file to take, and what to do when macOS blocks it](docs/setup.md#install-betterleaks).
+2. Install [betterleaks 2.0.3](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3), which finds keys and tokens before they are saved. Kuma accepts only this version. [The command for your system](docs/setup.md#install-betterleaks).
 
 3. Create your store in `~/.local/share/kuma`, and check it. The check ends with "0 errors", and the last command prints a version:
 
@@ -120,7 +120,7 @@ From then on, each save goes there too. Git must [remember your login](https://d
 
 - [Setup](docs/setup.md): notes for each system, a store that exists, another folder, and the way without Rust.
 - [Commands](docs/commands.md): every command, with its options and examples.
-- [Architecture](docs/architecture.md) and [decisions](docs/decisions.md): how Kuma works, and why.
+- [Architecture](docs/architecture.md) and [decisions](docs/decisions.md): how Kuma works, and why. Details stand in [the format of a store](docs/format.md) and [saving and joining](docs/sync.md).
 - [Kinds](kinds/README.md): how to change the kinds of pages, or add your own.
 - [Changelog](CHANGELOG.md): what changed.
 - [Contributing](CONTRIBUTING.md): bug reports are welcome. [Report a vulnerability](SECURITY.md) privately.

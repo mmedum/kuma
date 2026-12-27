@@ -99,13 +99,13 @@ enum Command {
     ///
     /// When neither the settings file nor the default leads to the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
     ///
-    /// For a backup, or for a second machine, add an empty private repository as the remote with `git remote add origin <address>` in the store, and push once with `git push --set-upstream origin HEAD`. From then on, each save pushes.
+    /// For a backup, or to use the store on another machine too, add an empty private repository as the remote with `git remote add origin <address>` in the store, and push once with `git push --set-upstream origin HEAD`. From then on, each save pushes.
     #[command(after_help = "Examples:\n  kuma init\n  kuma init ~/brain")]
     Init {
         /// The folder of the new store.
         path: Option<PathBuf>,
     },
-    /// Use a store that exists, such as a clone on a second machine.
+    /// Use a store that exists, such as a clone of your repository.
     ///
     /// It writes the folder into the settings file, and installs the pre-commit hook of the store. It refuses a folder that is not a store, and a shallow clone.
     #[command(after_help = "Example:\n  kuma use ~/brain")]

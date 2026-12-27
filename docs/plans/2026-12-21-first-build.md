@@ -1,7 +1,7 @@
 # First build
 
 This plan holds the parts of the design in [the architecture](../architecture.md) that are not built yet.
-Each part moves into `docs/architecture.md` in the change that builds it.
+Each part moves into `docs/architecture.md`, `docs/format.md`, `docs/sync.md` or `docs/security.md` in the change that builds it.
 
 ## Parts
 
@@ -78,7 +78,7 @@ The texts of the kinds are tested with a set of example cases whenever they chan
 
 | Fixed | Rule |
 |---|---|
-| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [Two new files with one name](../architecture.md#two-new-files-with-one-name). |
+| Identity | An item is never renamed or moved. The one exception is an unpushed item whose name another machine gave to a different item; see [Two new files with one name](../sync.md#two-new-files-with-one-name). |
 | Writes | Every write goes through `kuma save`. |
 
 ### Changing a kind
@@ -249,7 +249,7 @@ The ask rule `Bash(kuma *--loosen*)` from the README covers `kuma save --loosen`
 
 - A scheduled run that pulls, pushes and reports its failures may follow.
 
-[Joining two machines](../architecture.md#joining-two-machines) says how a pull merges in memory. [Settling the changes of several machines](2026-12-22-merge-two-machines.md) holds what `kuma sync` does not settle.
+[Joining saves](../sync.md#joining-saves) says how a pull merges in memory. [Settling what a join cannot settle](2026-12-22-merge-two-machines.md) holds what `kuma sync` does not settle.
 
 ## Checks
 

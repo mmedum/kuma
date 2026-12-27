@@ -9,7 +9,7 @@ To report a vulnerability, follow [SECURITY.md](../SECURITY.md).
 | Group | Content | Rule |
 |---|---|---|
 | Never | Passwords, keys and tokens | The never rules of `kuma check`, at the level that the store sets: keys and tokens, and a password after its cue word. |
-| Normal | Everything else | The other rules of [the architecture](architecture.md) apply. |
+| Normal | Everything else | The rules of [the format](format.md) apply. |
 
 The store holds no secret, only a reference to where it is kept, such as "in the password manager under X". The owner can decide otherwise for one text or for all.
 
@@ -58,7 +58,7 @@ Git also asks GitHub for the release tags of `kuma`, once a day at the start of 
 ## What Kuma does not protect
 
 - Nothing proves that a "remember this" came from the owner and not from outside content that the session read.
-- The check of the owner's answers rests on the origin, the source and the options that Claude writes. It finds a mistake, not a false statement: a guess or an outside text that Claude saves with the source or origin `owner` needs no answer. See [Known weak points](architecture.md#known-weak-points).
+- The check of the owner's answers rests on the origin, the source and the options that Claude writes. It finds a mistake, not a false statement: a guess or an outside text that Claude saves with the source or origin `owner` needs no answer. See [Known weak points](format.md#known-weak-points).
 - The pre-commit hook does not check the owner's answers, so a plain `git commit` can turn a proposal into a fact.
 - `kuma check` sees that the text of a topic page links to an item, and not whether that item says the same.
 - Only part of the "never" group has patterns.
@@ -74,9 +74,9 @@ Git also asks GitHub for the release tags of `kuma`, once a day at the start of 
 - When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file.
 - The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge` and `git cherry-pick` skip it. The next save pushes such a commit unchecked, unless another machine saved too: then `kuma` checks the joined files, but not the older text in the history.
 - The files of the store are not encrypted. Anyone who can read the folder, a clone or the remote can read the memory.
-- A forgotten text can come back from another machine in other words, inside a longer line, or as a dated line that was a plain one; see [Proposals in a merge](architecture.md#proposals-in-a-merge).
-- A deleted text stays in the git history; see [Forgetting and removing](architecture.md#forgetting-and-removing).
-- The files that an undone pull set aside lie in the git folder of the store without a check, until somebody removes them; see [A crash](architecture.md#a-crash). Git never pushes them.
+- A forgotten text can come back from another machine in other words, inside a longer line, or as a dated line that was a plain one; see [Proposals in a merge](sync.md#proposals-in-a-merge).
+- A deleted text stays in the git history; see [Forgetting and removing](format.md#forgetting-and-removing).
+- The files that an undone pull set aside lie in the git folder of the store without a check, until somebody removes them; see [A crash](sync.md#a-crash). Git never pushes them.
 
 A secret that reached a commit is compromised.
 Change it at the service that issued it, because deleting it from the store does not remove it from the history.
