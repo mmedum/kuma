@@ -107,7 +107,8 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
             "--dst-prefix=b/",
             "--date=short-local",
             "--patch-with-raw",
-            "--unified=0",
+            // The lines around a change show the rest of a list item that goes over several lines.
+            "--unified=5",
             "--format=%x01%H%x00%P%x00%ad%x00%(trailers:only,unfold)%x00",
             range,
             "--",
@@ -224,27 +225,39 @@ fn trailer_event(line: &str) -> Option<(&'static str, &str)> {
     Some((event, value.trim()))
 }
 
-/// Reads one commit of the log: the id, the parents, the date, the trailers, then the raw lines and
-/// the patch.
-fn read_commit(chunk: &str) -> Option<Commit> {
-    let mut fields = chunk.splitn(5, '\0');
-    let id = fields.next()?.trim().to_owned();
-    let parents = fields.next()?.split_whitespace();
-    let parents: Vec<String> = parents.map(str::to_owned).collect();
-    let date = fields.next()?.trim().to_owned();
-    if date.is_empty() {
-        return None;
-    }
-    let trailers = fields.next().unwrap_or("");
-    let rest = fields.next().unwrap_or("");
+/// What a commit does to the files, as the log shows it.
+struct Patch {
+    /// The files, each with the letter of git for its change.
+    raws: Vec<(char, String)>,
+    /// The lines that each file gets.
+    added: BTreeMap<String, Vec<String>>,
+    /// The lines that go away in any file.
+    removed: BTreeSet<String>,
+    /// Whether `erased.md` gets more topics than it loses.
+    forgets: bool,
+}
+
+/// Reads the raw lines and the patch of one commit.
+fn read_patch(rest: &str) -> Patch {
     let mut raws: Vec<(char, String)> = Vec::new();
     let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut removed: BTreeSet<String> = BTreeSet::new();
+    let (mut before, mut after) = (Side::default(), Side::default());
     let (mut earlier, mut current) = ("", "");
     let (mut topics, mut old_topics) = (0, 0);
     // Between `diff --git` and the first hunk, lines are headers and not added text.
     let mut header = false;
-    for line in rest.lines() {
+    // The end of the log ends the last hunk.
+    for line in rest.lines().chain(["@@"]) {
+        if line.starts_with("diff --git ") || line.starts_with("@@") {
+            added
+                .entry(current.to_owned())
+                .or_default()
+                .append(&mut after.end());
+            let old = before.end();
+            // The text of a source item is raw material, so no proposal moves away from there.
+            removed.extend(old.into_iter().filter(|_| !earlier.starts_with("sources/")));
+        }
         if line.starts_with("diff --git ") {
             header = true;
         } else if line.starts_with("@@") {
@@ -267,20 +280,43 @@ fn read_commit(chunk: &str) -> Option<Commit> {
             }
         } else if let Some(text) = line.strip_prefix('+') {
             topics += usize::from(current == "erased.md" && text.starts_with("- "));
-            added
-                .entry(current.to_owned())
-                .or_default()
-                .push(normal(text));
-        } else if let Some(text) = line.strip_prefix('-')
-            // The text of a source item is raw material, so no proposal moves away from there.
-            && !earlier.starts_with("sources/")
-        {
+            after.push(text, true);
+        } else if let Some(text) = line.strip_prefix('-') {
             old_topics += usize::from(earlier == "erased.md" && text.starts_with("- "));
-            removed.insert(normal(text));
+            before.push(text, true);
+        } else if !line.starts_with('\\') {
+            before.push(line, false);
+            after.push(line, false);
         }
     }
-    // A corrected topic is a removed line and an added one, as `answers::forgets` counts it too.
-    let forgets = topics > old_topics;
+    Patch {
+        raws,
+        added,
+        removed,
+        // A corrected topic is a removed line and an added one, as `answers::forgets` counts it too.
+        forgets: topics > old_topics,
+    }
+}
+
+/// Reads one commit of the log: the id, the parents, the date, the trailers, then the raw lines and
+/// the patch.
+fn read_commit(chunk: &str) -> Option<Commit> {
+    let mut fields = chunk.splitn(5, '\0');
+    let id = fields.next()?.trim().to_owned();
+    let parents = fields.next()?.split_whitespace();
+    let parents: Vec<String> = parents.map(str::to_owned).collect();
+    let date = fields.next()?.trim().to_owned();
+    if date.is_empty() {
+        return None;
+    }
+    let trailers = fields.next().unwrap_or("");
+    let rest = fields.next().unwrap_or("");
+    let Patch {
+        raws,
+        added,
+        removed,
+        forgets,
+    } = read_patch(rest);
     let mut events = Vec::new();
     let mut erased = Vec::new();
     let mut push = |event: &'static str, path: &str| {
@@ -335,6 +371,55 @@ fn read_commit(chunk: &str) -> Option<Commit> {
 )]
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<!--.*?-->").expect("a valid pattern"));
+
+/// One side of a patch: its lines, with the lines of one list item joined.
+#[derive(Default)]
+struct Side {
+    changed: Vec<String>,
+    /// The last line or item, and whether the commit changes it.
+    open: (String, bool),
+}
+
+impl Side {
+    fn push(&mut self, text: &str, is_changed: bool) {
+        let line = normal(text);
+        let (open, changes) = &mut self.open;
+        if open.starts_with("- ") && continues(text) {
+            *open = format!("{open} {line}");
+            *changes |= is_changed;
+            return;
+        }
+        self.close();
+        self.open = (line, is_changed);
+    }
+
+    fn close(&mut self) {
+        let (line, is_changed) = std::mem::take(&mut self.open);
+        if is_changed {
+            self.changed.push(line);
+        }
+    }
+
+    /// The lines that the commit changes, at the end of a hunk.
+    fn end(&mut self) -> Vec<String> {
+        self.close();
+        std::mem::take(&mut self.changed)
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a literal, and the tests run it"
+)]
+static BLOCK_START: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?:$|[-*+](?:\s|$)|[0-9]{1,9}[.)]\s|#|>|```|~~~|---)")
+        .expect("a valid pattern")
+});
+
+/// Whether a line below a list item goes on with its text.
+fn continues(text: &str) -> bool {
+    !BLOCK_START.is_match(text)
+}
 
 /// Whether an added line proposes: a `status: proposed` field, or a dated line marked
 /// `proposed` that the commit does not remove elsewhere.

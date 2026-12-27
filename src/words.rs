@@ -186,7 +186,8 @@ impl Reading {
         if !self.code {
             block.text = block.text.split_whitespace().collect::<Vec<_>>().join(" ");
         }
-        if !block.text.is_empty() {
+        // A link without a text still points to something.
+        if !block.text.is_empty() || !block.links.is_empty() {
             self.blocks.push(block);
         }
     }

@@ -1142,6 +1142,47 @@ fn k006_rejects_a_history_page_that_is_not_a_page() {
 // Dated lines.
 
 #[test]
+fn k009_takes_a_claim_of_a_topic_page_whose_kind_has_another_name() {
+    let store = Store::valid();
+    let read = |path: &str| fs::read_to_string(store.dir.path().join(path)).unwrap();
+    let kind = read("kinds/concept.toml");
+    let (_, texts) = kind.split_once("[texts]").unwrap();
+    let kind = format!("[texts]{texts}").replace("folder = \"concepts\"", "folder = \"ideas\"");
+    store.write("kinds/idea.toml", &kind);
+    let template = read("kinds/concept.md");
+    store.write(
+        "kinds/idea.md",
+        &template.replace("type: concept", "type: idea"),
+    );
+    let page = read(CONCEPT);
+    store.write(
+        "ideas/larch.md",
+        &page
+            .replace("type: concept", "type: idea")
+            .replace("title: Timber", "title: Larch"),
+    );
+    let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    store.edit(
+        PERSON,
+        line,
+        &line.replace("owner", "ideas/larch.md | claimed"),
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
+fn k009_takes_a_claim_of_a_concept_page_with_free_text() {
+    let store = Store::with_first_concept();
+    let line = "- 2026-12-01 | She builds the shed in March. | owner";
+    store.edit(
+        PERSON,
+        line,
+        &line.replace("owner", &format!("{CONCEPT} | claimed")),
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
 fn k009_checks_every_dated_section_and_a_history_item() {
     let cases = [
         (
@@ -3020,6 +3061,42 @@ fn k021_rejects_a_block_in_a_dated_section_or_a_history_item() {
 }
 
 #[test]
+fn k021_rejects_text_below_the_nested_list_of_a_history_item() {
+    let line = "- 2026-11-19 | Met. | owner\n  - 2026-11-19 | At noon. | owner\n";
+    for (below, rejected) in [
+        ("", false),
+        ("\n  <!-- a note -->\n", false),
+        ("\n  She paid twice.\n", true),
+        ("\n  ```text\n  paid = 2\n  ```\n", true),
+    ] {
+        let store = Store::valid();
+        store.append(HISTORY, &format!("{line}{below}"));
+        let number = below
+            .lines()
+            .nth(1)
+            .filter(|_| rejected)
+            .map(|first| store.line_of(HISTORY, first));
+        let expected: Vec<(&str, usize, &str)> = number
+            .into_iter()
+            .map(|number| (HISTORY, number, "K021"))
+            .collect();
+        assert_findings(&store.check(), &expected);
+    }
+}
+
+#[test]
+fn k022_asks_no_order_of_linked_text() {
+    let store = Store::valid();
+    let article = "[article](../sources/2026-12-01-larch-article.md)";
+    store.edit(
+        CONCEPT,
+        LINKED,
+        &format!("- 2026-12-01 | Oak, says the {article} | owner\n- 2026-12-09 | Larch, says the {article} | owner"),
+    );
+    assert_findings(&store.check(), &[]);
+}
+
+#[test]
 fn k022_keeps_the_declared_order() {
     let store = Store::valid();
     store.edit(
@@ -3803,7 +3880,9 @@ const LINKED: &str = "- No source: untreated wood turns gray.";
 fn k028_refuses_linked_text_that_rests_on_no_other_item() {
     let article = "[article](../sources/2026-12-01-larch-article.md)";
     // Each text, and its lines without support, counted from 0.
-    let cases: [(&str, &[usize]); 16] = [
+    let cases: [(&str, &[usize]); 18] = [
+        ("[](../sources/none.md)", &[0]),
+        ("- [](../sources/none.md)", &[0]),
         ("### See [the letter](../sources/none.md)", &[0]),
         (
             "| [Letter](../sources/none.md) |\n|---|\n| The ARTICLE |",

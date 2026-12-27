@@ -781,6 +781,29 @@ fn new_makes_a_plain_file_name_and_quotes_what_yaml_would_misread() {
 }
 
 #[test]
+fn new_writes_the_letters_of_other_languages_plainly_in_a_file_name() {
+    let store = Store::new();
+    for (title, name) in [
+        ("Łukasz Škoda", "lukasz-skoda"),
+        ("Đorđe Işık", "dorde-isik"),
+        ("Þóra Ýr Guðmundsdóttir", "thora-yr-gudmundsdottir"),
+        ("Zoe\u{308} Rene\u{301}", "zoe-rene"),
+        ("İpek Çelik", "ipek-celik"),
+    ] {
+        let path = store.new_item(&[
+            "person",
+            "--title",
+            title,
+            "--summary",
+            "A friend.",
+            "--origin",
+            "owner",
+        ]);
+        assert_eq!(path, format!("people/{name}.md"), "{title}");
+    }
+}
+
+#[test]
 fn new_refuses_an_item_that_breaks_a_rule_and_keeps_no_file() {
     let store = Store::new();
     let (code, stdout, stderr) = store.kuma(&[
