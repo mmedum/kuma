@@ -58,6 +58,8 @@ pub struct Item {
     pub text: String,
     /// How deep the item is nested: 0 for an item of a top-level list.
     pub depth: usize,
+    /// The line of the first text that the item holds below a list nested in it, if any.
+    pub below: Option<usize>,
 }
 
 /// A block outside every list, such as a paragraph or a table, and the section that holds it.
@@ -126,7 +128,7 @@ pub fn read(text: &str, start: usize) -> Body {
     let mut heading: Option<(HeadingLevel, usize, String)> = None;
     let mut links_before_heading = 0;
     let mut items: Vec<(Range<usize>, String, usize)> = Vec::new();
-    let mut list_starts: Vec<usize> = Vec::new();
+    let mut list_ranges: Vec<Range<usize>> = Vec::new();
     let mut lists = 0_usize;
     // Lists, quotes, tables and the like that are open: a block inside one is part of it.
     let mut containers = 0_usize;
@@ -182,7 +184,7 @@ pub fn read(text: &str, start: usize) -> Body {
                 items.push((range, section.clone(), lists.saturating_sub(1)));
             }
             Event::Start(Tag::List(_)) => {
-                list_starts.push(range.start);
+                list_ranges.push(range);
                 lists += 1;
                 containers += 1;
             }
@@ -207,7 +209,7 @@ pub fn read(text: &str, start: usize) -> Body {
             _ => {}
         }
     }
-    result.items = own_items(body, &items, &list_starts, &|offset| {
+    result.items = own_items(body, &items, &list_ranges, &|offset| {
         line_of(start + offset)
     });
     result
@@ -217,18 +219,17 @@ pub fn read(text: &str, start: usize) -> Body {
 fn own_items(
     body: &str,
     items: &[(Range<usize>, String, usize)],
-    list_starts: &[usize],
+    lists: &[Range<usize>],
     line_of: &dyn Fn(usize) -> usize,
 ) -> Vec<Item> {
     let mut result = Body::default();
     for (range, section, depth) in items {
         let (range, section, depth) = (range.clone(), section.clone(), *depth);
-        let own_end = list_starts
+        let nested: Vec<&Range<usize>> = lists
             .iter()
-            .copied()
-            .filter(|&list_start| list_start > range.start && list_start < range.end)
-            .min()
-            .unwrap_or(range.end);
+            .filter(|list| list.start > range.start && list.start < range.end)
+            .collect();
+        let own_end = nested.first().map_or(range.end, |list| list.start);
         let own = body[range.start..own_end].trim_end();
         let text = own
             .lines()
@@ -242,9 +243,29 @@ fn own_items(
             section,
             text,
             depth,
+            below: text_below(body, &nested, range.end).map(line_of),
         });
     }
     result.items
+}
+
+/// Where the first text starts that stands after one of the lists `nested` in an item, and before
+/// the item ends. The lists go in file order, and one can stand inside another.
+fn text_below(body: &str, nested: &[&Range<usize>], item_end: usize) -> Option<usize> {
+    let mut end = nested.first()?.end;
+    let later = nested.iter().skip(1).map(|list| (list.start, list.end));
+    for (next, next_end) in later.chain([(item_end, item_end)]) {
+        let gap = body.get(end..next).unwrap_or("");
+        if !is_comment(gap) {
+            let mut text = gap.trim_start();
+            while let Some(comment) = COMMENTS.find(text).filter(|found| found.start() == 0) {
+                text = text[comment.end()..].trim_start();
+            }
+            return Some(end + gap.len() - text.len());
+        }
+        end = end.max(next_end);
+    }
+    None
 }
 
 /// The form and the target of a link or an image.
@@ -284,7 +305,7 @@ fn block_name(tag: &Tag<'_>, source: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether a block holds only HTML comments, which a renderer does not show.
+/// Whether a text holds nothing but HTML comments, which a renderer does not show.
 fn is_comment(html: &str) -> bool {
     COMMENTS.replace_all(html, "").trim().is_empty()
 }

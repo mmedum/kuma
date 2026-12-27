@@ -2293,6 +2293,41 @@ fn a_decision_is_replaced_without_a_yes_only_by_a_current_one() {
 }
 
 #[test]
+fn a_decision_that_replaces_another_one_does_not_replace_this_one_without_a_yes() {
+    let (oak, pine) = [
+        "decisions/2026-12-21-use-oak.md",
+        "decisions/2026-12-20-use-pine.md",
+    ]
+    .into();
+    let left = |text: &str| {
+        text.replace("status: current", "status: replaced")
+            .replace("replaced_by:", &format!("replaced_by: {oak}"))
+    };
+    let other = decision()
+        .replace("Larch for", "Pine for")
+        .replace("title: Use larch", "title: Use pine");
+    let new = decision()
+        .replace("replaces:", &format!("replaces: {pine}"))
+        .replace("2026-12-20", "2026-12-21")
+        .replace("2026-12-21-use-pine", "2026-12-20-use-pine")
+        .replace("Larch for", "Oak for")
+        .replace("title: Use larch", "title: Use oak");
+    let fixture = Fixture::without_remote();
+    fixture.write(LARCH, &decision());
+    fixture.write(pine, &other);
+    assert_eq!(fixture.save(&[LARCH, pine]).0, Some(0));
+    fixture.write(oak, &new);
+    fixture.write(pine, &left(&other));
+    let (code, stdout, stderr) = fixture.save(&[oak, pine]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write(LARCH, &left(&decision()));
+    let (code, stdout, _) = fixture.save(&[LARCH, oak]);
+    assert_eq!(code, Some(1), "{stdout}");
+    let (code, stdout, stderr) = fixture.save(&[LARCH, oak, "--yes", LARCH]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
 fn a_page_is_replaced_without_a_yes_only_by_the_item_that_it_names() {
     let [ann, bo] = ["people/ann-bee.md", "people/bo-dee.md"];
     let page = |title: &str| jane(&[], "current").replace("Jane Doe", title);
@@ -3444,6 +3479,209 @@ fn the_log_does_not_count_a_moved_proposal_as_proposed() {
 }
 
 #[test]
+fn the_log_counts_a_proposal_that_goes_over_two_lines() {
+    let first = "- 2026-12-20 | She builds the shed\n  in March. | claude | proposed";
+    for (lines, proposes) in [
+        (first, true),
+        (
+            "- 2026-12-20 | She builds the shed\nin March. | claude | proposed",
+            true,
+        ),
+        (
+            "- 2026-12-20 | She builds the shed\n  in March. | owner",
+            false,
+        ),
+        // Markdown reads each of these as one line, too.
+        (
+            "- 2026-12-20 | She builds the shed\n  in March. | claude | proposed <!-- asked\n  twice -->",
+            true,
+        ),
+        (
+            "- 2026-12-20 | The shed is done in\n  2027. Then she paints it. | claude | proposed",
+            true,
+        ),
+        (
+            "- 2026-12-20 | She read issue\n  #52 of the club. | claude | proposed",
+            true,
+        ),
+        (
+            "- 2026-12-20 | She paints the shed\n\n  in May. | claude | proposed",
+            true,
+        ),
+    ] {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &jane(&[lines], "current"));
+        assert_eq!(kuma_on(&fixture, "2030-01-10", &["save", JANE]).0, Some(0));
+        let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+        assert_eq!(
+            stdout.contains("| proposed |"),
+            proposes,
+            "{lines}: {stdout}"
+        );
+    }
+
+    // Other words in its second line make another proposal, and a move makes none.
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[first], "current"));
+    assert_eq!(kuma_on(&fixture, "2030-01-08", &["save", JANE]).0, Some(0));
+    let reworded = first.replace("March", "April");
+    fixture.write(JANE, &jane(&[&reworded], "current"));
+    let saved = kuma_on(&fixture, "2030-01-09", &["save", JANE, "--withdraw", JANE]);
+    assert_eq!(saved.0, Some(0), "{saved:?}");
+    // So do other words in its first line alone.
+    let again = reworded.replace("shed", "barn");
+    fixture.write(JANE, &jane(&[&again], "current"));
+    let saved = kuma_on(&fixture, "2030-01-09", &["save", JANE, "--withdraw", JANE]);
+    assert_eq!(saved.0, Some(0), "{saved:?}");
+    fixture.write(JANE, &jane(&[], "current"));
+    fixture.write(HISTORY, &history(&[&again]));
+    let moved = kuma_on(&fixture, "2030-01-10", &["save", JANE, HISTORY]);
+    assert_eq!(moved.0, Some(0), "{moved:?}");
+    let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "3"]);
+    let days: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains("| proposed |"))
+        .map(|line| &line[2..12])
+        .collect();
+    assert_eq!(days, ["2030-01-09", "2030-01-09", "2030-01-08"], "{stdout}");
+}
+
+#[test]
+fn the_log_knows_a_moved_proposal_whose_page_keeps_a_part_of_it() {
+    let first = "- 2026-12-20 | She builds the shed\n  in March. | claude | proposed";
+    let fixture = Fixture::new();
+    fixture.write(JANE, &jane(&[first], "current"));
+    assert_eq!(kuma_on(&fixture, "2030-01-08", &["save", JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[&first.replace("March", "April")], "current"));
+    fixture.write(HISTORY, &history(&[first]));
+    let moved = kuma_on(&fixture, "2030-01-10", &["save", JANE, HISTORY]);
+    assert_eq!(moved.0, Some(0), "{moved:?}");
+    let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+    assert_eq!(
+        by_day(&stdout),
+        [
+            "- 2030-01-10 | added | history/people-jane-doe-1.md",
+            "- 2030-01-10 | changed | people/jane-doe.md",
+            "- 2030-01-10 | proposed | people/jane-doe.md",
+        ]
+    );
+}
+
+#[test]
+fn the_log_counts_a_long_proposal_that_loses_a_line_and_no_comment_beside_one() {
+    let long = "- 2026-12-20 | She builds\n  the big\n  shed in March. | claude | proposed";
+    let four =
+        "- 2026-12-20 | She builds\n  the big\n  green\n  shed in March. | claude | proposed";
+    let note = format!("{SHED}\n  <!-- a note -->");
+    for (before, after, options, proposes) in [
+        (
+            long,
+            long.replace("  the big\n", ""),
+            &["--withdraw", JANE][..],
+            true,
+        ),
+        (
+            four,
+            four.replace("She", "Ann"),
+            &["--withdraw", JANE],
+            true,
+        ),
+        (long, format!("{long}\n{TEA}"), &[], true),
+        (
+            long,
+            format!("{long}\n- 2026-12-19 | Tea. | owner"),
+            &[],
+            false,
+        ),
+        (long, long.replace("big", "big <!-- a note -->"), &[], false),
+        (SHED, note, &[], false),
+    ] {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &jane(&[before], "current"));
+        assert_eq!(kuma_on(&fixture, "2030-01-08", &["save", JANE]).0, Some(0));
+        fixture.write(JANE, &jane(&[&after], "current"));
+        let saved = kuma_on(&fixture, "2030-01-10", &[&["save", JANE], options].concat());
+        assert_eq!(saved.0, Some(0), "{after}: {saved:?}");
+        let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+        assert_eq!(
+            stdout.contains("| proposed |"),
+            proposes,
+            "{after}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn the_log_counts_a_long_proposal_of_the_first_commit() {
+    let long = "- 2026-12-20 | She builds the shed\n  in March. | claude | proposed";
+    let fixture = Fixture::without_remote();
+    fixture.write(JANE, &jane(&[long], "current"));
+    assert_eq!(fixture.save(&[JANE]).0, Some(0));
+    let store = fixture.store();
+    let no_hooks = "core.hooksPath=/dev/null";
+    git(
+        &store,
+        &["-c", no_hooks, "checkout", "--quiet", "--orphan", "fresh"],
+    );
+    git(
+        &store,
+        &["-c", no_hooks, "commit", "--quiet", "--message=All"],
+    );
+    let (_, stdout, _) = fixture.kuma(&["log"]);
+    assert!(
+        stdout.contains(&format!("| proposed | {JANE}\n")),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn the_log_counts_a_proposal_that_is_copied_to_another_page() {
+    let long = "- 2026-12-20 | She builds the shed\n  in March. | claude | proposed";
+    let ann = "people/ann-bee.md";
+    for line in [SHED, long] {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &jane(&[line], "current"));
+        assert_eq!(kuma_on(&fixture, "2030-01-08", &["save", JANE]).0, Some(0));
+        fixture.write(JANE, &jane(&[line, TEA], "current"));
+        fixture.write(
+            ann,
+            &jane(&[line], "current").replace("Jane Doe", "Ann Bee"),
+        );
+        let saved = kuma_on(&fixture, "2030-01-10", &["save", JANE, ann]);
+        assert_eq!(saved.0, Some(0), "{saved:?}");
+        let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+        let event = format!("| proposed | {ann}\n");
+        assert!(stdout.contains(&event), "{line}: {stdout}");
+    }
+}
+
+#[test]
+fn a_heading_of_only_a_link_without_a_text_needs_no_yes() {
+    let kind = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = true\nstatus = false\nverified = false\nfile_name = \"short-name\"\n";
+    let fields = "---\ntype: recipe\ntitle: Bread\nsummary: Bread.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\n---\n";
+    let page = format!("{fields}\n## Steps\n\nHEADING\n\nKnead.\n");
+    for heading in ["### [](../hot.md)", "## [](../hot.md)"] {
+        let fixture = Fixture::without_remote();
+        fixture.write("kinds/recipe.toml", kind);
+        fixture.write(
+            "kinds/recipe.md",
+            "---\ntype: recipe\ntitle:\nsummary:\ncreated:\nupdated:\norigin:\n---\n",
+        );
+        let path = "recipes/bread.md";
+        let without = page.replace("HEADING\n\n", "");
+        fixture.write(path, &without);
+        let files = ["kinds/recipe.toml", "kinds/recipe.md", path];
+        let (code, stdout, stderr) = fixture.save(&files);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        for text in [&page.replace("HEADING", heading), &without] {
+            fixture.write(path, text);
+            let (code, stdout, stderr) = fixture.save(&[path]);
+            assert_eq!(code, Some(0), "{text}: {stdout}{stderr}");
+        }
+    }
+}
+
+#[test]
 fn the_log_names_each_kind_of_event() {
     let ann = "people/ann-bee.md";
     let fixture = Fixture::new();
@@ -4309,6 +4547,42 @@ fn a_line_that_is_said_to_be_over_on_a_history_item_needs_a_yes_too() {
         let (found, stdout, stderr) = fixture.save(&[JANE, history]);
         assert_eq!(found, Some(code), "{heading}: {stdout}{stderr}");
     }
+}
+
+#[test]
+fn a_line_of_earlier_moves_to_a_history_item_without_a_yes() {
+    let fixture = Fixture::without_remote();
+    fixture.write(JANE, &role(FOREMAN, CARPENTER));
+    assert_eq!(fixture.save(&[JANE]).0, Some(0));
+    fixture.write(JANE, &role(FOREMAN, ""));
+    let older = history(&[CARPENTER.trim_end()]).replace("## Agreed", "## Earlier");
+    fixture.write(HISTORY, &older);
+    let (code, stdout, stderr) = fixture.save(&[JANE, HISTORY]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn the_words_of_a_page_whose_kind_has_no_status_change_with_a_yes() {
+    let fixture = Fixture::without_remote();
+    let kind = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = true\nstatus = false\nverified = false\nfile_name = \"short-name\"\n\n[[sections]]\nname = \"Steps\"\nabout = \"How to make it.\"\n";
+    fixture.write("kinds/recipe.toml", kind);
+    let template =
+        "---\ntype: recipe\ntitle:\nsummary:\ncreated:\nupdated:\norigin:\n---\n\n## Steps\n";
+    fixture.write("kinds/recipe.md", template);
+    let (code, stdout, stderr) = fixture.save(&["kinds/recipe.toml", "kinds/recipe.md"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let path = fixture.new_item("recipe", "Bread", &[]);
+    let page = format!(
+        "{}\nKnead for 10 minutes.\n",
+        fixture.read(&path).trim_end()
+    );
+    fixture.write(&path, &page);
+    let (code, stdout, stderr) = fixture.save(&[&path]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write(&path, &page.replace("10", "20"));
+    assert_eq!(fixture.save(&[&path]).0, Some(1));
+    let (code, stdout, stderr) = fixture.save(&[&path, "--yes", &path]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
 }
 
 #[test]

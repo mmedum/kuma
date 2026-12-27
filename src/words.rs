@@ -186,7 +186,10 @@ impl Reading {
         if !self.code {
             block.text = block.text.split_whitespace().collect::<Vec<_>>().join(" ");
         }
-        if !block.text.is_empty() {
+        // A link without a text still points to something. A `##` heading of only such links opens no
+        // section.
+        let points = !block.links.is_empty() && heading != Some(HeadingLevel::H2);
+        if !block.text.is_empty() || points {
             self.blocks.push(block);
         }
     }
@@ -383,7 +386,8 @@ impl Words {
             }
             // The dated lines have their own rules, and a link alone is no statement.
             let is_dated = dated.contains(&block.line);
-            if !is_dated && (block.says || block.heading.is_some()) {
+            let is_heading = block.heading.is_some() && !block.text.is_empty();
+            if !is_dated && (block.says || is_heading) {
                 self.add_text(&section, block.text);
             }
         }

@@ -41,6 +41,8 @@ pub(crate) struct Commit {
     pub(crate) forgets: bool,
     /// The paths that a "forget this" deleted.
     erased: Vec<String>,
+    /// The paths where the patch shows the end of a proposed line that starts on an earlier line.
+    long: BTreeSet<String>,
 }
 
 /// The events of the record, newest first. With `since`, a date as YYYY-MM-DD, only the
@@ -107,7 +109,8 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
             "--dst-prefix=b/",
             "--date=short-local",
             "--patch-with-raw",
-            "--unified=0",
+            // The lines around a change show the end of a dated line that goes over several lines.
+            "--unified=5",
             "--format=%x01%H%x00%P%x00%ad%x00%(trailers:only,unfold)%x00",
             range,
             "--",
@@ -118,7 +121,64 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
     let log = log.strip_prefix('\u{1}').unwrap_or(&log);
     let mut commits: Vec<Commit> = log.split("\n\u{1}").filter_map(read_commit).collect();
     drop_unproven_answers(store, &mut commits)?;
+    // Both versions of every file of a long history would take much memory at once.
+    for commits in commits.chunks_mut(100) {
+        add_long_proposals(store, commits)?;
+    }
     Ok(commits)
+}
+
+/// Adds the event `proposed` for the dated lines that go over several lines. A patch does not show
+/// where such a line starts and ends, so the files before and after the commit tell.
+fn add_long_proposals(store: &Path, commits: &mut [Commit]) -> Result<(), Error> {
+    // The text of a source item is raw material, so no proposal moves away from there.
+    let files_of = |commit: &Commit| -> Vec<String> {
+        let changed = commit.changed.iter().cloned();
+        let files = changed.filter(|path| !path.starts_with("sources/"));
+        files.filter(|_| !commit.long.is_empty()).collect()
+    };
+    let mut objects = Vec::new();
+    for commit in commits.iter() {
+        for path in files_of(commit) {
+            let parent = commit.parents.first();
+            objects.extend(parent.map(|parent| format!("{parent}:{path}")));
+            objects.push(format!("{}:{path}", commit.id));
+        }
+    }
+    let mut blobs = save::blobs(store, &objects)?.into_iter();
+    let mut proposed = || {
+        let bytes = blobs.next().flatten().unwrap_or_default();
+        Version::read(&save::text(&bytes)).proposed()
+    };
+    for commit in commits {
+        let mut added = Vec::new();
+        // A line that another file of the commit loses moved, as to a history item.
+        let mut gone = BTreeSet::new();
+        for path in files_of(commit) {
+            let is_first = commit.parents.is_empty();
+            let old = if is_first {
+                BTreeSet::new()
+            } else {
+                proposed()
+            };
+            let new = proposed();
+            gone.extend(old.difference(&new).cloned());
+            if commit.long.contains(&path) {
+                added.push((path, &new - &old));
+            }
+        }
+        for (path, lines) in added {
+            let is_known = |event: &Event| event.event == "proposed" && event.path == path;
+            if !lines.is_subset(&gone) && !commit.events.iter().any(is_known) {
+                commit.events.push(Event {
+                    date: commit.date.clone(),
+                    event: "proposed",
+                    path,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The answer that an event stands for, if it is one.
@@ -224,22 +284,26 @@ fn trailer_event(line: &str) -> Option<(&'static str, &str)> {
     Some((event, value.trim()))
 }
 
-/// Reads one commit of the log: the id, the parents, the date, the trailers, then the raw lines and
-/// the patch.
-fn read_commit(chunk: &str) -> Option<Commit> {
-    let mut fields = chunk.splitn(5, '\0');
-    let id = fields.next()?.trim().to_owned();
-    let parents = fields.next()?.split_whitespace();
-    let parents: Vec<String> = parents.map(str::to_owned).collect();
-    let date = fields.next()?.trim().to_owned();
-    if date.is_empty() {
-        return None;
-    }
-    let trailers = fields.next().unwrap_or("");
-    let rest = fields.next().unwrap_or("");
+/// What a commit does to the files, as the log shows it.
+struct Patch {
+    /// The files, each with the letter of git for its change.
+    raws: Vec<(char, String)>,
+    /// The lines that each file gets.
+    added: BTreeMap<String, Vec<String>>,
+    /// The lines that go away in any file.
+    removed: BTreeSet<String>,
+    /// The files of [`Commit::long`].
+    long: BTreeSet<String>,
+    /// Whether `erased.md` gets more topics than it loses.
+    forgets: bool,
+}
+
+/// Reads the raw lines and the patch of one commit.
+fn read_patch(rest: &str) -> Patch {
     let mut raws: Vec<(char, String)> = Vec::new();
     let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut removed: BTreeSet<String> = BTreeSet::new();
+    let mut long: BTreeSet<String> = BTreeSet::new();
     let (mut earlier, mut current) = ("", "");
     let (mut topics, mut old_topics) = (0, 0);
     // Between `diff --git` and the first hunk, lines are headers and not added text.
@@ -266,6 +330,9 @@ fn read_commit(chunk: &str) -> Option<Commit> {
                 }
             }
         } else if let Some(text) = line.strip_prefix('+') {
+            if ends_proposal(text) {
+                long.insert(current.to_owned());
+            }
             topics += usize::from(current == "erased.md" && text.starts_with("- "));
             added
                 .entry(current.to_owned())
@@ -277,10 +344,41 @@ fn read_commit(chunk: &str) -> Option<Commit> {
         {
             old_topics += usize::from(earlier == "erased.md" && text.starts_with("- "));
             removed.insert(normal(text));
+        } else if line.strip_prefix(' ').is_some_and(ends_proposal) {
+            long.insert(current.to_owned());
         }
     }
-    // A corrected topic is a removed line and an added one, as `answers::forgets` counts it too.
-    let forgets = topics > old_topics;
+    long.retain(|path| !path.starts_with("sources/") && store::is_markdown(Path::new(path)));
+    Patch {
+        raws,
+        added,
+        removed,
+        long,
+        // A corrected topic is a removed line and an added one, as `answers::forgets` counts it too.
+        forgets: topics > old_topics,
+    }
+}
+
+/// Reads one commit of the log: the id, the parents, the date, the trailers, then the raw lines and
+/// the patch.
+fn read_commit(chunk: &str) -> Option<Commit> {
+    let mut fields = chunk.splitn(5, '\0');
+    let id = fields.next()?.trim().to_owned();
+    let parents = fields.next()?.split_whitespace();
+    let parents: Vec<String> = parents.map(str::to_owned).collect();
+    let date = fields.next()?.trim().to_owned();
+    if date.is_empty() {
+        return None;
+    }
+    let trailers = fields.next().unwrap_or("");
+    let rest = fields.next().unwrap_or("");
+    let Patch {
+        raws,
+        added,
+        removed,
+        long,
+        forgets,
+    } = read_patch(rest);
     let mut events = Vec::new();
     let mut erased = Vec::new();
     let mut push = |event: &'static str, path: &str| {
@@ -326,6 +424,7 @@ fn read_commit(chunk: &str) -> Option<Commit> {
         events,
         forgets,
         erased,
+        long,
     })
 }
 
@@ -335,6 +434,12 @@ fn read_commit(chunk: &str) -> Option<Commit> {
 )]
 static COMMENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<!--.*?-->").expect("a valid pattern"));
+
+/// Whether a line can be the end of a proposed dated line that starts on an earlier line.
+fn ends_proposal(line: &str) -> bool {
+    let text = line.trim_start();
+    line.contains("proposed") && !text.starts_with("- ") && !text.starts_with("status:")
+}
 
 /// Whether an added line proposes: a `status: proposed` field, or a dated line marked
 /// `proposed` that the commit does not remove elsewhere.

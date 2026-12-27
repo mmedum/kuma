@@ -640,22 +640,29 @@ pub fn dated_section_content(doc: &Document) -> Vec<Finding> {
         return Vec::new();
     };
     let whole_file = doc.kind().is_some_and(Kind::is_history);
-    body.blocks
-        .iter()
-        .filter_map(|block| {
-            let message = if whole_file {
-                format!("this file holds only dated lines; remove {}", block.what)
-            } else if doc.place != Place::Erased && line_form(doc, &block.section).is_some() {
-                format!(
-                    "the section \"{}\" holds only dated lines; move {} to another section",
-                    block.section, block.what
-                )
-            } else {
-                return None;
-            };
-            Some(doc.finding(block.line, Rule::DatedSectionContent, message))
-        })
-        .collect()
+    // On a page, the words of such a text are guarded like those of free text.
+    let below = body.items.iter().filter_map(|item| item.below);
+    let below = below.filter(|_| whole_file).map(|line| {
+        doc.finding(
+            line,
+            Rule::DatedSectionContent,
+            "this file holds only dated lines; remove the text below a nested list".to_owned(),
+        )
+    });
+    let blocks = body.blocks.iter().filter_map(|block| {
+        let message = if whole_file {
+            format!("this file holds only dated lines; remove {}", block.what)
+        } else if doc.place != Place::Erased && line_form(doc, &block.section).is_some() {
+            format!(
+                "the section \"{}\" holds only dated lines; move {} to another section",
+                block.section, block.what
+            )
+        } else {
+            return None;
+        };
+        Some(doc.finding(block.line, Rule::DatedSectionContent, message))
+    });
+    blocks.chain(below).collect()
 }
 
 /// K022: the dated lines of a section are not in the order that its kind declares.
@@ -674,7 +681,7 @@ pub fn line_order(doc: &Document) -> Vec<Finding> {
     for item in body.items.iter().filter(|item| item.depth == 0) {
         let Some(section) = kind
             .section(&item.section)
-            .filter(|section| section.lines != Lines::Free)
+            .filter(|section| matches!(section.lines, Lines::Dated | Lines::Commitments))
         else {
             continue;
         };
@@ -910,7 +917,7 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
 }
 
 /// The message for a claim whose source is nothing that claims.
-const CLAIM: &str = "the source of a line with the mark `claimed` is a file in `sources/`, an address or a concept page; mark what Claude infers `proposed`";
+const CLAIM: &str = "the source of a line with the mark `claimed` is a file in `sources/`, an address or a topic page, such as one in `concepts/`; mark what Claude infers `proposed`";
 
 /// K009: the source of a line with the mark `claimed` is a page that is no topic.
 pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
@@ -918,7 +925,11 @@ pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
         return Vec::new();
     };
     let is_topic = |source: &str| match index.places.get(Path::new(source)) {
-        Some(Place::Item(kind)) => index.kinds[*kind].name == "concept",
+        // The owner can give the default kind free text, and its pages still claim.
+        Some(Place::Item(kind)) => {
+            let kind = &index.kinds[*kind];
+            kind.name == "concept" || kind.is_topic()
+        }
         _ => false,
     };
     body.items

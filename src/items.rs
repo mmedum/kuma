@@ -10,6 +10,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::check;
 use crate::defaults::{self, State};
@@ -657,31 +659,46 @@ fn starts_with_date(short: &str) -> bool {
         .is_some_and(|(date, rest)| is_date(date) && (rest.is_empty() || rest.starts_with('-')))
 }
 
+/// The plain letters for a lowercase letter that is more than a plain one with accents, or that
+/// people write in another way than without its accent.
+fn plain_letters(c: char) -> Option<&'static str> {
+    Some(match c {
+        'æ' | 'ä' => "ae",
+        'ø' | 'ö' | 'œ' => "oe",
+        'å' => "aa",
+        'ü' => "ue",
+        'ß' => "ss",
+        'þ' => "th",
+        'đ' | 'ð' => "d",
+        'ħ' => "h",
+        'ı' => "i",
+        'ł' => "l",
+        'ŧ' => "t",
+        _ => return None,
+    })
+}
+
 /// Lowercase letters, digits and single hyphens, made from free text. Danish and other Latin
 /// letters become their plain spelling.
 pub fn slug(text: &str) -> String {
     let mut out = String::new();
-    for c in text.to_lowercase().chars() {
-        let plain = match c {
-            'æ' | 'ä' => "ae",
-            'ø' | 'ö' | 'œ' => "oe",
-            'å' => "aa",
-            'ü' => "ue",
-            'ß' => "ss",
-            'á' | 'à' | 'â' | 'ã' => "a",
-            'é' | 'è' | 'ê' | 'ë' => "e",
-            'í' | 'ì' | 'î' | 'ï' => "i",
-            'ó' | 'ò' | 'ô' | 'õ' => "o",
-            'ú' | 'ù' | 'û' => "u",
-            'ñ' => "n",
-            'ç' => "c",
-            c if c.is_ascii_alphanumeric() => {
-                out.push(c);
-                continue;
+    for c in text.to_lowercase().nfc() {
+        match plain_letters(c) {
+            Some(letters) => out.push_str(letters),
+            // A letter with accents is its plain letter, and the accents as characters after it.
+            None => {
+                for part in std::iter::once(c)
+                    .nfd()
+                    .filter(|&part| !is_combining_mark(part))
+                {
+                    match plain_letters(part) {
+                        Some(letters) => out.push_str(letters),
+                        None if part.is_ascii_alphanumeric() => out.push(part),
+                        None => out.push('-'),
+                    }
+                }
             }
-            _ => "-",
-        };
-        out.push_str(plain);
+        }
     }
     let parts: Vec<&str> = out.split('-').filter(|part| !part.is_empty()).collect();
     let mut slug = String::new();

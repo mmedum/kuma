@@ -185,7 +185,7 @@ A dated line has one form everywhere, with the date first:
 - `claimed` means that the source says so (D-42). That source is a file in `sources/`, an address or a topic page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
 - On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23). A save that changes the state or the text comes after the save with the yes.
 
-A dated section holds only dated lines, and the check rejects a paragraph there.
+A dated section holds only dated lines, and the check rejects a paragraph there. Text below a list that is nested in a dated line is refused in a history item; on a page its words are guarded like those of free text.
 A section may be empty.
 The lines of a dated section are ordered newest first, unless the kind declares another order.
 Every list item of a history item and of `erased.md` is a dated line too.
@@ -314,7 +314,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 
 ### File names
 
-Names are lowercase letters, digits and hyphens.
+Names are lowercase letters, digits and hyphens. A Latin letter with an accent gets its plain form, and so do letters such as `ł`, `đ` and `ø`: Łukasz Škoda gives `lukasz-skoda`.
 When a name is taken, the next file adds `-2`, `-3` and so on.
 A kind states its own rule, such as `YYYY-MM-DD-short-name.md` with the `decided` date for a decision.
 
@@ -403,7 +403,9 @@ A save that deletes a file is refused while one of them is left, so the same com
 - Texts that move to another page can change their order there, and a dated line can move to any place, also on its own page. So either can end up below another heading or list item without an answer, or a dated line on a page that is not `current`. A check of the order would ask about most merges of two pages.
 - The same words on another page of the save count as the same fact, whatever their date, because a merge of duplicates needs no answer. [A join](sync.md#joining-saves) compares the words too, so one of two dates that one side deleted can come back when the other side moved it.
 - A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count. So a save that changes only a kind file changes which texts are protected on every page of the kind.
-- `kuma` does not protect the words of the core. The skill tells Claude to ask before it changes them.
+- `kuma` protects only the dated lines of the core. The skill tells Claude to ask before it changes other words there.
+- A commitment can get another opening date without an answer, as every dated line can get another date. The skill tells Claude to keep it (D-23).
+- A text without a letter or a digit, such as a lone 👍, counts as no words.
 - A save that replaces one topic of `erased.md` by another counts as a correction, so the log still shows an item that the same save deletes. No comparison of words can tell the two apart.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
 - The miss signal depends on the owner or Claude noticing a repeat.
