@@ -50,7 +50,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-38 | [What the owner hands over is saved](#d-38-what-the-owner-hands-over-is-saved) | accepted |
 | D-39 | [Hidden characters stop a page and only mark a source](#d-39-hidden-characters-stop-a-page-and-only-mark-a-source) | accepted |
 | D-40 | [A raw file has any type, up to 50 MiB](#d-40-a-raw-file-has-any-type-up-to-50-mib) | accepted |
-| D-41 | [Notes on a source are compared with the source](#d-41-notes-on-a-source-are-compared-with-the-source) | accepted |
+| D-41 | [Notes on a source are compared with the source](#d-41-notes-on-a-source-are-compared-with-the-source) | superseded by D-59 |
 | D-42 | [A claim is no fact, and a fact keeps its words](#d-42-a-claim-is-no-fact-and-a-fact-keeps-its-words) | accepted |
 | D-43 | [A topic page is text that links to what it rests on](#d-43-a-topic-page-is-text-that-links-to-what-it-rests-on) | accepted |
 | D-44 | [The top of a page holds only what is true](#d-44-the-top-of-a-page-holds-only-what-is-true) | accepted |
@@ -67,6 +67,8 @@ A new entry also names the options that it rejects, and its cost.
 | D-55 | [Commands are single words in one flat list](#d-55-commands-are-single-words-in-one-flat-list) | accepted |
 | D-56 | [The order of a project's steps belongs in the store](#d-56-the-order-of-a-projects-steps-belongs-in-the-store) | accepted |
 | D-57 | [A save commits the files that it checked](#d-57-a-save-commits-the-files-that-it-checked) | accepted |
+| D-58 | [No rule for ordinary passwords](#d-58-no-rule-for-ordinary-passwords) | accepted |
+| D-59 | [Parts that cost more than they give are deleted](#d-59-parts-that-cost-more-than-they-give-are-deleted) | accepted |
 
 ## Entries
 
@@ -521,7 +523,9 @@ Cost: a secret or a hidden instruction inside a file that is no text is not foun
 
 ### D-41: Notes on a source are compared with the source
 
-Status: accepted
+Status: superseded by D-59
+
+The comparison is gone, because it read numbers and dates in two languages only. How `kuma` reads a web page stays as this entry says.
 
 Adds to D-38.
 
@@ -865,3 +869,43 @@ Rejected:
 - The index lock of git during the whole save: every other git command in the store would fail while the checks run or a signing key waits.
 
 Cost: `kuma` does itself what `git commit` does beside the commit: it signs when `commit.gpgSign` is set, and lets git tidy up. The commit of a join is not signed. A plain `git commit` in the same instant can still take a saved text back, because git reads the branch and the index before it takes the lock ([Known weak points](sync.md#known-weak-points)). Another hook that somebody puts into the store does not run in a save.
+
+### D-58: No rule for ordinary passwords
+
+Status: accepted
+
+Adds to D-19.
+
+Kuma had a rule of its own that found a password after a word such as "password" or "PIN", in English and in Danish.
+Kuma is for everyone, in every language, and a list of such words for every language never ends.
+So Betterleaks is the one check for secrets. It finds the keys and tokens of known services by their form, whatever the language around them.
+The skill tells Claude to save no password, only where it is kept, and that works in every language.
+
+Rejected:
+
+- The rule with English words only: it would protect some owners and not others, and nobody would see the difference.
+- The rule `generic-password` of Betterleaks: it matches ordinary prose, and it misses a sentence such as "the wifi password is" with the value after it.
+
+Cost: when Claude misses an ordinary password in a text, no program stops the save, and the git history keeps it.
+
+### D-59: Parts that cost more than they give are deleted
+
+Status: accepted
+
+Supersedes D-41. Changes D-05, D-24, D-45 and D-55.
+
+Every part of Kuma costs time to read, test and explain.
+These give less than they cost:
+
+- `kuma log` and the events `used` and `missed`: daily work did not read the record, and nothing read the counts. The answers of the owner and a finished health check stay as trailers of the commits, because a join and the health check read them. A plain `git log` shows them.
+- `kuma edit`: the owner talks to Claude, and any editor opens the folder that `kuma path` prints.
+- The comparison of quotes, dates and numbers with their source: it did print useful hints, but it took more than 1,000 lines and knew the words for numbers and months in English and Danish only. Claude compares them itself.
+- The older revisions of the default kinds: `kuma kinds` still names a newer revision, and Claude compares the two before it proposes the update.
+- The hints for the commands of other programs, and the test that checked the form of the docs.
+
+Rejected:
+
+- Keeping them because they work: each part can break, and it hides the parts that matter more.
+- Numbers and dates in more languages for the comparison: it never ends, as for passwords (D-58).
+
+Cost: a number that Claude copies wrong is found only by Claude or the owner. `kuma kinds` does not say whether an older copy of a kind was edited.

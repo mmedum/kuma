@@ -8,7 +8,7 @@ use crate::answers::{Answer, Fact, STATUS, Version, words_of};
 use crate::body;
 use crate::front_matter;
 use crate::pull::{self, Sides};
-use crate::record::{self, Commit, answer_of};
+use crate::record::{self, Commit};
 use crate::rename;
 use crate::save::{self, Error};
 use crate::store;
@@ -498,10 +498,9 @@ fn opposite_answers(
     commits: [&[Commit]; 2],
 ) -> Result<BTreeMap<PathBuf, Opposed>, Error> {
     let [this, other] = commits.map(|commits| {
-        let events = commits.iter().flat_map(|commit| &commit.events);
-        let answers = events.filter(|event| answer_of(event).is_some());
+        let answers = commits.iter().flat_map(|commit| &commit.answers);
         answers
-            .map(|event| event.path.clone())
+            .map(|(_, path)| path.clone())
             .collect::<BTreeSet<_>>()
     });
     let mut opposed = BTreeMap::new();
@@ -577,10 +576,10 @@ fn answers_after(
         .map(|id| known.get(id).cloned().unwrap_or_default())
         .collect();
     let answer = commit
-        .events
+        .answers
         .iter()
-        .filter(|event| event.path == file)
-        .find_map(answer_of);
+        .find(|(_, path)| path == file)
+        .map(|(answer, _)| *answer);
     let ids = std::iter::once(&commit.id).chain(&commit.parents);
     let objects: Vec<String> = ids.map(|id| format!("{id}:{file}")).collect();
     if let [before] = &before[..] {

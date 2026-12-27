@@ -1,9 +1,8 @@
-//! The default kinds that `kuma init` copies into a store, and every revision that a stamp may
-//! name, so that `kuma kinds` can tell an old default from one that the owner edited (D-05).
+//! The default kinds that `kuma init` copies into a store (D-05).
 
 use crate::kinds::{self, Kind, KindFile};
 
-/// One revision of one default kind.
+/// One default kind.
 #[derive(Debug, Clone, Copy)]
 pub struct DefaultKind {
     /// The name of the kind.
@@ -16,7 +15,7 @@ pub struct DefaultKind {
     pub template: &'static str,
 }
 
-macro_rules! revision {
+macro_rules! default {
     ($name:literal, $revision:literal) => {
         DefaultKind {
             name: $name,
@@ -25,54 +24,22 @@ macro_rules! revision {
             template: include_str!(concat!("../kinds/", $name, ".md")),
         }
     };
-    // An older revision, whose definition and template are in `kinds/old/`.
-    ($name:literal, $revision:literal, $old:literal, $template:literal) => {
-        DefaultKind {
-            name: $name,
-            revision: $revision,
-            definition: include_str!(concat!("../kinds/old/", $old, ".toml")),
-            template: include_str!(concat!("../kinds/old/", $template, ".md")),
-        }
-    };
 }
 
-/// Every revision of every default kind. A revision never changes once a store holds it; a
-/// change to a default adds the next revision and keeps the old text here.
-pub const REVISIONS: [DefaultKind; 16] = [
-    revision!("concept", 1, "concept-1", "concept-1"),
-    revision!("concept", 2, "concept-2", "concept-2"),
-    revision!("concept", 3),
-    revision!("decision", 1),
-    revision!("fact", 1),
-    revision!("history", 1, "history-1", "history-1"),
-    revision!("history", 2),
-    revision!("person", 1, "person-1", "person-1"),
-    revision!("person", 2, "person-2", "person-2"),
-    revision!("person", 3),
-    revision!("project", 1, "project-1", "project-1"),
-    revision!("project", 2, "project-2", "project-2"),
-    revision!("project", 3),
-    revision!("source", 1, "source-1", "source-2"),
-    revision!("source", 2, "source-2", "source-2"),
-    revision!("source", 3),
+/// The default kinds. A change to one raises its revision, so that `kuma kinds` can name an older copy.
+pub const KINDS: [DefaultKind; 7] = [
+    default!("concept", 3),
+    default!("decision", 1),
+    default!("fact", 1),
+    default!("history", 2),
+    default!("person", 3),
+    default!("project", 3),
+    default!("source", 3),
 ];
 
-/// The latest revision of each default kind.
-pub fn latest() -> Vec<DefaultKind> {
-    let mut latest: Vec<DefaultKind> = Vec::new();
-    for revision in REVISIONS {
-        match latest.iter_mut().find(|known| known.name == revision.name) {
-            Some(known) if known.revision < revision.revision => *known = revision,
-            Some(_) => {}
-            None => latest.push(revision),
-        }
-    }
-    latest
-}
-
-/// The files of the latest default kinds, as `kuma init` writes them.
+/// The files of the default kinds, as `kuma init` writes them.
 pub fn files() -> Vec<KindFile> {
-    latest()
+    KINDS
         .into_iter()
         .flat_map(|kind| {
             [
@@ -96,19 +63,17 @@ pub enum State {
     Own,
     /// The kind is the latest revision of its default, unedited.
     Current,
-    /// The kind is an older revision of its default, unedited.
-    Old {
-        /// The revision in the store.
-        revision: u32,
-        /// The latest revision.
-        latest: u32,
-    },
-    /// The kind differs from the revision that its stamp names.
-    Edited {
+    /// The kind comes from an older revision of its default, edited or not.
+    Older {
         /// The revision in the stamp.
         revision: u32,
         /// The latest revision.
         latest: u32,
+    },
+    /// The kind differs from the latest revision, which its stamp names.
+    Edited {
+        /// The revision in the stamp.
+        revision: u32,
     },
     /// The stamp names a default or a revision that this kuma does not know.
     Unknown,
@@ -120,33 +85,28 @@ pub fn state(kind: &Kind) -> State {
     let Some(stamp) = &kind.stamp else {
         return State::Own;
     };
-    let Some(latest) = latest()
-        .into_iter()
-        .find(|known| known.name == stamp.default)
-    else {
-        return State::Unknown;
-    };
-    let Some(copied) = REVISIONS
+    let Some(default) = KINDS
         .iter()
-        .find(|known| known.name == stamp.default && known.revision == stamp.revision)
+        .find(|known| known.name == stamp.default && known.revision >= stamp.revision)
     else {
         return State::Unknown;
     };
-    let same = same_definition(&kind.definition, copied.definition)
+    let revision = stamp.revision;
+    if revision < default.revision {
+        return State::Older {
+            revision,
+            latest: default.revision,
+        };
+    }
+    let is_same = same_definition(&kind.definition, default.definition)
         && kind
             .template
             .as_deref()
-            .is_some_and(|template| same_template(template, copied.template));
-    match (same, stamp.revision == latest.revision) {
-        (true, true) => State::Current,
-        (true, false) => State::Old {
-            revision: stamp.revision,
-            latest: latest.revision,
-        },
-        (false, _) => State::Edited {
-            revision: stamp.revision,
-            latest: latest.revision,
-        },
+            .is_some_and(|template| same_template(template, default.template));
+    if is_same {
+        State::Current
+    } else {
+        State::Edited { revision }
     }
 }
 

@@ -85,7 +85,7 @@ The texts of the kinds are tested with a set of example cases whenever they chan
 
 These changes need the owner's yes in the conversation before they are saved: creating a kind, changing a kind, deleting a kind without items, changing a level in `[never]`, and changing the allowance list.
 Each of them changes a rule for many items at once; a change to one item goes in directly.
-For a kind, Claude asks in the conversation and the running record shows the change.
+For a kind, Claude asks in the conversation and the git history shows the change.
 For a change that loosens the never rules, a hook enforces the yes; see [The never rules](../security.md#the-never-rules).
 
 ### How Claude learns the kinds
@@ -118,10 +118,9 @@ Past about 30 kinds, the start of a session loads only the names and the cues (D
 - Aging counts from the date of the state, which for an open commitment is the opening date.
 - The source names who stated the latest state. A state that Claude inferred gets the source `claude` and the mark `proposed`.
 
-### The running record
+### A withdrawn proposal
 
 - When Claude withdraws a proposal, it tells the owner, who can say "undo that".
-- Claude passes `--used` and `--missed` with the next save of the session, at the latest at the wrap-up.
 
 ## Status and replacement
 
@@ -152,8 +151,7 @@ At the start of a session, Claude gets:
 
 1. The core, `hot.md`: who the owner is, the facts that every session needs, and the routing rules.
 2. The texts of the kinds.
-3. The latest entries of the running record, from `kuma log`.
-4. The number of `proposed` items.
+3. The number of `proposed` items.
 
 Routing rules cover work with no starting place, such as "before replying to a person, read that person's page".
 When no rule covers a task, Claude reads the list of all items from `kuma list` and searches the text.
@@ -226,7 +224,7 @@ Any other removal follows from its reason (D-30):
 | The item was made by mistake | Claude deletes it, and git is the record. |
 
 Claude merges the duplicates that it finds without asking first.
-It tells the owner in the conversation, the running record shows the merge, and the owner can say "undo that".
+It tells the owner in the conversation, the git history shows the merge, and the owner can say "undo that".
 
 ## What is too sensitive
 

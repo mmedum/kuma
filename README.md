@@ -79,7 +79,6 @@ You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tel
          "Bash(kuma kinds *)",
          "Bash(kuma links *)",
          "Bash(kuma list *)",
-         "Bash(kuma log *)",
          "Bash(kuma new *)",
          "Bash(kuma path *)",
          "Bash(kuma save *)",
@@ -110,7 +109,7 @@ From then on, each save goes there too. Git must [remember your login](https://d
 
 - The store holds plain text without encryption. Everyone who can read the folder or its remote can read it.
 - What Claude reads from the store goes to the provider of the model, such as Anthropic, like the rest of your session.
-- Kuma refuses the passwords and keys that it recognizes, and it does not recognize all of them.
+- Kuma refuses the keys and tokens of known services. It does not recognize an ordinary password, so do not hand one over.
 - "Forget this" deletes a text from the pages. The git history still holds it.
 - Once a day, a session asks GitHub whether a newer release exists, and sends nothing about your store. [You can turn that off](docs/setup.md#turn-off-the-daily-question-to-github).
 

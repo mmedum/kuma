@@ -51,7 +51,7 @@ A session can end at any time, and what you did not save is then lost.
 3. Read what you took in. Put into the summary what it is about, in the words that the owner would search for. Fill `author`, `published` and `location` when you know them.
 4. When the item has the line `body: notes`, write notes below its fields: what it is about, what it claims, the passages worth quoting, and how much of it you read. Put quote marks only around words that stand there exactly, and write a translation without them. Notes are never a fact about the owner.
 5. Save all of it with `kuma save <item> <copy>`, and tell the owner how much of it you read.
-6. `kuma save` prints each quote, date and number that it does not find in the source, also for a line on another page. Look it up in the source, correct what you copied wrong, and save again. Your own sum or a translation can stay. When it says that it cannot compare a file, check the quotes and numbers yourself.
+6. Compare each quote, date and number that you wrote with the source once more, also on the other pages, because no program does it. Correct what you copied wrong, and save again.
 
 - When a source has no line `body: notes`, a text in its body is the raw text of the owner: never edit it. When its body is empty, you can add that line and write notes, if the kind has the field `body`.
 - When a new source has no line `body: notes`, the kind `source` of this store is older. Leave the body empty, use the summary for a replacement, such as "Replaced by" and the path, and propose the update; see [Update a kind](#update-a-kind).
@@ -130,7 +130,6 @@ A later session has only the page, not this conversation. Write so that it can g
 - A guess never changes what is on the page. Add it as a new line under "Entries" of the page, such as `- YYYY-MM-DD | The boards seem to be ordered | claude | proposed`, also when it is about a field, a commitment or a section without dates. Make the change itself after the yes. A guess about a decision or a fact is a new item; see [Correct and forget](#correct-and-forget).
 - A rule for how Claude should work belongs in the owner's `CLAUDE.md` and not in Kuma. Suggest it there.
 - Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. A path in a field starts at the store, such as `projects/shed.md`.
-- Name the items that your answers relied on with `--used <path>`, in the next save. When the owner points out something that you should have known, name the item that you save for it with `--missed <path>`. They need no save of their own before the wrap-up.
 - Ask the owner before you change `hot.md` or a file in `kinds/`. The core is for what every session needs, so keep it short.
 - Never rename or move an item, except the history items of a joined page, and never edit a raw file in `sources/`.
 - Do not save files that another session left unsaved.
@@ -172,7 +171,8 @@ Do not save an answer that only repeats one page, or one about the work of this 
 ## Update a kind
 
 `kuma kinds` says when a newer revision of a kind exists. When you need a section that the kind does not name, look there, and propose the update to the owner once.
-After the yes, and only when `kuma kinds` calls the kind unedited:
+Compare the two files of the kind in the store with the newest ones first. When the store holds something that the owner added, propose to add only the section, as the default has it.
+After the yes:
 
 1. Settle the open proposals on the pages of the kind first, in a save of their own, or keep each one with its mark.
 2. Replace `kinds/<kind>.toml` and `kinds/<kind>.md` of the store with the files of the same names below `https://raw.githubusercontent.com/mmedum/kuma/main/kinds/`.
@@ -181,7 +181,7 @@ After the yes, and only when `kuma kinds` calls the kind unedited:
 5. Show the owner what goes away, and save the kind and its pages together, with `--yes <path>` for each page that `kuma save` names.
 
 From revision 2 to 3 of `concept`, `person` and `project`, only the section "Check again" is new, so skip steps 1 and 4 and save only the kind files. The same holds from revision 1 to 2 of `history`, where only a text differs. A page gets the heading with its first check. When the owner uses the store on several machines, `kuma` must be new on each of them first.
-When `kuma kinds` calls the kind edited or made in this store, propose to add only the section, as the default has it.
+When `kuma kinds` calls the kind made in this store, propose to add only the section too.
 
 ## Settle what two saves changed
 
@@ -243,7 +243,7 @@ Do not bring up a topic in `erased.md`, and do not propose to remember it.
 2. Read each of these items, and the ones that it links to or that link to it, which `kuma links <path>` shows. Leave every other item alone. Take about ten items at a time, and save what you changed before you read the next ten, because a session can end halfway.
 3. Look for what a program cannot find: two pages that contradict each other, a line that is no longer true, a claim that a newer source corrects, a missing link, and a topic that two or more items share and that no page explains.
 4. Correct links and the linked text of topic pages yourself, and make the missing topic pages. Write down each contradiction before you ask about it, because the next check does not read these pages again when no answer comes: under "Open questions" of a topic, and otherwise as a proposed line under "Entries" of a person or a project. This holds also when one line seems to replace the other. What you conclude about the owner's own case is a proposed line too, and no linked text. A line of the owner that seems to be over stays in its place until the owner says so.
-5. Judge each hint of `kuma health`. Correct a wrong number or quote in your own text. Leave it when it is right as it is, such as two people with one name or a translated quote.
+5. Judge each hint of `kuma health`. Leave it when it is right as it is, such as two people with one name.
 6. Tell the owner in a few lines what you corrected. Then ask about what only the owner can decide, at most 7 questions together with the ones about proposals.
 7. Run `kuma save --health-done <commit>` at the end, alone or with the last files, also when you found nothing. Take the commit that `kuma health` printed in step 1, because another session can have saved something since. Do not run it when the check stopped halfway.
 

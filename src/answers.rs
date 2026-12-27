@@ -45,16 +45,12 @@ impl Answer {
     }
 }
 
-/// What Claude names to a save beside the files: the answers, and what the session used and
-/// missed. Paths are from the store root.
+/// What Claude names to a save beside the files: the answers, and a finished health check. Paths are
+/// from the store root.
 #[derive(Debug, Default, Clone)]
 pub struct Notes {
     /// The answers, each with its item.
     pub answers: Vec<(Answer, PathBuf)>,
-    /// The items that an answer relied on.
-    pub used: Vec<PathBuf>,
-    /// The items that Claude created after the owner pointed out a miss.
-    pub missed: Vec<PathBuf>,
     /// The full id of the commit that a finished health check read.
     pub checked: Option<String>,
 }
@@ -62,23 +58,16 @@ pub struct Notes {
 impl Notes {
     /// Whether the save carries nothing but files.
     pub fn is_empty(&self) -> bool {
-        self.answers.is_empty()
-            && self.used.is_empty()
-            && self.missed.is_empty()
-            && self.checked.is_none()
+        self.answers.is_empty() && self.checked.is_none()
     }
 
-    /// The trailers of the commit message, such as `Used: people/jane-doe.md`.
+    /// The trailers of the commit message, such as `Yes: people/jane-doe.md`.
     pub fn trailers(&self) -> Vec<String> {
         let answers = self
             .answers
             .iter()
             .map(|(answer, path)| (answer.trailer(), path));
-        let used = self.used.iter().map(|path| ("Used", path));
-        let missed = self.missed.iter().map(|path| ("Missed", path));
         answers
-            .chain(used)
-            .chain(missed)
             .map(|(key, path)| format!("{key}: {}", path.display()))
             .chain(
                 self.checked
@@ -379,15 +368,6 @@ impl Version {
         lines.count() + usize::from(self.status.as_deref() == Some("proposed"))
     }
 
-    /// The dated lines with the mark `proposed`, each as its parts.
-    pub(crate) fn proposed(&self) -> BTreeSet<Vec<String>> {
-        let lines = self.lines.iter().filter(|line| line.mark);
-        lines
-            .map(|line| line.parts.clone())
-            .filter(|parts| parts.last().is_some_and(|mark| mark == "proposed"))
-            .collect()
-    }
-
     /// How many checks are due on the day `today`, a date as YYYY-MM-DD: the lines without a mark, in
     /// the sections of `kind` for them, whose day has come.
     pub fn checks_due(&self, kind: &Kind, today: &str) -> usize {
@@ -566,9 +546,8 @@ impl Change {
         self.altered > 0 || (self.reworded && self.stated > 0)
     }
 
-    /// Whether the change holds something that `answer` can be about. The record reads a commit
-    /// with it, so it must accept every answer that any version of `kuma save` accepted.
-    pub(crate) fn shows(&self, answer: Answer) -> bool {
+    /// Whether the change holds something that `answer` can be about.
+    fn shows(&self, answer: Answer) -> bool {
         let status = self.status.as_deref();
         match answer {
             Answer::Yes => {

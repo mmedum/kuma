@@ -46,7 +46,7 @@ fn run(home: &Path, vars: &[(&str, &str)], args: &[&str]) -> Output {
 }
 
 #[test]
-fn a_store_works_from_init_to_the_record() {
+fn a_store_works_from_init_to_an_answer() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     // Git for Windows can turn line ends into CRLF, which a store must survive.
@@ -104,8 +104,6 @@ fn a_store_works_from_init_to_the_record() {
         "{start}"
     );
     assert!(!start.contains("not saved"), "{start}");
-    let (log, _) = kuma(home, &["log"]);
-    assert!(log.contains("| confirmed | projects/shed.md\n"), "{log}");
     let message = Command::new("git")
         .current_dir(&store)
         .args(["log", "-1", "--format=%B"])
@@ -387,17 +385,6 @@ fn links_print_a_missing_file_with_the_same_path_on_every_system() {
         "out\t## Notes\tpeople/gone.md\t-\tmissing\t\n\
          out\tproject\tprojects/gone.md\t-\tmissing\t\n"
     );
-}
-
-#[test]
-fn edit_starts_the_editor_in_the_store() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    kuma(home, &["init"]);
-    let output = run(home, &[("EDITOR", "echo opened>opened.txt")], &["edit"]);
-    assert!(output.status.success(), "{output:?}");
-    let store = home.join(".local").join("share").join("kuma");
-    assert!(store.join("opened.txt").is_file());
 }
 
 #[test]

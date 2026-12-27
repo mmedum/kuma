@@ -81,20 +81,6 @@ kuma path [OPTIONS]
 kuma path
 ```
 
-### `kuma edit`
-
-Open the store in your editor, after a pull and a push.
-
-The editor is $VISUAL, else $EDITOR. When the pull or the push fails, it says why, opens the store as it is and still exits 0. It exits 2 when the editor fails.
-
-```text
-kuma edit [OPTIONS]
-```
-
-```sh
-kuma edit
-```
-
 ### `kuma version`
 
 Print the version, and look for a newer release.
@@ -163,23 +149,6 @@ kuma links [OPTIONS] <PATH>
 
 ```sh
 kuma links people/jane-doe.md
-```
-
-### `kuma log`
-
-Print what was saved and answered, newest first.
-
-It reads the git history of the store. An answer of the owner shows only when the change of its commit agrees.
-
-```text
-kuma log [OPTIONS]
-```
-
-- `--days <DAYS>`: Only the last N days, today included.
-
-```sh
-kuma log
-kuma log --days 7
 ```
 
 ## Write (for Claude)
@@ -257,18 +226,16 @@ Exit 0 when saved or when nothing changed, 1 when a check refuses the change or 
 kuma save [OPTIONS] [PATHS]...
 ```
 
-- `[PATHS]...`: The files to save, as paths from the store root, such as `people/jane-doe.md`. Each ITEM below is such a path too. A deleted file is named too. Only these files go into the commit. None are needed when the save carries only `--used`, `--missed` or `--health-done`.
+- `[PATHS]...`: The files to save, as paths from the store root, such as `people/jane-doe.md`. Each ITEM below is such a path too. A deleted file is named too. Only these files go into the commit. None are needed when the save carries only `--health-done`.
 - `--loosen`: Let the change loosen the rules for secrets in `.kuma.toml`; only with the owner's yes.
 - `--yes <ITEM>`: An item in which the owner said yes to a proposal, to a new fact that the owner did not state, to other words of a fact or its removal, or to a rejected or replaced item that is current again. Name its file in the save too. May repeat.
 - `--no <ITEM>`: An item in which the owner said no to a proposal, a deleted one included. Name its file in the save too. May repeat.
 - `--withdraw <ITEM>`: An item from which Claude takes back its own proposal, by deleting it or with the status `replaced`. Name its file in the save too. May repeat.
-- `--used <ITEM>`: An item that an answer relied on. May repeat.
-- `--missed <ITEM>`: An item that Claude created after the owner pointed out a miss. May repeat.
 - `--health-done <COMMIT>`: Record that Claude finished a health check, and name the commit that `kuma health` printed. What came after that commit stays on the list of the next check.
 
 ```sh
 kuma save people/jane-doe.md
-kuma save projects/shed.md people/jane-doe.md --used facts/workshop-hours.md
+kuma save projects/shed.md people/jane-doe.md
 kuma save facts/shoe-size.md --yes facts/shoe-size.md
 ```
 

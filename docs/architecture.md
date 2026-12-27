@@ -32,7 +32,7 @@ Claude runs `kuma`. The owner talks, answers yes or no, and types no `kuma` comm
 | Part | What it is |
 |---|---|
 | The program | The `kuma` command, written in Rust, in a public repository under Apache-2.0. It holds no one's memory. |
-| The store | One private git repository per owner, made by `kuma init`. It holds the items and the kinds, and its git history holds the running record. |
+| The store | One private git repository per owner, made by `kuma init`. It holds the items and the kinds, and its git history holds every change and every answer of the owner. |
 | The plugin | The folder `plugin/` of the program's repository: a skill and two hooks for Claude Code. `.claude-plugin/marketplace.json` lists it, so that Claude Code can install it from the repository. |
 
 The program and the store are separate repositories, so that the program can be shared and a store never is (D-01).
@@ -56,14 +56,14 @@ These points give a reason, or lead to the part that describes a command:
 
 - `kuma init` refuses a folder that is a store and points to `kuma use`.
 - `kuma init` builds a new store in a folder `.kuma-init-…` beside its place and moves it there when it is complete, so a stopped `kuma init` leaves no half store. It can leave that folder, which can be deleted, or a store that lacks only its first commit, which the next `kuma init` makes. In an empty folder that exists, `kuma init` writes directly.
-- `kuma use` refuses a shallow clone, because the running record comes from the whole history.
+- `kuma use` refuses a shallow clone, because the answers of the owner stand in the whole history.
 - `kuma use` refuses a folder without a git repository of its own, because the hook would land in the repository around it. It also refuses a folder that `git worktree add` made, because that folder shares its git settings with the store.
 - `kuma list` refuses a kind or a status that does not exist, because an empty list would say that Kuma holds nothing.
 - `kuma new` creates an item also when a page has the same title or alias, because two people can share a name.
 - These commands have a section of their own: [`kuma sync`](sync.md#settling-a-question), with its option [`--correct`](sync.md#correcting-joined-files), [`kuma links`](format.md#links), [`kuma new` with a file or a web page](format.md#raw-files), [`kuma health`](#the-health-check) and [`kuma start`](#the-start-of-a-session).
 
 `kuma --help` shows the commands in groups.
-The first group is for a person who sets Kuma up or looks into it: `init`, `use`, `path`, `edit` and `version`.
+The first group is for a person who sets Kuma up or looks into it: `init`, `use`, `path` and `version`.
 Claude runs the others (D-21).
 D-55 says why the commands are flat and what an option is called.
 
@@ -75,11 +75,11 @@ D-55 says why the commands are flat and what an option is called.
 |---|---|
 | Find, open and create a store | `src/location.rs`; `src/store.rs` finds its files, and `src/defaults.rs` holds the default kinds |
 | Read an item | `src/front_matter.rs` reads the fields, `src/body.rs` the markdown and `src/kinds.rs` the kinds; `src/kind.rs` holds the values that every kind shares |
-| Check a store | `src/check.rs` and `src/rules.rs`; `src/finding.rs` holds the code of each rule, `src/linked.rs` checks the links of a topic page, `src/hidden.rs` finds hidden characters, and `src/never.rs` finds secrets with `src/secrets.rs` and `src/betterleaks.rs` |
-| Save | `src/save.rs`, with the pre-commit hook of the store; `src/answers.rs` checks the answers that a save names, `src/words.rs` finds the words of the facts outside the dated lines, and `src/compare.rs` compares changed text with its sources |
-| Join saves | `src/pull.rs` holds the pull, the push and the undo of a move; `src/join.rs` joins a page line by line, `src/settle.rs` holds the questions and their answers, `src/rename.rs` gives a new file another name, and `src/marks.rs` holds the rules for proposals |
+| Check a store | `src/check.rs` and `src/rules.rs`; `src/finding.rs` holds the code of each rule, `src/linked.rs` checks the links of a topic page, `src/hidden.rs` finds hidden characters, and `src/never.rs` finds secrets with `src/betterleaks.rs` |
+| Save | `src/save.rs`, with the pre-commit hook of the store; `src/answers.rs` checks the answers that a save names, and `src/words.rs` finds the words of the facts outside the dated lines |
+| Join saves | `src/pull.rs` holds the pull, the push and the undo of a move; `src/join.rs` joins a page line by line, `src/settle.rs` holds the questions and their answers, `src/rename.rs` gives a new file another name, `src/marks.rs` holds the rules for proposals, and `src/record.rs` reads the answers in the commits |
 | Create and list items | `src/items.rs`; `src/web_page.rs` reads the text of a web page |
-| Show what the store holds | `src/record.rs` derives `kuma log` from git, `src/links.rs` computes `kuma links`, and `src/health.rs` finds what `kuma health` prints |
+| Show what the store holds | `src/links.rs` computes `kuma links`, and `src/health.rs` finds what `kuma health` prints |
 | Start a session | `src/start.rs` writes the text, `src/refresh.rs` looks for new saves before it, and `src/release.rs` looks for a newer release |
 
 `build.rs` puts the commit into the version.
@@ -117,15 +117,14 @@ Claude checks the whole store now and then, because a rule that reads one save c
 - [linked text](format.md#linked-text) that rests on an item which another one replaced, unless the same text links to the other one too;
 - a proposal that has waited for 30 days;
 - two pages of one kind that share a title or an alias;
-- a quote, a date or a number that its source does not hold, in the whole store;
 - each item that changed since the last check, or every item when there was none. The core counts as one.
 
 The command and the check follow these rules:
 
 - `kuma health` reads the last commit, because an edit that nobody saved can belong to another session. It takes the day of a proposal from git too, because the date of a line can be older than the line.
-- Only counts show for the sources that no other item uses, and for the texts whose source `kuma` cannot read, because neither is an error.
+- Only a count shows for the sources that no other item uses, because that is no error.
 - No line repeats a text of the store, because a commit by hand can hold a secret that `kuma check` never refused.
-- Each line is a hint, so the command exits 0 also when it finds something. Two people can share a name, and a translated quote is rightly absent from its source. Such a line shows at each check.
+- Each line is a hint, so the command exits 0 also when it finds something. Two people can share a name. Such a line shows at each check.
 - Claude then reads the items that changed and the ones that they link to or that link to them. It corrects links and linked text by itself, and asks the owner about every fact.
 - `kuma save --health-done <commit>` records the finished check, also when nothing changed. It names the commit that `kuma health` read and printed, because another session or machine can save something while Claude reads. The next check starts from the commits that this one did not read, so it also names the pages that Claude corrected in this one.
 - `kuma start core` says that a check is due after 10 new items, or after 30 days in which an item changed, and not in the 7 days after a check. These numbers have no measured values behind them.

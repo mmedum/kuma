@@ -1,13 +1,11 @@
 //! The `kuma` command.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::fmt::{self, Write as _};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command as Process, ExitCode};
+use std::process::ExitCode;
 
-use clap::error::{ContextKind, ContextValue};
 use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 use kuma::answers::{Answer, Notes};
 use kuma::check;
@@ -19,7 +17,6 @@ use kuma::kind::is_date;
 use kuma::links;
 use kuma::location::{self, Env, STORE_FILE, normalize};
 use kuma::pull::{self, Pull, Sync};
-use kuma::record;
 use kuma::refresh;
 use kuma::release;
 use kuma::save::{self, Checked, Outcome};
@@ -116,11 +113,6 @@ enum Command {
     /// Print the folder of the store.
     #[command(after_help = "Example:\n  kuma path")]
     Path,
-    /// Open the store in your editor, after a pull and a push.
-    ///
-    /// The editor is $VISUAL, else $EDITOR. When the pull or the push fails, it says why, opens the store as it is and still exits 0. It exits 2 when the editor fails.
-    #[command(after_help = "Example:\n  kuma edit")]
-    Edit,
     /// Join the saves of other machines, and settle what both sides changed.
     ///
     /// It pulls, joins and pushes. It prints each question with a key and both versions. When every
@@ -198,13 +190,13 @@ Examples:
     #[command(after_help = "\
 Examples:
   kuma save people/jane-doe.md
-  kuma save projects/shed.md people/jane-doe.md --used facts/workshop-hours.md
+  kuma save projects/shed.md people/jane-doe.md
   kuma save facts/shoe-size.md --yes facts/shoe-size.md")]
     Save {
         /// The files to save, as paths from the store root, such as `people/jane-doe.md`. Each ITEM
         /// below is such a path too. A
         /// deleted file is named too. Only these files go into the commit. None are needed when
-        /// the save carries only `--used`, `--missed` or `--health-done`.
+        /// the save carries only `--health-done`.
         paths: Vec<PathBuf>,
         /// Let the change loosen the rules for secrets in `.kuma.toml`; only with the owner's yes.
         #[arg(long)]
@@ -221,25 +213,10 @@ Examples:
         /// `replaced`. Name its file in the save too. May repeat.
         #[arg(long = "withdraw", value_name = "ITEM")]
         withdraw: Vec<PathBuf>,
-        /// An item that an answer relied on. May repeat.
-        #[arg(long = "used", value_name = "ITEM")]
-        used: Vec<PathBuf>,
-        /// An item that Claude created after the owner pointed out a miss. May repeat.
-        #[arg(long = "missed", value_name = "ITEM")]
-        missed: Vec<PathBuf>,
         /// Record that Claude finished a health check, and name the commit that `kuma health` printed.
         /// What came after that commit stays on the list of the next check.
         #[arg(long, value_name = "COMMIT")]
         health_done: Option<String>,
-    },
-    /// Print what was saved and answered, newest first.
-    ///
-    /// It reads the git history of the store. An answer of the owner shows only when the change of its commit agrees.
-    #[command(after_help = "Examples:\n  kuma log\n  kuma log --days 7")]
-    Log {
-        /// Only the last N days, today included.
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        days: Option<u32>,
     },
     /// Run the checks of a save on a plain `git commit`; the store's pre-commit hook calls it.
     #[command(hide = true)]
@@ -306,9 +283,9 @@ Examples:
 const GROUPS: [(&str, &[&str]); 4] = [
     (
         "Set up and look (for you)",
-        &["init", "use", "path", "edit", "version"],
+        &["init", "use", "path", "version"],
     ),
-    ("Find (for Claude)", &["start", "list", "links", "log"]),
+    ("Find (for Claude)", &["start", "list", "links"]),
     ("Write (for Claude)", &["kinds", "new", "check", "save"]),
     ("Keep in order (for Claude)", &["health", "sync"]),
 ];
@@ -345,7 +322,7 @@ fn main() -> ExitCode {
     let cli = command_line()
         .try_get_matches()
         .and_then(|matches| Cli::from_arg_matches(&matches))
-        .unwrap_or_else(|error| with_own_tip(error).exit());
+        .unwrap_or_else(|error| error.exit());
     let env = match Env::from_process() {
         Ok(env) => env,
         Err(error) => {
@@ -378,7 +355,6 @@ fn main() -> ExitCode {
             }
             Err(error) => fail("kuma path", &error.to_string()),
         },
-        Command::Edit => run_edit(flag, &env),
         Command::Sync {
             this,
             other,
@@ -415,8 +391,6 @@ fn main() -> ExitCode {
             yes,
             no,
             withdraw,
-            used,
-            missed,
             health_done,
         } => {
             let answers = [
@@ -429,8 +403,6 @@ fn main() -> ExitCode {
             .collect();
             let notes = Notes {
                 answers,
-                used,
-                missed,
                 checked: health_done,
             };
             run_save(flag, &env, &paths, loosen, notes)
@@ -438,46 +410,8 @@ fn main() -> ExitCode {
         Command::Health => run_health(flag, &env),
         Command::Start { part } => run_start(flag, &env, part.as_deref()),
         Command::Version => run_version(),
-        Command::Log { days } => run_log(flag, &env, days),
         Command::Hook { name: _ } => run_hook(&env),
     }
-}
-
-/// What to run instead of a command that other programs have and kuma does not.
-fn tip(command: &str) -> Option<&'static str> {
-    Some(match command {
-        "search" | "find" | "grep" => {
-            "search the text of the files in the folder that 'kuma path' prints, or read 'kuma list'"
-        }
-        "add" | "create" => "'kuma new' creates an item, and 'kuma save' saves it",
-        "show" | "cat" | "open" | "view" | "get" => {
-            "read the file in the folder that 'kuma path' prints; 'kuma links' prints what points to it"
-        }
-        "delete" | "remove" | "rm" => {
-            "delete the file and the links to it, then name all of these files to 'kuma save'"
-        }
-        "commit" => "'kuma save' checks and commits files",
-        "push" | "pull" | "fetch" | "merge" => "'kuma sync' pulls, joins and pushes",
-        "status" => {
-            "'kuma start core' prints what needs attention, and 'kuma check' checks the files"
-        }
-        _ => return None,
-    })
-}
-
-/// The error with our tip for a known word, because clap suggests the command that is spelled most
-/// alike, such as `start` for `search`.
-fn with_own_tip(mut error: clap::Error) -> clap::Error {
-    if let Some(ContextValue::String(command)) = error.get(ContextKind::InvalidSubcommand)
-        && let Some(tip) = tip(command)
-    {
-        error.remove(ContextKind::SuggestedSubcommand);
-        error.insert(
-            ContextKind::Suggested,
-            ContextValue::StyledStrs(vec![tip.into()]),
-        );
-    }
-    error
 }
 
 fn fail(command: &str, message: &str) -> ExitCode {
@@ -509,74 +443,6 @@ fn report(
             ExitCode::SUCCESS
         }
         Err(error) => fail(command, &error.to_string()),
-    }
-}
-
-/// The command that opens the current folder in the editor. The editor value may hold arguments,
-/// such as `code --wait`, so a shell splits it, as git does.
-#[cfg(not(windows))]
-fn editor_command(editor: OsString) -> Process {
-    let mut script = editor;
-    script.push(r#" "$@""#);
-    let mut command = Process::new("sh");
-    command.arg("-c").arg(script).arg("kuma").arg(".");
-    command
-}
-
-/// The command that opens the current folder in the editor, through the shell that every Windows
-/// has: `sh` is on `PATH` in Git Bash only.
-#[cfg(windows)]
-fn editor_command(editor: OsString) -> Process {
-    use std::os::windows::process::CommandExt as _;
-    let mut line = OsString::from("\"");
-    line.push(editor);
-    line.push(" .\"");
-    let mut command = Process::new("cmd");
-    // With `/s`, cmd removes the outer quotes only, so quotes in the editor value stay.
-    command.args(["/d", "/s", "/c"]).raw_arg(line);
-    command
-}
-
-fn run_edit(flag: Option<&Path>, env: &Env) -> ExitCode {
-    let store = match location::open(flag, env) {
-        Ok(store) => store,
-        Err(error) => return fail("kuma edit", &error.to_string()),
-    };
-    let Some(editor) = ["VISUAL", "EDITOR"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .find(|value| !value.is_empty())
-    else {
-        return fail("kuma edit", "set VISUAL or EDITOR to the editor to open");
-    };
-    let problem = match pull::pull(&store) {
-        Ok(pull) => {
-            print_pull(&pull.found, &pull.renamed, &pull.sync);
-            match pull.sync {
-                Sync::Failed(message) | Sync::Behind(message) => Some(message),
-                Sync::Unsettled(message) => Some(format!("{message}; {UNSETTLED}")),
-                Sync::Held => {
-                    eprintln!("kuma edit: {HELD}");
-                    None
-                }
-                Sync::Pulled(remark) if !remark.is_empty() => {
-                    eprintln!("kuma edit: {remark}");
-                    None
-                }
-                Sync::Pulled(_) | Sync::Pushed | Sync::UpToDate | Sync::NoRemote => None,
-            }
-        }
-        Err(error) => Some(error.to_string()),
-    };
-    if let Some(problem) = problem {
-        eprintln!("kuma edit: {problem}; the store opens without the newest changes");
-    }
-    name_undone("kuma edit", &store);
-    match editor_command(editor).current_dir(&store).status() {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
-        // Exit 1 means a check found an error, so any failure of the editor is 2.
-        Ok(status) => fail("kuma edit", &format!("the editor failed: {status}")),
-        Err(error) => fail("kuma edit", &format!("cannot start the editor: {error}")),
     }
 }
 
@@ -837,14 +703,10 @@ fn run_save(
     loosen: bool,
     notes: Notes,
 ) -> ExitCode {
-    if paths.is_empty()
-        && notes.used.is_empty()
-        && notes.missed.is_empty()
-        && notes.checked.is_none()
-    {
+    if paths.is_empty() && notes.checked.is_none() {
         return fail(
             "kuma save",
-            "name the files to save, also a file that --yes, --no or --withdraw names; only a save with --used, --missed or --health-done may name none",
+            "name the files to save, also a file that --yes, --no or --withdraw names; only a save with --health-done may name none",
         );
     }
     let store = match location::open(flag, env) {
@@ -968,54 +830,12 @@ fn notes_from_store_root(store: &Path, notes: Notes) -> Result<Notes, String> {
             .into_iter()
             .map(|(answer, path)| relative(path).map(|path| (answer, path)))
             .collect::<Result<_, _>>()?,
-        used: notes
-            .used
-            .into_iter()
-            .map(relative)
-            .collect::<Result<_, _>>()?,
-        missed: notes
-            .missed
-            .into_iter()
-            .map(relative)
-            .collect::<Result<_, _>>()?,
         checked: notes
             .checked
             .map(|commit| health::checked_commit(store, &commit))
             .transpose()
             .map_err(|error| error.to_string())?,
     })
-}
-
-fn run_log(flag: Option<&Path>, env: &Env, days: Option<u32>) -> ExitCode {
-    let since = match days.map(since).transpose() {
-        Ok(since) => since,
-        Err(message) => return fail("kuma log", &message),
-    };
-    let store = match location::open(flag, env) {
-        Ok(store) => store,
-        Err(error) => return fail("kuma log", &error.to_string()),
-    };
-    match record::events(&store, since.as_deref()) {
-        Ok(events) => {
-            for event in events {
-                println!("{event}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => fail("kuma log", &error.to_string()),
-    }
-}
-
-/// The first day of the last `days` days, today included.
-fn since(days: u32) -> Result<String, String> {
-    let today: jiff::civil::Date = today()?
-        .parse()
-        .map_err(|error| format!("cannot read today's date: {error}"))?;
-    jiff::Span::new()
-        .try_days(i64::from(days) - 1)
-        .and_then(|span| today.checked_sub(span))
-        .map(|date| date.to_string())
-        .map_err(|error| format!("cannot count back {days} days: {error}"))
 }
 
 fn run_hook(env: &Env) -> ExitCode {
@@ -1044,7 +864,7 @@ fn print_checked(checked: &Checked) {
     for line in &checked.answers {
         println!("{line}");
     }
-    for line in &checked.compared {
+    for line in &checked.look_again {
         println!("{line}");
     }
     for path in &checked.joined {
@@ -1195,11 +1015,10 @@ fn run_health(flag: Option<&Path>, env: &Env) -> ExitCode {
         }
     }
     eprintln!(
-        "kuma health: {} to look at, {} to read; sources that no other item uses: {}; texts whose source kuma cannot read: {}",
+        "kuma health: {} to look at, {} to read; sources that no other item uses: {}",
         health.found.len(),
         health.changed.len(),
-        health.unused_sources,
-        health.not_compared
+        health.unused_sources
     );
     eprintln!(
         "kuma health: record the finished check with `kuma save --health-done {}`",
