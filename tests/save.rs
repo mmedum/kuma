@@ -3491,6 +3491,19 @@ fn the_log_counts_a_proposal_that_goes_over_two_lines() {
             "- 2026-12-20 | She builds the shed\n  in March. | owner",
             false,
         ),
+        // Markdown reads each of these as one line, too.
+        (
+            "- 2026-12-20 | The shed is done in\n  2027. Then she paints it. | claude | proposed",
+            true,
+        ),
+        (
+            "- 2026-12-20 | She read issue\n  #52 of the club. | claude | proposed",
+            true,
+        ),
+        (
+            "- 2026-12-20 | She paints the shed\n\n  in May. | claude | proposed",
+            true,
+        ),
     ] {
         let fixture = Fixture::new();
         fixture.write(JANE, &jane(&[lines], "current"));
@@ -3548,6 +3561,97 @@ fn the_log_knows_a_moved_proposal_whose_page_keeps_a_part_of_it() {
             "- 2030-01-10 | proposed | people/jane-doe.md",
         ]
     );
+}
+
+#[test]
+fn the_log_counts_a_long_proposal_that_loses_a_line_and_no_comment_beside_one() {
+    let long = "- 2026-12-20 | She builds\n  the big\n  shed in March. | claude | proposed";
+    let four =
+        "- 2026-12-20 | She builds\n  the big\n  green\n  shed in March. | claude | proposed";
+    let note = format!("{SHED}\n  <!-- a note -->");
+    for (before, after, options, proposes) in [
+        (
+            long,
+            long.replace("  the big\n", ""),
+            &["--withdraw", JANE][..],
+            true,
+        ),
+        (
+            four,
+            four.replace("She", "Ann"),
+            &["--withdraw", JANE],
+            true,
+        ),
+        (long, format!("{long}\n{TEA}"), &[], true),
+        (
+            long,
+            format!("{long}\n- 2026-12-19 | Tea. | owner"),
+            &[],
+            false,
+        ),
+        (long, long.replace("big", "big <!-- a note -->"), &[], false),
+        (SHED, note, &[], false),
+    ] {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &jane(&[before], "current"));
+        assert_eq!(kuma_on(&fixture, "2030-01-08", &["save", JANE]).0, Some(0));
+        fixture.write(JANE, &jane(&[&after], "current"));
+        let saved = kuma_on(&fixture, "2030-01-10", &[&["save", JANE], options].concat());
+        assert_eq!(saved.0, Some(0), "{after}: {saved:?}");
+        let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+        assert_eq!(
+            stdout.contains("| proposed |"),
+            proposes,
+            "{after}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn the_log_counts_a_proposal_that_is_copied_to_another_page() {
+    let long = "- 2026-12-20 | She builds the shed\n  in March. | claude | proposed";
+    let ann = "people/ann-bee.md";
+    for line in [SHED, long] {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &jane(&[line], "current"));
+        assert_eq!(kuma_on(&fixture, "2030-01-08", &["save", JANE]).0, Some(0));
+        fixture.write(JANE, &jane(&[line, TEA], "current"));
+        fixture.write(
+            ann,
+            &jane(&[line], "current").replace("Jane Doe", "Ann Bee"),
+        );
+        let saved = kuma_on(&fixture, "2030-01-10", &["save", JANE, ann]);
+        assert_eq!(saved.0, Some(0), "{saved:?}");
+        let (_, stdout, _) = kuma_on(&fixture, "2030-01-10", &["log", "--days", "1"]);
+        let event = format!("| proposed | {ann}\n");
+        assert!(stdout.contains(&event), "{line}: {stdout}");
+    }
+}
+
+#[test]
+fn a_heading_of_only_a_link_without_a_text_needs_no_yes() {
+    let kind = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = true\nstatus = false\nverified = false\nfile_name = \"short-name\"\n";
+    let fields = "---\ntype: recipe\ntitle: Bread\nsummary: Bread.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\n---\n";
+    let page = format!("{fields}\n## Steps\n\nHEADING\n\nKnead.\n");
+    for heading in ["### [](../hot.md)", "## [](../hot.md)"] {
+        let fixture = Fixture::without_remote();
+        fixture.write("kinds/recipe.toml", kind);
+        fixture.write(
+            "kinds/recipe.md",
+            "---\ntype: recipe\ntitle:\nsummary:\ncreated:\nupdated:\norigin:\n---\n",
+        );
+        let path = "recipes/bread.md";
+        let without = page.replace("HEADING\n\n", "");
+        fixture.write(path, &without);
+        let files = ["kinds/recipe.toml", "kinds/recipe.md", path];
+        let (code, stdout, stderr) = fixture.save(&files);
+        assert_eq!(code, Some(0), "{stdout}{stderr}");
+        for text in [&page.replace("HEADING", heading), &without] {
+            fixture.write(path, text);
+            let (code, stdout, stderr) = fixture.save(&[path]);
+            assert_eq!(code, Some(0), "{text}: {stdout}{stderr}");
+        }
+    }
 }
 
 #[test]

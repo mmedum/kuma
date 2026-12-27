@@ -917,7 +917,7 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
 }
 
 /// The message for a claim whose source is nothing that claims.
-const CLAIM: &str = "the source of a line with the mark `claimed` is a file in `sources/`, an address or a concept page; mark what Claude infers `proposed`";
+const CLAIM: &str = "the source of a line with the mark `claimed` is a file in `sources/`, an address or a topic page, such as one in `concepts/`; mark what Claude infers `proposed`";
 
 /// K009: the source of a line with the mark `claimed` is a page that is no topic.
 pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {

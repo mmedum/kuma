@@ -257,7 +257,11 @@ fn text_below(body: &str, nested: &[&Range<usize>], item_end: usize) -> Option<u
     for (next, next_end) in later.chain([(item_end, item_end)]) {
         let gap = body.get(end..next).unwrap_or("");
         if !is_comment(gap) {
-            return Some(end + gap.len() - gap.trim_start().len());
+            let mut text = gap.trim_start();
+            while let Some(comment) = COMMENTS.find(text).filter(|found| found.start() == 0) {
+                text = text[comment.end()..].trim_start();
+            }
+            return Some(end + gap.len() - text.len());
         }
         end = end.max(next_end);
     }

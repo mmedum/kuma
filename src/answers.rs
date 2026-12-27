@@ -379,6 +379,15 @@ impl Version {
         lines.count() + usize::from(self.status.as_deref() == Some("proposed"))
     }
 
+    /// The dated lines with the mark `proposed`, each as its parts.
+    pub(crate) fn proposed(&self) -> BTreeSet<Vec<String>> {
+        let lines = self.lines.iter().filter(|line| line.mark);
+        lines
+            .map(|line| line.parts.clone())
+            .filter(|parts| parts.last().is_some_and(|mark| mark == "proposed"))
+            .collect()
+    }
+
     /// How many checks are due on the day `today`, a date as YYYY-MM-DD: the lines without a mark, in
     /// the sections of `kind` for them, whose day has come.
     pub fn checks_due(&self, kind: &Kind, today: &str) -> usize {

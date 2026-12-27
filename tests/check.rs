@@ -1143,31 +1143,39 @@ fn k006_rejects_a_history_page_that_is_not_a_page() {
 
 #[test]
 fn k009_takes_a_claim_of_a_topic_page_whose_kind_has_another_name() {
-    let store = Store::valid();
-    let read = |path: &str| fs::read_to_string(store.dir.path().join(path)).unwrap();
-    let kind = read("kinds/concept.toml");
-    let (_, texts) = kind.split_once("[texts]").unwrap();
-    let kind = format!("[texts]{texts}").replace("folder = \"concepts\"", "folder = \"ideas\"");
-    store.write("kinds/idea.toml", &kind);
-    let template = read("kinds/concept.md");
-    store.write(
-        "kinds/idea.md",
-        &template.replace("type: concept", "type: idea"),
-    );
-    let page = read(CONCEPT);
-    store.write(
-        "ideas/larch.md",
-        &page
-            .replace("type: concept", "type: idea")
-            .replace("title: Timber", "title: Larch"),
-    );
-    let line = "- 2026-12-01 | She builds the shed in March. | owner";
-    store.edit(
-        PERSON,
-        line,
-        &line.replace("owner", "ideas/larch.md | claimed"),
-    );
-    assert_findings(&store.check(), &[]);
+    for (free, codes) in [(false, &[][..]), (true, &["K009"][..])] {
+        let store = Store::valid();
+        let read = |path: &str| fs::read_to_string(store.dir.path().join(path)).unwrap();
+        let kind = read("kinds/concept.toml");
+        let (_, texts) = kind.split_once("[texts]").unwrap();
+        let mut kind =
+            format!("[texts]{texts}").replace("folder = \"concepts\"", "folder = \"ideas\"");
+        if free {
+            kind.push_str("\n[[sections]]\nname = \"Notes\"\nabout = \"Any text.\"\n");
+        }
+        store.write("kinds/idea.toml", &kind);
+        let template = read("kinds/concept.md");
+        store.write(
+            "kinds/idea.md",
+            &template.replace("type: concept", "type: idea"),
+        );
+        let page = read(CONCEPT);
+        store.write(
+            "ideas/larch.md",
+            &page
+                .replace("type: concept", "type: idea")
+                .replace("title: Timber", "title: Larch"),
+        );
+        let line = "- 2026-12-01 | She builds the shed in March. | owner";
+        store.edit(
+            PERSON,
+            line,
+            &line.replace("owner", "ideas/larch.md | claimed"),
+        );
+        let report = store.check();
+        let found: Vec<&str> = report.findings.iter().map(|f| f.rule.code()).collect();
+        assert_eq!(found, codes, "free text: {free}");
+    }
 }
 
 #[test]
@@ -3063,22 +3071,34 @@ fn k021_rejects_a_block_in_a_dated_section_or_a_history_item() {
 #[test]
 fn k021_rejects_text_below_the_nested_list_of_a_history_item() {
     let line = "- 2026-11-19 | Met. | owner\n  - 2026-11-19 | At noon. | owner\n";
-    for (below, rejected) in [
-        ("", false),
-        ("\n  <!-- a note -->\n", false),
-        ("\n  She paid twice.\n", true),
-        ("\n  ```text\n  paid = 2\n  ```\n", true),
-    ] {
+    // Each text below the line, and the numbers of its lines that a finding names, counted from 1.
+    let cases: [(&str, &[usize]); 9] = [
+        ("", &[]),
+        (
+            "\n  <!-- a note -->\n\n  - 2026-11-19 | At one. | owner\n",
+            &[],
+        ),
+        ("\n  <!-- a note -->\n", &[]),
+        ("\n  She paid twice.\n", &[2]),
+        ("\n  ```text\n  paid = 2\n  ```\n", &[2]),
+        ("\n  <!-- a note -->\n\n  She paid twice.\n", &[4]),
+        ("\n  Paid.\n\n  - 2026-11-19 | At one. | owner\n", &[2]),
+        (
+            "\n  - 2026-11-19 | At one. | owner\n    - 2026-11-19 | In town. | owner\n\n    Once.\n\n  Twice.\n",
+            &[5, 7],
+        ),
+        (
+            "\n  Once.\n- 2026-11-18 | Met. | owner\n  - 2026-11-18 | At one. | owner\n\n  Twice.\n",
+            &[2, 6],
+        ),
+    ];
+    for (below, lines) in cases {
         let store = Store::valid();
         store.append(HISTORY, &format!("{line}{below}"));
-        let number = below
-            .lines()
-            .nth(1)
-            .filter(|_| rejected)
-            .map(|first| store.line_of(HISTORY, first));
-        let expected: Vec<(&str, usize, &str)> = number
-            .into_iter()
-            .map(|number| (HISTORY, number, "K021"))
+        let first = store.line_of(HISTORY, "  - 2026-11-19 | At noon. | owner");
+        let expected: Vec<(&str, usize, &str)> = lines
+            .iter()
+            .map(|number| (HISTORY, first + number, "K021"))
             .collect();
         assert_findings(&store.check(), &expected);
     }

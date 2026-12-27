@@ -10,6 +10,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::check;
 use crate::defaults::{self, State};
@@ -657,46 +659,46 @@ fn starts_with_date(short: &str) -> bool {
         .is_some_and(|(date, rest)| is_date(date) && (rest.is_empty() || rest.starts_with('-')))
 }
 
+/// The plain letters for a lowercase letter that is more than a plain one with accents, or that
+/// people write in another way than without its accent.
+fn plain_letters(c: char) -> Option<&'static str> {
+    Some(match c {
+        'æ' | 'ä' => "ae",
+        'ø' | 'ö' | 'œ' => "oe",
+        'å' => "aa",
+        'ü' => "ue",
+        'ß' => "ss",
+        'þ' => "th",
+        'đ' | 'ð' => "d",
+        'ħ' => "h",
+        'ı' => "i",
+        'ł' => "l",
+        'ŧ' => "t",
+        _ => return None,
+    })
+}
+
 /// Lowercase letters, digits and single hyphens, made from free text. Danish and other Latin
 /// letters become their plain spelling.
 pub fn slug(text: &str) -> String {
     let mut out = String::new();
-    for c in text.to_lowercase().chars() {
-        let plain = match c {
-            'æ' | 'ä' => "ae",
-            'ø' | 'ö' | 'œ' => "oe",
-            'å' => "aa",
-            'ü' => "ue",
-            'ß' => "ss",
-            'þ' => "th",
-            'á' | 'à' | 'â' | 'ã' | 'ā' | 'ă' | 'ą' => "a",
-            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
-            'ď' | 'đ' | 'ð' => "d",
-            'é' | 'è' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
-            'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
-            'ĥ' | 'ħ' => "h",
-            'í' | 'ì' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
-            'ĵ' => "j",
-            'ķ' => "k",
-            'ĺ' | 'ļ' | 'ľ' | 'ł' => "l",
-            'ñ' | 'ń' | 'ņ' | 'ň' => "n",
-            'ó' | 'ò' | 'ô' | 'õ' | 'ō' | 'ŏ' | 'ő' => "o",
-            'ŕ' | 'ŗ' | 'ř' => "r",
-            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => "s",
-            'ţ' | 'ť' | 'ț' => "t",
-            'ú' | 'ù' | 'û' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
-            'ŵ' => "w",
-            'ý' | 'ÿ' | 'ŷ' => "y",
-            'ź' | 'ż' | 'ž' => "z",
-            // An accent that is a character of its own belongs to the letter before it.
-            '\u{300}'..='\u{36f}' => "",
-            c if c.is_ascii_alphanumeric() => {
-                out.push(c);
-                continue;
+    for c in text.to_lowercase().nfc() {
+        match plain_letters(c) {
+            Some(letters) => out.push_str(letters),
+            // A letter with accents is its plain letter, and the accents as characters after it.
+            None => {
+                for part in std::iter::once(c)
+                    .nfd()
+                    .filter(|&part| !is_combining_mark(part))
+                {
+                    match plain_letters(part) {
+                        Some(letters) => out.push_str(letters),
+                        None if part.is_ascii_alphanumeric() => out.push(part),
+                        None => out.push('-'),
+                    }
+                }
             }
-            _ => "-",
-        };
-        out.push_str(plain);
+        }
     }
     let parts: Vec<&str> = out.split('-').filter(|part| !part.is_empty()).collect();
     let mut slug = String::new();

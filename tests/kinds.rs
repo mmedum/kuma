@@ -789,6 +789,11 @@ fn new_writes_the_letters_of_other_languages_plainly_in_a_file_name() {
         ("Þóra Ýr Guðmundsdóttir", "thora-yr-gudmundsdottir"),
         ("Zoe\u{308} Rene\u{301}", "zoe-rene"),
         ("İpek Çelik", "ipek-celik"),
+        ("Nguyễn Trần Ơn", "nguyen-tran-on"),
+        ("Ḥasan", "hasan"),
+        ("Ŧuomas Ħal", "tuomas-hal"),
+        ("Jörg Møller-Œuvre", "joerg-moeller-oeuvre"),
+        ("Ju\u{308}rgen A\u{30a}se", "juergen-aase"),
     ] {
         let path = store.new_item(&[
             "person",

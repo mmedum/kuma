@@ -314,7 +314,7 @@ No file holds it: `kuma log` derives it from the git history of the store, with 
 
 ### File names
 
-Names are lowercase letters, digits and hyphens. A Latin letter with an accent or a stroke gets its plain form, such as `lukasz-skoda` for Łukasz Škoda.
+Names are lowercase letters, digits and hyphens. A Latin letter with an accent gets its plain form, and so do letters such as `ł`, `đ` and `ø`: Łukasz Škoda gives `lukasz-skoda`.
 When a name is taken, the next file adds `-2`, `-3` and so on.
 A kind states its own rule, such as `YYYY-MM-DD-short-name.md` with the `decided` date for a decision.
 

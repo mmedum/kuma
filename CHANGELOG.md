@@ -43,7 +43,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma check` finds text below a nested list in a history item (K021), and a link without a text in linked text (K028).
 - `kuma log` shows a proposal that goes over several lines.
 - A claim can name any topic page as its source, also one of a kind that you made.
-- `kuma new` writes more accented letters plainly in a file name, such as `lukasz-skoda`.
+- `kuma new` writes every accented Latin letter plainly in a file name, such as `lukasz-skoda`.
 - `kuma use` refuses a folder without a git repository of its own, and one that `git worktree add` made.
 - `kuma list` refuses a kind or a status that does not exist, and names the ones that do.
 - `kuma` names the command to use when you type one of another program, such as `search`, `add` or `push`.
