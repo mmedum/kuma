@@ -1384,7 +1384,7 @@ fn a_killed_save_keeps_the_lock_until_its_git_command_ends() {
     // While git stages.
     let m = Machines::with(&[]);
     m.write("one", "hot.md", &m.core("One."));
-    waiting_script(&m, "slow", "[ -e .git/index.lock ]");
+    waiting_script(&m, "slow", "[ -e .git/kuma-index.lock ]");
     m.write("one", ".git/info/attributes", "hot.md filter=slow\n");
     let slow = m.path("slow");
     m.git(

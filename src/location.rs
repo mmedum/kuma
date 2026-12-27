@@ -224,6 +224,10 @@ pub enum Error {
     Git(PathBuf, String),
     /// `kuma use` was given a shallow clone, which lacks the history that the record reads.
     Shallow(PathBuf),
+    /// `kuma use` was given the files of a store without its git repository.
+    NoRepository(PathBuf),
+    /// `kuma use` was given another working folder of a store.
+    Worktree(PathBuf),
 }
 
 impl fmt::Display for Error {
@@ -289,8 +293,18 @@ impl fmt::Display for Error {
                 path.display()
             ),
             Error::Git(path, message) => {
-                write!(f, "git init failed in {}: {message}", path.display())
+                write!(f, "git failed in {}: {message}", path.display())
             }
+            Error::NoRepository(path) => write!(
+                f,
+                "{} holds the files of a store without its git repository; clone the whole repository of the store and use that folder",
+                path.display()
+            ),
+            Error::Worktree(path) => write!(
+                f,
+                "{} is a second working folder of a store, made by `git worktree add`; use the first one",
+                path.display()
+            ),
             Error::Shallow(path) => write!(
                 f,
                 "{} is a shallow clone, and the running record needs the whole history; run `git -C {} fetch --unshallow` first",
@@ -517,24 +531,48 @@ pub fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outco
         }
         None => None,
     };
+    let failed = |error: save::Error| Error::Git(store.clone(), error.to_string());
     if store.join(STORE_FILE).exists() {
-        return Err(Error::AlreadyAStore(store));
+        if !save::is_prepared(&store) {
+            return Err(Error::AlreadyAStore(store));
+        }
+        // An earlier run was killed right before the first commit.
+        save::first_commit(&store).map_err(failed)?;
+        if let Some(file) = &settings_file {
+            write_store_setting(file, &store)?;
+        }
+        return Ok(Outcome {
+            store,
+            settings: settings_file,
+        });
     }
     // Without git no store can exist, so its absence is found before anything is created.
     git(&store, &["--version".as_ref()])?;
     let created = prepare_folder(&store)?;
-    let result = fill_store(&store)
-        .and_then(|()| {
-            save::first_commit(&store).map_err(|error| Error::Git(store.clone(), error.to_string()))
-        })
-        .and_then(|()| match &settings_file {
-            Some(file) => write_store_setting(file, &store),
-            None => Ok(()),
-        });
+    let made = if created.is_some() {
+        create_aside(&store)
+    } else {
+        fill_store(&store).and_then(|()| save::prepare(&store).map_err(failed))
+    };
+    let is_made = made.is_ok();
+    if is_made {
+        // Git can choose the identity by the folder, so the commit waits until the store is in its
+        // place. Another run can finish the store meanwhile, so a failure here removes nothing.
+        save::first_commit(&store).map_err(|error| {
+            let message = format!("{error}; when that is solved, run the same `kuma init` again");
+            Error::Git(store.clone(), message)
+        })?;
+    }
+    let result = made.and_then(|()| match &settings_file {
+        Some(file) => write_store_setting(file, &store),
+        None => Ok(()),
+    });
     if let Err(error) = result {
         // AlreadyAStore here means that another run finished the store meanwhile; it stays.
-        if !matches!(error, Error::AlreadyAStore(_)) {
-            undo_init(&store, created.as_deref());
+        // A finished store stays too when somebody saved or wrote something in it.
+        let is_used = is_made && !save::is_new(&store);
+        if !matches!(error, Error::AlreadyAStore(_)) && !is_used {
+            undo_init(&store, created.as_deref(), is_made);
         }
         return Err(error);
     }
@@ -544,8 +582,38 @@ pub fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outco
     })
 }
 
-/// Makes sure `store` is an empty folder. Returns the topmost folder that this call created, so
-/// that a failed init can remove it.
+/// Builds the store in a folder beside its place and moves it there when it is complete, so that a
+/// `kuma init` that is killed leaves no half store.
+fn create_aside(store: &Path) -> Result<(), Error> {
+    let around = store.parent().unwrap_or(store);
+    let io_error = |error| Error::Io(store.to_path_buf(), error);
+    let aside = tempfile::Builder::new()
+        .prefix(".kuma-init-")
+        .tempdir_in(around)
+        .map_err(io_error)?;
+    // The temporary folder itself is open to its owner alone, and a store has the usual rights.
+    let build = aside.path().join("store");
+    fs::create_dir(&build).map_err(io_error)?;
+    let named = |message: String| Error::Git(store.to_path_buf(), message);
+    fill_store(&build).map_err(|error| match error {
+        Error::Git(_, message) => named(message),
+        error => error,
+    })?;
+    save::prepare(&build).map_err(|error| named(error.to_string()))?;
+    fs::rename(&build, store).map_err(|error| {
+        if store.join(STORE_FILE).exists() {
+            Error::AlreadyAStore(store.to_path_buf())
+        } else if store.exists() {
+            Error::NotEmpty(store.to_path_buf())
+        } else {
+            io_error(error)
+        }
+    })
+}
+
+/// Makes sure that `store` is an empty folder, or that it is missing and the folder around it
+/// exists. For a missing one, returns the topmost folder that was missing, so that a failed init can
+/// remove it.
 fn prepare_folder(store: &Path) -> Result<Option<PathBuf>, Error> {
     let io_error = |error| Error::Io(store.to_path_buf(), error);
     match fs::read_dir(store) {
@@ -566,14 +634,10 @@ fn prepare_folder(store: &Path) -> Result<Option<PathBuf>, Error> {
             if let Some(parent) = store.parent() {
                 fs::create_dir_all(parent).map_err(io_error)?;
             }
-            // `create_dir` fails when the folder appeared meanwhile, so two runs cannot share it.
-            fs::create_dir(store).map_err(|error| {
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    Error::NotEmpty(store.to_path_buf())
-                } else {
-                    io_error(error)
-                }
-            })?;
+            // A symlink to no folder reads as missing too.
+            if store.is_symlink() {
+                return Err(Error::NotEmpty(store.to_path_buf()));
+            }
             Ok(Some(topmost))
         }
         Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
@@ -620,11 +684,19 @@ fn fill_store(store: &Path) -> Result<(), Error> {
         })
 }
 
-/// Removes what a failed init created: the folders it made, or else the entries it wrote into
-/// a folder that was empty before.
-fn undo_init(store: &Path, created: Option<&Path>) {
+/// Removes what a failed init created: the store when `is_made` says that it exists, with the empty
+/// folders up to `created`, or else the entries it wrote into a folder that was empty before.
+fn undo_init(store: &Path, created: Option<&Path>, is_made: bool) {
     if let Some(topmost) = created {
-        let _ = fs::remove_dir_all(topmost);
+        if is_made {
+            let _ = fs::remove_dir_all(store);
+        }
+        // Another run can have put its own store there, and `remove_dir` takes only an empty folder.
+        for folder in store.ancestors().skip(1) {
+            if !folder.starts_with(topmost) || fs::remove_dir(folder).is_err() {
+                break;
+            }
+        }
     } else {
         let _ = fs::remove_dir_all(store.join(".git"));
         let _ = fs::remove_dir_all(store.join(kinds::FOLDER));
@@ -663,6 +735,14 @@ pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
         }));
     }
     check_store(&store)?;
+    if !store.join(".git").exists() {
+        return Err(Error::NoRepository(store));
+    }
+    let failed = |error: save::Error| Error::Git(store.clone(), error.to_string());
+    // The setting for the hook would change for the first working folder too.
+    if save::is_linked_worktree(&store).map_err(failed)? {
+        return Err(Error::Worktree(store));
+    }
     // The running record is derived from the history, so part of it would be missing (D-24).
     let shallow = save::plain_git()
         .arg("-C")

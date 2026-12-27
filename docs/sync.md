@@ -24,7 +24,10 @@ Claude commits and pushes in the store by itself.
 - Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs.
 - A session saves only the files that it changed itself, and a lock lets one save or pull run at a time.
 - A store on no branch is refused, and a branch with a remote but no upstream counts as a failed push.
-- The checks read a copy of what the commit stores, so edits that the commit leaves out change no result.
+- The checks read a copy of what the commit stores, so edits that the commit leaves out change no result. The commit takes that same copy, so an edit that comes during the checks stays unsaved. When another git command makes a commit meanwhile, the save stops, and Claude runs it again (D-57).
+- A name stands for one file. `kuma` tells git to read no pattern in it, and refuses a folder, also a deleted one. When a file takes the place of a folder, or a folder that of a file, `kuma` names what would go. Claude then moves the newcomer out of the store, saves the deletion alone, and moves it back.
+- `kuma` refuses a name with a line break or another control character, because it would write a line of its own into the commit message.
+- A save stops while a merge or a cherry-pick of a plain git command is open in the store.
 - A save takes whole files. When two sessions edit the same item, the first save carries both edits; see [Known weak points](#known-weak-points).
 
 ### Joining saves
@@ -141,6 +144,8 @@ Every command that saves or pulls first undoes such a move, and `kuma` also undo
 
 The lock is a lock of the operating system on `kuma-save.lock` in the git folder. The system releases it when the command ends, also when it is killed, so the file that stays blocks nothing.
 A git command that `kuma` started lives on when only `kuma` is killed. On Linux and macOS it holds the lock too when it changes the store, so the next command cannot undo a move that still runs.
+`kuma` takes `index.lock`, the lock of git, for the moment in which it moves the branch (D-57). When it is killed then, git makes no commit until the next `kuma save` or `kuma sync`, which finishes or drops what the killed one began. Run one of them rather than delete the file by hand, because without it a plain `git commit` can take the saved text back.
+On a file system without hard links, a kill at that moment can leave an unfinished `index.lock` that `kuma` does not know. The next save then names it, as below.
 When git itself is killed, it can leave a lock of its own, such as `index.lock`. The next save names that file, and Claude deletes it when no git command runs.
 
 ## Known weak points
@@ -151,6 +156,7 @@ When git itself is killed, it can leave a lock of its own, such as `index.lock`.
 - A clean merge can hold an unmarked line twice, and `kuma` does not notice. This includes a check that both sides moved to different days.
 - An answer that the owner gave with a plain `git commit` carries no trailer, so a merge does not see it as a yes against a no. A merge also misses one when a side first moved the line to another item.
 - `kuma` cannot tell that a line says something forgotten in other words, and does not see a forgotten sentence inside a longer line or broken over two lines. It compares a dated line only with dated lines. A short forgotten line, such as "None.", stops a merge when the other machine writes the same one.
+- A plain `git commit` in the store that starts in the instant in which a save moves the branch can take the saved text back, because git reads the branch and the index before it takes its lock. The git history keeps the text. A second `kuma save` does not have this fault, because the saves wait for each other.
 - The undo of a move can disturb another git command that holds `index.lock` at that moment.
 - On Windows, a git command does not hold the lock of a `kuma` that was killed. When the next command undoes the move while that git command still runs, a later save can take back a change of the other machine; the git history keeps it.
 - The oldest git version that has every option of the merge is not known.

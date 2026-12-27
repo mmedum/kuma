@@ -422,7 +422,7 @@ pub(crate) fn listing(store: &Path, commit: &str) -> Result<BTreeSet<PathBuf>, E
 }
 
 /// The paths in an output of git that ends each one with a zero byte.
-fn paths_of(names: &[u8]) -> impl Iterator<Item = PathBuf> {
+pub(crate) fn paths_of(names: &[u8]) -> impl Iterator<Item = PathBuf> {
     names
         .split(|byte| *byte == 0)
         .filter(|name| !name.is_empty())
@@ -709,12 +709,7 @@ fn edited(store: &Path, files: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>, 
 /// Stops when one of `incoming`, the files that the remote changed, holds an edit that no save took.
 fn refuse_clashes(store: &Path, incoming: &BTreeSet<PathBuf>) -> Result<(), Stop> {
     let mut edits = edited(store, incoming)?;
-    // Git exits 1 when it ignores none of the files.
-    let ignored = with_input(
-        git_command(store).args(["check-ignore", "-z", "--stdin"]),
-        &listed(&edits),
-    )?;
-    let ignored: BTreeSet<PathBuf> = paths_of(&ignored.stdout).collect();
+    let ignored = save::ignored(store, &edits)?;
     edits.retain(|file| !ignored.contains(file));
     let mut reasons = Vec::new();
     if !edits.is_empty() {
@@ -1044,7 +1039,8 @@ pub(crate) fn no_upstream(store: &Path) -> Sync {
     let branch = git_ok(store, ["symbolic-ref", "--quiet", "--short", "HEAD"])
         .map_or_else(|_| String::new(), |name| name.trim().to_owned());
     Sync::Failed(format!(
-        "the branch {branch} has no upstream; run git push --set-upstream {remote} {branch} once"
+        "the branch {branch} has no upstream; run git -C \"{}\" push --set-upstream {remote} {branch} once",
+        store.display()
     ))
 }
 

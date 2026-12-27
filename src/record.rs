@@ -95,6 +95,8 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
             "core.quotePath=false",
             "-c",
             "log.showRoot=true",
+            "-c",
+            "trailer.separators=:",
             "log",
             "--diff-merges=off",
             "--no-renames",
@@ -111,7 +113,10 @@ pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
             "--",
         ],
     )?;
-    let mut commits: Vec<Commit> = log.split('\u{1}').filter_map(read_commit).collect();
+    // A line of a patch starts with a sign, so only the format puts this byte at the start of one.
+    // The bytes of a raw file hold it anywhere else.
+    let log = log.strip_prefix('\u{1}').unwrap_or(&log);
+    let mut commits: Vec<Commit> = log.split("\n\u{1}").filter_map(read_commit).collect();
     drop_unproven_answers(store, &mut commits)?;
     Ok(commits)
 }

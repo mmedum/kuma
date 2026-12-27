@@ -66,6 +66,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-54 | [A heading that the kind does not declare is an error](#d-54-a-heading-that-the-kind-does-not-declare-is-an-error) | accepted |
 | D-55 | [Commands are single words in one flat list](#d-55-commands-are-single-words-in-one-flat-list) | accepted |
 | D-56 | [The order of a project's steps belongs in the store](#d-56-the-order-of-a-projects-steps-belongs-in-the-store) | accepted |
+| D-57 | [A save commits the files that it checked](#d-57-a-save-commits-the-files-that-it-checked) | accepted |
 
 ## Entries
 
@@ -842,3 +843,25 @@ Rejected:
 - A copy of the plan with its details and its progress: two copies of one text can disagree. The page holds only the order.
 
 Cost: the order stands in two places when a plan elsewhere holds it too, and Claude has to keep both right.
+
+### D-57: A save commits the files that it checked
+
+Status: accepted
+
+Adds to D-15 and D-32.
+
+A save takes a second or more, and in that time another session can edit a file, or a plain git command can make a commit.
+So `kuma save` copies the named files once and checks that copy. It makes the commit from the same copy, on top of the commit that it compared them with.
+The branch moves only when it still stands at that commit. Otherwise the save stops, commits nothing, and Claude runs it again.
+The pre-commit hook does not run in a save, because the save made the same checks on the same files.
+The branch and the index change together, under the lock that git itself takes for its index, so a kill between the two loses nothing: the next save finishes the change.
+`kuma` takes that lock only after the commit is made and signed, because the owner can need minutes to answer the question of a signing key.
+A join makes its commit from a checked copy too.
+
+Rejected:
+
+- `git commit` with the names of the files: git reads them from the folder again after the checks, so an unchecked edit can go into the commit.
+- `git commit` with the copy as its index: git puts it on top of whatever commit the branch holds by then, and so takes back a commit that another command made meanwhile.
+- The index lock of git during the whole save: every other git command in the store would fail while the checks run or a signing key waits.
+
+Cost: `kuma` does itself what `git commit` does beside the commit: it signs when `commit.gpgSign` is set, and lets git tidy up. The commit of a join is not signed. A plain `git commit` in the same instant can still take a saved text back, because git reads the branch and the index before it takes the lock ([Known weak points](sync.md#known-weak-points)). Another hook that somebody puts into the store does not run in a save.

@@ -13,6 +13,7 @@ use std::sync::LazyLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use crate::answers::{self, Edit, Notes, Version};
@@ -26,8 +27,7 @@ use crate::never;
 use crate::pull::{self, Pull, Sync};
 use crate::store::{self, Place};
 
-/// The variable that `kuma save --loosen` sets for its commit, so that the hook lets the never
-/// rules loosen (D-32). Anyone can set it, so the guard stops mistakes, not a determined agent.
+/// The variable with which the hook lets a plain `git commit` loosen the never rules (D-32). Anyone can set it, so the guard stops mistakes, not a determined agent.
 pub const LOOSEN: &str = "KUMA_SAVE_LOOSEN";
 
 /// The folder in the git folder of a store that holds the hook.
@@ -55,6 +55,8 @@ pub enum Error {
     Locked,
     /// HEAD names no branch, so a commit would belong to none.
     Detached,
+    /// Another git command made a commit in the meantime.
+    Moved,
     /// `kuma check` could not run.
     Check(String),
     /// The `[never]` table that the change would commit cannot be read.
@@ -82,6 +84,10 @@ impl fmt::Display for Error {
             Error::Detached => write!(
                 f,
                 "the store is on no branch; switch to its branch, such as main, and save again"
+            ),
+            Error::Moved => write!(
+                f,
+                "another git command made a commit during the save, so nothing was committed; run the save again"
             ),
             Error::Never(message) => write!(
                 f,
@@ -183,6 +189,15 @@ pub fn save(
         return Ok(Outcome::PutBack { aside, missing });
     }
     let files = resolve(store, paths)?;
+    // The commit takes a whole index, which would end the merge without the files that wait in it.
+    if ["MERGE_HEAD", "CHERRY_PICK_HEAD"]
+        .iter()
+        .any(|open| begun.git_dir.join(open).exists())
+    {
+        return Err(Error::Git(
+            "a merge or a cherry-pick of a plain git command is open in the store; finish or abort it, and save again".to_owned(),
+        ));
+    }
     let status = if files.is_empty() {
         String::new()
     } else {
@@ -207,13 +222,25 @@ pub fn save(
             return Err(rumdl_failed(store, "fmt", &text(&output.stderr)));
         }
     }
-    let snapshot = Snapshot::of_save(store, &files)?;
+    let head = git_ok(store, ["rev-parse", "HEAD"])?.trim().to_owned();
+    let snapshot = Snapshot::of_save(store, &head, &files)?;
+    let differing = snapshot.named(store, &head, &files)?;
+    if let Some(other) = snapshot
+        .differing(store, &head, &[])?
+        .difference(&differing)
+        .next()
+    {
+        return Err(Error::BadPath(
+            other.clone(),
+            "would go too, because a named file takes its place; move that one out of the store, save the deletion alone, and move it back",
+        ));
+    }
     // The formatting can undo the only change, and git refuses a commit that changes nothing.
-    let changed = !status.is_empty() && snapshot.differs_from_head(store)?;
+    let changed = !differing.is_empty();
     // Another staged version would stop the pull, or go into a later commit.
     let restage = !status.is_empty() && !changed;
     if !changed && notes.is_empty() {
-        stage(store, &files, &begun.lock)?;
+        snapshot.stage(store, &files, &begun.lock, None)?;
         return Ok(Outcome::Nothing(pull::catch_up(store, &begun)));
     }
     let mut checked = check_tree(store, snapshot.tree(), &files, loosen)?;
@@ -225,39 +252,15 @@ pub fn save(
         return refused(store, snapshot.tree(), checked);
     }
     checked.compared = compared(store, &snapshot, &files, &edits);
-    if restage {
-        stage(store, &files, &begun.lock)?;
-    }
-    let files = if changed { files } else { Vec::new() };
+    let named = files;
+    let files: Vec<PathBuf> = differing.into_iter().collect();
+    let tree = snapshot.written(store)?;
+    let input = || begun.lock.share();
     let message = message(&files, notes);
-    let mut commit = git_with_lock(store);
-    if files.is_empty() {
-        // With --only and no paths, git commits nothing that is staged for other files.
-        commit.args([
-            "commit",
-            "--quiet",
-            "--only",
-            "--allow-empty",
-            "-m",
-            &message,
-        ]);
-    } else {
-        stage(store, &files, &begun.lock)?;
-        commit.args(args(&["commit", "--quiet", "-m", &message, "--"], &files));
-    }
-    if loosen {
-        commit.env(LOOSEN, "1");
-    }
-    let output = commit
-        .stdin(begun.lock.share()?)
-        .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    if !output.status.success() {
-        return Err(Error::Git(format!(
-            "the commit failed: {}",
-            format!("{}\n{}", text(&output.stdout), text(&output.stderr)).trim()
-        )));
-    }
+    let commit = make_commit(store, &tree, Some(&head), &message, &input)?;
+    let staged: &[PathBuf] = if restage || changed { &named } else { &[] };
+    move_with_index(store, &begun, &snapshot, staged, (&commit, &head), &message)?;
+    tidy(store)?;
     let commit = git_ok(store, ["rev-parse", "--short", "HEAD"])?
         .trim()
         .to_owned();
@@ -267,6 +270,297 @@ pub fn save(
         checked,
         pull: pull::sync(store, &begun),
     })
+}
+
+/// The file in the git folder that tells whose `index.lock` is: the commit that the save makes, and
+/// the SHA-256 of the index that waits in the lock.
+const NOTE: &str = "kuma/index-note";
+
+/// The lock that git takes for the index of the store. While it holds, no other git command can
+/// commit or stage. As in git, the next index waits in the lock file and takes its place after the
+/// branch moved.
+struct IndexLock {
+    index: PathBuf,
+    lock: PathBuf,
+    note: PathBuf,
+}
+
+impl IndexLock {
+    fn in_folder(git_dir: &Path) -> IndexLock {
+        IndexLock {
+            index: git_dir.join("index"),
+            lock: git_dir.join("index.lock"),
+            note: git_dir.join(NOTE),
+        }
+    }
+
+    /// Prepares the index that holds `files` as the snapshot has them, and takes the lock with it.
+    fn take(
+        store: &Path,
+        begun: &Begun,
+        snapshot: &Snapshot,
+        files: &[PathBuf],
+        commit: &str,
+    ) -> Result<IndexLock, Error> {
+        let held = IndexLock::in_folder(&begun.git_dir);
+        // Git finds the shared part of a split index in the git folder, so the copy is there too.
+        let copy = begun.git_dir.join("kuma-index");
+        let end = Instant::now() + LOCK_WAIT;
+        loop {
+            let before = held.prepare(store, begun, snapshot, files, commit, &copy)?;
+            // The lock appears with its content, so the next save knows the one that a kill leaves.
+            let taken = fs::hard_link(&copy, &held.lock).or_else(|error| {
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    return Err(error);
+                }
+                // Not every file system knows links.
+                fs::File::create_new(&held.lock)?;
+                fs::copy(&copy, &held.lock).map(|_| ()).inspect_err(|_| {
+                    let _ = fs::remove_file(&held.lock);
+                })
+            });
+            match taken {
+                Ok(()) if fs::read(&held.index).ok() == before => {
+                    let _ = fs::remove_file(&copy);
+                    return Ok(held);
+                }
+                // Another git command changed the index since the copy.
+                Ok(()) => {
+                    let _ = fs::remove_file(&held.lock);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if Instant::now() > end {
+                        pull::free_index(&begun.git_dir).map_err(Error::Git)?;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => return Err(Error::Io(held.lock.clone(), error)),
+            }
+        }
+    }
+
+    /// Writes the index into `copy` and the note beside it, and returns the index that it started
+    /// from.
+    fn prepare(
+        &self,
+        store: &Path,
+        begun: &Begun,
+        snapshot: &Snapshot,
+        files: &[PathBuf],
+        commit: &str,
+        copy: &Path,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let io_error = |error| Error::Io(copy.to_path_buf(), error);
+        for left in [copy, &copy.with_extension("lock")] {
+            match fs::remove_file(left) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(io_error(error));
+                }
+                _ => {}
+            }
+        }
+        // Git looks again at a file that is as new as the index, so the copy is as old. The time
+        // comes first: when the index changes in between, the copy only looks older.
+        let time = fs::metadata(&self.index).and_then(|meta| meta.modified());
+        let before = match fs::read(&self.index) {
+            Ok(before) => {
+                fs::write(copy, &before).map_err(io_error)?;
+                let file = fs::OpenOptions::new().write(true).open(copy);
+                time.and_then(|time| file?.set_modified(time))
+                    .map_err(io_error)?;
+                Some(before)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(Error::Io(self.index.clone(), error)),
+        };
+        snapshot.stage(store, files, &begun.lock, Some(copy))?;
+        let sum = checksum(&fs::read(copy).map_err(io_error)?);
+        let note = |error| Error::Io(self.note.clone(), error);
+        if let Some(folder) = self.note.parent() {
+            fs::create_dir_all(folder).map_err(note)?;
+        }
+        fs::write(&self.note, format!("{commit}\n{sum}\n")).map_err(note)?;
+        Ok(before)
+    }
+
+    /// Puts the index that waits in its place, which frees the lock.
+    fn put(self) -> Result<(), Error> {
+        fs::rename(&self.lock, &self.index).map_err(|error| Error::Io(self.lock.clone(), error))?;
+        let _ = fs::remove_file(&self.note);
+        Ok(())
+    }
+
+    /// Frees the lock and leaves the index as it is.
+    fn free(self) {
+        let _ = fs::remove_file(&self.lock);
+        let _ = fs::remove_file(&self.note);
+    }
+
+    /// Ends what a killed save left: its index takes its place when the commit was made, and goes
+    /// otherwise. A lock of another program stays.
+    fn end_left(store: &Path, git_dir: &Path) -> Result<(), Error> {
+        let left = IndexLock::in_folder(git_dir);
+        let Ok(note) = fs::read_to_string(&left.note) else {
+            return Ok(());
+        };
+        let Ok(waiting) = fs::read(&left.lock) else {
+            let _ = fs::remove_file(&left.note);
+            return Ok(());
+        };
+        match note.lines().collect::<Vec<_>>()[..] {
+            [commit, sum] if sum == checksum(&waiting) => {
+                let made = git(store, ["merge-base", "--is-ancestor", commit, "HEAD"])?;
+                match made.status.code() {
+                    Some(0) => left.put()?,
+                    Some(1) => left.free(),
+                    // Git removed the unused commit meanwhile.
+                    _ if git(store, ["cat-file", "-e", commit])?.status.code() == Some(1) => {
+                        left.free();
+                    }
+                    _ => {
+                        return Err(Error::Git(format!(
+                            "git merge-base failed: {}",
+                            one_line(&made.stderr)
+                        )));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn checksum(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::new(), |sum, byte| format!("{sum}{byte:02x}"))
+}
+
+/// Makes a commit of `tree` on top of `head`, the commit that the checks compared it with (D-57),
+/// and returns its id. Without `head`, it is the first commit of the store. `input` gives the stdin
+/// of the git command.
+fn make_commit(
+    store: &Path,
+    tree: &str,
+    head: Option<&str>,
+    message: &str,
+    input: &dyn Fn() -> Result<Stdio, Error>,
+) -> Result<String, Error> {
+    let failed =
+        |output: &Output| Error::Git(format!("the commit failed: {}", one_line(&output.stderr)));
+    let mut arguments = vec!["commit-tree", tree, "-m", message];
+    if let Some(head) = head {
+        arguments.extend(["-p", head]);
+    }
+    // Only `git commit` reads this setting by itself.
+    let signs = git(store, ["config", "--type=bool", "commit.gpgSign"])?;
+    match (signs.status.code(), text(&signs.stdout).trim()) {
+        (Some(0), "true") => arguments.push("-S"),
+        // Git exits 1 when nobody set it.
+        (Some(0 | 1), _) => {}
+        _ => return Err(failed(&signs)),
+    }
+    let commit = git_with_lock(store)
+        .args(arguments)
+        .stdin(input()?)
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    if commit.status.success() {
+        Ok(text(&commit.stdout).trim().to_owned())
+    } else {
+        Err(failed(&commit))
+    }
+}
+
+/// Moves the branch from `head` to `commit`, together with the index when the save names files. A save
+/// of notes alone leaves the index as it is.
+fn move_with_index(
+    store: &Path,
+    begun: &Begun,
+    snapshot: &Snapshot,
+    files: &[PathBuf],
+    (commit, head): (&str, &str),
+    message: &str,
+) -> Result<(), Error> {
+    let index = if files.is_empty() {
+        None
+    } else {
+        Some(IndexLock::take(store, begun, snapshot, files, commit)?)
+    };
+    let input = || begun.lock.share();
+    let moved = move_branch(store, commit, Some(head), message, &input);
+    match index {
+        Some(index) if moved.is_ok() => index.put()?,
+        // When git does not say where the branch stands, the next save finds out from the note.
+        Some(index) if last_commit(store).is_ok_and(|at| at.as_deref() != Some(commit)) => {
+            index.free();
+        }
+        _ => {}
+    }
+    moved
+}
+
+/// Moves the branch to `commit`, but only when it still stands at `head`.
+fn move_branch(
+    store: &Path,
+    commit: &str,
+    head: Option<&str>,
+    message: &str,
+    input: &dyn Fn() -> Result<Stdio, Error>,
+) -> Result<(), Error> {
+    let subject = message.lines().next().unwrap_or_default();
+    let kind = if head.is_some() {
+        "commit"
+    } else {
+        "commit (initial)"
+    };
+    let log = format!("{kind}: {subject}");
+    // For git, an empty old value says that the branch has no commit.
+    let old = head.unwrap_or_default();
+    let moved = git_with_lock(store)
+        .args(["update-ref", "-m", &log, "HEAD", commit, old])
+        .stdin(input()?)
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    // The caller changes the index next, and a git command that starts before then reads the old one.
+    if moved.status.success() {
+        return Ok(());
+    }
+    let stands = last_commit(store)?;
+    // Git can be killed after it moved the branch.
+    if stands.as_deref() == Some(commit) {
+        Ok(())
+    } else if stands.as_deref() == head {
+        Err(Error::Git(format!(
+            "the commit failed: {}",
+            one_line(&moved.stderr)
+        )))
+    } else {
+        Err(Error::Moved)
+    }
+}
+
+/// Lets git tidy up as `git commit` does. A failure says nothing about the commit.
+fn tidy(store: &Path) -> Result<(), Error> {
+    let tidies = git(store, ["config", "--type=bool", "maintenance.auto"])?;
+    if text(&tidies.stdout).trim() != "false" {
+        let _ = git(store, ["gc", "--auto", "--quiet"]);
+    }
+    Ok(())
+}
+
+/// The id of the last commit, or none in a store without a commit.
+pub(crate) fn last_commit(store: &Path) -> Result<Option<String>, Error> {
+    let head = git(store, ["rev-parse", "--quiet", "--verify", "HEAD"])?;
+    match head.status.code() {
+        Some(0) => Ok(Some(text(&head.stdout).trim().to_owned())),
+        Some(1) => Ok(None),
+        _ => Err(Error::Git(format!(
+            "git rev-parse failed: {}",
+            one_line(&head.stderr)
+        ))),
+    }
 }
 
 /// What a line of rumdl holds that reports a relative link to no file.
@@ -341,6 +635,8 @@ pub(crate) fn begin_waiting(store: &Path) -> Result<Begun, Error> {
             taken => break taken?,
         }
     };
+    // The lock of the store was free, so the save that left this one is gone.
+    IndexLock::end_left(store, &git_dir)?;
     let aside = pull::undo(store, &git_dir, &lock)?.into_iter().collect();
     let missing = pull::missing(&git_dir)?;
     Ok(Begun {
@@ -363,31 +659,6 @@ fn check_notes(tree: &Path, notes: &Notes) -> Result<(), Error> {
                 "names no item that the store holds after the save",
             ));
         }
-    }
-    Ok(())
-}
-
-/// Stages the files for the commit.
-fn stage(store: &Path, files: &[PathBuf], lock: &Lock) -> Result<(), Error> {
-    // A deletion that is already staged is in neither the folder nor the index, and git add
-    // refuses a path that matches nothing.
-    let indexed = git_ok(store, args(&["ls-files", "-z", "--"], files))?;
-    let indexed: Vec<&str> = indexed.split('\0').collect();
-    let present: Vec<PathBuf> = files
-        .iter()
-        .filter(|file| {
-            fs::symlink_metadata(store.join(file)).is_ok()
-                || file.to_str().is_some_and(|name| indexed.contains(&name))
-        })
-        .cloned()
-        .collect();
-    if !present.is_empty() {
-        let output = git_with_lock(store)
-            .args(args(&["add", "--all", "--"], &present))
-            .stdin(lock.share()?)
-            .output()
-            .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-        pull::succeed("git add", &output)?;
     }
     Ok(())
 }
@@ -591,10 +862,8 @@ fn last_version(store: &Path, file: &Path) -> Option<String> {
 
 /// The versions of a file in the history of HEAD, newest first.
 fn earlier_versions(store: &Path, file: &Path) -> Result<Vec<Version>, Error> {
-    let mut literal = OsString::from(":(literal)");
-    literal.push(file);
     let arguments = ["rev-list", "HEAD", "--"].map(OsStr::new);
-    let commits = git_ok(store, arguments.into_iter().chain([literal.as_os_str()]))?;
+    let commits = git_ok(store, arguments.into_iter().chain([file.as_os_str()]))?;
     let objects: Vec<String> = commits
         .lines()
         .map(|commit| format!("{commit}:{}", file.display()))
@@ -613,14 +882,17 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    /// The files of HEAD with the named files as they are on disk.
-    fn of_save(store: &Path, files: &[PathBuf]) -> Result<Snapshot, Error> {
+    /// The files of the commit `head` with the named files as they are on disk.
+    fn of_save(store: &Path, head: &str, files: &[PathBuf]) -> Result<Snapshot, Error> {
         let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
         let index = dir.path().join("index");
-        git_ok_with_index(store, &index, args(&["read-tree", "HEAD"], &[]))?;
+        git_ok_with_index(store, &index, ["read-tree", head])?;
         // Without a path, git add would take every unsaved edit in the store.
         if !files.is_empty() {
-            git_ok_with_index(store, &index, args(&["add", "--all", "--"], files))?;
+            // `resolve` refused what git ignores, and a rule for a whole folder stops a known file
+            // too.
+            let add = args(&["add", "--all", "--force", "--"], files);
+            git_ok_with_index(store, &index, add)?;
         }
         Snapshot::fill(store, dir, Some(&index))
     }
@@ -706,11 +978,102 @@ impl Snapshot {
         Ok(())
     }
 
-    /// Whether a snapshot of a save holds other content than HEAD.
-    fn differs_from_head(&self, store: &Path) -> Result<bool, Error> {
-        let index = self.dir.path().join("index");
-        let tree = git_ok_with_index(store, &index, ["write-tree"])?;
-        Ok(tree != git_ok(store, ["rev-parse", "HEAD^{tree}"])?)
+    /// The index of a snapshot of a save.
+    fn index(&self) -> PathBuf {
+        self.dir.path().join("index")
+    }
+
+    /// The id of the tree that a snapshot of a save holds.
+    fn written(&self, store: &Path) -> Result<String, Error> {
+        let tree = git_ok_with_index(store, &self.index(), ["write-tree"])?;
+        Ok(tree.trim().to_owned())
+    }
+
+    /// The ones of `files` that a snapshot of a save holds in another version than `commit`, under
+    /// the names that git gives them: on macOS, it can write an accent in another form.
+    fn named(
+        &self,
+        store: &Path,
+        commit: &str,
+        files: &[PathBuf],
+    ) -> Result<BTreeSet<PathBuf>, Error> {
+        if files.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut differing = self.differing(store, commit, files)?;
+        // Git also gives the files of a folder that a named file replaces.
+        differing.retain(|name| {
+            !files
+                .iter()
+                .any(|file| name != file && name.starts_with(file))
+        });
+        Ok(differing)
+    }
+
+    /// The files that a snapshot of a save holds in another version than `commit`: the ones that
+    /// `files` names, or all of them without a name.
+    fn differing(
+        &self,
+        store: &Path,
+        commit: &str,
+        files: &[PathBuf],
+    ) -> Result<BTreeSet<PathBuf>, Error> {
+        let output = git_command(store)
+            .env("GIT_INDEX_FILE", self.index())
+            .args(["diff-index", "--cached", "--name-only", "--no-renames"])
+            .args(["-z", commit, "--"])
+            .args(files)
+            .output()
+            .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+        pull::succeed("git diff-index", &output)?;
+        Ok(pull::paths_of(&output.stdout).collect())
+    }
+
+    /// Stages the files as the snapshot holds them, so an edit that came later stays out: in
+    /// `index`, or in the index of the store.
+    fn stage(
+        &self,
+        store: &Path,
+        files: &[PathBuf],
+        lock: &Lock,
+        index: Option<&Path>,
+    ) -> Result<(), Error> {
+        let listed = args(&["ls-files", "--stage", "-z", "--"], files);
+        let output = git_command(store)
+            .env("GIT_INDEX_FILE", self.index())
+            .args(listed)
+            .output()
+            .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+        pull::succeed("git ls-files", &output)?;
+        let held: BTreeSet<PathBuf> = output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter_map(|entry| entry.splitn(2, |byte| *byte == b'\t').nth(1))
+            .map(path_of)
+            .collect();
+        let gone = files.iter().filter(|file| !held.contains(*file));
+        let run = |arguments: &[&str], input: &[u8]| {
+            let mut command = git_with_lock(store);
+            if let Some(index) = index {
+                command.env("GIT_INDEX_FILE", index);
+            }
+            feed(command.args(arguments).stdout(lock.share()?), input)
+        };
+        for (arguments, input) in [
+            (
+                ["update-index", "--force-remove", "-z", "--stdin"].as_slice(),
+                &pull::listed(gone),
+            ),
+            (
+                &["update-index", "--add", "--replace", "-z", "--index-info"],
+                &output.stdout,
+            ),
+        ] {
+            pull::succeed("git update-index", &run(arguments, input)?)?;
+        }
+        // Git exits 1 when a file differs from the index, as another unsaved edit does.
+        run(&["update-index", "-q", "--refresh"], &[])?;
+        Ok(())
     }
 
     pub(crate) fn tree(&self) -> &Path {
@@ -926,13 +1289,66 @@ pub fn install_hook(store: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Installs the hook and commits every file of a new store, so the first commit passes the
-/// checks too.
-pub fn first_commit(store: &Path) -> Result<(), Error> {
+/// Whether the store is another working folder of a repository, as `git worktree add` makes one.
+pub(crate) fn is_linked_worktree(store: &Path) -> Result<bool, Error> {
+    let dirs = git_ok(
+        store,
+        ["rev-parse", "--absolute-git-dir", "--git-common-dir"],
+    )?;
+    let mut dirs = dirs
+        .lines()
+        .map(|dir| fs::canonicalize(store.join(dir)).ok());
+    Ok(dirs.next() != dirs.next())
+}
+
+/// The file in the git folder of a new store that names the tree of its first commit until that
+/// commit exists.
+const FIRST: &str = "kuma/first-commit";
+
+/// Installs the hook in a new store and prepares its first commit.
+pub fn prepare(store: &Path) -> Result<(), Error> {
     install_hook(store)?;
-    git_ok(store, ["add", "--all"])?;
-    git_ok(store, ["commit", "--quiet", "-m", "Create the Kuma store"])?;
-    Ok(())
+    // A monitor of the file system would watch a folder that `kuma init` still moves.
+    git_ok(store, ["-c", "core.fsmonitor=false", "add", "--all"])?;
+    let tree = git_ok(store, ["write-tree"])?;
+    let first = git_dir(store)?.join(FIRST);
+    fs::write(&first, tree).map_err(|error| Error::Io(first, error))
+}
+
+/// Makes the first commit of a prepared store.
+pub fn first_commit(store: &Path) -> Result<(), Error> {
+    let first = git_dir(store)?.join(FIRST);
+    let tree = match fs::read_to_string(&first) {
+        Ok(tree) => tree,
+        // Another `kuma init` finished the same store.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(Error::Io(first, error)),
+    };
+    let message = "Create the Kuma store";
+    let input = || Ok(Stdio::null());
+    if last_commit(store)?.is_none() {
+        let commit = make_commit(store, tree.trim(), None, message, &input)?;
+        match move_branch(store, &commit, None, message, &input) {
+            Err(Error::Moved) => {}
+            moved => moved?,
+        }
+    }
+    match fs::remove_file(&first) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(Error::Io(first, error)),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a finished store holds nothing but its first commit.
+pub fn is_new(store: &Path) -> bool {
+    git_ok(store, ["rev-list", "--count", "HEAD"]).is_ok_and(|count| count.trim() == "1")
+        && unsaved(store).is_ok_and(|files| files.is_empty())
+}
+
+/// Whether the store waits for its first commit, because a `kuma init` stopped before it.
+pub fn is_prepared(store: &Path) -> bool {
+    git_dir(store).is_ok_and(|git_dir| git_dir.join(FIRST).exists())
+        && matches!(last_commit(store), Ok(None))
 }
 
 #[cfg(unix)]
@@ -947,13 +1363,36 @@ fn make_executable(_path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// The path of a folder without symlinks, in the form that a person types and git reads.
+fn real_path(folder: &Path) -> PathBuf {
+    let real = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    // On Windows, `canonicalize` writes `\\?\` before the drive.
+    match real.to_str().and_then(|real| real.strip_prefix(r"\\?\")) {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => PathBuf::from(plain),
+        _ => real,
+    }
+}
+
 /// The path given to a save as a path from `root`, the store root.
 fn relative(root: &Path, path: &Path) -> Result<PathBuf, Error> {
     let full = normalize(&root.join(path));
-    let Ok(relative) = full.strip_prefix(root) else {
+    // The store can be named by a symlink, and the file by its real path.
+    let real = real_path(root);
+    let Ok(relative) = full
+        .strip_prefix(root)
+        .or_else(|_| full.strip_prefix(&real))
+    else {
         return Err(Error::BadPath(path.to_path_buf(), "is outside the store"));
     };
     let relative = store::portable(relative);
+    // A line break in a name would write a line of its own into the commit message.
+    if relative.to_string_lossy().contains(char::is_control) {
+        let shown = relative.to_string_lossy().replace(char::is_control, " ");
+        return Err(Error::BadPath(
+            PathBuf::from(shown),
+            "has a line break or another control character in its name",
+        ));
+    }
     if relative.as_os_str().is_empty() || relative.iter().any(|name| name == ".git") {
         return Err(Error::BadPath(
             path.to_path_buf(),
@@ -961,6 +1400,41 @@ fn relative(root: &Path, path: &Path) -> Result<PathBuf, Error> {
         ));
     }
     Ok(relative)
+}
+
+/// The ones of `files` that git ignores.
+pub(crate) fn ignored<'a>(
+    store: &Path,
+    files: impl IntoIterator<Item = &'a PathBuf>,
+) -> Result<BTreeSet<PathBuf>, Error> {
+    let mut names = Vec::new();
+    for file in files {
+        names.extend_from_slice(b"./");
+        names.extend_from_slice(&pull::listed([&store::portable(file)]));
+    }
+    if names.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let output = with_input(
+        git_command(store)
+            // This command refuses the variable. It matches a whole name, and no pattern starts
+            // with `./`.
+            .env_remove("GIT_LITERAL_PATHSPECS")
+            .args(["check-ignore", "-z", "--stdin"]),
+        &names,
+    )?;
+    // Git exits 1 when it ignores none of the files.
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(Error::Git(format!(
+            "git check-ignore failed: {}",
+            one_line(&output.stderr)
+        )));
+    }
+    let names = output.stdout.split(|byte| *byte == 0);
+    Ok(names
+        .filter(|name| !name.is_empty())
+        .map(|name| path_of(name.strip_prefix(b"./").unwrap_or(name)))
+        .collect())
 }
 
 /// Turns the paths given to a save into paths from the store root.
@@ -974,14 +1448,7 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
                 return Err(Error::BadPath(path.clone(), "is a folder; name its files"));
             }
             Ok(_) => {
-                let ignored = git(
-                    store,
-                    args(
-                        &["check-ignore", "--quiet", "--"],
-                        std::slice::from_ref(relative),
-                    ),
-                )?;
-                if ignored.status.success() {
+                if !ignored(store, [relative])?.is_empty() {
                     return Err(Error::BadPath(
                         path.clone(),
                         "is ignored by git, so no save can take it",
@@ -993,15 +1460,25 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
                 let known = git_ok(
                     store,
                     args(
-                        &["ls-tree", "-z", "--name-only", "HEAD", "--"],
+                        &["ls-tree", "-z", "HEAD", "--"],
                         std::slice::from_ref(relative),
                     ),
                 )?;
-                if known.is_empty() {
-                    return Err(Error::BadPath(
-                        path.clone(),
-                        "names no file, and the last commit has none",
-                    ));
+                // The entry is `<mode> <type> <object>`, a tab and the name.
+                match known.split(' ').nth(1) {
+                    None => {
+                        return Err(Error::BadPath(
+                            path.clone(),
+                            "names no file, and the last commit has none",
+                        ));
+                    }
+                    Some("tree") => {
+                        return Err(Error::BadPath(
+                            path.clone(),
+                            "was a folder in the last commit; name its files",
+                        ));
+                    }
+                    Some(_) => {}
                 }
             }
         }
@@ -1196,8 +1673,14 @@ pub(crate) fn plain_git() -> Command {
 
 pub(crate) fn git_command(store: &Path) -> Command {
     let mut command = plain_git();
+    // Without a repository of its own, the store would get the one of a folder above.
+    if let Some(above) = real_path(store).parent() {
+        command.env("GIT_CEILING_DIRECTORIES", above);
+    }
     // A save runs without a person at the terminal, so git must fail rather than ask.
     command.arg("-C").arg(store).env("GIT_TERMINAL_PROMPT", "0");
+    // Git would read a name such as `:(top)` or `.n*` as a pattern for other files.
+    command.env("GIT_LITERAL_PATHSPECS", "1");
     command
 }
 
@@ -1240,9 +1723,10 @@ where
     if output.status.success() {
         Ok(output.stdout)
     } else {
-        let name = arguments.first().map_or_else(String::new, |first| {
-            first.as_ref().to_string_lossy().into_owned()
-        });
+        // Settings such as `-c log.showRoot=true` can stand before the name of the command.
+        let mut names = arguments.iter().map(|name| name.as_ref().to_string_lossy());
+        let name = names.find(|name| !name.starts_with('-') && !name.contains('='));
+        let name = name.unwrap_or_default();
         Err(Error::Git(format!(
             "git {name} failed: {}",
             one_line(&output.stderr)
@@ -1276,9 +1760,17 @@ where
 }
 
 pub(crate) fn git_dir(store: &Path) -> Result<PathBuf, Error> {
-    Ok(PathBuf::from(
-        git_ok(store, ["rev-parse", "--absolute-git-dir"])?.trim(),
-    ))
+    // The second line is the way up to the top of the repository, and empty at the top.
+    let found = git_ok(store, ["rev-parse", "--absolute-git-dir", "--show-cdup"])?;
+    let mut lines = found.lines();
+    let git_dir = lines.next().unwrap_or_default();
+    if lines.next().is_some_and(|up| !up.is_empty()) {
+        return Err(Error::Git(format!(
+            "{} has no git repository of its own",
+            store.display()
+        )));
+    }
+    Ok(PathBuf::from(git_dir))
 }
 
 #[cfg(unix)]
