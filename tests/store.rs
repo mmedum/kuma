@@ -740,3 +740,183 @@ fn init_refuses_a_folder_that_holds_only_a_hidden_entry() {
     assert_eq!(code, Some(2));
     assert!(stderr.contains("is not empty"), "stderr: {stderr}");
 }
+
+/// A PATH whose `git` kills the kuma that calls it with the argument `step`.
+fn path_that_kills(home: &Home, step: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|folder| folder.join("git"))
+        .find(|file| file.is_file())
+        .unwrap();
+    let bin = home.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nfor word; do if [ \"$word\" = {step} ]; then kill -9 $PPID; exit 1; fi; done\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    fs::write(bin.join("git"), script).unwrap();
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    format!("{}:{path}", bin.display())
+}
+
+#[test]
+fn init_starts_over_after_one_that_was_killed() {
+    for step in ["init", "add", "commit-tree", "update-ref"] {
+        let home = Home::new();
+        let store = home.default_store();
+        let path = path_that_kills(&home, step);
+        let (code, _, _) = home.kuma_with(home.path(), &[("PATH", &path)], &["init"]);
+        assert_eq!(code, None, "{step}");
+        // The files are in place before the first commit.
+        assert_eq!(store.exists(), step.contains('-'), "{step}");
+        let (code, _, stderr) = home.kuma(&["init"]);
+        assert_eq!(code, Some(0), "{step}: {stderr}");
+        assert!(store.join(".git/refs/heads/main").is_file(), "{step}");
+        let (code, stdout, stderr) = home.kuma(&["check"]);
+        assert_eq!((code, stdout.as_str()), (Some(0), ""), "{step}: {stderr}");
+        // A finished store is refused as before.
+        assert_eq!(home.kuma(&["init"]).0, Some(2), "{step}");
+    }
+}
+
+#[test]
+fn use_refuses_a_folder_without_a_repository_of_its_own() {
+    let home = Home::new();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(home.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", home.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(GIT_IDENTITY)
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    assert_eq!(home.kuma(&["init", "brain"]).0, Some(0));
+    let settings = text(&home.settings());
+
+    // A copy without `.git`, or with an empty one, inside the repository of another project.
+    assert!(git(&["init", "--quiet", "project"]).0);
+    fs::create_dir(home.path().join("project/copy")).unwrap();
+    fs::copy(
+        home.path().join("brain/.kuma.toml"),
+        home.path().join("project/copy/.kuma.toml"),
+    )
+    .unwrap();
+    for name in ["", "project/copy/.git"] {
+        fs::create_dir_all(home.path().join(name)).unwrap();
+        let (code, _, stderr) = home.kuma(&["use", "project/copy"]);
+        assert_eq!(code, Some(2), "{name}: {stderr}");
+    }
+    assert_eq!(
+        git(&["-C", "project", "config", "--local", "core.hooksPath"]),
+        (false, String::new())
+    );
+
+    // Another working folder shares the settings of the store, the one for the hook included.
+    let hooks = git(&["-C", "brain", "config", "core.hooksPath"]);
+    assert!(
+        git(&[
+            "-C", "brain", "worktree", "add", "--quiet", "../tree", "-b", "tree"
+        ])
+        .0
+    );
+    let (code, _, stderr) = home.kuma(&["use", "tree"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(git(&["-C", "brain", "config", "core.hooksPath"]), hooks);
+    assert_eq!(text(&home.settings()), settings);
+}
+
+#[test]
+fn the_first_commit_has_the_identity_that_git_chooses_for_the_folder() {
+    let home = Home::new();
+    let store = home.default_store();
+    fs::write(
+        home.path().join(".gitconfig"),
+        format!("[user]\n\tname = Work\n\temail = work@example.invalid\n[includeIf \"gitdir:{}/\"]\n\tpath = private\n", store.display()),
+    )
+    .unwrap();
+    fs::write(home.path().join("private"), "[user]\n\tname = Private\n").unwrap();
+    let run = |program: &str, args: &[&str]| {
+        let output = Command::new(program)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(env!("CARGO_BIN_EXE_kuma"), &["init"]);
+    let log = [
+        "-C",
+        store.to_str().unwrap(),
+        "log",
+        "--format=%an, %cn, %s",
+    ];
+    assert_eq!(
+        run("git", &log),
+        "Private, Private, Create the Kuma store\n"
+    );
+}
+
+#[test]
+fn a_first_commit_that_fails_deletes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let store = home.default_store();
+    // While the first run waits for its key, another one finishes the store.
+    let signer = home.path().join("signer");
+    let script = format!(
+        "#!/bin/sh\nif mkdir '{}' 2>/dev/null; then export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgSign GIT_CONFIG_VALUE_0=false; '{}' init >&2 && echo Mine > '{}'; fi\nexit 1\n",
+        home.path().join("once").display(),
+        env!("CARGO_BIN_EXE_kuma"),
+        store.join("notes.md").display()
+    );
+    fs::write(&signer, script).unwrap();
+    fs::set_permissions(&signer, fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = |signs: &str| {
+        let text = format!(
+            "[commit]\n\tgpgSign = {signs}\n[gpg]\n\tprogram = {}\n",
+            signer.display()
+        );
+        fs::write(home.path().join(".gitconfig"), text).unwrap();
+    };
+    settings("true");
+    let (code, _, stderr) = home.kuma(&["init"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(text(&store.join("notes.md")), "Mine\n");
+    assert!(store.join(".git/refs/heads/main").is_file());
+
+    // Without another run, the store waits, and the next run commits only what it made.
+    let (code, _, stderr) = home.kuma(&["init", "brain"]);
+    assert_eq!(code, Some(2), "{stderr}");
+    let brain = home.path().join("brain");
+    fs::write(brain.join("junk.txt"), "Mine\n").unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&brain)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["add", "junk.txt"]);
+    settings("false");
+    let (code, _, stderr) = home.kuma(&["init", "brain"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(git(&["status", "--porcelain"]), "A  junk.txt\n");
+    assert_eq!(home.kuma(&["path"]).1, format!("{}\n", brain.display()));
+}

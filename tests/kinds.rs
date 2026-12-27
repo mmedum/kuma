@@ -1825,7 +1825,10 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
         &root,
         &["remote", "add", "origin", remote.to_str().unwrap()],
     );
-    let no_upstream = "- No save is pushed, because the branch main has no upstream; run git push --set-upstream origin main once.\n";
+    let no_upstream = format!(
+        "- No save is pushed, because the branch main has no upstream; run git -C \"{}\" push --set-upstream origin main once.\n",
+        root.display()
+    );
     assert_eq!(
         start(&store, "core"),
         format!("{head}\n{proposals}{no_upstream}{rest}")

@@ -57,7 +57,7 @@ kuma init ~/brain
 
 Use a store that exists, such as a clone of your repository.
 
-It writes the folder into the settings file, and installs the pre-commit hook of the store. It refuses a folder that is not a store, and a shallow clone.
+It writes the folder into the settings file, and installs the pre-commit hook of the store. It refuses a folder that is not a store, one without a git repository of its own, one that `git worktree add` made, and a shallow clone.
 
 ```text
 kuma use [OPTIONS] <PATH>

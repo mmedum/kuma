@@ -185,6 +185,8 @@ impl Since {
     fn read(store: &Path, head: &str, today: &str) -> Result<Since, Error> {
         let format = "--format=%ad%x09%(trailers:key=Checked,valueonly,unfold,separator=%x2C)";
         let log = [
+            "-c",
+            "trailer.separators=:",
             "log",
             "--no-color",
             "--no-show-signature",
@@ -213,6 +215,8 @@ impl Since {
             }
         }
         let options = [
+            "-c",
+            "log.showRoot=true",
             "log",
             "--no-color",
             "--no-show-signature",
@@ -395,7 +399,14 @@ fn old_proposals(
 
 /// The day on which each line of a file got its words, from the first line on.
 fn days_of_lines(store: &Path, commit: &str, path: &Path) -> Result<Vec<String>, Error> {
-    let arguments = ["blame", "--line-porcelain", commit, "--"];
+    let arguments = [
+        "-c",
+        "blame.ignoreRevsFile=",
+        "blame",
+        "--line-porcelain",
+        commit,
+        "--",
+    ];
     let arguments = arguments.map(OsStr::new);
     let blame = save::git_ok(store, arguments.into_iter().chain([path.as_os_str()]))?;
     let mut days = Vec::new();

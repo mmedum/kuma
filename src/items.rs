@@ -2,7 +2,6 @@
 //! and describe the kinds.
 
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::io::{self, Read as _, Write as _};
@@ -286,15 +285,9 @@ fn create_checked(
 /// save. A `.gitignore` of the store wins over that line, and its owner wrote it for this store.
 fn allow_in_git(store_dir: &Path, paths: &[PathBuf]) -> Result<(), NewError> {
     let failed = |error: save::Error| NewError::File(error.to_string());
-    let is_ignored = |path: &Path| {
-        let arguments = [
-            OsStr::new("check-ignore"),
-            OsStr::new("--quiet"),
-            OsStr::new("--"),
-            path.as_os_str(),
-        ];
-        let output = save::git(store_dir, arguments).map_err(failed)?;
-        Ok(output.status.success())
+    let is_ignored = |path: &PathBuf| {
+        let ignored = save::ignored(store_dir, [path]).map_err(failed)?;
+        Ok(!ignored.is_empty())
     };
     let mut ignored = Vec::new();
     for path in paths {

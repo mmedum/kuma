@@ -55,7 +55,9 @@ It is the help of the program: `just commands` writes it, and a test fails when 
 These points give a reason, or lead to the part that describes a command:
 
 - `kuma init` refuses a folder that is a store and points to `kuma use`.
+- `kuma init` builds a new store in a folder `.kuma-init-…` beside its place and moves it there when it is complete, so a stopped `kuma init` leaves no half store. It can leave that folder, which can be deleted, or a store that lacks only its first commit, which the next `kuma init` makes. In an empty folder that exists, `kuma init` writes directly.
 - `kuma use` refuses a shallow clone, because the running record comes from the whole history.
+- `kuma use` refuses a folder without a git repository of its own, because the hook would land in the repository around it. It also refuses a folder that `git worktree add` made, because that folder shares its git settings with the store.
 - `kuma list` refuses a kind or a status that does not exist, because an empty list would say that Kuma holds nothing.
 - `kuma new` creates an item also when a page has the same title or alias, because two people can share a name.
 - These commands have a section of their own: [`kuma sync`](sync.md#settling-a-question), with its option [`--correct`](sync.md#correcting-joined-files), [`kuma links`](format.md#links), [`kuma new` with a file or a web page](format.md#raw-files), [`kuma health`](#the-health-check) and [`kuma start`](#the-start-of-a-session).
@@ -141,7 +143,7 @@ The command and the check follow these rules:
 ## Checks
 
 Two checks guard a save (D-16).
-The pre-commit hook of the store runs the same checks on a plain `git commit`.
+`kuma save` runs them itself (D-57), and the pre-commit hook of the store runs the same checks on a plain `git commit`.
 `kuma init` and `kuma use` set `core.hooksPath` in the store's own git settings, so a global hooks folder does not hide the hook.
 
 | Check | Covers |

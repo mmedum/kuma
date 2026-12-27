@@ -625,3 +625,50 @@ fn a_session_starts_and_says_when_it_cannot_tell_whether_a_check_is_due() {
         "{reminder}"
     );
 }
+
+#[test]
+fn the_git_settings_of_the_owner_change_no_result() {
+    let fixture = Fixture::new();
+    let read = fixture.head();
+    let line = "- 2026-01-01 | Moved to Aston | claude | proposed\n";
+    fixture.write(JANE, &person("Jane Doe", "", line));
+    fixture.git("2026-01-02", &["add", "--all"]);
+    let message = format!("x\n\nChecked: {read}");
+    fixture.git(
+        "2026-01-02",
+        &["commit", "--quiet", "--no-verify", "-m", &message],
+    );
+    let unchecked = Fixture::new();
+    let results = || {
+        let day = "2026-03-01";
+        (
+            fixture.ok(day, &["health"]).0,
+            fixture.ok(day, &["log"]).0,
+            unchecked.ok(day, &["health"]).0,
+        )
+    };
+    let before = results();
+    assert!(
+        before
+            .0
+            .contains("a proposal waits for the owner since 2026-01-02"),
+        "{}",
+        before.0
+    );
+    assert!(
+        before.1.contains(&format!("checked | {read}")),
+        "{}",
+        before.1
+    );
+    assert_eq!(before.2, "hot.md: not checked yet\n");
+    for settings in [
+        "[blame]\n\tignoreRevsFile = .git-blame-ignore-revs\n",
+        "[trailer]\n\tseparators = \"=\"\n",
+        "[log]\n\tshowRoot = false\n",
+    ] {
+        for home in [&fixture.home, &unchecked.home] {
+            fs::write(home.path().join(".gitconfig"), settings).unwrap();
+        }
+        assert_eq!(results(), before, "{settings}");
+    }
+}
