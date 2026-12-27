@@ -3722,6 +3722,25 @@ fn a_save_prints_the_lines_beside_a_new_one() {
         "{stdout}"
     );
     assert!(!stdout.contains("Sings"), "{stdout}");
+
+    // With an allowed hash, a line can hold the secret that it allows.
+    let allowed = format!("allowed = [\"{}\"]", "ab".repeat(32));
+    store_file_with(&fixture, "secrets = \"warn\"", "secrets = \"block\"");
+    store_file_with(&fixture, "allowed = []", &allowed);
+    let (code, _, stderr) = fixture.kuma(&["save", "--loosen", ".kuma.toml"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let text = fixture.read(JANE);
+    fixture.write(
+        JANE,
+        &text.replace("## Role\n\n", "## Role\n\n- 2026-12-20 | Skis | owner\n"),
+    );
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("got a new line and holds 4 other lines"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Sings"), "{stdout}");
 }
 
 /// A topic page of Claude with this text under "What is known" and these dated lines.

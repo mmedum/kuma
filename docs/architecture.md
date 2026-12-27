@@ -150,8 +150,6 @@ Two checks guard a save (D-16).
 | rumdl | The form of the markdown, and that every relative link in a body points to an existing file, in the files that the save or the commit changes. It skips `sources/`, because raw material stays byte for byte. |
 | `kuma check` | The field block, the fields and values of the kind, the order of its dates, the status against `replaces` and `replaced_by`, the `##` headings, the folder and the file name, paths in fields, dated lines with their sources and dated sections, links on a page, the links of linked text, links in double-bracket form, the never rules, hidden characters, raw files, links in the notes of a source, and the size limits. |
 
-`kuma save` also compares each changed paragraph and line with the sources that it links to, and notes with their own raw file (D-41). It prints what neither a source nor another linked item holds, and refuses nothing.
-
 - `rumdl fmt` may rewrite spacing only. Some of its other fixes change meaning: a paragraph that starts with `#52` becomes a heading. Every other finding is fixed by hand.
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.

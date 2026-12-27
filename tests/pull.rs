@@ -1011,6 +1011,36 @@ fn a_forgotten_line_does_not_come_back() {
 }
 
 #[test]
+fn a_topic_of_erased_that_is_corrected_or_removed_forgets_nothing() {
+    let facts = [
+        "- 2030-01-02 | Fact two. | owner",
+        "- 2030-01-01 | Fact one. | owner",
+    ];
+    let start = page("Jane Doe", &facts, &[]);
+    for (from, to) in [
+        ("A topic.", "The topic."),
+        ("\n\n- 2030-01-09 | A topic. | owner", ""),
+    ] {
+        let m = Machines::with(&[(JANE, &start)]);
+        let erased = m.erased("one");
+        m.save("one", &[("erased.md", &erased)], &[]).is(0);
+        m.git("two", &["pull", "-q"]);
+        let changed = erased.replace(from, to);
+        let two = page("Jane Doe", &facts, &["- 2030-01-08 | Two. | owner"]);
+        m.save(
+            "two",
+            &[("erased.md", &changed), (JANE, &two)],
+            &["--yes", "erased.md"],
+        )
+        .is(0);
+        let longer = ["- 2030-01-09 | One. | owner", facts[0], facts[1]];
+        m.save("one", &[(JANE, &page("Jane Doe", &longer, &[]))], &[])
+            .is(0);
+        assert_eq!(m.head("one"), m.remote(), "{from}");
+    }
+}
+
+#[test]
 fn a_line_that_the_forgetting_machine_kept_elsewhere_stops_nothing() {
     let line = "- 2030-01-03 | Is ill. | owner";
     let john = |entries: &[&str]| page("John Roe", &[line], entries);

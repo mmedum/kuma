@@ -110,7 +110,7 @@ pub struct Checked {
     /// Where the answers that Claude named disagree with the change, or a change answers a
     /// proposal that no answer names.
     pub answers: Vec<String>,
-    /// What Claude looks at again, such as where a text says something else than its sources; this
+    /// What Claude looks at again, such as a source that a topic page no longer links to; this
     /// refuses nothing.
     pub look_again: Vec<String>,
     /// The pages that were joined line by line, for Claude to read; this refuses nothing.
