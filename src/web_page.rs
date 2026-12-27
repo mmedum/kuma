@@ -677,13 +677,17 @@ impl Writer {
         });
         let number = item.number("value").unwrap_or(*next);
         *next = number.saturating_add(if is_reversed { -1 } else { 1 });
-        let forms = [item.written("type"), element.written("type")];
-        let form = forms.into_iter().flatten().find(|form| {
-            matches!(*form, "1" | "a" | "A" | "i" | "I")
-                || ["disc", "circle", "square"]
-                    .iter()
-                    .any(|mark| form.eq_ignore_ascii_case(mark))
-        });
+        let is_number = |form: &&str| matches!(*form, "1" | "a" | "A" | "i" | "I");
+        let is_mark = |form: &&str| {
+            ["disc", "circle", "square", "none"]
+                .iter()
+                .any(|mark| form.eq_ignore_ascii_case(mark))
+        };
+        // Only an item can have a mark in the place of its number.
+        let own = item
+            .written("type")
+            .filter(|form| is_number(form) || is_mark(form));
+        let form = own.or(element.written("type").filter(is_number));
         Some(match form {
             Some("a") => letters(number),
             Some("A") => letters(number).to_uppercase(),
@@ -1360,6 +1364,7 @@ mod tests {
                 "2. Gold\n1. Silver\n  - x\n",
                 2,
             ),
+            ("<ol type=disc><li>x<li type=none>y</ol>", "1. x\n- y\n", 0),
             (
                 "<ol type=a><li type=foo>x<li type=Disc>y<li type=1>z</ol>",
                 "a. x\n- y\n3. z\n",
