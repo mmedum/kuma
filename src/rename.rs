@@ -27,18 +27,78 @@ pub(crate) type Names = BTreeMap<PathBuf, PathBuf>;
 /// a different file. Its raw file, its history items and every link follow, and a link that cannot
 /// follow stops the pull.
 pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
+    let mut known = follow(store, sides)?;
     let taken = clashes(store, sides)?;
     if taken.is_empty() {
-        return Ok(Names::new());
+        return Ok(known);
     }
     let kinds = kinds::load(&save::files_at(store, &sides.this, store::is_kind_file)?);
     let documents = documents(store, &sides.this, &kinds)?;
     let names = names(store, sides, &documents, &taken)?;
     if names.is_empty() {
-        return Ok(names);
+        return Ok(known);
     }
-    let texts = relinked(&documents, &names)?;
-    refuse_unsaved(store, &kinds, &names, &texts)?;
+    rename(store, sides, (&kinds, &documents), &names, None)?;
+    known.extend(names);
+    Ok(known)
+}
+
+/// Joins this side with each commit that gave files of this side another name and that the remote
+/// holds already, because the folder did not move after the push. An edit since then goes to the
+/// file under its new name, and not to the one of the other machine.
+fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
+    let range = format!("{}..{}", sides.ancestor, sides.other);
+    let commits = save::git_ok(
+        store,
+        [
+            "log",
+            "--reverse",
+            "--no-merges",
+            "--format=%H %P %s",
+            &range,
+        ],
+    )?;
+    let mut known = Names::new();
+    for line in commits.lines() {
+        let mut parts = line.splitn(3, ' ');
+        let (Some(commit), Some(parent), Some(MESSAGE)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if save::git_ok(store, ["merge-base", &sides.this, commit])?.trim() != parent {
+            continue;
+        }
+        let names = names_given(store, parent, commit)?;
+        if names.is_empty() {
+            continue;
+        }
+        let taken = taken_since(store, sides, &names)?;
+        for (names, with) in [(taken, None), (names, Some(commit))] {
+            if names.is_empty() {
+                continue;
+            }
+            let kinds = kinds::load(&save::files_at(store, &sides.this, store::is_kind_file)?);
+            let documents = documents(store, &sides.this, &kinds)?;
+            rename(store, sides, (&kinds, &documents), &names, with)?;
+            known.extend(names);
+        }
+        commit.clone_into(&mut sides.ancestor);
+    }
+    Ok(known)
+}
+
+/// Puts a commit on this side that gives the files their `names`, and joins `with` when that
+/// commit gave them the same ones.
+fn rename(
+    store: &Path,
+    sides: &mut Sides,
+    (kinds, documents): (&Kinds, &[Document]),
+    names: &Names,
+    with: Option<&str>,
+) -> Result<(), Stop> {
+    let texts = relinked(documents, names)?;
+    refuse_unsaved(store, kinds, names, &texts)?;
     let mut files: BTreeMap<&PathBuf, Option<Vec<u8>>> = BTreeMap::new();
     for (path, bytes) in save::files_at(store, &sides.this, |path| names.contains_key(path))? {
         if let Some((old, new)) = names.get_key_value(&path) {
@@ -51,11 +111,48 @@ pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
     }
     let files: Vec<_> = files.into_iter().collect();
     let tree = settle::write_tree(store, &sides.this, &files)?;
-    let commit = save::git_ok(
-        store,
-        ["commit-tree", &tree, "-p", &sides.this, "-m", MESSAGE],
-    )?;
+    let mut arguments = vec!["commit-tree", &tree, "-p", &sides.this, "-m", MESSAGE];
+    arguments.extend(with.iter().flat_map(|commit| ["-p", commit]));
+    let commit = save::git_ok(store, arguments)?;
     commit.trim().clone_into(&mut sides.this);
+    Ok(())
+}
+
+/// The names that `commit` gave to files of its `parent`.
+fn names_given(store: &Path, parent: &str, commit: &str) -> Result<Names, Error> {
+    let options = [
+        "--find-renames",
+        "--diff-filter=R",
+        "--name-status",
+        parent,
+        commit,
+    ];
+    let renamed = save::git_bytes(store, ["diff-tree", "-r", "-z"].into_iter().chain(options))?;
+    let mut parts = pull::paths_of(&renamed);
+    let mut names = Names::new();
+    // Each file has a letter for the change, the old name and the new one.
+    while let (Some(_), Some(old), Some(new)) = (parts.next(), parts.next(), parts.next()) {
+        names.insert(old, new);
+    }
+    Ok(names)
+}
+
+/// A free name for each file of this side that took one of the names `given` meanwhile.
+fn taken_since(store: &Path, sides: &Sides, given: &Names) -> Result<Names, Error> {
+    let mut used = pull::listing(store, &sides.this)?;
+    let taken: Vec<&PathBuf> = given.values().filter(|new| used.contains(*new)).collect();
+    used.extend(pull::listing(store, &sides.other)?);
+    let mut names = Names::new();
+    for path in taken {
+        let stem = save::text(path.file_stem().unwrap_or_default().as_encoded_bytes());
+        let mut number = 2;
+        while used.contains(&numbered(path, &stem, number)) {
+            number += 1;
+        }
+        let free = numbered(path, &stem, number);
+        used.insert(free.clone());
+        names.insert(path.clone(), free);
+    }
     Ok(names)
 }
 

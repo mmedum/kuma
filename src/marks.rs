@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::answers::{Answer, Fact, STATUS, Version, words_of};
+use crate::body::{self, Item};
+use crate::front_matter;
 use crate::pull::{self, Sides};
 use crate::record::{self, Commit, answer_of};
 use crate::save::{self, Error};
@@ -16,6 +18,9 @@ type Files = BTreeMap<PathBuf, Version>;
 /// A line or an item that waits for an answer: its file, and what [`Version::waiting`] names.
 type Mark = (PathBuf, Vec<String>);
 
+/// Dated lines without the date and the mark, as [`Version::undated`] gives them.
+type Lines = BTreeSet<Vec<String>>;
+
 /// The files whose merge needs the owner, also when git joins them.
 #[derive(Default)]
 pub(crate) struct Contested {
@@ -26,10 +31,68 @@ pub(crate) struct Contested {
     /// The files that a save with a "forget this" changed, each with whether this machine made such
     /// a save and whether the other one did.
     pub(crate) forgetting: BTreeMap<PathBuf, [bool; 2]>,
+    /// The files that a machine deleted and made again and that the other one changed, each with
+    /// whether this machine did so and whether the other one did.
+    pub(crate) remade: BTreeMap<PathBuf, [bool; 2]>,
+    /// The dated lines that this machine and the other one forgot, for each file in which both
+    /// forgot something.
+    pub(crate) gone: BTreeMap<PathBuf, [Lines; 2]>,
     /// The files in which the join without a question undid what a machine did.
     pub(crate) doubtful: BTreeSet<PathBuf>,
     /// The files in which the questions about the parts did not help either.
     pub(crate) whole: BTreeSet<PathBuf>,
+}
+
+impl Contested {
+    /// Every file with a question of its own, also when git joined it.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        let sets = [&self.forgotten, &self.doubtful, &self.whole];
+        let files = sets.into_iter().flatten();
+        files.chain(self.answers.keys()).chain(self.remade.keys())
+    }
+
+    /// The versions of both machines without the dated lines that the other one forgot, when both
+    /// forgot something in the file. Else no answer could settle it, because each version holds a
+    /// line that must not come back.
+    pub(crate) fn without_forgotten(&self, path: &Path, sides: [&str; 2]) -> Option<[String; 2]> {
+        let gone = self.gone.get(path)?;
+        let [this, other] = sides;
+        Some([
+            without(this, &gone[1], other),
+            without(other, &gone[0], this),
+        ])
+    }
+}
+
+/// `text` without the dated lines in `gone`, unless the machine that forgot them holds them in the
+/// file, in its version `kept`.
+fn without(text: &str, gone: &Lines, kept: &str) -> String {
+    let kept = Version::read(kept).undated();
+    let start = front_matter::parse(text).map_or(0, |front| {
+        let lines = text.split_inclusive('\n').take(front.body_line - 1);
+        lines.map(str::len).sum()
+    });
+    let goes = |item: &&Item| {
+        let line = Version::read(&format!("---\n---\n\n{}\n", item.text)).undated();
+        line.iter()
+            .any(|line| gone.contains(line) && !kept.contains(line))
+    };
+    let items = body::read(text, start).items;
+    let cut: BTreeSet<usize> = items
+        .iter()
+        .filter(goes)
+        .flat_map(|item| item.line..=item.last_line)
+        .collect();
+    let mut left = String::new();
+    for (number, line) in (1..).zip(text.split_inclusive('\n')) {
+        // A section that lost its only line keeps one blank line.
+        let doubles =
+            line.trim().is_empty() && cut.contains(&(number - 1)) && left.ends_with("\n\n");
+        if !cut.contains(&number) && !doubles {
+            left.push_str(line);
+        }
+    }
+    left
 }
 
 /// The proposals of an item to which one machine saved the owner's yes and the other the no, each
@@ -82,9 +145,20 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
         answers: opposite_answers(store, sides, [&this, &other])?,
         ..Contested::default()
     };
+    let listing = |side: &str| pull::listing(store, side);
+    let by = [changed(&sides.this)?, changed(&sides.other)?];
+    for (side, tip) in [&sides.this, &sides.other].into_iter().enumerate() {
+        // A line of the old file must not land in the one that has only its name.
+        for file in deleted(store, &sides.ancestor, tip)? {
+            if by.iter().all(|files| files.contains(&file)) && listing(tip)?.contains(&file) {
+                contested.remade.entry(file).or_default()[side] = true;
+            }
+        }
+    }
+    let [by_this, by_other] = by;
     for (side, commits, others, against) in [
-        (0, &this, changed(&sides.other)?, &sides.other),
-        (1, &other, changed(&sides.this)?, &sides.this),
+        (0, &this, by_other, &sides.other),
+        (1, &other, by_this, &sides.this),
     ] {
         for commit in commits.iter().filter(|commit| commit.forgets) {
             let mut files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
@@ -93,13 +167,38 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
             files.retain(|file| shared.contains(file));
             let both = files.intersection(&others);
             contested.forgotten.extend(both.cloned());
+            let gone = forgotten_lines(store, commit)?;
             for file in files {
-                contested.forgetting.entry(file).or_default()[side] = true;
+                contested.forgetting.entry(file.clone()).or_default()[side] = true;
+                contested.gone.entry(file).or_default()[side].extend(gone.iter().cloned());
             }
         }
     }
     contested.forgotten.remove(Path::new("erased.md"));
+    let forgetting = &contested.forgetting;
+    let is_by_both = |file: &PathBuf| forgetting.get(file) == Some(&[true, true]);
+    let in_question = &contested.forgotten;
+    contested
+        .gone
+        .retain(|file, _| is_by_both(file) && in_question.contains(file));
     Ok(contested)
+}
+
+/// The files that a commit between `ancestor` and `side` deleted.
+fn deleted(store: &Path, ancestor: &str, side: &str) -> Result<BTreeSet<PathBuf>, Error> {
+    let names = save::git_bytes(
+        store,
+        [
+            "log",
+            "-z",
+            "--format=",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=D",
+            &format!("{ancestor}..{side}"),
+        ],
+    )?;
+    Ok(pull::paths_of(&names).collect())
 }
 
 /// Where the joined `tree` treats a proposal, an answer or a forgotten line otherwise than both
@@ -422,6 +521,20 @@ fn answers_after(
     Ok(last.collect())
 }
 
+/// The dated lines that `commit`, a "forget this", took away from its files.
+fn forgotten_lines(store: &Path, commit: &Commit) -> Result<Lines, Error> {
+    let before = format!("{}^", commit.id);
+    let mut files = pull::changed(store, &before, &commit.id)?;
+    files.remove(Path::new("erased.md"));
+    let after = versions(store, &commit.id, &files)?;
+    let mut gone = Lines::new();
+    for (path, version) in versions(store, &before, &files)? {
+        let kept = after.get(&path).map_or_default(Version::undated);
+        gone.extend(version.undated().difference(&kept).cloned());
+    }
+    Ok(gone)
+}
+
 /// The files in which something that `commit`, a "forget this", took away can come back. `side` is
 /// the last commit of the machine that forgot, with its files that the merge concerns.
 fn forgotten(
@@ -439,10 +552,9 @@ fn forgotten(
     let lines =
         |files: &Files, path: &Path| files.get(path).map_or_else(BTreeSet::new, Version::undated);
     let none = Version::default();
-    let mut gone = BTreeSet::new();
+    let gone = forgotten_lines(store, commit)?;
     let mut plain = BTreeSet::new();
     for (path, version) in versions(store, &before, &files)? {
-        gone.extend(version.undated().difference(&lines(&after, &path)).cloned());
         let kept = after.get(&path).unwrap_or(&none).plain();
         plain.extend(version.plain().difference(kept).cloned());
     }

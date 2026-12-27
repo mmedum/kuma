@@ -67,6 +67,7 @@ The file that is on the remote keeps its name, and the one of this side gets the
 - Every field, link and source of a dated line on this side that names the old file gets the new name. The files of the other side keep theirs, because they mean the other file. The words of a dated line, code and the raw text of a source stay as they are, also when they hold the path.
 - The pull stops when it cannot change a link, such as one with a coded letter, or when an edit that no save took names the file.
 - `kuma` names both files, so that Claude reads them and writes everything on one page when they are about the same.
+- The push of the new name can succeed while the store folder stays behind, such as when a file was edited meanwhile. The next pull first joins this side with the commit that gave the name, so a later edit goes to the file under its new name.
 
 This holds for items and their raw files. Any other file that both sides added, such as a kind file, is a question.
 
@@ -78,11 +79,16 @@ The parts are each field, the text of each section, and each item of a section t
 - A part that one side changed takes that change. A line that one side added stays, and a line that one side took away goes.
 - `updated` takes the later date.
 - A new dated line stands in the order that the kind declares, after the lines with the same date. Another new line follows the line that it follows on the other side.
-- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, and without such a line every new one counts. In another section, to which the line can have moved, only the words count. When the versions differ, they are a question.
+- A line is known by its whole text. When both sides took the same line away, their new lines in that section can be two versions of it. A new line counts as one when it has the same date or at least half of the words, and without such a line every new one counts. In another section, to which the line can have moved, only the words count, also when only one side changed that section. When the versions differ, they are a question. A proposal is left to [the answers of the owner](#proposals-in-a-merge).
 - A field or a text that both sides changed differently is a question.
 - `kuma` names each page that it joined, so that Claude reads it and asks the owner when two lines contradict each other.
 
-A file is one question as a whole when it has another form, when one side deleted it, or when it is a kind file or `.kuma.toml`.
+A file is one question as a whole when both sides changed it and one of these is true:
+
+- One side deleted it.
+- One side deleted it and made another file under its name, because a line about the old one must not land in the other.
+- Git finds a conflict in it, and it is a kind file, `.kuma.toml` or another file that is not a page. When git joins such a file cleanly, there is no question.
+
 The same holds when a check in [Proposals in a merge](#proposals-in-a-merge) stops and no question about a part settles it.
 `kuma` also looks for questions in a file that git joined cleanly, because git joins an edit and a deletion of one line when other lines stand between them. Without a question, the file stays as git made it.
 Two raw files with one name that no item names are no question, because an answer would lose one of them. No save makes such a file.
@@ -91,12 +97,13 @@ Two raw files with one name that no item names are no question, because an answe
 
 `kuma sync` prints a key, the file, the part and both versions of each question. `--this <key>` keeps the version of this machine and `--other <key>` that of the other one.
 
-- A question also says when one machine saved the owner's yes to a proposal and the other the no, and which machine forgot something in a save that changed the file, or deleted the file in a save without a "forget this". Claude then needs no git command to find it. An answer that only one machine saved is not named.
+- A question also says when one machine saved the owner's yes to a proposal and the other the no, and which machine forgot something in a save that changed the file, or deleted the file in a save without a "forget this", or made another file under its name. Claude then needs no git command to find it. An answer that only one machine saved is not named.
 - An answer chooses between two saved versions, so it cannot invent a third one. A correction is a save afterward.
 - The key is made from the file, the part and both versions, so an answer never takes a text that Claude has not seen.
 - The answers wait in `kuma/answers` in the git folder until the push. They hold only as long as both machines share the same last commit. A command with an answer to no question stores none of its answers. `kuma` also deletes them when the joined files break a rule, so that Claude can answer otherwise.
 - A version is not printed when its file holds a secret or hidden characters, or when that check did not run or read other bytes.
 - Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts for the lines that its question showed, but nothing that a machine forgot can come back.
+- When both machines forgot something in one file, each version is shown and kept without the dated lines that the other one forgot. When both versions are then the same, there is no question.
 - When one machine holds the owner's yes and the other the no, the answer that stays becomes a [trailer](format.md#the-running-record) of the merge commit, unless a yes stays for one proposal of the item and a no for another. A yes stays when the joined file states the proposal, and otherwise a no. Where one of the three versions holds the same words on two dates, or the yes reworded the proposal, the answers to the questions that replace the line decide.
 
 ### Correcting joined files

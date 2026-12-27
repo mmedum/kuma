@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::answers::WAITING;
 use crate::body;
 use crate::front_matter;
 use crate::kind::is_date;
@@ -87,11 +88,16 @@ pub(crate) fn join(ancestor: &str, this: &str, other: &str, rules: &mut Rules) -
     }
     text.push_str("---\n");
     let taken = taken(&ancestor, &this, &other);
+    let is_fact = |(_, line): &&(&str, &str)| !WAITING.iter().any(|mark| line.ends_with(mark));
+    let facts: Vec<(&str, &str)> = taken.iter().filter(is_fact).copied().collect();
     for name in order(&this.sections, &other.sections) {
         let section = |page: &Page| find(&page.sections, name).cloned();
         let sides = (section(&ancestor), section(&this), section(&other));
-        let section =
-            changed(sides.clone()).unwrap_or_else(|| join_section(sides, name, &taken, rules));
+        // A line that both took away can stand here in other words of one side. The answers of the
+        // owner decide about a proposal.
+        let section = changed(sides.clone())
+            .filter(|_| !is_disputed(&sides, name, &facts))
+            .unwrap_or_else(|| join_section(sides, name, &taken, rules));
         for part in section.iter().flat_map(|s| [&s.heading, &s.text]) {
             if !part.is_empty() {
                 text.push('\n');
@@ -101,6 +107,23 @@ pub(crate) fn join(ancestor: &str, this: &str, other: &str, rules: &mut Rules) -
         }
     }
     Some(text)
+}
+
+/// Whether a side has a line in this section that can stand for one that both took away.
+fn is_disputed(
+    (ancestor, this, other): &(Option<Section>, Option<Section>, Option<Section>),
+    name: &str,
+    taken: &[(&str, &str)],
+) -> bool {
+    let items = |section: &Option<Section>| {
+        let items = section.as_ref().map(|section| section.items.clone());
+        items.unwrap_or(Some(Vec::new()))
+    };
+    let (Some(old), Some(mine), Some(theirs)) = (items(ancestor), items(this), items(other)) else {
+        return false;
+    };
+    let [mine, theirs] = [mine, theirs].map(|side| disputed(&old, &side, name, taken).0);
+    mine != theirs
 }
 
 /// The version of a part that takes the change of each side. The outer `None` means that both

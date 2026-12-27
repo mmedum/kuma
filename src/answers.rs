@@ -109,7 +109,7 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
 const CLAIMED: &str = "claimed";
 
 /// The marks of a line and the values of `status` that wait for an answer.
-const WAITING: [&str; 2] = ["proposed", "set-aside"];
+pub(crate) const WAITING: [&str; 2] = ["proposed", "set-aside"];
 
 /// What stands for the `status` of an item in [`Version::waiting`]. A line has more parts.
 pub(crate) const STATUS: &str = "status";

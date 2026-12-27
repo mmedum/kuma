@@ -27,6 +27,8 @@ const ANSWERS: &str = "kuma/answers";
 /// The name of a question about a file that is not joined part by part.
 const WHOLE: &str = "the whole file";
 const FORGOTTEN: &str = "the whole file, and one of them forgot something in it";
+const REMADE: &str =
+    "the whole file, and one of them deleted it and made another one under its name";
 const DOUBTFUL: &str =
     "the file, and the join of both would undo what one of them did to a proposal or a fact";
 const ANSWERED: &str = "the file, and one of them saved the owner's yes for it and the other a no";
@@ -98,15 +100,7 @@ pub(crate) fn settle(
     (questions, known): (&mut Vec<Question>, &mut BTreeSet<String>),
 ) -> Result<Settled, Stop> {
     let mut all = files.clone();
-    all.extend(contested.answers.keys().cloned());
-    all.extend(
-        contested
-            .forgotten
-            .iter()
-            .chain(&contested.doubtful)
-            .chain(&contested.whole)
-            .cloned(),
-    );
+    all.extend(contested.files().cloned());
     let clean: BTreeSet<PathBuf> = both.difference(&all).cloned().collect();
     all.extend(clean.iter().cloned());
     let mut settled = Settled::default();
@@ -127,6 +121,16 @@ pub(crate) fn settle(
         let versions = [0, 1, 2].map(|index| Content(versions[index].get(path).map(Vec::as_slice)));
         let [ancestor, this, other] = versions;
         if this == other {
+            continue;
+        }
+        let texts = this.text().zip(other.text());
+        let left = texts.and_then(|(this, other)| contested.without_forgotten(path, [this, other]));
+        let [this, other] = left.as_ref().map_or([this, other], |left| {
+            left.each_ref().map(|text| Content(Some(text.as_bytes())))
+        });
+        let versions = [ancestor, this, other];
+        if this == other {
+            results.push((path, this.0.map(<[u8]>::to_vec)));
             continue;
         }
         if clean.contains(path) {
@@ -187,6 +191,13 @@ pub(crate) fn settle(
             pull::names(&unfit)
         )));
     }
+    refuse_open(questions)?;
+    settled.tree = write_tree(store, tree, &results)?;
+    Ok(settled)
+}
+
+/// Stops while a question has no answer.
+fn refuse_open(questions: &[Question]) -> Result<(), Stop> {
     let open: BTreeSet<PathBuf> = questions
         .iter()
         .filter(|question| question.answer.is_none())
@@ -198,8 +209,7 @@ pub(crate) fn settle(
             pull::names(&open)
         )));
     }
-    settled.tree = write_tree(store, tree, &results)?;
-    Ok(settled)
+    Ok(())
 }
 
 /// The files of the ancestor, of this side and of the other one.
@@ -229,7 +239,10 @@ fn join_parts(
     answers: &BTreeMap<String, Side>,
     asked: &mut Vec<(Question, Version)>,
 ) -> Option<String> {
-    if contested.forgotten.contains(path) || contested.whole.contains(path) {
+    if contested.forgotten.contains(path)
+        || contested.whole.contains(path)
+        || contested.remade.contains_key(path)
+    {
         return None;
     }
     let mut ask = |part: &str, [old, one, two]: [&str; 3]| {
@@ -264,6 +277,8 @@ fn read_part(part: &str, text: &str) -> Version {
 fn whole(contested: &Contested, path: &Path) -> &'static str {
     if contested.forgotten.contains(path) {
         FORGOTTEN
+    } else if contested.remade.contains_key(path) {
+        REMADE
     } else if contested.answers.contains_key(path) {
         ANSWERED
     } else if contested.doubtful.contains(path) || contested.whole.contains(path) {
@@ -384,8 +399,14 @@ fn explain(
 ) {
     const MACHINES: [&str; 2] = ["This machine", "The other machine"];
     let forgot = contested.forgetting.get(path).copied().unwrap_or_default();
+    let remade = contested.remade.get(path).copied().unwrap_or_default();
     let opposites = opposites(contested, path, [ancestor, this, other], asked);
     for ((question, _), opposites) in asked.iter_mut().zip(opposites) {
+        for (machine, _) in MACHINES.iter().zip(remade).filter(|(_, remade)| *remade) {
+            question.notes.push(format!(
+                "{machine} deleted the file and made another one under its name."
+            ));
+        }
         for ((machine, side), forgot) in MACHINES.iter().zip([this, other]).zip(forgot) {
             let is_deleted = ancestor.0.is_some() && side.0.is_none();
             // The save can hold several files, and the record does not say which one it was about.
