@@ -39,7 +39,7 @@ The shed gets larch boards.
 
 ## Set up
 
-You need [git](https://git-scm.com), [Rust](https://rustup.rs) and Claude Code. Kuma runs on Linux, macOS and Windows.
+You need [git](https://git-scm.com), [Rust](https://rustup.rs) and Claude Code. Kuma runs on Linux, macOS and Windows. In PowerShell, write `$HOME` for `~` in each command.
 Git writes your name and email into each save. When you never gave them to git, do it once:
 
 ```sh
@@ -105,7 +105,7 @@ git config --global user.email jane@example.com
 
 6. Start a new session, and tell Claude something worth keeping.
 
-To keep the store in another folder, run `kuma init ~/brain` in step 3, and write `~/brain` for `~/.local/share/kuma` in both places of step 5.
+To keep the store in another folder, run `kuma init ~/brain` in step 3, and write `~/brain` wherever this page says `~/.local/share/kuma`.
 
 When a [release of `kuma`](https://github.com/mmedum/kuma/releases) exists, you can do without Rust: download `kuma` there and rumdl from [its releases](https://github.com/rvben/rumdl/releases), and put them and betterleaks in a folder on your `PATH`. macOS and Windows warn about `kuma`, because it is not signed for them.
 `gh attestation verify <file> --repo mmedum/kuma` checks that a downloaded file comes from this repository. Name the file as you downloaded it, before you unpack it.
@@ -116,12 +116,11 @@ The store stays on your machine until you connect it to a repository somewhere e
 Create an empty **private** repository, for example on GitHub. Put its address in the place of `<address>`, and send the store there once:
 
 ```sh
-cd ~/.local/share/kuma
-git remote add origin <address>
-git push --set-upstream origin HEAD
+git -C "$(kuma path)" remote add origin <address>
+git -C "$(kuma path)" push --set-upstream origin HEAD
 ```
 
-From then on, each save goes there too. Git must remember your login, because Kuma cannot ask for it. When a save does not get there, it stays on your machine, and the next save sends it. On another machine, do the steps above with this in the place of `kuma init`. In PowerShell, write `$HOME` for `~`:
+From then on, each save goes there too. Git must remember your login, because Kuma cannot ask for it. When a save does not get there, it stays on your machine, and the next save sends it. On another machine, do the steps above with this in the place of `kuma init`:
 
 ```sh
 git clone --branch main <address> ~/.local/share/kuma
@@ -137,7 +136,7 @@ Cloud sessions of Claude Code do not reach the store, because it is on your mach
 - What Claude reads from the store goes to the provider of the model, such as Anthropic, like the rest of your session.
 - Kuma refuses the passwords and keys that it recognizes, and it does not recognize all of them.
 - "Forget this" deletes a text from the pages. The git history still holds it.
-- Once a day, a session asks GitHub whether a newer release exists. GitHub sees your network address and your version of git, and nothing about your store. The same happens when you ask Claude whether Kuma is up to date. To turn the daily question off, write the line `look_for_releases = false` into the file `~/.config/kuma/config.toml`, and create it when it does not exist.
+- Once a day, a session asks GitHub whether a newer release exists. GitHub sees your network address and the version and language of your git, and nothing about your store. The same happens when you ask Claude whether Kuma is up to date. To turn the daily question off, write the line `look_for_releases = false` into the file `~/.config/kuma/config.toml`, and create it when it does not exist.
 
 [The security page](docs/security.md) lists the limits.
 
