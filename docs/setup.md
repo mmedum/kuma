@@ -88,10 +88,6 @@ This works when a [release of `kuma`](https://github.com/mmedum/kuma/releases) e
 
 macOS and Windows warn about `kuma`, because it is not signed for them.
 
-## Compare notes with a PDF
-
-With `pdftotext` of [Poppler](https://poppler.freedesktop.org) installed, Kuma also compares Claude's notes with a PDF that you hand over.
-
 ## Turn off the daily question to GitHub
 
 Once a day, a session asks GitHub whether a newer release exists. The same happens when you ask Claude whether Kuma is up to date.

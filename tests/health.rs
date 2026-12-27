@@ -184,19 +184,20 @@ fn a_store_that_was_checked_and_did_not_change_gives_an_empty_list() {
 }
 
 #[test]
-fn a_finished_check_is_an_event_of_the_record_also_without_a_change() {
+fn a_finished_check_is_kept_in_the_history_also_without_a_change() {
     let fixture = Fixture::new();
     let read = fixture.head();
     fixture.check("2026-02-01");
     fixture.write(JANE, &person("Jane Doe", "", ""));
     fixture.ok("2026-02-09", &["save", JANE, "--health-done", &read[..12]]);
-    let (stdout, _) = fixture.ok("2026-02-09", &["log", "--days", "10"]);
-    assert_eq!(
-        stdout,
-        format!(
-            "- 2026-02-09 | added | {JANE}\n- 2026-02-09 | checked | {read}\n- 2026-02-01 | checked | {read}\n"
-        )
-    );
+    let messages = Command::new("git")
+        .args(["log", "-2", "--format=%B"])
+        .current_dir(fixture.store())
+        .output()
+        .unwrap();
+    let messages = String::from_utf8(messages.stdout).unwrap();
+    let checked = format!("Checked: {read}\n");
+    assert_eq!(messages.matches(&checked).count(), 2, "{messages}");
 }
 
 #[test]
@@ -208,9 +209,6 @@ fn a_check_in_the_history_of_a_store_counts_by_its_trailer() {
         fixture.ok("2026-02-01", &["health"]).0,
         format!("{JANE}: changed since the check of 2026-02-01\n")
     );
-    let (record, _) = fixture.ok("2026-02-01", &["log"]);
-    let line = format!("- 2026-02-01 | checked | {read}");
-    assert!(record.lines().any(|found| found == line), "{record}");
 }
 
 #[test]
@@ -467,62 +465,6 @@ fn health_names_the_pages_of_one_kind_that_share_a_name() {
 }
 
 #[test]
-fn health_compares_every_text_with_its_source() {
-    let fixture = Fixture::new();
-    fixture.write(
-        "sources/2026-01-01-price.md",
-        &source("Price", "", "A pump costs 90,000 kr."),
-    );
-    fixture.write("sources/2026-01-01-photo.png", "\u{0}");
-    fixture.write(
-        "sources/2026-01-01-photo.md",
-        &source("Photo", "", "").replace("file:\n", "file: sources/2026-01-01-photo.png\n"),
-    );
-    let claim = |price: &str, name: &str| {
-        format!("- A pump costs {price} kr., says [it](../sources/2026-01-01-{name}.md).")
-    };
-    let text = [
-        claim("90,000", "price"),
-        claim("80,000", "price"),
-        claim("7", "photo"),
-    ];
-    // A number can come from another item that the same text links to.
-    let more = |year: &str| {
-        let price = claim("90,000", "price");
-        format!("{price} The house is from {year}, see [the year](../facts/year.md).")
-    };
-    let year = item(
-        "fact",
-        "Year",
-        "rests_on: []\n",
-        "## Fact\n\nBuilt in 1952.\n",
-    );
-    fixture.write("facts/year.md", &year);
-    // The page itself is no proof of its own numbers.
-    let own = format!("{} See [above](heating.md).", claim("70,000", "price"));
-    let text = [&text[..], &[more("1952"), more("1938"), own]].concat();
-    let core = "---\ntype: core\ntitle: Core\nupdated: 2026-01-01\n---\n\n";
-    let hot = claim("60,000", "price").replace("../", "");
-    fixture.write("hot.md", &format!("{core}{hot}\n"));
-    fixture.write(TOPIC, &topic(&text.join("\n")));
-    fixture.commit("2026-02-01");
-    assert_eq!(
-        fixture.found("2026-02-01"),
-        ["hot.md:7", "concepts/heating.md:15", "concepts/heating.md:18", "concepts/heating.md:19"].map(
-            // The text can hold a secret, so the line names only its place.
-            |place| format!(
-                "{place}: the source does not hold a quote or a number; look whether it was copied wrong"
-            )
-        )
-    );
-    let (_, stderr) = fixture.ok("2026-02-01", &["health"]);
-    assert!(
-        stderr.contains("texts whose source kuma cannot read: 1"),
-        "{stderr}"
-    );
-}
-
-#[test]
 fn health_counts_the_sources_that_no_other_item_uses() {
     let fixture = Fixture::new();
     let path = |name: &str| format!("sources/2026-01-01-{name}.md");
@@ -547,7 +489,7 @@ fn health_counts_the_sources_that_no_other_item_uses() {
     fixture.commit("2026-02-01");
     let (_, stderr) = fixture.ok("2026-02-01", &["health"]);
     assert!(
-        stderr.contains("; sources that no other item uses: 3;"),
+        stderr.contains("; sources that no other item uses: 3\n"),
         "{stderr}"
     );
 }
@@ -643,7 +585,6 @@ fn the_git_settings_of_the_owner_change_no_result() {
         let day = "2026-03-01";
         (
             fixture.ok(day, &["health"]).0,
-            fixture.ok(day, &["log"]).0,
             unchecked.ok(day, &["health"]).0,
         )
     };
@@ -655,12 +596,7 @@ fn the_git_settings_of_the_owner_change_no_result() {
         "{}",
         before.0
     );
-    assert!(
-        before.1.contains(&format!("checked | {read}")),
-        "{}",
-        before.1
-    );
-    assert_eq!(before.2, "hot.md: not checked yet\n");
+    assert_eq!(before.1, "hot.md: not checked yet\n");
     for settings in [
         "[blame]\n\tignoreRevsFile = .git-blame-ignore-revs\n",
         "[trailer]\n\tseparators = \"=\"\n",

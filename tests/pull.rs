@@ -255,7 +255,7 @@ fn two_saves_of_different_items_meet_in_one_merge_commit() {
     assert_eq!((m.head("one"), m.remote()), (head.clone(), head.clone()));
 
     // The other machine only moves.
-    m.kuma_with("two", &[("EDITOR", "true")], &["edit"]).is(0);
+    m.kuma("two", &["sync"]).is(0);
     assert_eq!(m.head("two"), head);
     assert_eq!(m.status("two"), "");
 }
@@ -316,37 +316,6 @@ fn a_push_replaces_no_save_that_the_other_machine_pushed_after_the_fetch() {
     assert_eq!(m.remote(), m.head("one"));
     assert!(m.path("one").join(JANE).exists());
     assert!(m.path("one").join(JOHN).exists());
-}
-
-#[test]
-fn edit_pushes_the_saves_that_wait() {
-    let m = Machines::with(&[]);
-    m.commit("one", &[("hot.md", &m.core("By hand."))], "By hand");
-    let run = m.kuma_with("one", &[("EDITOR", "true")], &["edit"]).is(0);
-    assert_eq!(run.err, "");
-    assert_eq!(m.remote(), m.head("one"));
-}
-
-#[test]
-fn edit_opens_the_store_as_it_is_when_the_pull_stops() {
-    let m = Machines::with(&[]);
-    m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
-    m.save("one", &[("hot.md", &m.core("One."))], &[]).is(3);
-    let editor = [("EDITOR", "touch ../opened.txt;:")];
-    m.kuma_with("one", &editor, &["edit"])
-        .is(0)
-        .says("kuma edit: the changes of both machines to hot.md do not fit together; ")
-        .says("; the store opens without the newest changes\n");
-    assert!(m.path("opened.txt").exists());
-
-    // Another command holds the lock.
-    fs::remove_file(m.path("opened.txt")).unwrap();
-    let held = fs::File::create(m.path("one/.git/kuma-save.lock")).unwrap();
-    held.lock().unwrap();
-    m.kuma_with("one", &editor, &["edit"])
-        .is(0)
-        .says("another kuma command is saving or pulling in this store");
-    assert!(m.path("opened.txt").exists());
 }
 
 #[test]
@@ -577,12 +546,12 @@ fn a_git_variable_of_another_repository_changes_nothing() {
             "GIT_OBJECT_DIRECTORY" => m.path("other/.git/objects"),
             _ => m.path("other/.git"),
         };
-        let vars = [(name, folder.to_str().unwrap()), ("EDITOR", "true")];
+        let vars = [(name, folder.to_str().unwrap())];
         let index = fs::read(m.path("other/.git/index")).unwrap();
 
         m.save("two", &[("hot.md", &m.core("Two."))], &[]).is(0);
-        let run = m.kuma_with("one", &vars, &["edit"]).is(0);
-        assert_eq!(run.err, "", "{name}");
+        let run = m.kuma_with("one", &vars, &["sync"]).is(0);
+        assert_eq!(run.err, "kuma sync: done, and pulled\n", "{name}");
         assert_eq!(m.read("one", "hot.md"), m.core("Two."), "{name}");
         m.write("one", JANE, &page("Jane Doe", &[], &[]));
         m.kuma_with("one", &vars, &["save", JANE]).is(0);
@@ -1042,6 +1011,36 @@ fn a_forgotten_line_does_not_come_back() {
 }
 
 #[test]
+fn a_topic_of_erased_that_is_corrected_or_removed_forgets_nothing() {
+    let facts = [
+        "- 2030-01-02 | Fact two. | owner",
+        "- 2030-01-01 | Fact one. | owner",
+    ];
+    let start = page("Jane Doe", &facts, &[]);
+    for (from, to) in [
+        ("A topic.", "The topic."),
+        ("\n\n- 2030-01-09 | A topic. | owner", ""),
+    ] {
+        let m = Machines::with(&[(JANE, &start)]);
+        let erased = m.erased("one");
+        m.save("one", &[("erased.md", &erased)], &[]).is(0);
+        m.git("two", &["pull", "-q"]);
+        let changed = erased.replace(from, to);
+        let two = page("Jane Doe", &facts, &["- 2030-01-08 | Two. | owner"]);
+        m.save(
+            "two",
+            &[("erased.md", &changed), (JANE, &two)],
+            &["--yes", "erased.md"],
+        )
+        .is(0);
+        let longer = ["- 2030-01-09 | One. | owner", facts[0], facts[1]];
+        m.save("one", &[(JANE, &page("Jane Doe", &longer, &[]))], &[])
+            .is(0);
+        assert_eq!(m.head("one"), m.remote(), "{from}");
+    }
+}
+
+#[test]
 fn a_line_that_the_forgetting_machine_kept_elsewhere_stops_nothing() {
     let line = "- 2030-01-03 | Is ill. | owner";
     let john = |entries: &[&str]| page("John Roe", &[line], entries);
@@ -1206,7 +1205,7 @@ fn what_both_machines_have_already_settles_nothing_new() {
         &[],
     )
     .is(0);
-    m.kuma_with("two", &[("EDITOR", "true")], &["edit"]).is(0);
+    m.kuma("two", &["sync"]).is(0);
 
     m.save("one", &[(JANE, &sheds(&[], &[&fence]))], &["--no", JANE])
         .is(0);
@@ -1549,18 +1548,15 @@ fn a_save_of_a_file_that_was_missing_after_a_stopped_move_stops() {
 fn a_file_that_was_missing_after_a_stopped_move_is_named_once() {
     let missing =
         "these files were missing: people/ann-poe.md, people/jane-doe.md, people/john-roe.md; ";
-    let editor = [("EDITOR", "true")];
-    for args in [&["edit"][..], &["save", "erased.md"]] {
-        let m = stopped_and_missing();
-        m.write("one", "erased.md", &m.erased("one"));
-        m.kuma_with("one", &editor, args).is(0).says(missing);
-        assert_eq!(
-            [JANE, ANN, JOHN].map(|file| m.path("one").join(file).exists()),
-            [true, false, true]
-        );
-        let run = m.kuma_with("one", &editor, args).is(0);
-        assert!(!run.err.contains("missing"), "{}", run.err);
-    }
+    let m = stopped_and_missing();
+    m.write("one", "erased.md", &m.erased("one"));
+    m.kuma("one", &["save", "erased.md"]).is(0).says(missing);
+    assert_eq!(
+        [JANE, ANN, JOHN].map(|file| m.path("one").join(file).exists()),
+        [true, false, true]
+    );
+    let run = m.kuma("one", &["save", "erased.md"]).is(0);
+    assert!(!run.err.contains("missing"), "{}", run.err);
 
     // An undo that puts one file back and then fails still knows it the next time.
     let m = stopped_and_missing();
@@ -1628,13 +1624,9 @@ fn a_merge_that_is_not_kumas_is_no_finished_move() {
     let (m, _, target) = stopped();
     m.git("one", &["merge", "-q", "-s", "ours", "-m", "Ours", &target]);
     let head = m.head("one");
-    let editor = [("EDITOR", "true")];
     m.kuma("one", &["save", "erased.md"])
         .is(2)
         .says("kuma-move names: a merge that is not kuma's joined ");
-    m.kuma_with("one", &editor, &["edit"])
-        .is(0)
-        .says("a merge that is not kuma's joined ");
     assert_eq!((m.head("one"), m.remote()), (head, target));
     assert!(m.path("one/.git/kuma-move").exists());
 
@@ -1674,10 +1666,6 @@ fn a_file_with_unknown_text_is_set_aside_until_it_is_removed() {
 
     let named = |run: Run| run.err.matches("/kuma/aside/").count();
     assert_eq!(named(m.kuma("one", &["save", "erased.md"]).is(0)), 3);
-    assert_eq!(
-        named(m.kuma_with("one", &[("EDITOR", "true")], &["edit"]).is(0)),
-        3
-    );
     fs::remove_dir_all(m.path("one/.git/kuma/aside")).unwrap();
     assert_eq!(named(m.kuma("one", &["save", "erased.md"]).is(0)), 0);
 }
@@ -1824,99 +1812,6 @@ fn a_line_that_names_a_source_that_the_other_machine_deleted_stops_the_merge() {
             assert_eq!(m.remote(), m.head("one"));
         }
     }
-}
-
-// The running record.
-
-#[test]
-fn the_log_shows_an_answer_of_a_merge_commit_to_a_proposal_of_either_machine() {
-    let [john, ann] = ["John Roe", "Ann Poe"].map(|name| page(name, &[], &[SHED]));
-    let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
-    m.save("two", &[(JOHN, &john)], &[]).is(0);
-    m.save("one", &[(ANN, &ann)], &[]).is(0);
-    for (path, text) in [(JOHN, &john), (ANN, &ann)] {
-        m.write("one", path, &text.replace("claude | proposed", "owner"));
-        m.git("one", &["add", path]);
-    }
-    let message = format!("Settle\n\nYes: {JOHN}\nYes: {ANN}");
-    m.git("one", &["commit", "-q", "--amend", "-m", &message]);
-    let log = m.kuma("one", &["log"]).is(0).out;
-    for path in [JOHN, ANN] {
-        assert_eq!(
-            log.matches(&format!("| confirmed | {path}\n")).count(),
-            1,
-            "{log}"
-        );
-    }
-}
-
-#[test]
-fn the_log_shows_the_answers_of_a_merge_commit_and_no_other_event_of_it() {
-    let m = Machines::with(&[(JANE, &sheds(&[], &[SHED]))]);
-    m.save("two", &[(JOHN, &page("John Roe", &[], &[]))], &[])
-        .is(0);
-    let entry = sheds(&[], &[SHED]).replace(
-        "## Entries\n",
-        "## Entries\n\n- 2030-01-08 | Called. | owner\n",
-    );
-    m.save("one", &[(JANE, &entry)], &[]).is(0);
-    let events = |m: &Machines| -> BTreeSet<String> {
-        let log = m.kuma("one", &["log"]).is(0).out;
-        let count = log.lines().count();
-        let events: BTreeSet<String> = log
-            .lines()
-            .map(|line| line.split_once(" | ").unwrap().1.to_owned())
-            .filter(|event| event.contains("people/"))
-            .collect();
-        assert_eq!(
-            log.matches("people/").count(),
-            events.len(),
-            "{count} lines: {log}"
-        );
-        events
-    };
-    let mut expected: BTreeSet<String> = [
-        format!("added | {JANE}"),
-        format!("proposed | {JANE}"),
-        format!("changed | {JANE}"),
-        format!("added | {JOHN}"),
-    ]
-    .into();
-    assert_eq!(events(&m), expected);
-
-    let amend = [
-        "commit",
-        "-q",
-        "--amend",
-        "-m",
-        "Settle\n\nYes: people/jane-doe.md",
-    ];
-    m.git("one", &amend);
-    assert_eq!(events(&m), expected, "a merge that answers nothing");
-
-    m.write("one", JANE, &entry.replace(" | proposed", ""));
-    m.git("one", &["add", JANE]);
-    m.git("one", &amend);
-    expected.insert(format!("confirmed | {JANE}"));
-    assert_eq!(events(&m), expected);
-}
-
-#[test]
-fn the_log_hides_a_path_that_another_machine_forgot() {
-    let m = Machines::with(&[(JANE, &page("Jane Doe", &[], &[]))]);
-    // The use is recorded after the "forget this", on a machine that does not know of it.
-    m.save("two", &[(JANE, ""), ("erased.md", &m.erased("two"))], &[])
-        .is(0);
-    m.kuma("one", &["save", "--used", JANE]).is(0);
-    let log = m.kuma("one", &["log"]).is(0).out;
-    assert!(log.contains("| erased | erased.md\n"), "{log}");
-    assert!(!log.contains(JANE), "{log}");
-
-    m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
-        .is(0);
-    let log = m.kuma("one", &["log"]).is(0).out;
-    assert_eq!(log.matches(JANE).count(), 1, "{log}");
-    assert!(log.contains(&format!("| added | {JANE}\n")), "{log}");
 }
 
 // The look for saves of other machines at the start of a session.
@@ -2159,21 +2054,21 @@ fn a_session_starts_while_another_command_holds_the_store() {
 #[test]
 fn a_secret_that_a_session_start_pulls_is_reported_and_not_shown() {
     let m = Machines::with(&[]);
-    let text = page("Jane Doe", &[], &[]).replace("A carpenter.", "password: hunter22");
+    let text = page("Jane Doe", &[], &[]).replace("A carpenter.", &fake_token());
     m.commit("two", &[(JANE, &text)], "By hand");
     m.git("two", &["push", "-q"]);
     let text = m.start("one");
     let line =
         " A secret or hidden characters came with them. Run `kuma check` and tell the owner.\n";
     assert!(text.contains(line), "{text}");
-    assert!(!text.contains("hunter22"), "{text}");
+    assert!(!text.contains(&fake_token()), "{text}");
     assert_eq!(m.head("one"), m.remote());
 }
 
 #[test]
 fn a_session_tells_what_an_earlier_start_brought_and_could_not_tell() {
     let m = Machines::with(&[]);
-    let text = page("Jane Doe", &[], &[]).replace("A carpenter.", "password: hunter22");
+    let text = page("Jane Doe", &[], &[]).replace("A carpenter.", &fake_token());
     m.commit("two", &[(JANE, &text)], "By hand");
     m.git("two", &["push", "-q"]);
     // The hook for the index prints no news, and the one for the core was stopped.
@@ -3283,7 +3178,11 @@ fn no_way_prints_a_version_with_hidden_characters_or_a_secret() {
     // The check reads hidden files in its own way, and other bytes when an attribute says so.
     for (attributes, file, text) in [
         ("", ".notes.md", format!("{hidden}\n")),
-        ("", ".notes.md", "\0 password: secretly22\n".to_owned()),
+        (
+            "",
+            ".notes.md",
+            format!("\0 {}secretlyQz9XvLm2Rt7Wb5Np1Ya4Cs6Hf0Gek3\n", "ghp_"),
+        ),
         ("*.md ident\n", "hot.md", m.core("Said secretly. $Id$")),
     ] {
         let m = Machines::with(&[]);
@@ -3558,13 +3457,9 @@ fn an_answer_counts_for_the_proposal_that_it_was_about() {
         m.save("one", &[(JANE, &kept)], &[yes, JANE]).is(3);
         let keys = m.kuma("one", &["sync"]).is(1).keys();
         m.kuma("one", &["sync", stays, &keys[0]]).is(0);
-        let event = if answer == yes {
-            "confirmed"
-        } else {
-            "rejected"
-        };
-        let log = m.kuma("one", &["log"]).is(0).out;
-        assert_eq!(log.matches(event).count(), 2, "{log}");
+        let trailer = if answer == yes { "\nYes: " } else { "\nNo: " };
+        let messages = m.git("one", &["log", "--format=%B"]);
+        assert_eq!(messages.matches(trailer).count(), 2, "{messages}");
         // Without a change of its own, this commit would be the same as that of the other machine.
         let text = text.replace("aliases: []", "aliases: [Three]");
         m.save("three", &[(JANE, &text)], &[answer, JANE]).is(0);
@@ -4958,8 +4853,6 @@ fn a_file_of_the_other_machine_is_corrected_in_the_store() {
     assert_eq!(m.status("one"), "");
     let note = "The saves of two machines are joined here and not pushed.";
     m.kuma("one", &["start"]).is(0).prints(note);
-    let edit = m.kuma_with("one", &[("EDITOR", "true")], &["edit"]).is(0);
-    assert_eq!(edit.err, format!("kuma edit: {HELD}\n"));
 
     // Neither a sync nor the save of another file pushes the broken page.
     m.kuma("one", &["sync"]).is(1).says(HELD);

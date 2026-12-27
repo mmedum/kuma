@@ -320,14 +320,8 @@ impl Store {
     /// section "Entries" and a section that lists `rests_on`.
     fn with_first_concept() -> Store {
         let store = Store::valid();
-        store.write(
-            "kinds/concept.toml",
-            include_str!("../kinds/old/concept-1.toml"),
-        );
-        store.write(
-            "kinds/concept.md",
-            include_str!("../kinds/old/concept-1.md"),
-        );
+        store.write("kinds/concept.toml", include_str!("data/concept-1.toml"));
+        store.write("kinds/concept.md", include_str!("data/concept-1.md"));
         store.write(CONCEPT, FIRST_CONCEPT);
         store
     }
@@ -751,13 +745,10 @@ fn k010_rejects_a_secret_even_in_a_source() {
     let store = Store::valid();
     // Built at run time, so that no scanner reads this file as holding a real key.
     let key = fake_token();
-    store.append(SOURCE, &format!("The key was {key}.\nPassword: hunter22\n"));
+    store.append(SOURCE, &format!("The key was {key}.\n"));
     assert_findings(
         &store.check(),
-        &[
-            ("sources/2026-12-01-larch-article.md", 16, "K010"),
-            ("sources/2026-12-01-larch-article.md", 17, "K010"),
-        ],
+        &[("sources/2026-12-01-larch-article.md", 16, "K010")],
     );
 }
 
@@ -825,7 +816,7 @@ fn the_command_exits_1_and_prints_path_line_and_code() {
 fn the_command_exits_0_on_a_warning() {
     let store = Store::valid();
     store.write(".kuma.toml", &store_file("warn", &[]));
-    store.append(FACT, "\nPassword: hunter22\n");
+    store.append(FACT, &format!("\nToken {}\n", fake_token()));
     let (code, stdout, _) = store.kuma(store.root(), &["check"]);
     assert_eq!(code, Some(0));
     assert!(stdout.contains(": [K010] warning: "), "stdout: {stdout}");
@@ -1524,20 +1515,20 @@ fn hidden_files_and_folders_are_skipped() {
 #[test]
 fn the_never_rules_read_hidden_files_but_no_symlink_and_not_git() {
     let store = Store::valid();
-    let password = "Wifi password is Sommer2024!\n";
-    store.write(".notes/wifi", password);
-    store.write(".git/note", password);
-    store.write(".notes/.git/note", password);
+    let secret = format!("Token {}\n", fake_token());
+    store.write(".notes/wifi", &secret);
+    store.write(".git/note", &secret);
+    store.write(".notes/.git/note", &secret);
     let utf16: Vec<u8> = "\u{feff}"
         .chars()
-        .chain(password.chars())
+        .chain(secret.chars())
         .flat_map(|c| (c as u16).to_le_bytes())
         .collect();
     store.write_bytes(".utf16", &utf16);
     // A raw file that holds no text, which is no hidden file.
-    store.replace_plan("sources/2026-12-02-shed-plan.pdf", password.as_bytes());
+    store.replace_plan("sources/2026-12-02-shed-plan.pdf", secret.as_bytes());
     let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("wifi"), password).unwrap();
+    fs::write(outside.path().join("wifi"), &secret).unwrap();
     std::os::unix::fs::symlink(outside.path().join("wifi"), store.file(".link")).unwrap();
     assert_findings(
         &store.check(),
@@ -1560,54 +1551,24 @@ fn a_finding_repeats_no_secret_of_the_same_check() {
         "{messages:?}"
     );
     assert!(!messages.concat().contains(&secret), "{messages:?}");
-
-    // The few letters of a value that is mostly punctuation hide no other finding.
-    let store = Store::with_first_concept();
-    store.edit(
-        CONCEPT,
-        "Larch and oak last outdoors without treatment.",
-        "Password: a!-!\n\nLarch and oak last outdoors, see [[Jane Doe]].",
-    );
-    let report = store.check();
-    let link = report.findings.iter().find(|f| f.rule.code() == "K007");
-    assert!(link.unwrap().message.starts_with("use a relative"));
-    assert_eq!(report.findings.len(), 2);
 }
 
 #[test]
 fn an_allowed_value_hides_no_other_value_on_its_line() {
     let other_token = ["ghp_", "Zq7Rm2Lx9Kd4Vb6Tn1Wc8Ys3Hp5Jf0AgEuOi"].concat();
     let token = fake_token();
-    for (line, first, second) in [
-        ("Password: hunter22 PIN: 4821", "hunter22", "4821"),
-        (
-            "Password: hunter22 PIN: Password: Sommer2024 Password: Sommer2024",
-            "hunter22",
-            "Sommer2024",
-        ),
-        ("Password: PIN: 4821", "PIN:", "4821"),
-        (
-            &format!("Tokens {token} {other_token}"),
-            &token,
-            &other_token,
-        ),
-    ] {
-        let store = Store::valid();
-        store.write(
-            ".kuma.toml",
-            &store_file("block", &[sha256(first.as_bytes())]),
-        );
-        store.append("hot.md", &format!("\n{line}\n"));
-        let report = store.check();
-        assert_eq!(report.findings.len(), 1, "{line}: {:?}", report.findings);
-        assert!(
-            report.findings[0]
-                .message
-                .contains(&sha256(second.as_bytes())),
-            "{line}: {:?}",
-            report.findings
-        );
-    }
+    let store = Store::valid();
+    let allowed = sha256(token.as_bytes());
+    store.write(".kuma.toml", &store_file("block", &[allowed]));
+    store.append("hot.md", &format!("\nTokens {token} {other_token}\n"));
+    let report = store.check();
+    assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+    let hash = sha256(other_token.as_bytes());
+    assert!(
+        report.findings[0].message.contains(&hash),
+        "{:?}",
+        report.findings
+    );
 }
 
 #[test]
@@ -1660,27 +1621,18 @@ fn a_finding_of_an_item_shows_no_secret_of_its_kind_file() {
 #[test]
 fn a_finding_shows_no_secret_in_another_form() {
     let store = Store::valid();
-    store.append("hot.md", "\nPassword: Sommer-2024\n");
-    store.edit(FACT, "replaced_by:\n", "replaced_by:\nsommer2024: x\n");
+    let token = fake_token();
+    let other_form = token.replace('_', "").to_lowercase();
+    store.append("hot.md", &format!("\nToken {token}\n"));
+    store.edit(
+        FACT,
+        "replaced_by:\n",
+        &format!("replaced_by:\n{other_form}: x\n"),
+    );
     let report = store.check_only(&["hot.md", FACT]);
     let unknown = report.findings.iter().find(|f| f.rule.code() == "K014");
     let message = &unknown.unwrap().message;
-    assert!(!message.contains("sommer2024"), "{message}");
-}
-
-#[test]
-fn an_allowed_value_hides_no_message() {
-    let store = Store::valid();
-    store.write(".kuma.toml", &store_file("block", &[sha256(b"hunter_22")]));
-    store.append("hot.md", "\nPassword: hunter_22\n");
-    store.edit(FACT, "replaced_by:\n", "replaced_by:\nhunter_22: x\n");
-    let report = store.check();
-    assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
-    assert!(
-        report.findings[0].message.contains("hunter_22"),
-        "{:?}",
-        report.findings
-    );
+    assert!(!message.contains(&other_form), "{message}");
 }
 
 #[test]
@@ -1691,54 +1643,31 @@ fn a_finding_shows_no_secret_that_a_kind_file_holds_in_a_coded_form() {
         "PRIVATE KEY-----",
     ]
     .concat();
-    let color = |value: &str| format!("\n[fields.color]\nvalues = [\"{value}\", \"blue\"]\n");
-    for (path, text, code, secret) in [
-        (
-            "kinds/fact.toml",
-            color("password: hunt\\u0065r22"),
-            "K004",
-            "hunter22",
-        ),
-        ("kinds/fact.toml", color(&key), "K004", "MIIEvQIBADANBgkq"),
-        (
-            "kinds/fact.md",
-            "\n## Password: a**b**c1\n".to_owned(),
-            "K020",
-            "abc1",
-        ),
-        (
-            "kinds/fact.toml",
-            "\n[fields]\npassword = \"hunt@@u0065r22\"\n".replace("@@", "\\"),
-            "K019",
-            "hunter22",
-        ),
-    ] {
-        let store = Store::valid();
-        store.append(path, &text);
-        store.edit(FACT, "replaced_by:\n", "replaced_by:\ncolor: red\n");
-        // A message is no file, so only the kind file gives a finding for the secret.
-        let secrets = store.check().findings;
-        let secrets: Vec<_> = secrets.iter().filter(|f| f.rule.code() == "K010").collect();
-        assert_eq!(secrets.len(), 1, "{secrets:?}");
-        assert_eq!(secrets[0].path, Path::new(path));
-        for report in [store.check(), store.check_only(&[FACT])] {
-            assert!(
-                report.findings.iter().any(|f| f.rule.code() == code),
-                "{text}"
-            );
-            for finding in &report.findings {
-                assert!(!finding.message.contains(secret), "{finding}");
-            }
+    let store = Store::valid();
+    store.append(
+        "kinds/fact.toml",
+        &format!("\n[fields.color]\nvalues = [\"{key}\", \"blue\"]\n"),
+    );
+    store.edit(FACT, "replaced_by:\n", "replaced_by:\ncolor: red\n");
+    // A message is no file, so only the kind file gives a finding for the secret.
+    let secrets = store.check().findings;
+    let secrets: Vec<_> = secrets.iter().filter(|f| f.rule.code() == "K010").collect();
+    assert_eq!(secrets.len(), 1, "{secrets:?}");
+    assert_eq!(secrets[0].path, Path::new("kinds/fact.toml"));
+    for report in [store.check(), store.check_only(&[FACT])] {
+        assert!(report.findings.iter().any(|f| f.rule.code() == "K004"));
+        for finding in &report.findings {
+            assert!(!finding.message.contains("MIIEvQIBADANBgkq"), "{finding}");
         }
     }
 }
 
 #[test]
 fn a_finding_shows_a_value_of_a_kind_that_is_no_secret() {
+    let token = fake_token();
     for (value, allowed) in [
         ("password: Bitwarden", vec![]),
-        ("password: ****", vec![]),
-        ("password: hunter22", vec![sha256(b"hunter22")]),
+        (token.as_str(), vec![sha256(token.as_bytes())]),
     ] {
         let store = Store::valid();
         store.write(".kuma.toml", &store_file("block", &allowed));
@@ -1764,23 +1693,6 @@ fn a_finding_shows_a_value_of_a_kind_that_is_no_secret() {
 }
 
 #[test]
-fn a_finding_shows_no_secret_that_it_prints_escaped() {
-    let store = Store::valid();
-    store.edit(
-        "kinds/fact.toml",
-        "page = false",
-        "page = 'password: a\\bc1'",
-    );
-    let report = store.check();
-    let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
-    assert!(
-        report.findings.iter().any(|f| f.rule.code() == "K019"),
-        "{messages:?}"
-    );
-    assert!(!messages.concat().contains("bc1"), "{messages:?}");
-}
-
-#[test]
 fn a_kind_file_that_the_check_does_not_name_shows_no_secret() {
     let store = Store::valid();
     let token = fake_token();
@@ -1798,7 +1710,8 @@ fn a_kind_file_that_the_check_does_not_name_shows_no_secret() {
 #[test]
 fn a_hidden_file_that_holds_no_text_is_not_scanned() {
     let store = Store::valid();
-    store.write_bytes(".thumb", b"\0\nWifi password is Sommer2024!\n");
+    let bytes = format!("\0\nToken {}\n", fake_token());
+    store.write_bytes(".thumb", bytes.as_bytes());
     assert_findings(&store.check(), &[]);
 }
 
@@ -1979,14 +1892,8 @@ fn k010_scans_every_raw_text_type() {
         let store = Store::valid();
         let raw = format!("sources/2026-12-02-shed-plan.{ext}");
         // A zero byte does not make a known type of text unread.
-        store.replace_plan(
-            &raw,
-            format!("key {key}\npassword: hunter22\n\0").as_bytes(),
-        );
-        assert_findings(
-            &store.check(),
-            &[(raw.as_str(), 1, "K010"), (raw.as_str(), 2, "K010")],
-        );
+        store.replace_plan(&raw, format!("key {key}\n\0").as_bytes());
+        assert_findings(&store.check(), &[(raw.as_str(), 1, "K010")]);
     }
 }
 
@@ -3433,19 +3340,11 @@ fn k010_finds_a_private_key_over_several_lines() {
 }
 
 #[test]
-fn k010_finds_a_password_after_its_cue() {
-    let store = Store::valid();
-    store.append(FACT, "\nWifi password is Sommer2024!\n");
-    let line = line_starting(&store, FACT, "Wifi password");
-    assert_findings(&store.check(), &[(FACT, line, "K010")]);
-}
-
-#[test]
 fn k010_leaves_ordinary_prose_and_the_generic_rules_alone() {
     let store = Store::valid();
     store.append(
         FACT,
-        "\n- The api_key = \"x8Kd93hfK2wQ8sLq0pZ7wQ\" in the old config was rotated.\n- Asked about the AKIA prefix in AWS keys.\n- Use ghp_ tokens with care.\n- Password: in Bitwarden under Workshop.\n- Talk at https://xoxofest.com/2026/xoxo-festival-recap was good.\n",
+        "\n- The api_key = \"x8Kd93hfK2wQ8sLq0pZ7wQ\" in the old config was rotated.\n- Asked about the AKIA prefix in AWS keys.\n- Use ghp_ tokens with care.\n- The wifi password is Summer2026!\n- PIN: 4821\n- password: hunter22\n- Talk at https://xoxofest.com/2026/xoxo-festival-recap was good.\n",
     );
     assert_findings(&store.check(), &[]);
 }
@@ -3475,12 +3374,8 @@ fn a_hash_in_the_allowance_list_allows_its_text_only() {
 #[test]
 fn the_level_of_secrets_decides_what_a_finding_does() {
     let store = Store::valid();
-    store.append(
-        FACT,
-        &format!("\nToken {}\nWifi password is Sommer2024!\n", fake_token()),
-    );
+    store.append(FACT, &format!("\nToken {}\n", fake_token()));
     let token = line_starting(&store, FACT, "Token ");
-    let password = line_starting(&store, FACT, "Wifi password");
     for (secrets, severity) in [
         ("block", Some(Severity::Error)),
         ("warn", Some(Severity::Warning)),
@@ -3495,7 +3390,7 @@ fn the_level_of_secrets_decides_what_a_finding_does() {
             .collect();
         let expected: Vec<(usize, &str, Severity)> = severity
             .into_iter()
-            .flat_map(|severity| [(token, "K010", severity), (password, "K010", severity)])
+            .map(|severity| (token, "K010", severity))
             .collect();
         assert_eq!(found, expected, "secrets {secrets}");
         assert_eq!(report.has_errors(), secrets == "block", "secrets {secrets}");

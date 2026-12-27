@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -15,7 +14,6 @@ use jiff::{Span, Timestamp};
 
 use crate::answers;
 use crate::check;
-use crate::compare;
 use crate::front_matter::FrontMatter;
 use crate::items;
 use crate::kinds::{Kind, Kinds};
@@ -29,9 +27,6 @@ use crate::words;
 
 /// How long a proposal waits before the check names it, in days.
 const WAIT_DAYS: i64 = 30;
-
-/// How long the comparison of the whole store with its sources may take.
-const COMPARE_TIME: Duration = Duration::from_secs(120);
 
 /// A check is due after this many new items.
 const DUE_ITEMS: usize = 10;
@@ -55,8 +50,6 @@ pub struct Health {
     pub unused_sources: usize,
     /// The commit that the check read, for `kuma save --health-done`.
     pub commit: String,
-    /// How many texts have a quote or a number whose source kuma cannot read.
-    pub not_compared: usize,
 }
 
 /// Reads the last commit of the store. `today` is a date as YYYY-MM-DD.
@@ -90,15 +83,6 @@ pub fn health(store: &Path, today: &str) -> Result<Health, Error> {
     let core = snapshot.tree().join(&core).is_file().then_some(core);
     let items = docs.iter().map(|doc| doc.path.clone());
     let files: Vec<PathBuf> = core.into_iter().chain(items).collect();
-    // A plain commit can hold a secret that no check refused, so the lines never repeat the text.
-    let compared = compare::lines(snapshot.tree(), &files, |_| None, true, COMPARE_TIME);
-    let not_compared = compared.iter().filter(|line| line.unread).count();
-    found.extend(
-        compared
-            .into_iter()
-            .filter(|line| !line.unread)
-            .map(|line| line.text),
-    );
     let since = Since::read(store, &commit, today)?;
     Ok(Health {
         found,
@@ -109,7 +93,6 @@ pub fn health(store: &Path, today: &str) -> Result<Health, Error> {
             .collect(),
         last: since.last,
         unused_sources: unused_sources(&docs),
-        not_compared,
     })
 }
 

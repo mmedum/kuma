@@ -18,7 +18,6 @@ use tempfile::TempDir;
 
 use crate::answers::{self, Edit, Notes, Version};
 use crate::check;
-use crate::compare;
 use crate::finding::{Finding, Rule, Severity};
 use crate::kinds::{self, Kind, Kinds};
 use crate::linked;
@@ -111,9 +110,9 @@ pub struct Checked {
     /// Where the answers that Claude named disagree with the change, or a change answers a
     /// proposal that no answer names.
     pub answers: Vec<String>,
-    /// What Claude looks at again, such as where a text says something else than its sources; this
+    /// What Claude looks at again, such as a source that a topic page no longer links to; this
     /// refuses nothing.
-    pub compared: Vec<String>,
+    pub look_again: Vec<String>,
     /// The pages that were joined line by line, for Claude to read; this refuses nothing.
     pub joined: BTreeSet<PathBuf>,
 }
@@ -244,14 +243,13 @@ pub fn save(
         return Ok(Outcome::Nothing(pull::catch_up(store, &begun)));
     }
     let mut checked = check_tree(store, snapshot.tree(), &files, loosen)?;
-    check_notes(snapshot.tree(), notes)?;
     let edits = edits(store, snapshot.tree(), &files)?;
     checked.answers =
         answers::disagreements(notes, &answers::changes(&edits), answers::forgets(&edits));
     if checked.refuses() {
         return refused(store, snapshot.tree(), checked);
     }
-    checked.compared = compared(store, &snapshot, &files, &edits);
+    checked.look_again = look_again(store, &snapshot, &files, &edits);
     let named = files;
     let files: Vec<PathBuf> = differing.into_iter().collect();
     let tree = snapshot.written(store)?;
@@ -590,7 +588,7 @@ fn refused(store: &Path, tree: &Path, mut checked: Checked) -> Result<Outcome, E
         .map(|file| file.display().to_string().replace(char::is_control, " "))
         .collect();
     if !files.is_empty() {
-        checked.compared.push(format!(
+        checked.look_again.push(format!(
             "new files that this save does not name: {}; when a line above needs one of them, save it in the same command",
             files.join(", ")
         ));
@@ -645,22 +643,6 @@ pub(crate) fn begin_waiting(store: &Path) -> Result<Begun, Error> {
         missing,
         lock,
     })
-}
-
-/// Refuses `--used` and `--missed` for a path that is no item in `tree`, the copy of what the
-/// commit stores.
-fn check_notes(tree: &Path, notes: &Notes) -> Result<(), Error> {
-    let kinds = check::load_kinds(tree).map_err(|error| Error::Check(error.to_string()))?;
-    for path in notes.used.iter().chain(&notes.missed) {
-        let item = matches!(store::place(path, &kinds), Place::Item(_)) && !store::is_hidden(path);
-        if !(item && tree.join(path).is_file()) {
-            return Err(Error::BadPath(
-                path.clone(),
-                "names no item that the store holds after the save",
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// The checks of the pre-commit hook: what the commit stores, as the index holds it, against
@@ -818,20 +800,22 @@ fn edits(store: &Path, tree: &Path, files: &[PathBuf]) -> Result<Vec<Edit>, Erro
     Ok(edits)
 }
 
-/// What Claude looks at again after the save: where the changed texts say something else than
-/// their sources, the sources that a topic page no longer links to, and the lines beside a new one.
-fn compared(store: &Path, snapshot: &Snapshot, files: &[PathBuf], edits: &[Edit]) -> Vec<String> {
+/// What Claude looks at again after the save: the sources that a topic page no longer links to, and
+/// the lines beside a new one.
+fn look_again(store: &Path, snapshot: &Snapshot, files: &[PathBuf], edits: &[Edit]) -> Vec<String> {
     // A secret refuses the save only under these settings, so with others the text can hold one.
     let strictest = never::read(snapshot.tree()).is_ok_and(|settings| {
         settings.secrets == never::Level::Block && settings.allowed.is_empty()
     });
-    let before = |file: &Path| last_version(store, file);
-    let mut notes = compare::compare(snapshot.tree(), files, before, !strictest);
+    let mut notes = Vec::new();
     if let Ok(kinds) = check::load_kinds(snapshot.tree()) {
         for file in files {
             let is_topic = matches!(store::place(file, &kinds), Place::Item(index)
                 if kinds.kinds[index].has_linked_text());
-            let texts = (before(file), fs::read(snapshot.tree().join(file)));
+            let texts = (
+                last_version(store, file),
+                fs::read(snapshot.tree().join(file)),
+            );
             if let (true, (Some(old), Ok(new))) = (is_topic, texts) {
                 let left = linked::sources_left(file, &old, &text(&new));
                 notes.extend(

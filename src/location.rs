@@ -307,7 +307,7 @@ impl fmt::Display for Error {
             ),
             Error::Shallow(path) => write!(
                 f,
-                "{} is a shallow clone, and the running record needs the whole history; run `git -C {} fetch --unshallow` first",
+                "{} is a shallow clone, and kuma needs the whole history; run `git -C {} fetch --unshallow` first",
                 path.display(),
                 path.display()
             ),
@@ -743,7 +743,7 @@ pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
     if save::is_linked_worktree(&store).map_err(failed)? {
         return Err(Error::Worktree(store));
     }
-    // The running record is derived from the history, so part of it would be missing (D-24).
+    // The answers of the owner stand in the history, so part of them would be missing (D-24).
     let shallow = save::plain_git()
         .arg("-C")
         .arg(&store)

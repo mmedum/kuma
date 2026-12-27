@@ -218,79 +218,12 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
 }
 
 #[test]
-fn kinds_names_the_newer_revision_of_an_unedited_default() {
+fn kinds_names_the_newer_revision_of_a_default() {
     let store = Store::new();
-    let template = include_str!("../kinds/old/source-2.md");
-    fs::write(store.root().join("kinds/source.md"), template).unwrap();
-    for (revision, old) in [
-        (1, include_str!("../kinds/old/source-1.toml")),
-        (2, include_str!("../kinds/old/source-2.toml")),
-    ] {
-        fs::write(store.root().join("kinds/source.toml"), old).unwrap();
-        let (code, stdout, stderr) = store.kuma(&["kinds"]);
-        assert_eq!(code, Some(0), "{stdout}{stderr}");
-        let expected = format!(
-            "- Default: default revision {revision}, unedited; revision 3 is newer, so propose the update to the owner\n"
-        );
-        assert!(stdout.contains(&expected), "{stdout}");
-    }
-}
-
-#[test]
-fn the_older_revisions_of_the_pages_are_unedited_defaults() {
-    let store = Store::new();
-    for (name, revision, definition, template) in [
-        (
-            "concept",
-            1,
-            include_str!("../kinds/old/concept-1.toml"),
-            include_str!("../kinds/old/concept-1.md"),
-        ),
-        (
-            "person",
-            1,
-            include_str!("../kinds/old/person-1.toml"),
-            include_str!("../kinds/old/person-1.md"),
-        ),
-        (
-            "project",
-            1,
-            include_str!("../kinds/old/project-1.toml"),
-            include_str!("../kinds/old/project-1.md"),
-        ),
-        (
-            "concept",
-            2,
-            include_str!("../kinds/old/concept-2.toml"),
-            include_str!("../kinds/old/concept-2.md"),
-        ),
-        (
-            "person",
-            2,
-            include_str!("../kinds/old/person-2.toml"),
-            include_str!("../kinds/old/person-2.md"),
-        ),
-        (
-            "project",
-            2,
-            include_str!("../kinds/old/project-2.toml"),
-            include_str!("../kinds/old/project-2.md"),
-        ),
-    ] {
-        fs::write(store.root().join(format!("kinds/{name}.toml")), definition).unwrap();
-        fs::write(store.root().join(format!("kinds/{name}.md")), template).unwrap();
-        assert_eq!(
-            store.default_line(name),
-            format!(
-                "- Default: default revision {revision}, unedited; revision 3 is newer, so propose the update to the owner"
-            )
-        );
-    }
-    let history = include_str!("../kinds/old/history-1.toml");
-    fs::write(store.root().join("kinds/history.toml"), history).unwrap();
+    store.edit("kinds/source.toml", "\nrevision = 3\n", "\nrevision = 2\n");
     assert_eq!(
-        store.default_line("history"),
-        "- Default: default revision 1, unedited; revision 2 is newer, so propose the update to the owner"
+        store.default_line("source"),
+        "- Default: from default revision 2; revision 3 is newer, so compare the two and propose the update to the owner"
     );
 }
 
@@ -341,20 +274,6 @@ fn kinds_exits_1_and_names_a_broken_kind_file() {
     assert!(!stderr.contains("left out"), "{stderr}");
     assert!(!stdout.contains("## fact\n"));
     assert!(stdout.contains("## person\n"));
-}
-
-#[test]
-fn kinds_keeps_a_message_that_repeats_a_value_of_an_item() {
-    let store = Store::new();
-    fs::write(
-        store.root().join("hot.md"),
-        "---\ntitle: Core\n---\n\nPassword: hunter22\n",
-    )
-    .unwrap();
-    store.edit("kinds/fact.toml", "page = false", "hunter22 = 1");
-    let (code, _, stderr) = store.kuma(&["kinds"]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("hunter22"), "{stderr}");
 }
 
 #[test]
@@ -711,7 +630,7 @@ fn a_reader_that_stops_early_changes_no_exit_code() {
     ];
     assert_eq!(run(&new), Some(0));
     assert_eq!(run(&["save", "facts/larch.md"]), Some(0));
-    for command in ["path", "kinds", "list", "log", "check"] {
+    for command in ["path", "kinds", "list", "check"] {
         assert_eq!(run(&[command]), Some(0), "{command}");
     }
     store.edit("facts/larch.md", "status: current", "status: maybe");

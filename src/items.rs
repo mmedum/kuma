@@ -1024,13 +1024,10 @@ pub fn describe(kind: &Kind) -> String {
     let state = match defaults::state(kind) {
         State::Own => "made in this store".to_owned(),
         State::Current => "the latest default, unedited".to_owned(),
-        State::Old { revision, latest } => format!(
-            "default revision {revision}, unedited; revision {latest} is newer, so propose the update to the owner"
+        State::Older { revision, latest } => format!(
+            "from default revision {revision}; revision {latest} is newer, so compare the two and propose the update to the owner"
         ),
-        State::Edited { revision, latest } if revision < latest => format!(
-            "edited from default revision {revision}; revision {latest} is newer, so show the owner both and propose a merge"
-        ),
-        State::Edited { revision, .. } => format!("edited from default revision {revision}"),
+        State::Edited { revision } => format!("edited from default revision {revision}"),
         State::Unknown => {
             "the stamp names a default that this kuma does not know; a newer kuma may".to_owned()
         }

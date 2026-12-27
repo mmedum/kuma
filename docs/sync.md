@@ -15,7 +15,6 @@ Claude commits and pushes in the store by itself.
 |---|---|
 | A change | `kuma save`: format, check, commit, then pull and push |
 | A session starts | `kuma start`: fetch, and move the store folder when only the remote has new commits (D-48) |
-| `kuma edit` | Pull and push before opening |
 | Two saves changed one thing | `kuma sync`: print both versions, then join with the answers and push (D-49) |
 | The joined files break a rule | `kuma sync --correct`: move the store folder to them without a push, and the save that corrects them pushes (D-51) |
 
@@ -104,7 +103,7 @@ Two raw files with one name that no item names are no question, because an answe
 - A version is not printed when its file holds a secret or hidden characters, or when that check did not run or read other bytes.
 - Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts for the lines that its question showed, but nothing that a machine forgot can come back.
 - When both machines forgot something in one file, each version is shown and kept without the lines that the other one forgot. When both versions are then the same, there is no question. When one machine forgot the whole page, only its deletion settles the question. An answer is also refused when its version holds the words of a forgotten line under another date or in a code block. Then choose the other version, or take the line out in a save and run `kuma sync` again.
-- When one machine holds the owner's yes and the other the no, the answer that stays becomes a [trailer](format.md#the-running-record) of the merge commit, unless a yes stays for one proposal of the item and a no for another. A yes stays when the joined file states the proposal, and otherwise a no. Where one of the three versions holds the same words on two dates, or the yes reworded the proposal, the answers to the questions that replace the line decide.
+- When one machine holds the owner's yes and the other the no, the answer that stays becomes a [trailer](format.md#what-a-commit-records) of the merge commit, unless a yes stays for one proposal of the item and a no for another. A yes stays when the joined file states the proposal, and otherwise a no. Where one of the three versions holds the same words on two dates, or the yes reworded the proposal, the answers to the questions that replace the line decide.
 
 ### Correcting joined files
 
@@ -146,8 +145,8 @@ Every command that saves or pulls first undoes such a move, and `kuma` also undo
 - A file of the move that is missing was deleted by somebody or by the move, or the move had not written it yet. These look the same on disk, so `kuma` lists every such file in `kuma/missing` in the git folder before it puts one back.
 - Then every file that the move touched goes back to the version of the branch, in the index and in the folder.
 - A save that names a file that its own undo set aside or found missing stops, because the file holds the last commit again and not what Claude wanted to save. When somebody deleted the file, Claude deletes it again and repeats the save. A missing file that changed again since the undo stops nothing.
-- A save of other files goes through. It and `kuma edit` name the missing files once.
-- Every save and `kuma edit` name the files in `kuma/aside/` until Claude has removed them.
+- A save of other files goes through. It names the missing files once.
+- Every save names the files in `kuma/aside/` until Claude has removed them.
 
 The lock is a lock of the operating system on `kuma-save.lock` in the git folder. The system releases it when the command ends, also when it is killed, so the file that stays blocks nothing.
 A git command that `kuma` started lives on when only `kuma` is killed. On Linux and macOS it holds the lock too when it changes the store, so the next command cannot undo a move that still runs.

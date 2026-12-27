@@ -8,25 +8,24 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 ### Added
 
 - `kuma init` creates a store with the default kinds, and `kuma use` points the settings at an existing one. Both install a pre-commit hook.
-- `kuma path` prints the path of the store, and `kuma edit` pulls and opens it in your editor.
+- `kuma path` prints the path of the store.
 - `kuma kinds` prints the kinds, `kuma new` creates an item from its template and names a page that has the same title or alias, and `kuma list` prints all items with their summaries.
 - `kuma new source --file <path>` copies a file of any type, up to 50 MiB, unchanged into the store, beside an item that names it.
 - `kuma new source --web-page <path>` keeps the text of a web page that Claude downloaded, without its code. A raised number stays apart, as in `10^6`.
 - A source item holds notes of Claude beside its raw file, and names the source that replaces it. A store made earlier needs revision 3 of the kind `source`, which `kuma kinds` reports.
-- `kuma save` prints each quote, date and number that the named source does not hold. It refuses nothing. Install `pdftotext` to compare PDF files too.
 - A dated line can end in `claimed`, which says that its source says so. It needs no answer and is never a fact.
 - `kuma save` refuses other words in a fact, such as a dated line, a decision or the purpose of a project, unless `--yes` names the file.
 - `kuma check` finds a link in the notes of a source that names no file (K027).
-- `kuma check` checks the items against Kuma's rules, and finds secrets, also in hidden files.
+- `kuma check` checks the items against Kuma's rules, and finds the keys and tokens of known services, also in hidden files.
 - `kuma check` finds hidden characters, which can carry an instruction that you do not see (K026). They refuse a page and only warn in a file that you handed over.
 - `kuma save` formats, checks and commits the named files, then pulls and pushes.
 - `kuma save --loosen` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one. Write `--loosen` for `--confirm` in the `ask` line of your Claude Code settings.
 - `kuma --help` shows the commands in groups, and the help of each command holds an example. `docs/commands.md` holds all of it.
-- `kuma save` and `kuma edit` join your saves with those on the remote, line by line where both changed one page, and check the result. A conflict changes and pushes nothing.
+- `kuma save` joins your saves with those on the remote, line by line where both changed one page, and checks the result. A conflict changes and pushes nothing.
 - `kuma sync` prints both versions of what two saves changed differently and what each machine did, and `--this <key>` or `--other <key>` keeps one. Allow `Bash(kuma sync *)` in Claude Code.
 - A new item that has the name of another machine's item gets the next free name. Its raw file and the links to it follow.
 - `kuma sync --correct` brings joined files that break a rule into the store, where Claude corrects them. The save that corrects them pushes.
-- `kuma save` records your answers to proposals, and which items a session used or missed. It refuses to turn a proposal into a fact, or to delete one, without an answer; "forget this" needs none.
+- `kuma save` records your answers to proposals. It refuses to turn a proposal into a fact, or to delete one, without an answer; "forget this" needs none.
 - `kuma save` asks for your yes to a new fact that Claude inferred or took from outside.
 - `kuma save` asks for your yes before a rejected or replaced item is current again.
 - A dated line takes an address such as `<https://example.com/page>` as its source.
@@ -41,18 +40,15 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` commits what it checked. It stops when another git command makes a commit meanwhile, or has a merge open.
 - Joining two saves loses no line in four rare cases, such as a page that was deleted and made again under its name.
 - `kuma check` finds text below a nested list in a history item (K021), and a link without a text in linked text (K028).
-- `kuma log` shows a proposal that goes over several lines.
 - A claim can name any topic page as its source, also one of a kind that you made.
 - `kuma new` writes every accented Latin letter plainly in a file name, such as `lukasz-skoda`.
 - `kuma use` refuses a folder without a git repository of its own, and one that `git worktree add` made.
 - `kuma list` refuses a kind or a status that does not exist, and names the ones that do.
-- `kuma` names the command to use when you type one of another program, such as `search`, `add` or `push`.
 - `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines; until then every save is refused.
 - A topic page explains its topic in text that links to its sources (K028), and Claude writes it without your answer. A store made earlier needs revision 2 of the kind `concept`, and every machine needs this `kuma` first.
 - A line that is no longer true moves to "Earlier" on the page of a person or a project. A store made earlier needs revision 2 of both kinds.
 - `kuma save` prints the lines beside a new one, and each source that left a topic page.
 - `kuma links` prints what points to an item and what it points to.
-- `kuma log` prints the running record, derived from the git history. It shows an answer only when the change of its commit agrees.
 - `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages with their summaries. It only counts items from outside that you have not confirmed.
 - A session starts with the newest saves of your other machines, or says why they can be missing.
 - A Claude Code plugin gives every session the memory and tells Claude how to use it. The README lists the permissions to add.

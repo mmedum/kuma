@@ -52,9 +52,9 @@ A store defines its own kinds: the owner can create, edit and delete them (D-04)
 `kuma init` copies these kinds into `kinds/`, each with a stamp that names the revision it came from.
 After that they are ordinary files of the store.
 `kuma` has no hidden built-in kind.
-It reports when a kind file differs from the default that its stamp names, and it never overwrites a kind file that the owner edited (D-05).
+`kuma kinds` reports when a kind file differs from the latest default, and it never overwrites a kind file that the owner edited (D-05).
 `kuma` never updates a kind by itself.
-`kuma kinds` reports a default that has a newer revision.
+It also reports a default that has a newer revision, but not whether the older copy was edited (D-59).
 
 | Kind | Folder | What it is |
 |---|---|---|
@@ -181,7 +181,7 @@ A dated line has one form everywhere, with the date first:
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
 - The source is one of four things: `owner`, `claude`, the path of a file that the store holds, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line names the path of that item.
-- The mark is `proposed`, `set-aside` or `claimed`. A save that removes one of the first two marks needs the owner's answer, unless the line keeps its words and gets another mark, named with `--yes`, `--no` or `--withdraw`; see [The running record](#the-running-record).
+- The mark is `proposed`, `set-aside` or `claimed`. A save that removes one of the first two marks needs the owner's answer, unless the line keeps its words and gets another mark, named with `--yes`, `--no` or `--withdraw`; see [What a commit records](#what-a-commit-records).
 - `claimed` means that the source says so (D-42). That source is a file in `sources/`, an address or a topic page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
 - On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23). A save that changes the state or the text comes after the save with the yes.
 
@@ -240,42 +240,28 @@ On the page of a person or a project, that section is "Earlier", and it takes th
 - When its section gets no new fact in that save, the move needs `--yes`, because it says that something is over. A line that stood before in a file that the save changes is not new, such as one that comes back from "Earlier". A line that also goes to another section, or to the same section of another file, only moved. The same holds for a line that moves to "Earlier" from any other section, or to that heading in another file.
 - `kuma save` prints the other lines of the section beside each new fact, claims and proposals too, so that Claude sees which of them the new one replaces.
 
-### The running record
+### What a commit records
 
-The running record lists the events of the store, one line per event:
+The git history holds every change of the store (D-24).
+Claude names what no change shows in options of `kuma save`, and `kuma save` writes them as trailers of the commit message:
 
-```text
-- YYYY-MM-DD | event | path
-```
-
-No file holds it: `kuma log` derives it from the git history of the store, with the author date of each commit (D-24).
-
-| Event | Comes from | Meaning |
+| Option | Trailer | Meaning |
 |---|---|---|
-| `added`, `changed`, `removed` | The diff | A file of the store, such as an item, a kind, `hot.md` or `.kuma.toml`, was added, changed or removed. |
-| `proposed` | The diff | An item or a line was added with `proposed`. |
-| `confirmed`, `rejected` | The diff, for the item that Claude names | The owner answered a proposed or set-aside line or item, or said yes to a new fact that the owner did not state or to other words of a fact. |
-| `withdrawn` | The diff, for the item that Claude names | Claude took back its own proposal, such as one that repeats another in other words. |
-| `erased` | The diff | The owner said "forget this": the commit adds a line to `erased.md`. The line of the record names `erased.md`, not what was forgotten. |
-| `used` | Claude | An answer relied on the item. |
-| `missed` | Claude | The owner pointed out something that Claude should have known. The line names the item that Claude creates after it. |
-| `checked` | Claude | A health check of the whole store is finished. In place of a path, the line names the commit that the check read. |
+| `--yes <item>` | `Yes: <item>` | The owner said yes to a proposed or set-aside line or item, to a new fact that the owner did not state, or to other words of a fact. |
+| `--no <item>` | `No: <item>` | The owner said no to a proposal. |
+| `--withdraw <item>` | `Withdraw: <item>` | Claude took back its own proposal, such as one that repeats another in other words. |
+| `--health-done <commit>` | `Checked: <commit>` | A health check of the whole store is finished. The line names the commit that the check read. |
 
-- The list of events is closed, and a line has no free note.
-- `kuma log` writes one line per item and event in each commit, and a `used` line at most once per item and day.
-- Claude names what no diff shows in options of `kuma save`: `--yes <item>` and `--no <item>` for the owner's answers, `--withdraw <item>` for a proposal that it takes back, `--used <item>` and `--missed <item>`, and `--health-done <commit>` for a finished health check. `kuma save` writes them as trailers of the commit message, such as `Used: people/jane-doe.md`.
 - `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact that the owner did not state, or changed words of a fact. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
 - On a commitment that stays, `kuma save` tells the answers apart by the added line with the same opening date and text. `--yes` needs the proposed state. `--no` and `--withdraw` need the exact line, with its state and source, that the file last held without a mark. `kuma save` reads that line from the git history, because the proposal can stand in its place in the last commit.
 - `kuma save` refuses a change that needs an answer and has none; see [What needs the owner's answer](#what-needs-the-owners-answer).
 - `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves for a proposal that repeats another in other words, or with another date or source, and for one that Claude rewords or finds wrong. A withdrawal counts as neither a yes nor a no.
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
-- A save with only `--used`, `--missed` and `--health-done` makes a commit without a change to a file.
+- A save with only `--health-done` makes a commit without a change to a file.
 - No option of `kuma save` other than `--loosen` starts with `--loosen`, so that the ask rule `Bash(kuma *--loosen*)` matches no other option.
 - The commit message is `Save <path>`, `Save N files` with the list of paths, or `Save the record` for a save in which no named file differs from the last commit after the formatting, followed by the trailers. The commit that [joins the saves of two sides](sync.md#joining-saves) is `Merge the saves of another machine`.
-- `kuma log` shows the trailers of a merge commit and no other event of it, because the commits that it joins hold the others.
-- `kuma log` shows an answer only when the diff of its commit holds something that it can be about, because anyone can write a trailer. For a merge commit, the diff against any of its parents counts, and the one against the last commit that they share, because a no that the merge keeps shows only there. This test is weaker than the one of `kuma save`, so that an answer that an earlier version accepted still shows, except an answer for a change that `kuma` does not read as a change of a fact or a proposal. A merge keeps the commits of both sides, so the trailers survive when both made the same change. An answer that both sides record counts twice; this is accepted.
 - `kuma save` checks the answers, and the pre-commit hook does not. A plain `git commit` by the owner is the owner's own answer and carries no trailer.
-- `kuma use` refuses a shallow clone, because the record needs the whole history.
+- `kuma use` refuses a shallow clone, because the answers stand in the whole history.
 
 ### What needs the owner's answer
 
@@ -385,8 +371,7 @@ The rest of replacement is planned; see [Status and replacement](plans/2026-12-2
 
 ## Forgetting and removing
 
-- A "forget this" commit adds a line to `erased.md`, so the running record shows one `erased` event, which names `erased.md` and not what was forgotten.
-- `kuma log` hides every path that a commit with an `erased` event deleted, in every event and trailer that names it. It hides them in every commit that does not descend from the "forget this", so a machine that did not know of it shows nothing either. A file that a later commit creates at the same path shows again. The record keeps those paths in the history, as it keeps the deleted text (D-14).
+- A "forget this" commit adds a line to `erased.md`, which names the topic and not what was forgotten. The names of the deleted files stay in the history, as the deleted text does (D-14).
 - The git history is not rewritten, and Kuma never forces a push (D-14). The deleted text stays readable in the history, on the host and on every clone. Removing it from the history is a manual step by the owner. After it, every other clone must be made again, because a clone with the old history brings the text back with its next push.
 - Deleting does not reach what a session already sent to the model's provider.
 

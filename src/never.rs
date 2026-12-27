@@ -12,7 +12,6 @@ use crate::betterleaks;
 use crate::check::hex;
 use crate::finding::{Finding, Rule, Severity};
 use crate::location::STORE_FILE;
-use crate::secrets;
 use crate::store;
 
 /// What a finding of one category does.
@@ -216,20 +215,6 @@ pub fn findings(
                 what: format!("a secret that the Betterleaks rule `{}` matches", hit.rule),
                 value: hit.value,
             });
-        }
-    }
-    for (index, text) in bodies.iter().enumerate() {
-        for (number, line) in text.lines().enumerate() {
-            if settings.secrets != Level::Off {
-                for value in secrets::passwords(line) {
-                    candidates.push(Candidate {
-                        text: index,
-                        line: number + 1,
-                        what: "a password".to_owned(),
-                        value: value.to_owned(),
-                    });
-                }
-            }
         }
     }
     let mut values = Values::default();

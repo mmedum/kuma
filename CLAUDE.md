@@ -88,7 +88,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 ## Items
 
 - `kinds/` holds the default kinds that `kuma init` copies into a store, and `kinds/README.md` defines the keys of a kind.
-  A default never changes once a store holds it: a change adds the next revision in `src/defaults.rs`.
+  A change to a default raises its revision, also in `src/defaults.rs`, because stores hold copies of the older one.
 - A path in a field is written from the store root, such as `people/jane-doe.md`.
   A link in a body is a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`.
 - The path of an item is its identity: never rename or move an item.
