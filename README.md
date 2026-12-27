@@ -56,14 +56,16 @@ git config --global user.email jane@example.com
 
 2. Install [betterleaks 2.0.3](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3), which finds keys and tokens before they are saved. Kuma accepts only this version.
    Download the file for your system, such as `darwin_arm64` for a Mac with an Apple chip, `linux_x64` or `windows_x64`.
-   Unpack it, and move the program `betterleaks` to the folder `.cargo/bin` in your home folder, where Rust also put `kuma`.
+   Unpack it, and move the program `betterleaks`, on Windows `betterleaks.exe`, to the folder `.cargo/bin` in your home folder, where Rust also put `kuma`. A file manager can hide that folder, because its name starts with a period.
+   When macOS blocks the program, allow it under Privacy & Security in the system settings.
    With `pdftotext` of [Poppler](https://poppler.freedesktop.org), which you can leave out, Kuma also compares notes with a PDF.
 
-3. Create your store, in `~/.local/share/kuma`, and check it. The check ends with "0 errors", or names a program that is missing:
+3. Create your store, in `~/.local/share/kuma`, and check it. The check ends with "0 errors", and the last command prints a version. When a program is missing, the message names it:
 
    ```sh
    kuma init
    kuma check
+   rumdl --version
    ```
 
 4. Install the plugin, which tells Claude how to use Kuma:
@@ -73,7 +75,7 @@ git config --global user.email jane@example.com
    claude plugin install kuma@kuma
    ```
 
-5. Add these lines to `~/.claude/settings.json`, the settings of Claude Code in your home folder. The file exists already: keep what it holds, and put the part `"permissions"` inside its outer braces. When it has such a part already, add the lines to its lists. They let Claude use the store from every folder without a question each time. When your store is in another folder, write its path in both places:
+5. Let Claude use the store from every folder without a question each time. Copy this block, and ask Claude Code to add it to `~/.claude/settings.json` and to keep what the file holds. Look at the change before you allow it:
 
    ```json
    {
@@ -99,12 +101,14 @@ git config --global user.email jane@example.com
    }
    ```
 
-   On Windows, add each `Bash` line a second time with `PowerShell`, such as `"PowerShell(kuma check *)"`. The `ask` line opens a dialog before Claude loosens the rules for passwords and keys. Do not allow `curl` here, because it can send your store to any address. Claude Code then asks before Claude downloads a web page.
+   On Windows, add each `Bash` line a second time with `PowerShell`, such as `"PowerShell(kuma check *)"`. The `ask` line opens a dialog before Claude loosens the rules for passwords and keys. Do not allow `curl` here, because it can send your store to any address.
 
 6. Start a new session, and tell Claude something worth keeping.
 
-When a [release of `kuma`](https://github.com/mmedum/kuma/releases) exists, you can do without Rust: download `kuma` there and rumdl from [its releases](https://github.com/rvben/rumdl/releases), and put both in a folder on your `PATH`. macOS and Windows warn about `kuma`, because it is not signed for them. On macOS, allow it under Privacy & Security in the system settings.
-`gh attestation verify <file> --repo mmedum/kuma` checks that the file comes from this repository.
+To keep the store in another folder, run `kuma init ~/brain` in step 3, and write `~/brain` for `~/.local/share/kuma` in both places of step 5.
+
+When a [release of `kuma`](https://github.com/mmedum/kuma/releases) exists, you can do without Rust: download `kuma` there and rumdl from [its releases](https://github.com/rvben/rumdl/releases), and put them and betterleaks in a folder on your `PATH`. macOS and Windows warn about `kuma`, because it is not signed for them.
+`gh attestation verify <file> --repo mmedum/kuma` checks that a downloaded file comes from this repository. Name the file as you downloaded it, before you unpack it.
 
 ## Backup and other machines
 
@@ -117,7 +121,7 @@ git remote add origin <address>
 git push --set-upstream origin HEAD
 ```
 
-From then on, each save goes there too. On another machine, do the steps above with this in the place of `kuma init`. In PowerShell, write `$HOME` for `~`:
+From then on, each save goes there too. Git must remember your login, because Kuma cannot ask for it. When a save does not get there, it stays on your machine, and the next save sends it. On another machine, do the steps above with this in the place of `kuma init`. In PowerShell, write `$HOME` for `~`:
 
 ```sh
 git clone --branch main <address> ~/.local/share/kuma
@@ -133,7 +137,7 @@ Cloud sessions of Claude Code do not reach the store, because it is on your mach
 - What Claude reads from the store goes to the provider of the model, such as Anthropic, like the rest of your session.
 - Kuma refuses the passwords and keys that it recognizes, and it does not recognize all of them.
 - "Forget this" deletes a text from the pages. The git history still holds it.
-- Once a day, a session asks GitHub whether a newer release exists. GitHub sees your network address, and nothing about your store. To turn that off, write the line `look_for_releases = false` into the file `~/.config/kuma/config.toml`, and create it when it does not exist.
+- Once a day, a session asks GitHub whether a newer release exists. GitHub sees your network address and your version of git, and nothing about your store. The same happens when you ask Claude whether Kuma is up to date. To turn the daily question off, write the line `look_for_releases = false` into the file `~/.config/kuma/config.toml`, and create it when it does not exist.
 
 [The security page](docs/security.md) lists the limits.
 
