@@ -94,7 +94,7 @@ enum Command {
     ///
     /// The store is a git repository. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
     ///
-    /// When later commands would not find the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
+    /// When neither the settings file nor the default leads to the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
     ///
     /// For a backup, or for a second machine, add an empty private repository as the remote with `git remote add origin <address>` in the store, and push once with `git push --set-upstream origin HEAD`. From then on, each save pushes.
     #[command(after_help = "Examples:\n  kuma init\n  kuma init ~/brain")]
