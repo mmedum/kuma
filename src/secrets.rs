@@ -38,7 +38,7 @@ static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
 )]
 static CLOSED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*([^\s"'`]{4,})(?:(["`])|(')(?:[^\p{L}\p{N}]|$))"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}]|\\[nrt])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*([^\s"'`]{4,})(?:(["`])|(')(?:[^\p{L}\p{N}]|$))"#,
     )
     .expect("a valid pattern")
 });
@@ -50,7 +50,7 @@ static CLOSED: LazyLock<Regex> = LazyLock::new(|| {
 )]
 static NESTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)(?:\\+["']\]?)?(?:\s*[:=]|\s+(?:is|er))\s*\\+["']([^\s"'`]{4,}?)\\+["']"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}]|\\[nrt])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)(?:\\+["']\]?)?(?:\s*[:=]|\s+(?:is|er))\s*\\+["']([^\s"'`]{4,}?)\\+["']"#,
     )
     .expect("a valid pattern")
 });
@@ -93,21 +93,20 @@ pub fn passwords(line: &str) -> Vec<&str> {
                 break;
             };
             from = cue.end();
-            let quote = captures
-                .get(3)
-                .or(captures.get(4))
-                .map(|quote| quote.as_str());
-            if quote.is_some_and(|quote| !is_inside(&line[..cue.start()], quote, word.as_str())) {
+            let is_closed = captures.get(3).or(captures.get(4)).is_some();
+            let before = &line[..cue.start()];
+            let is_address = ["?", "&", "&amp;"]
+                .iter()
+                .any(|mark| before.ends_with(mark));
+            let Some(value) = embedded(word.as_str(), is_closed, is_address) else {
                 continue;
-            }
-            let is_address = line[..cue.start()].ends_with(['?', '&']);
-            let value = embedded(word.as_str(), is_address);
+            };
             let counts = if cue.as_str().to_lowercase().starts_with("pin") {
                 (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
             } else {
                 // A sentence in a file of messages often ends in a word such as "read-only".
                 let is_sign = |c: char| {
-                    if quote.is_some() {
+                    if is_closed {
                         c.is_ascii_digit()
                     } else {
                         !c.is_alphabetic()
@@ -120,7 +119,7 @@ pub fn passwords(line: &str) -> Vec<&str> {
                         .all(|c| matches!(c, '*' | '.' | 'x' | 'X' | '•'))
             };
             // The patterns above can have found it with the backslash of the next quote.
-            if counts && !found.iter().any(|other| other.starts_with(value)) {
+            if counts && !found.iter().any(|other| other.contains(value)) {
                 found.push(value);
             }
         }
@@ -128,18 +127,13 @@ pub fn passwords(line: &str) -> Vec<&str> {
     found
 }
 
-/// Whether the text `before` a cue opens a quoted text that `quote` closes after `word`. A value such
-/// as `open("file")` has its quote after the cue.
-fn is_inside(before: &str, quote: &str, word: &str) -> bool {
-    let is_escaped = word.ends_with('\\');
-    let quotes = before.match_indices(quote);
-    let same = quotes.filter(|(at, _)| before[..*at].ends_with('\\') == is_escaped);
-    same.count() % 2 == 1
-}
-
-/// A value inside a quoted text, without the escape or the parameter that follows it. A
-/// placeholder in brackets, such as `{{password}}`, and a word in emphasis lose their marks.
-fn embedded(word: &str, is_address: bool) -> &str {
+/// A value inside a quoted text, without the escape or the parameter that follows it. `None` for
+/// code, such as `open("file")`, whose quote opens a text, and for a placeholder, such as
+/// `{{password}}`.
+fn embedded(word: &str, is_closed: bool, is_address: bool) -> Option<&str> {
+    if is_closed && word.ends_with(['(', '[', '{', '<', '=', ',', '+', '|', ':']) {
+        return None;
+    }
     let mut value = word;
     for escape in ["\\n", "\\r", "\\t"] {
         value = value.split(escape).next().unwrap_or(value);
@@ -147,15 +141,16 @@ fn embedded(word: &str, is_address: bool) -> &str {
     if is_address {
         value = value.split('&').next().unwrap_or(value);
     }
-    value = value.trim_end_matches('\\');
-    if value.starts_with(['*', '_', '[', '{', '(', '<', '$']) {
-        const MARKS: [char; 16] = [
-            '*', '_', '[', ']', '{', '}', '(', ')', '<', '>', '$', '.', ',', ':', ';', '!',
-        ];
-        value.trim_matches(MARKS)
-    } else {
-        value.trim_end_matches(['.', ',', ';', ':', '?', ')', ']', '}'])
-    }
+    let value = value
+        .trim_end_matches('\\')
+        .trim_start_matches(['*', '_'])
+        .trim_end_matches(['.', ',', ';', ':', '?', ')', ']', '}', '*', '_']);
+    let is_name = value.starts_with('$') && !value.contains(char::is_lowercase);
+    let is_placeholder = is_name
+        || ["{", "[", "(", "<", "${", "$(", "%("]
+            .iter()
+            .any(|mark| value.starts_with(mark));
+    (!is_placeholder).then_some(value)
 }
 
 /// A word without the end of its sentence and the emphasis around it, because no symbol of the
@@ -230,6 +225,20 @@ mod tests {
             (r#"{"a":"Password: hunter22\nBye","b":1}"#, vec!["hunter22"]),
             (r#"<a title="password: hunter22">x</a>"#, vec!["hunter22"]),
             (r#"<a title="pwd: hunter22"class="x">"#, vec!["hunter22"]),
+            (
+                r#"<p>A 5" screen</p><a title="password: hunter22">"#,
+                vec!["hunter22"],
+            ),
+            (
+                "<p>Don't</p><a title='password: hunter22'>",
+                vec!["hunter22"],
+            ),
+            (r#"password: hunter22",x"#, vec!["hunter22"]),
+            (
+                r#"{"a":"Hello\nPassword: hunter22","b":1}"#,
+                vec!["hunter22"],
+            ),
+            (r#"<a href="/?user=a&amp;pin=4821&amp;x=1">"#, vec!["4821"]),
             (r#"<a href="/?password=hunter22&x=1">"#, vec!["hunter22"]),
             (r#""password: hunter22"=1"#, vec!["hunter22"]),
             ("note='PIN: 4821',", vec!["4821"]),
@@ -293,6 +302,11 @@ mod tests {
             r#"{"m":"{\"password\":\"{{password}}\"}"}"#,
             r#"password = open("/run/secrets/db").read()"#,
             r#"password = base64("x")"#,
+            r#"{"m":"password: {{db_pw_1}}","x":1}"#,
+            r#"{"m":"password: ${DB_PASS_1}","x":1}"#,
+            r#"{"m":"password: $DB_PASS_1","x":1}"#,
+            r#"f"password={creds[0]}"+x"#,
+            r#"<a href="/?user=a&amp;password=reset&amp;x=1">"#,
             r#"x = "a"; password = file("${path.module}/x")"#,
             r#"<a href="https://x.example/?password=reset&x=1">"#,
         ] {
@@ -310,6 +324,7 @@ mod tests {
             ),
             // The backslash belongs to the quote, and the hash in `allowed` needs one form.
             (r#"\"password=a1b2\" twice"#, vec![r"a1b2\"]),
+            (r#"{"m": "password: **hunter22**"}"#, vec!["**hunter22**"]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");
         }

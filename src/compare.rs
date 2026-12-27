@@ -134,9 +134,8 @@ static GAP: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[[^\[\]]*\]|…|\.\.\.
 static DATE: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b\d{4}-\d{2}-\d{2}\b"));
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\d+(?:[.,'’\u{A0}\u{202F}]\d+)*"));
 static FIRST: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*1[.)]\s"));
-static BETWEEN_NUMBERS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\d)~~(\d)"));
 static ITEM_NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?m)^ *(?:-?(?:\d+|[A-Za-z]{1,12})\. )+"));
+    LazyLock::new(|| pattern(r"(?m)^[ -]*(?:-?(?:\d{1,3}|[A-Za-z]|[ivxlcdm]+|[IVXLCDM]+)\. )+"));
 static MARKER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(?:[-*+]|\d+[.)])\s+"));
 
 /// A paragraph or a list item, with the files that it names.
@@ -755,9 +754,9 @@ struct Said {
 
 impl Said {
     fn new(text: &str) -> Said {
-        // The copy of a web page has marks around struck text; a price that replaces another one
-        // can follow directly.
-        let text = &BETWEEN_NUMBERS.replace_all(text, "$1|$2").replace("~~", "");
+        // The copy of a web page has marks around struck text, and the text that replaces it can
+        // follow directly.
+        let text = &text.replace("~~", " ");
         let mut numbers: BTreeMap<String, Vec<BTreeSet<&'static str>>> = BTreeMap::new();
         let mut add = |mut number: Number| {
             if number.in_cell && number.units.is_empty() {
@@ -963,16 +962,26 @@ mod tests {
 
     #[test]
     fn reads_past_the_marks_in_the_copy_of_a_web_page() {
-        let source = "Price ~~100~~80 kr, was kr ~~120~~.\nOak | ~~40~~ | 30\n\
-                      1. No dogs in here\n2. a. No cats in here\n";
+        let source = "Price ~~100~~ kr, 80 kr, was kr ~~120~~.\nOak | ~~40~~ | 30\n\
+                      ~~30 days~~14 days notice until ~~3 March~~10 April 2026, ~~7~~5~~8~~\n\
+                      ~~200.~~90 kr\n\
+                      - 1. No dogs in here\n2. a. No cats in here\nDo you agree?\nNo. We accept.\n";
         for (line, wrong) in [
             ("- It was 100 kr", vec![]),
             ("- It is 80 kr", vec![]),
             ("- It was kr 120", vec![]),
             ("- Oak was 40 kr", vec![]),
-            ("- It was 10080 kr", vec!["10080 kr"]),
+            ("- It is 90 kr", vec![]),
+            ("- It was 20090 kr", vec!["20090 kr"]),
+            ("- \"14 days notice\" until 2026-04-10, and 5", vec![]),
+            ("- It was 758", vec!["758"]),
+            (
+                "- \"Do you agree? We accept\"",
+                vec!["\"Do you agree? We accept\""],
+            ),
             ("- \"No dogs in here. No cats in here\"", vec![]),
             ("- \"1. No dogs in here\"", vec![]),
+            ("- \"90 kr. No dogs in here\"", vec![]),
             (
                 "- \"No cats in here. No dogs in here\"",
                 vec!["\"No cats in here. No dogs in here\""],

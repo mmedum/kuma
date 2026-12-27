@@ -677,12 +677,20 @@ impl Writer {
         });
         let number = item.number("value").unwrap_or(*next);
         *next = number.saturating_add(if is_reversed { -1 } else { 1 });
-        Some(match item.written("type").or(element.written("type")) {
+        let forms = [item.written("type"), element.written("type")];
+        let form = forms.into_iter().flatten().find(|form| {
+            matches!(*form, "1" | "a" | "A" | "i" | "I")
+                || ["disc", "circle", "square"]
+                    .iter()
+                    .any(|mark| form.eq_ignore_ascii_case(mark))
+        });
+        Some(match form {
             Some("a") => letters(number),
             Some("A") => letters(number).to_uppercase(),
             Some("i") => roman(number),
             Some("I") => roman(number).to_uppercase(),
-            _ => number.to_string(),
+            Some("1") | None => number.to_string(),
+            Some(_) => return None,
         })
     }
 
@@ -1351,6 +1359,11 @@ mod tests {
                 "<ol reversed><div><li>Gold <li hidden>Ad</li><li>Silver<ul><li>x</ul></div>\n</ol>",
                 "2. Gold\n1. Silver\n  - x\n",
                 2,
+            ),
+            (
+                "<ol type=a><li type=foo>x<li type=Disc>y<li type=1>z</ol>",
+                "a. x\n- y\n3. z\n",
+                0,
             ),
             (
                 "<ol><li type=a>x<li>y<menu><li>z</menu></ol>",
