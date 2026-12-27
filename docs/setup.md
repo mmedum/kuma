@@ -42,8 +42,9 @@ git clone --branch main <address> ~/.local/share/kuma
 kuma use ~/.local/share/kuma
 ```
 
+Git must [remember your login](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) here too.
 A session starts with the newest saves from that repository, and each save joins them with yours.
-When the same thing was changed differently in two places, Claude asks you.
+When two saves contradict each other, Claude asks you.
 
 ## Keep the store in another folder
 
