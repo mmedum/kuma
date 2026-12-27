@@ -1,7 +1,7 @@
 # First build
 
 This plan holds the parts of the design in [the architecture](../architecture.md) that are not built yet.
-Each part moves into `docs/architecture.md`, `docs/format.md` or `docs/sync.md` in the change that builds it.
+Each part moves into `docs/architecture.md`, `docs/format.md`, `docs/sync.md` or `docs/security.md` in the change that builds it.
 
 ## Parts
 

@@ -21,7 +21,7 @@ In PowerShell, write `$HOME` for `~` in each command.
 
 ## Install betterleaks
 
-Run the command for your system. It puts the program into `~/.cargo/bin`, where Rust also puts `kuma`. Without Rust, write another folder on your `PATH` that exists.
+Run the command for your system. It puts the program into `~/.cargo/bin`, where Rust also puts `kuma`. Without Rust, write another existing folder on your `PATH` for `~/.cargo/bin`.
 
 Linux:
 
