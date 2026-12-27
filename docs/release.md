@@ -22,7 +22,11 @@ Every machine compares its number with the tags (D-52), so make no release tag b
    gh api repos/mmedum/kuma/immutable-releases --jq .enabled
    ```
 
-   The workflow cannot look this up itself. Without it, the release is published without a lock, and its number is used up.
+   They lock the files and the tag of each published release. The workflow cannot look this up itself, and without it the release has no lock and its number is used up. If it does not print `true`, turn the setting on:
+
+   ```sh
+   gh api --method PUT repos/mmedum/kuma/immutable-releases
+   ```
 
 6. Start the workflow on `main`. The command prints the address of the run, which ends with its number. Wait for the end, and merge nothing until then. The Mac tests take about 20 minutes:
 
@@ -30,6 +34,8 @@ Every machine compares its number with the tags (D-52), so make no release tag b
    gh workflow run release.yml --ref main -f publish=true
    gh run watch <run> --exit-status
    ```
+
+   A run without `-f publish=true` is a trial: it tests and builds everything, the Mac programs too, and publishes nothing.
 
 7. Check the release, install it, and check that `kuma version` prints the number and "No newer release exists.":
 
@@ -46,13 +52,3 @@ Every machine compares its number with the tags (D-52), so make no release tag b
 - When a workflow file on `main` changed during the run, start a new run too, because GitHub then refuses to publish the older commit.
 - In the job `publish`, look first with `gh release view v0.2.0 --repo mmedum/kuma`. A draft is not public, and a new run replaces it. A published release stays as it is.
 - A published release with a fault gets no other files. Make a release with a higher number.
-
-## The setting on GitHub
-
-Immutable releases lock the files and the tag of each published release. No file here can hold this setting. Turn it on once:
-
-```sh
-gh api --method PUT repos/mmedum/kuma/immutable-releases
-```
-
-A run without `-f publish=true` tests and builds everything, the Mac programs too, and publishes nothing.

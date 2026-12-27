@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-Kuma is a persistent memory that Claude keeps for one person.
-This repository holds only the `kuma` Rust program and its gates.
-The memory itself is a store: a separate private git repository that `kuma init` creates, found as the README describes.
+Kuma stores what a person tells Claude or hands over, and finds it again in a later session.
+This repository holds only the `kuma` Rust program, its plugin and its gates.
+What Kuma stores lies in a store: a separate private git repository that `kuma init` creates, found as `docs/architecture.md` describes.
 This repository holds nothing about any user: no names, paths, emails or items.
 
 `docs/architecture.md` is the design. Where the code and the design differ, ask the owner which one is right.

@@ -1,7 +1,7 @@
 # Kuma: architecture
 
-Kuma is a persistent memory that Claude keeps for one person, the owner.
-The memory is a set of markdown files in a git repository, called the store.
+Kuma stores what a person, the owner, tells Claude or hands over, and finds it again in a later session.
+It keeps this as markdown files in a git repository, called the store.
 The `kuma` program creates, checks and saves the items in the store.
 
 This document states what Kuma is and how it is built.
