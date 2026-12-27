@@ -109,7 +109,7 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
 const CLAIMED: &str = "claimed";
 
 /// The marks of a line and the values of `status` that wait for an answer.
-const WAITING: [&str; 2] = ["proposed", "set-aside"];
+pub(crate) const WAITING: [&str; 2] = ["proposed", "set-aside"];
 
 /// What stands for the `status` of an item in [`Version::waiting`]. A line has more parts.
 pub(crate) const STATUS: &str = "status";
@@ -423,6 +423,12 @@ impl Version {
             .iter()
             .map(|line| line.unmarked()[1..].to_vec())
             .collect()
+    }
+
+    /// Each line as its parts without the mark.
+    pub(crate) fn dated(&self) -> BTreeSet<Vec<String>> {
+        let lines = self.lines.iter();
+        lines.map(|line| line.unmarked().to_vec()).collect()
     }
 
     /// Each line that states a fact.

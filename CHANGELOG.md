@@ -39,6 +39,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma check <path>` reads the path from the store root, as `kuma save` and `kuma links` do.
 - `kuma save` takes only the files that you name: it refuses a deleted folder, and reads no pattern in a name.
 - `kuma save` commits what it checked. It stops when another git command makes a commit meanwhile, or has a merge open.
+- Joining two saves loses no line in four rare cases, such as a page that was deleted and made again under its name.
 - `kuma use` refuses a folder without a git repository of its own, and one that `git worktree add` made.
 - `kuma list` refuses a kind or a status that does not exist, and names the ones that do.
 - `kuma` names the command to use when you type one of another program, such as `search`, `add` or `push`.

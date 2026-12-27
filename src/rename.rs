@@ -18,7 +18,7 @@ use crate::settle;
 use crate::store::{self, Place};
 
 /// The message of the commit that gives the files their names.
-const MESSAGE: &str = "Give a file another name, because another machine took it first";
+pub(crate) const MESSAGE: &str = "Give a file another name, because another machine took it first";
 
 /// The old name of each file, with the new one.
 pub(crate) type Names = BTreeMap<PathBuf, PathBuf>;
@@ -27,18 +27,107 @@ pub(crate) type Names = BTreeMap<PathBuf, PathBuf>;
 /// a different file. Its raw file, its history items and every link follow, and a link that cannot
 /// follow stops the pull.
 pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
+    let mut known = follow(store, sides)?;
     let taken = clashes(store, sides)?;
     if taken.is_empty() {
-        return Ok(Names::new());
+        return Ok(known);
     }
     let kinds = kinds::load(&save::files_at(store, &sides.this, store::is_kind_file)?);
     let documents = documents(store, &sides.this, &kinds)?;
-    let names = names(store, sides, &documents, &taken)?;
+    let names = names(store, sides, &documents, &taken, Names::new())?;
     if names.is_empty() {
-        return Ok(names);
+        return Ok(known);
     }
-    let texts = relinked(&documents, &names)?;
-    refuse_unsaved(store, &kinds, &names, &texts)?;
+    rename(store, sides, (&kinds, &documents), &names, None)?;
+    known.extend(names);
+    Ok(known)
+}
+
+/// A commit that gave files another name.
+pub(crate) struct Renaming {
+    pub(crate) commit: String,
+    /// The commit whose files got the names, and the one that joined them, if any.
+    pub(crate) parents: Vec<String>,
+    pub(crate) names: Names,
+}
+
+/// The commits of `range` that gave files another name, the oldest first.
+pub(crate) fn renamings(store: &Path, range: &str) -> Result<Vec<Renaming>, Error> {
+    let log = save::git_ok(
+        store,
+        [
+            "log",
+            "--topo-order",
+            "--reverse",
+            "--no-color",
+            "--no-show-signature",
+            "--diff-merges=off",
+            "--format=%H%x00%P%x00%s%x00%b%x01",
+            range,
+        ],
+    )?;
+    let read = |entry: &str| {
+        let mut parts = entry.trim_start().split('\0');
+        let (commit, parents, subject) = (parts.next()?, parts.next()?, parts.next()?);
+        let pairs = parts
+            .next()?
+            .lines()
+            .filter_map(|line| line.split_once('\t'));
+        let names: Names = pairs.map(|(old, new)| (old.into(), new.into())).collect();
+        (subject == MESSAGE && !names.is_empty()).then(|| Renaming {
+            commit: commit.to_owned(),
+            parents: parents.split(' ').map(str::to_owned).collect(),
+            names,
+        })
+    };
+    Ok(log.split('\u{1}').filter_map(read).collect())
+}
+
+/// Joins this side with each commit that gave files of this side another name and that the remote
+/// holds already, because the folder did not move after the push. An edit since then goes to the
+/// file under its new name, and not to the one of the other machine.
+fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
+    let range = format!("{}..{}", sides.ancestor, sides.other);
+    let mut known = Names::new();
+    for renaming in renamings(store, &range)? {
+        // The names were given on top of the last commit that this side shares with the remote.
+        if renaming.parents[0] != sides.ancestor {
+            continue;
+        }
+        let here = pull::listing(store, &sides.this)?;
+        // A file of this side can have one of the new names meanwhile, so it gets another one.
+        let given = renaming.names;
+        let taken = given.values().filter(|new| here.contains(*new)).cloned();
+        for (taken, given, with) in [
+            (taken.collect(), Names::new(), None),
+            (BTreeSet::new(), given, Some(renaming.commit.as_str())),
+        ] {
+            if taken.is_empty() && given.is_empty() {
+                continue;
+            }
+            let kinds = kinds::load(&save::files_at(store, &sides.this, store::is_kind_file)?);
+            let documents = documents(store, &sides.this, &kinds)?;
+            let names = names(store, sides, &documents, &taken, given)?;
+            rename(store, sides, (&kinds, &documents), &names, with)?;
+            // This side can have deleted the file meanwhile.
+            known.extend(names.into_iter().filter(|(old, _)| here.contains(old)));
+        }
+        sides.ancestor = renaming.commit;
+    }
+    Ok(known)
+}
+
+/// Puts a commit on this side that gives the files their `names`, and joins `with` when that
+/// commit gave them the same ones.
+fn rename(
+    store: &Path,
+    sides: &mut Sides,
+    (kinds, documents): (&Kinds, &[Document]),
+    names: &Names,
+    with: Option<&str>,
+) -> Result<(), Stop> {
+    let texts = relinked(documents, names)?;
+    refuse_unsaved(store, kinds, names, &texts)?;
     let mut files: BTreeMap<&PathBuf, Option<Vec<u8>>> = BTreeMap::new();
     for (path, bytes) in save::files_at(store, &sides.this, |path| names.contains_key(path))? {
         if let Some((old, new)) = names.get_key_value(&path) {
@@ -51,12 +140,20 @@ pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
     }
     let files: Vec<_> = files.into_iter().collect();
     let tree = settle::write_tree(store, &sides.this, &files)?;
-    let commit = save::git_ok(
-        store,
-        ["commit-tree", &tree, "-p", &sides.this, "-m", MESSAGE],
-    )?;
-    commit.trim().clone_into(&mut sides.this);
-    Ok(names)
+    // The names stand in the message, because git only guesses which file became which.
+    let pair = |(old, new): (&PathBuf, &PathBuf)| format!("{}\t{}", old.display(), new.display());
+    let pairs: Vec<String> = names.iter().map(pair).collect();
+    let pairs = pairs.join("\n");
+    let mut command = save::git_command(store);
+    command.args(["commit-tree", &tree, "-p", &sides.this, "-F", "-"]);
+    command.args(with.iter().flat_map(|commit| ["-p", commit]));
+    // A command line has a limit that many names pass.
+    let commit = save::with_input(&mut command, format!("{MESSAGE}\n\n{pairs}\n").as_bytes())?;
+    pull::succeed("git commit-tree", &commit)?;
+    save::text(&commit.stdout)
+        .trim()
+        .clone_into(&mut sides.this);
+    Ok(())
 }
 
 /// The files that both sides added under one name with another content.
@@ -113,12 +210,13 @@ fn raw_of(document: &Document) -> Option<PathBuf> {
 
 /// A free name for each file in `taken` that is an item or the raw file of one. An item and its raw
 /// file get the same number, as `kuma new` gives them. A history item is named after its page, so it
-/// follows the page.
+/// follows the page, also one of the files that have a `given` name.
 fn names(
     store: &Path,
     sides: &Sides,
     documents: &[Document],
     taken: &BTreeSet<PathBuf>,
+    given: Names,
 ) -> Result<Names, Error> {
     let old = pull::listing(store, &sides.ancestor)?;
     let mut used = pull::listing(store, &sides.this)?;
@@ -141,6 +239,7 @@ fn names(
         }
     }
     used.extend(old);
+    used.extend(given.values().cloned());
     used.extend(pull::listing(store, &sides.other)?);
     // The first numbers from `from` on that nobody holds, also in no file that no save took.
     let mut free = |stems: &[(PathBuf, String)], from: usize| -> Vec<PathBuf> {
@@ -160,7 +259,7 @@ fn names(
             number += 1;
         }
     };
-    let mut names = Names::new();
+    let mut names = given;
     for mut group in groups {
         // Two items can name one raw file.
         group.retain(|path| !names.contains_key(path));
@@ -180,7 +279,9 @@ fn names(
             continue;
         };
         let new_page = names.get(Path::new(page));
-        if new_page.is_none() && !taken.contains(&document.path) {
+        if names.contains_key(&document.path)
+            || (new_page.is_none() && !taken.contains(&document.path))
+        {
             continue;
         }
         let page = new_page.map_or_else(|| page.to_owned(), |page| page.display().to_string());

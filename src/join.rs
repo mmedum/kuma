@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::answers::WAITING;
 use crate::body;
 use crate::front_matter;
 use crate::kind::is_date;
@@ -87,11 +88,16 @@ pub(crate) fn join(ancestor: &str, this: &str, other: &str, rules: &mut Rules) -
     }
     text.push_str("---\n");
     let taken = taken(&ancestor, &this, &other);
+    let is_fact = |(_, line): &&(&str, &str)| !is_waiting(line);
+    let facts: Vec<(&str, &str)> = taken.iter().filter(is_fact).copied().collect();
     for name in order(&this.sections, &other.sections) {
         let section = |page: &Page| find(&page.sections, name).cloned();
         let sides = (section(&ancestor), section(&this), section(&other));
-        let section =
-            changed(sides.clone()).unwrap_or_else(|| join_section(sides, name, &taken, rules));
+        // A line that both took away can stand here in other words of one side. The answers of the
+        // owner decide about a proposal.
+        let section = changed(sides.clone())
+            .filter(|_| !is_disputed(&sides, name, &facts))
+            .unwrap_or_else(|| join_section(sides, name, &taken, rules));
         for part in section.iter().flat_map(|s| [&s.heading, &s.text]) {
             if !part.is_empty() {
                 text.push('\n');
@@ -101,6 +107,31 @@ pub(crate) fn join(ancestor: &str, this: &str, other: &str, rules: &mut Rules) -
         }
     }
     Some(text)
+}
+
+/// Whether the line is a proposal, about which the answers of the owner decide.
+fn is_waiting(line: &str) -> bool {
+    let end = line.rsplit_once('|').map(|(_, end)| end.trim());
+    end.is_some_and(|end| WAITING.contains(&end))
+}
+
+/// Whether a side has a line in this section that can stand for one that both took away.
+fn is_disputed(
+    (ancestor, this, other): &(Option<Section>, Option<Section>, Option<Section>),
+    name: &str,
+    taken: &[(&str, &str)],
+) -> bool {
+    let items = |section: &Option<Section>| {
+        let items = section.as_ref().map(|section| section.items.clone());
+        let mut items = items.unwrap_or(Some(Vec::new()))?;
+        items.retain(|line| !is_waiting(line));
+        Some(items)
+    };
+    let (Some(old), Some(mine), Some(theirs)) = (items(ancestor), items(this), items(other)) else {
+        return false;
+    };
+    let [mine, theirs] = [mine, theirs].map(|side| disputed(&old, &side, name, taken).0);
+    mine != theirs
 }
 
 /// The version of a part that takes the change of each side. The outer `None` means that both
@@ -192,6 +223,10 @@ fn join_section(
         }
     }
     let joined = join_items(&old, &mine, &theirs, (rules.order)(name));
+    // The version that stayed can be the one without the section.
+    if joined.is_empty() && (this.is_none() || other.is_none()) {
+        return None;
+    }
     Some(Section {
         heading: this.or(other)?.heading,
         text: joined.join("\n"),
@@ -230,7 +265,8 @@ fn taken<'a>(ancestor: &'a Page, this: &Page, other: &Page) -> Vec<(&'a str, &'a
 /// sides took away, and the lines that they stand for. Nothing in the text says which one does, so
 /// a line counts that has the same date or at least half of the words, and without such a line every
 /// new one that is not like another line that both took away. For a line of another section, which
-/// can have moved, the words count.
+/// can have moved, more than half of the words count, unless the new line is at least as much like
+/// one that only this side took away here.
 fn disputed<'a>(
     old: &[String],
     side: &[String],
@@ -255,9 +291,17 @@ fn disputed<'a>(
         }
         add(line, like);
     }
+    let is_own = |line: &&String| {
+        count(side, line) < count(old, line) && !here.iter().any(|(_, taken)| taken == line)
+    };
+    let own: Vec<&String> = old.iter().filter(is_own).collect();
     for (_, line) in &elsewhere {
         // A line that moved word for word is the old version.
-        let is_like = |new: &&&String| new.as_str() != *line && has_like_words(line, new);
+        let is_like = |new: &&&String| {
+            let (shared, all) = shared_words(line, new);
+            let is_other = |own: &&String| shared_words(own, new).0 >= shared;
+            new.as_str() != *line && 2 * shared > all && !own.iter().any(is_other)
+        };
         add(line, new.iter().filter(is_like).collect());
     }
     (disputed, replaced)
@@ -269,6 +313,12 @@ fn has_same_date(one: &str, two: &str) -> bool {
 
 /// Whether two lines share at least half of the words of the shorter one.
 fn has_like_words(one: &str, two: &str) -> bool {
+    let (shared, all) = shared_words(one, two);
+    shared > 0 && 2 * shared >= all
+}
+
+/// How many words two lines share, and how many the shorter one has.
+fn shared_words(one: &str, two: &str) -> (usize, usize) {
     let words = |line: &str| -> BTreeSet<String> {
         // The source is the same on many lines, and so is the state of a commitment.
         let mut columns = line.split('|').map(str::trim).skip(1);
@@ -290,7 +340,7 @@ fn has_like_words(one: &str, two: &str) -> bool {
     };
     let (first, second) = (words(one), words(two));
     let shared = first.intersection(&second).count();
-    shared > 0 && 2 * shared >= first.len().min(second.len())
+    (shared, first.len().min(second.len()))
 }
 
 /// Joins the lines of a list, each with the count that the changes of both sides give.
@@ -477,6 +527,48 @@ mod tests {
         for (this, other) in [(&this, &other), (&other, &this)] {
             let (text, asked) = joined(BASE, this, other, Side::This).unwrap();
             assert_eq!((&text, asked), (&result, Vec::new()), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_both_took_away_is_a_question_in_a_section_of_one_side() {
+        const OAK: &str = "- 2026-12-05 | Oak | owner\n";
+        let gone = with(&[(OAK, "")]);
+        for line in ["- 2026-12-05 | Oak wood | owner", "- Oak was proposed"] {
+            let moved = format!("{gone}\n## Earlier\n\n{line}\n");
+            for (side, result) in [(Side::This, &gone), (Side::Other, &moved)] {
+                let (text, asked) = joined(BASE, &gone, &moved, side).unwrap();
+                assert_eq!(asked.len(), 1, "{line}: {asked:?}");
+                assert_eq!(&text, result, "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_that_has_an_old_version_here_does_not_stand_for_one_of_another_section() {
+        let base = |agreed: &str, entry: &str| {
+            let text = with(&[("- 2026-12-05 | Oak | owner", agreed)]);
+            format!("{text}\n{entry}")
+        };
+        let roof = "- 2026-12-05 | The roof of the shed is green. | owner";
+        let start = base(
+            roof,
+            "- 2026-12-07 | The door of the shed is green. | owner\n",
+        );
+        let gone = base(
+            "",
+            "- 2026-12-07 | The door of the shed is green. | owner\n",
+        )
+        .replace("\n\n\n", "\n\n");
+        for entry in [
+            "- 2026-12-07 | The door of the shed is red. | owner\n",
+            "- 2026-12-08 | The neighbor of Jane is ill. | owner\n- 2026-12-07 | The door of the shed is green. | owner\n",
+        ] {
+            let edited = base("", entry).replace("\n\n\n", "\n\n");
+            for (this, other) in [(&gone, &edited), (&edited, &gone)] {
+                let (text, asked) = joined(&start, this, other, Side::This).unwrap();
+                assert_eq!((&text, asked), (&edited, Vec::new()), "{entry}");
+            }
         }
     }
 
