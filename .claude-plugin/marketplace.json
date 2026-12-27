@@ -1,6 +1,6 @@
 {
   "name": "kuma",
-  "description": "The Claude Code plugin of Kuma, a persistent memory that Claude keeps for one person.",
+  "description": "The Claude Code plugin of Kuma, which stores what you tell Claude and finds it again.",
   "owner": {
     "name": "mmedum"
   },
