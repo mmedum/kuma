@@ -94,9 +94,9 @@ You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tel
 
 6. Start a new session, and tell Claude something worth keeping.
 
-## Backup and sync
+## Backup
 
-One store can serve all your machines, and a private repository in the middle keeps them in step. It is also your backup.
+The store stays on your machine until you connect it to a repository somewhere else.
 Create an empty **private** repository, for example on GitHub, and send the store there once:
 
 ```sh
@@ -105,15 +105,6 @@ git -C "$(kuma path)" push --set-upstream origin HEAD
 ```
 
 From then on, each save goes there too. Git must [remember your login](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) for that.
-
-On each other machine, do the setup with these commands in the place of `kuma init`:
-
-```sh
-git clone --branch main <address> ~/.local/share/kuma
-kuma use ~/.local/share/kuma
-```
-
-A session starts with what your other machines saved, and a save joins their changes with yours. When two machines changed the same thing differently, Claude asks you.
 
 ## What is private
 
@@ -127,7 +118,7 @@ A session starts with what your other machines saved, and a save joins their cha
 
 ## Learn more
 
-- [Setup](docs/setup.md): other systems, another folder, and the way without Rust.
+- [Setup](docs/setup.md): notes for each system, a store that exists, another folder, and the way without Rust.
 - [Commands](docs/commands.md): every command, with its options and examples.
 - [Architecture](docs/architecture.md) and [decisions](docs/decisions.md): how Kuma works, and why.
 - [Kinds](kinds/README.md): how to change the kinds of pages, or add your own.

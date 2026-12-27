@@ -33,6 +33,18 @@ The `ask` line opens a dialog before Claude loosens the rules for passwords and 
 Do not allow `curl` there, because it can send your store to any address.
 On Windows, add each `Bash` line a second time with `PowerShell`, such as `"PowerShell(kuma check *)"`.
 
+## Use a store that exists
+
+When your store is already in a private repository, clone it in step 3 in the place of `kuma init`:
+
+```sh
+git clone --branch main <address> ~/.local/share/kuma
+kuma use ~/.local/share/kuma
+```
+
+A session starts with the newest saves from that repository, and each save joins them with yours.
+When the same thing was changed differently in two places, Claude asks you.
+
 ## Keep the store in another folder
 
 Run `kuma init ~/brain` in step 3. In the permission block, write `~/brain` for `~/.local/share/kuma`.
