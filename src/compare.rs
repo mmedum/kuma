@@ -3,6 +3,7 @@
 //! It finds a word or a number that a model copied wrong. It cannot find a wrong meaning, so what
 //! it prints is a hint and refuses nothing.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -133,6 +134,9 @@ static GAP: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[[^\[\]]*\]|…|\.\.\.
 static DATE: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b\d{4}-\d{2}-\d{2}\b"));
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\d+(?:[.,'’\u{A0}\u{202F}]\d+)*"));
 static FIRST: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*1[.)]\s"));
+static BETWEEN_NUMBERS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\d)~~(\d)"));
+static ITEM_NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?m)^ *(?:-?(?:\d+|[A-Za-z]{1,12})\. )+"));
 static MARKER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(?:[-*+]|\d+[.)])\s+"));
 
 /// A paragraph or a list item, with the files that it names.
@@ -742,6 +746,8 @@ fn squeezed(text: &str) -> Squeezed {
 /// What a source says, in the forms that a claim is compared with.
 struct Said {
     squeezed: Squeezed,
+    /// The same without the numbers of list items, because a quote can leave them out.
+    unnumbered: Option<Squeezed>,
     words: Vec<String>,
     /// The units of each time that a value stands in the text.
     numbers: BTreeMap<String, Vec<BTreeSet<&'static str>>>,
@@ -749,6 +755,9 @@ struct Said {
 
 impl Said {
     fn new(text: &str) -> Said {
+        // The copy of a web page has marks around struck text; a price that replaces another one
+        // can follow directly.
+        let text = &BETWEEN_NUMBERS.replace_all(text, "$1|$2").replace("~~", "");
         let mut numbers: BTreeMap<String, Vec<BTreeSet<&'static str>>> = BTreeMap::new();
         let mut add = |mut number: Number| {
             if number.in_cell && number.units.is_empty() {
@@ -784,6 +793,10 @@ impl Said {
         }
         Said {
             squeezed: squeezed(text),
+            unnumbered: match ITEM_NUMBER.replace_all(text, "") {
+                Cow::Borrowed(_) => None,
+                Cow::Owned(text) => Some(squeezed(&text)),
+            },
             words: words(text),
             numbers,
         }
@@ -803,9 +816,14 @@ impl Said {
 
     /// Whether the letters stand in the text from the start of a word to the end of one.
     fn holds_words(&self, part: &str) -> bool {
-        let Squeezed { text, starts, ends } = &self.squeezed;
-        text.match_indices(part)
-            .any(|(at, _)| starts.contains(&at) && ends.contains(&(at + part.len())))
+        let forms = [Some(&self.squeezed), self.unnumbered.as_ref()];
+        forms
+            .into_iter()
+            .flatten()
+            .any(|Squeezed { text, starts, ends }| {
+                text.match_indices(part)
+                    .any(|(at, _)| starts.contains(&at) && ends.contains(&(at + part.len())))
+            })
     }
 
     /// Whether the date stands in the text in any common form, such as "23. december 2026".
@@ -938,6 +956,27 @@ mod tests {
             ("| Mills | sources/2026-12-24-a.txt | 3 |", vec![]),
             ("- See [the mills][1] and <https://example.com/77>", vec![]),
             ("7. A list of the mills", vec![]),
+        ] {
+            assert_eq!(missing(source, line), wrong, "{line}");
+        }
+    }
+
+    #[test]
+    fn reads_past_the_marks_in_the_copy_of_a_web_page() {
+        let source = "Price ~~100~~80 kr, was kr ~~120~~.\nOak | ~~40~~ | 30\n\
+                      1. No dogs in here\n2. a. No cats in here\n";
+        for (line, wrong) in [
+            ("- It was 100 kr", vec![]),
+            ("- It is 80 kr", vec![]),
+            ("- It was kr 120", vec![]),
+            ("- Oak was 40 kr", vec![]),
+            ("- It was 10080 kr", vec!["10080 kr"]),
+            ("- \"No dogs in here. No cats in here\"", vec![]),
+            ("- \"1. No dogs in here\"", vec![]),
+            (
+                "- \"No cats in here. No dogs in here\"",
+                vec!["\"No cats in here. No dogs in here\""],
+            ),
         ] {
             assert_eq!(missing(source, line), wrong, "{line}");
         }

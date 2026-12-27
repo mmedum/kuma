@@ -576,6 +576,8 @@ struct Writer {
     numbers: HashMap<usize, i64>,
     /// Where the mark of a list item ends, until the line has other text.
     mark: Option<usize>,
+    /// For each open list item, where it starts, and the mark of the item around it.
+    items: Vec<(usize, Option<usize>)>,
     /// Whether the text at the end is in [`STRUCK`] marks that are still open.
     is_struck: bool,
 }
@@ -620,7 +622,10 @@ impl Writer {
                     if let Some(element) = &node.element {
                         let style = Style::of(element);
                         inside = around.within(element, &style, nodes, at);
-                        let number = if element.name() == "li" && !inside.gone {
+                        let is_counted = element.name() == "li"
+                            && inside.content == Content::Text
+                            && !inside.gone;
+                        let number = if is_counted {
                             inside
                                 .numbered
                                 .and_then(|list| self.number(nodes, list, element))
@@ -663,12 +668,8 @@ impl Writer {
         let is_reversed = element.value("reversed").is_some();
         let next = self.numbers.entry(list).or_insert_with(|| {
             element.number("start").unwrap_or_else(|| {
-                let items = nodes[list].children.iter().filter(|child| {
-                    let child = nodes[**child].element.as_ref();
-                    child.is_some_and(|child| child.name() == "li")
-                });
                 if is_reversed {
-                    i64::try_from(items.count()).unwrap_or(1)
+                    items_of(nodes, list)
                 } else {
                     1
                 }
@@ -676,7 +677,7 @@ impl Writer {
         });
         let number = item.number("value").unwrap_or(*next);
         *next = number.saturating_add(if is_reversed { -1 } else { 1 });
-        Some(match element.written("type") {
+        Some(match item.written("type").or(element.written("type")) {
             Some("a") => letters(number),
             Some("A") => letters(number).to_uppercase(),
             Some("i") => roman(number),
@@ -693,7 +694,8 @@ impl Writer {
             // A soft hyphen shows only where a line breaks, and a search for the word misses it.
             for c in text.chars().filter(|c| *c != '\u{AD}') {
                 let is_space = matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{0C}');
-                if !is_space && !around.struck {
+                // In a `pre`, each line has marks of its own.
+                if (!is_space && !around.struck) || (around.pre && c == '\n') {
                     self.end_struck();
                 }
                 self.keep_apart(c);
@@ -738,6 +740,7 @@ impl Writer {
         match element.name() {
             "li" => {
                 self.line();
+                self.items.push((self.out.len(), self.mark));
                 let waits = self.waits();
                 if !waits {
                     self.out
@@ -826,11 +829,11 @@ impl Writer {
     fn leave(&mut self, name: &str, lists: usize, block: bool) {
         match name {
             "li" => {
-                if self.waits() {
-                    // The mark of the item goes, and not what stands before its cell.
-                    let line = self.out.rfind('\n').map_or(0, |at| at + 1);
-                    let cell = self.cells.last().map_or(0, |cell| cell.start);
-                    self.cut(line.max(cell));
+                let item = self.items.pop();
+                if let Some((start, mark)) = item.filter(|_| self.waits()) {
+                    // The item is empty, and the one around it can still get text.
+                    self.cut(start);
+                    self.mark = mark;
                 } else {
                     self.line();
                 }
@@ -909,6 +912,23 @@ impl Writer {
             self.out.push('\n');
         }
     }
+}
+
+/// How many items a list numbers: those that a browser shows, whose closest list it is.
+fn items_of(nodes: &[Node], list: usize) -> i64 {
+    let mut count = 0;
+    let mut inside: Vec<usize> = nodes[list].children.clone();
+    while let Some(at) = inside.pop() {
+        if let Some(element) = &nodes[at].element {
+            let around = Around::default().within(element, &Style::of(element), nodes, at);
+            if around.gone || around.content == Content::Code || around.lists > 0 {
+                continue;
+            }
+            count += i64::from(element.name() == "li");
+        }
+        inside.extend(&nodes[at].children);
+    }
+    count
 }
 
 /// A number as the letters of a list: a to z, then aa.
@@ -1180,6 +1200,11 @@ mod tests {
                 0,
             ),
             (
+                "<math><mover><mn>10</mn><mn>6</mn></mover></math>, <math><munder><mn>12</mn><mn>3</mn></munder></math>",
+                "10^6, 12_3\n",
+                0,
+            ),
+            (
                 "<math><msubsup><mn>10</mn><mn>2</mn><mn>3</mn></msubsup></math>, \
                  <math><mmultiscripts><mn>10</mn><mn>6</mn><none/></mmultiscripts></math>, \
                  <math><mn>5</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></math>, \
@@ -1268,6 +1293,16 @@ mod tests {
                 0,
             ),
             (
+                "<pre><del>You may cancel\nwithin 14 days</del>\nNo refund</pre>",
+                "~~You may cancel~~\n~~within 14 days~~\nNo refund\n",
+                0,
+            ),
+            (
+                "<body style='visibility:hidden'><s style='visibility:visible'>end",
+                "~~end~~\n",
+                0,
+            ),
+            (
                 "<table><tr><td><s>40</s><td>50</table><ul><li><del>No dogs</del></ul><pre><s>a  b\n</s>c</pre>",
                 "~~40~~ | 50\n\n- ~~No dogs~~\n\n~~a  b~~\nc\n",
                 0,
@@ -1306,6 +1341,41 @@ mod tests {
                 "3. c\n\nd\n",
                 2,
             ),
+            // What a template holds shows nowhere, and `reversed` counts what the list numbers.
+            (
+                "<ol><template><li>{{row}}</template><li>x<template><li>y</template><li>z</ol>",
+                "1. x\n2. z\n",
+                0,
+            ),
+            (
+                "<ol reversed><div><li>Gold <li hidden>Ad</li><li>Silver<ul><li>x</ul></div>\n</ol>",
+                "2. Gold\n1. Silver\n  - x\n",
+                2,
+            ),
+            (
+                "<ol><li type=a>x<li>y<menu><li>z</menu></ol>",
+                "a. x\n2. y\n  - z\n",
+                0,
+            ),
+            // An empty item in an item leaves the outer one its mark.
+            (
+                "<ul><li><table><tr><td></td><td><ul><li></li></ul></td></tr></table>Text</ul>",
+                "- Text\n",
+                0,
+            ),
+            (
+                "<ol><li><ol><li></li><li>x</li></ol></li><li>b</ol>",
+                "1. 2. x\n2. b\n",
+                0,
+            ),
+            // The ends of each form, and what stands around a number.
+            (
+                "<ol type=a start=0><li>x</ol><ol type=i start=0><li>x</ol><ol type=i start=3999><li>x</ol>\
+                 <ol start=' 5px'><li>x</ol><ol start=9223372036854775807><li>x<li>y</ol><ol start=x><li>x</ol>",
+                "0. x\n\n0. x\n\nmmmcmxcix. x\n\n5. x\n\n\
+                 9223372036854775807. x\n9223372036854775807. y\n\n1. x\n",
+                0,
+            ),
             // Text as long as the mark of the empty item before it.
             ("<ul><li></li>ab<p>c</p></ul>", "ab\n\nc\n", 0),
             // A line of a person that looks like the mark of an item is none.
@@ -1316,9 +1386,9 @@ mod tests {
     #[test]
     fn leaves_out_the_hyphens_that_a_person_does_not_see() {
         assert_pages(&[(
-            "<p>energi&shy;politik</p><pre>a&shy;b</pre>",
+            "<p>energi&shy;politik</p><pre>a&shy;b</pre><p hidden>a&shy;b",
             "energipolitik\n\nab\n",
-            0,
+            3,
         )]);
     }
 
@@ -1332,6 +1402,11 @@ mod tests {
         let wide = (0..3000).fold(String::new(), |all, n| all + &format!(" a{n}"));
         let many = format!("<p><b{wide}>{}", "<p>x".repeat(3000));
         assert_eq!(read_within(many, minute), None);
+        // The limit is 2 million parts, and each paragraph here has 1,003.
+        let thousand = (0..1000).fold(String::new(), |all, n| all + &format!(" a{n}"));
+        let page = |paragraphs| format!("<p><b{thousand}>{}", "<p>x".repeat(paragraphs));
+        assert!(read_within(page(1990), minute).is_some());
+        assert_eq!(read_within(page(2000), minute), None);
         // Each row is one cell longer than the one above.
         let rows = format!("<table>{}", "<tr><td rowspan=0>1".repeat(10_000));
         assert_eq!(read_within(rows, minute), None);

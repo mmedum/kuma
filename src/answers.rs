@@ -1094,7 +1094,10 @@ const BOTH: &str = "a proposal and the words of a fact go away in one save, and 
 const REWORDED: &str = "the change takes away or changes the words of a fact, or adds words to one; name the owner's yes with --yes, or put the words back and add what is new as a line of its own. When the words moved, name the other file in the save too";
 
 /// The message for a fact that is said to be over while nothing takes its place.
-const OVER: &str = "a line moves to the section for what is no longer true, and no new line takes its place; add that line, or name the owner's yes with --yes. The line left";
+const OVER: &str = "a line moves to the section for what is no longer true, and no new line takes its place; add that line, or name the owner's yes with --yes";
+
+/// What stands in a message before the names of the sections that lost a line.
+pub(crate) const LEFT_SECTIONS: &str = ". The line left ";
 
 /// What to do about a change that needs an answer and has none.
 fn missing(change: &Change, forgets: bool) -> String {
@@ -1115,7 +1118,7 @@ fn missing(change: &Change, forgets: bool) -> String {
         let only_over = change.changed == 0 && (change.gone == 0 || forgets);
         if only_over && !change.over.is_empty() {
             let sections: Vec<String> = change.over.iter().map(|s| format!("`{s}`")).collect();
-            return format!("{OVER} {}", sections.join(" and "));
+            return format!("{OVER}{LEFT_SECTIONS}{}", sections.join(" and "));
         }
         return REWORDED.to_owned();
     }

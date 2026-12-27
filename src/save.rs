@@ -25,6 +25,7 @@ use crate::linked;
 use crate::location::{STORE_FILE, normalize};
 use crate::never;
 use crate::pull::{self, Pull, Sync};
+use crate::secrets;
 use crate::store::{self, Place};
 
 /// The variable with which the hook lets a plain `git commit` loosen the never rules (D-32). Anyone can set it, so the guard stops mistakes, not a determined agent.
@@ -116,8 +117,6 @@ pub struct Checked {
     pub compared: Vec<String>,
     /// The pages that were joined line by line, for Claude to read; this refuses nothing.
     pub joined: BTreeSet<PathBuf>,
-    /// The secrets that the findings are about.
-    values: Box<never::Values>,
 }
 
 impl Checked {
@@ -250,12 +249,7 @@ pub fn save(
     let edits = edits(store, snapshot.tree(), &files)?;
     checked.answers =
         answers::disagreements(notes, &answers::changes(&edits), answers::forgets(&edits));
-    // An answer names the sections of the page, and a heading can hold a secret.
-    for line in &mut checked.answers {
-        if checked.values.are_in(line) {
-            never::LEFT_OUT.clone_into(line);
-        }
-    }
+    hide_sections(&mut checked);
     if checked.refuses() {
         return refused(store, snapshot.tree(), checked);
     }
@@ -766,9 +760,26 @@ pub(crate) fn check_files(
     Ok(Checked {
         findings: report.findings,
         markdown,
-        values: Box::new(report.values),
         ..Checked::default()
     })
+}
+
+/// Leaves the names of the sections out of an answer about a page with a secret, because a heading
+/// can hold it.
+fn hide_sections(checked: &mut Checked) {
+    let holders: Vec<String> = checked
+        .findings
+        .iter()
+        .filter(|finding| finding.rule == Rule::Secret)
+        .map(|finding| format!("{}: ", finding.path.display()))
+        .collect();
+    for line in &mut checked.answers {
+        let holds = holders.iter().any(|holder| line.starts_with(holder))
+            || !secrets::passwords(line).is_empty();
+        if let Some(at) = line.find(answers::LEFT_SECTIONS).filter(|_| holds) {
+            line.truncate(at);
+        }
+    }
 }
 
 /// Why `kuma check` could not run on `tree`, a copy of the files of the store.
@@ -926,10 +937,7 @@ impl Snapshot {
         prefix.push("/");
         let mut prefix_arg = OsString::from("--prefix=");
         prefix_arg.push(&prefix);
-        // A filter in the settings of the owner can give the checks other text than git stores.
         let checkout = [
-            OsStr::new("-c"),
-            OsStr::new("core.attributesFile=/dev/null"),
             OsStr::new("checkout-index"),
             OsStr::new("--all"),
             OsStr::new("--ignore-skip-worktree-bits"),
