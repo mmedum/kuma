@@ -433,7 +433,7 @@ out  ## People  people/jane-doe.md             person    current  Jane Doe
 
 | Part | Content |
 |---|---|
-| `core` | The path of the store, the advice to load the skill again after a compaction, what needs attention, the forgotten topics, and the core. |
+| `core` | The path of the store, the advice to load the skill again after a compaction and to save as the work goes on, what needs attention, the forgotten topics, and the core. |
 | `index` | Each kind with its what and when, the number of items of each kind that is no page, and the title, the aliases, the path and the summary of each page that is not `replaced` or `rejected`. |
 
 - The text shows the last commit and not the files on disk, so an edit that waits for the owner's yes reads as a fact in no other session.
@@ -478,7 +478,7 @@ The command and the check follow these rules:
 - Two `SessionStart` hooks run `kuma start core` and `kuma start index`. They have no matcher, so they also run when a session resumes and after a compaction.
 - A hook names the command and its arguments apart, so no shell takes part and the same file works on every system. It stops after 10 seconds, because the first message of the owner waits for it.
 - The skill `memory` holds the rules for looking up, saving, answering proposals, forgetting and wrapping up. Its description is in every session and the rest loads when Claude uses it, so the description names the occasions.
-- Claude saves during the session, because a session can end at any time and Claude cannot act after its end. No hook saves anything; the start of a session only brings in saves of other machines (D-48).
+- Claude saves during the session, because a session can end at any time and Claude cannot act after its end. The start text says so too, because Claude can otherwise write a decision only into the notes of Claude Code, which no other project reads. No hook saves anything; the start of a session only brings in saves of other machines (D-48).
 - The plugin sets no permission, because Claude Code gives a plugin no way to set one for a whole session; the README lists the lines that the owner adds.
 - `plugin.json` has no `version`, so that Claude Code takes each commit as an update ([Claude Code, versions and updates](https://code.claude.com/docs/en/plugins/loading#versions-and-updates)).
 - A subagent gets no text from the hooks, so the main session gives it the facts and saves.

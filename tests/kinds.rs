@@ -1767,7 +1767,7 @@ fn start(store: &Store, part: &str) -> String {
 /// How `kuma start core` begins in a store.
 fn start_head(store: &Store) -> String {
     format!(
-        "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n\nWhen the conversation was compacted, load the skill `kuma:memory` again before you save, record an answer or forget something, because Claude Code keeps only its first part.\n",
+        "# Kuma, the owner's memory\n\nThe store is {}. Each path below starts there.\n\nWhen the conversation was compacted, load the skill `kuma:memory` again before you save, record an answer or forget something, because Claude Code keeps only its first part.\n\nSave as you go: when the owner decides or states something that a later session needs, also in passing while you work on something else, load the skill `kuma:memory` and save it in the same turn. A long session and a summary of it change nothing about that, and notes elsewhere do not replace it.\n",
         store.root().display()
     )
 }
