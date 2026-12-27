@@ -5,7 +5,6 @@
 //! another session. What it prints is a hint and refuses nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -399,16 +398,23 @@ fn old_proposals(
 
 /// The day on which each line of a file got its words, from the first line on.
 fn days_of_lines(store: &Path, commit: &str, path: &Path) -> Result<Vec<String>, Error> {
-    let arguments = [
-        "-c",
-        "blame.ignoreRevsFile=",
-        "blame",
-        "--line-porcelain",
-        commit,
-        "--",
-    ];
-    let arguments = arguments.map(OsStr::new);
-    let blame = save::git_ok(store, arguments.into_iter().chain([path.as_os_str()]))?;
+    // No git option clears `blame.ignoreRevsFile` in every version, so git reads no settings of the
+    // owner here. Every command before this one asked git whether it trusts the folder.
+    let output = save::git_command(store)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["-c", "safe.directory=*", "blame", "--line-porcelain"])
+        .args([commit, "--"])
+        .arg(path)
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    if !output.status.success() {
+        return Err(Error::Git(format!(
+            "git blame failed: {}",
+            save::one_line(&output.stderr)
+        )));
+    }
+    let blame = String::from_utf8_lossy(&output.stdout);
     let mut days = Vec::new();
     let mut day = String::new();
     for line in blame.split('\n') {
