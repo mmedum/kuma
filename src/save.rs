@@ -308,14 +308,16 @@ impl IndexLock {
         let end = Instant::now() + LOCK_WAIT;
         loop {
             let before = held.prepare(store, begun, snapshot, files, commit, &copy)?;
-            // The lock appears with its content, so a kill leaves none that nobody knows.
+            // The lock appears with its content, so the next save knows the one that a kill leaves.
             let taken = fs::hard_link(&copy, &held.lock).or_else(|error| {
                 if error.kind() == io::ErrorKind::AlreadyExists {
                     return Err(error);
                 }
                 // Not every file system knows links.
                 fs::File::create_new(&held.lock)?;
-                fs::copy(&copy, &held.lock).map(|_| ())
+                fs::copy(&copy, &held.lock).map(|_| ()).inspect_err(|_| {
+                    let _ = fs::remove_file(&held.lock);
+                })
             });
             match taken {
                 Ok(()) if fs::read(&held.index).ok() == before => {
@@ -411,6 +413,10 @@ impl IndexLock {
                 match made.status.code() {
                     Some(0) => left.put()?,
                     Some(1) => left.free(),
+                    // Git removed the unused commit meanwhile.
+                    _ if git(store, ["cat-file", "-e", commit])?.status.code() == Some(1) => {
+                        left.free();
+                    }
                     _ => {
                         return Err(Error::Git(format!(
                             "git merge-base failed: {}",
@@ -486,8 +492,11 @@ fn move_with_index(
     let moved = move_branch(store, commit, Some(head), message, &input);
     match index {
         Some(index) if moved.is_ok() => index.put()?,
-        Some(index) => index.free(),
-        None => {}
+        // When git does not say where the branch stands, the next save finds out from the note.
+        Some(index) if last_commit(store).is_ok_and(|at| at.as_deref() != Some(commit)) => {
+            index.free();
+        }
+        _ => {}
     }
     moved
 }

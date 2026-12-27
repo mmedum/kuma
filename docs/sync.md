@@ -144,7 +144,8 @@ Every command that saves or pulls first undoes such a move, and `kuma` also undo
 
 The lock is a lock of the operating system on `kuma-save.lock` in the git folder. The system releases it when the command ends, also when it is killed, so the file that stays blocks nothing.
 A git command that `kuma` started lives on when only `kuma` is killed. On Linux and macOS it holds the lock too when it changes the store, so the next command cannot undo a move that still runs.
-`kuma` takes `index.lock`, the lock of git, for the moment in which it moves the branch (D-57). When it is killed then, git makes no commit until the next save, which finishes or drops what the killed one began.
+`kuma` takes `index.lock`, the lock of git, for the moment in which it moves the branch (D-57). When it is killed then, git makes no commit until the next `kuma save` or `kuma sync`, which finishes or drops what the killed one began. Run one of them rather than delete the file by hand, because without it a plain `git commit` can take the saved text back.
+On a file system without hard links, a kill at that moment can leave an unfinished `index.lock` that `kuma` does not know. The next save then names it, as below.
 When git itself is killed, it can leave a lock of its own, such as `index.lock`. The next save names that file, and Claude deletes it when no git command runs.
 
 ## Known weak points

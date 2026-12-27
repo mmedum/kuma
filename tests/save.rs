@@ -5116,3 +5116,38 @@ fn a_file_that_another_command_stages_during_a_save_stays_staged() {
     assert_eq!(fixture.committed(), JANE);
     assert_eq!(fixture.status(), "A  .other");
 }
+
+#[test]
+fn a_save_that_cannot_ask_git_for_the_branch_is_finished_by_the_next_one() {
+    let fixture = with_jane(&[]);
+    let store = fixture.store();
+    let flag = fixture.home.path().join("moved");
+    let script = format!(
+        "for word; do case \"$word\" in update-ref) 'REAL' \"$@\"; touch '{0}'; exit 1;; rev-parse) [ ! -e '{0}' ] || exit 128;; esac; done\nexec 'REAL' \"$@\"",
+        flag.display()
+    );
+    let path = path_with(&fixture, "git", &script);
+    fixture.write(JANE, &jane(&[SHED_OWNER], "current"));
+    let (code, _, stderr) = fixture.kuma_with(&[("PATH", &path)], &["save", JANE]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(store.join(".git/index.lock").exists());
+    assert_eq!(fixture.kuma(&["save", "hot.md"]).0, Some(0));
+    assert_eq!(fixture.committed(), JANE);
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn a_killed_save_whose_commit_git_removed_stops_no_later_one() {
+    let fixture = with_jane(&[]);
+    let store = fixture.store();
+    let script = "for word; do if [ \"$word\" = update-ref ]; then kill -9 $PPID; exit 1; fi; done\nexec 'REAL' \"$@\"";
+    let path = path_with(&fixture, "git", script);
+    fixture.write(JANE, &jane(&[SHED_OWNER], "current"));
+    let (code, _, _) = fixture.kuma_with(&[("PATH", &path)], &["save", JANE]);
+    assert_eq!(code, None);
+    git(&store, &["prune", "--expire=now"]);
+    let (code, _, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(fixture.committed(), JANE);
+    assert_eq!(fixture.status(), "");
+}
