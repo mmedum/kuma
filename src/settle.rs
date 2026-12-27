@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::answers::{Answer, Version};
 use crate::check;
 use crate::finding::Rule;
-use crate::hidden::hidden;
+use crate::hidden::{controls, hidden};
 use crate::join::{self, Rules, Side};
 use crate::kinds::{Kinds, Lines};
 use crate::location::STORE_FILE;
@@ -593,7 +593,9 @@ fn unprintable(
             let mut findings = report.findings.iter();
             findings.any(|finding| finding.path == path && finding.rule == rule)
         };
-        let is_hiding = std::str::from_utf8(&stored).is_ok_and(|text| !hidden(text).is_empty());
+        let is_hiding = std::str::from_utf8(&stored).is_ok_and(|text| {
+            !hidden(text).is_empty() || text.lines().any(|line| controls(line).next().is_some())
+        });
         if is_refused(Rule::Secret) || is_refused(Rule::HiddenCharacters) || is_hiding {
             refused.insert(
                 path,

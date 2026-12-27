@@ -194,8 +194,9 @@ fn run_with(
     })
 }
 
-/// The text of each selected hidden file, for the never rules. A symlink is never read. A file
-/// with a zero byte holds no text, unless it is UTF-16 with a byte order mark.
+/// The text of each selected hidden file, for the never rules. The text of a symlink is the path in
+/// it, which is what git stores, and no symlink is followed. A file with a zero byte holds no text,
+/// unless it is UTF-16 with a byte order mark.
 fn hidden_texts(
     store_dir: &Path,
     is_selected: impl Fn(&PathBuf) -> bool,
@@ -205,8 +206,13 @@ fn hidden_texts(
         .map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
     for path in all.into_iter().filter(is_selected) {
         let full = store_dir.join(&path);
-        let read = fs::symlink_metadata(&full)
-            .and_then(|meta| meta.is_file().then(|| fs::read(&full)).transpose());
+        let read = fs::symlink_metadata(&full).and_then(|meta| {
+            if meta.is_symlink() {
+                fs::read_link(&full).map(|to| Some(to.to_string_lossy().into_owned().into_bytes()))
+            } else {
+                meta.is_file().then(|| fs::read(&full)).transpose()
+            }
+        });
         let content = match read {
             Ok(Some(content)) => content,
             Ok(None) => continue,

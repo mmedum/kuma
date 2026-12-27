@@ -1067,6 +1067,7 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
     // The limit is 50 MiB.
     sized("limit.pdf", 52_428_800);
     sized("over.pdf", 52_428_801);
+    sized("empty.pdf", 0);
     assert_eq!(hand_over(&store, "held.txt", &[]).0, Some(0));
     assert_eq!(hand_over(&store, "limit.pdf", &[]).0, Some(0));
     let before = sources(&store);
@@ -1074,6 +1075,7 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
     for (file, more, expected) in [
         ("missing.txt", &[][..], "cannot read missing.txt"),
         ("folder.txt", &[], "is not a file"),
+        ("empty.pdf", &[], "is empty"),
         ("/dev/null", &[], "is not a file"),
         (
             "over.pdf",
@@ -2498,9 +2500,11 @@ fn a_web_page_that_the_store_cannot_keep_leaves_nothing_behind() {
     fs::write(home.join("empty"), "<script>load()</script><p> - </p>").unwrap();
     fs::write(home.join("latin"), b"<p>K\xe6re Jane</p>").unwrap();
     fs::write(home.join("good"), "<p>Text</p>").unwrap();
+    fs::write(home.join("japanese"), b"<p>\x1b$BF|K\\\x1b(B</p>").unwrap();
     for (file, more, message) in [
         ("empty", vec![address], "holds no text"),
         ("latin", vec![address], "is not UTF-8"),
+        ("japanese", vec![address], "is not UTF-8"),
         ("good", vec![], "location="),
         ("good", vec!["--field=location= "], "location="),
         (

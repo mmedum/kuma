@@ -357,6 +357,12 @@ struct Raw {
 /// Reads the file at `path`, and refuses one that the store cannot keep or holds already.
 fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
     let bytes = read_bytes(path)?;
+    if bytes.is_empty() {
+        return Err(NewError::File(format!(
+            "{} is empty; look whether its download or its copy ended",
+            path.display()
+        )));
+    }
     let extension = path
         .extension()
         .map_or_default(|extension| extension.to_string_lossy().to_lowercase());
@@ -386,15 +392,19 @@ const PAGE_TIME: Duration = Duration::from_secs(20);
 
 /// Reads the text of the web page in the file at `path`, and refuses one without text.
 fn read_web_page(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
-    let html = String::from_utf8(read_bytes(path)?).map_err(|_| {
-        NewError::File(format!(
-            "{} is not UTF-8 text; keep the page as a PDF or as pasted text instead",
-            path.display()
-        ))
-    })?;
+    // ISO-2022-JP is valid UTF-8 too, and its escape character stands in no other page.
+    let html = String::from_utf8(read_bytes(path)?)
+        .ok()
+        .filter(|html| !html.contains('\u{1B}'))
+        .ok_or_else(|| {
+            NewError::File(format!(
+                "{} is not UTF-8 text; keep the page as a PDF or as pasted text instead",
+                path.display()
+            ))
+        })?;
     let page = web_page::read_within(html, PAGE_TIME).ok_or_else(|| {
         NewError::File(format!(
-            "{} cannot be read, or takes too long; keep the page as a PDF or as pasted text instead",
+            "{} cannot be read, is too large or takes too long; keep the page as a PDF or as pasted text instead",
             path.display()
         ))
     })?;

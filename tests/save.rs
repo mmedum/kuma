@@ -3916,6 +3916,44 @@ fn a_markdown_finding_repeats_no_text_of_a_file_with_a_secret() {
 }
 
 #[test]
+fn a_refusal_for_an_answer_repeats_no_secret_of_a_heading() {
+    let fixture = Fixture::new();
+    let line = "- 2026-12-01 | Brings the ladder. | owner";
+    let page = jane(&[line], "current").replace("## Agreed", "## Agreed password: hunter22");
+    fixture.write(JANE, &(page.clone() + "\n## Earlier\n"));
+    git(&fixture.store(), &["add", JANE]);
+    git(
+        &fixture.store(),
+        &["commit", "-q", "--no-verify", "-m", "By hand"],
+    );
+    let moved = page.replace(&format!("{line}\n\n"), "") + &format!("\n## Earlier\n\n{line}\n");
+    fixture.write(JANE, &moved);
+    let (code, stdout, stderr) = fixture.save(&[JANE]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("K010"), "{stdout}");
+    assert!(
+        !format!("{stdout}{stderr}").contains("hunter22"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[test]
+fn a_filter_of_the_owner_hides_no_secret_from_a_save() {
+    let fixture = Fixture::new();
+    let attributes = fixture.home.path().join("attributes");
+    fs::write(&attributes, "*.md filter=x\n").unwrap();
+    let config = fixture.home.path().join(".gitconfig");
+    let before = fs::read_to_string(&config).unwrap_or_default();
+    let filter = "[filter \"x\"]\n\tclean = cat\n\tsmudge = sed s/hunter22/redacted/\n";
+    let global = format!("[core]\n\tattributesFile = {}\n", attributes.display());
+    fs::write(&config, before + &global + filter).unwrap();
+    fixture.write("hot.md", &format!("{CORE}\nPassword: hunter22\n"));
+    let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("K010"), "{stdout}{stderr}");
+}
+
+#[test]
 fn a_markdown_finding_repeats_no_secret_that_only_warns() {
     let fixture = Fixture::new();
     save_secrets_at_warn(&fixture);

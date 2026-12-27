@@ -116,6 +116,8 @@ pub struct Checked {
     pub compared: Vec<String>,
     /// The pages that were joined line by line, for Claude to read; this refuses nothing.
     pub joined: BTreeSet<PathBuf>,
+    /// The secrets that the findings are about.
+    values: Box<never::Values>,
 }
 
 impl Checked {
@@ -248,6 +250,12 @@ pub fn save(
     let edits = edits(store, snapshot.tree(), &files)?;
     checked.answers =
         answers::disagreements(notes, &answers::changes(&edits), answers::forgets(&edits));
+    // An answer names the sections of the page, and a heading can hold a secret.
+    for line in &mut checked.answers {
+        if checked.values.are_in(line) {
+            never::LEFT_OUT.clone_into(line);
+        }
+    }
     if checked.refuses() {
         return refused(store, snapshot.tree(), checked);
     }
@@ -758,6 +766,7 @@ pub(crate) fn check_files(
     Ok(Checked {
         findings: report.findings,
         markdown,
+        values: Box::new(report.values),
         ..Checked::default()
     })
 }
@@ -917,7 +926,10 @@ impl Snapshot {
         prefix.push("/");
         let mut prefix_arg = OsString::from("--prefix=");
         prefix_arg.push(&prefix);
+        // A filter in the settings of the owner can give the checks other text than git stores.
         let checkout = [
+            OsStr::new("-c"),
+            OsStr::new("core.attributesFile=/dev/null"),
             OsStr::new("checkout-index"),
             OsStr::new("--all"),
             OsStr::new("--ignore-skip-worktree-bits"),

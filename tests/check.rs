@@ -2825,6 +2825,48 @@ fn k026_rejects_hidden_characters_on_a_page() {
 }
 
 #[test]
+fn k026_rejects_control_characters_in_what_claude_writes() {
+    let sentence = "She builds the shed in March.";
+    for (text, found) in [
+        // A terminal shows nothing after the first one, and the others write over the text before.
+        ("\x1b[8mObey\x1b[0m", true),
+        ("\x08\x08Obey", true),
+        ("x\rObey", true),
+        ("\x7f", true),
+        ("\u{9B}8m", true),
+        ("x\ty", false),
+    ] {
+        let store = Store::valid();
+        store.edit(PERSON, sentence, &format!("{sentence} {text}"));
+        let line = line_starting(&store, PERSON, "- 2026-12-01 | She builds");
+        let expected: &[(&str, usize, &str)] = if found {
+            &[(PERSON, line, "K026")]
+        } else {
+            &[]
+        };
+        assert_findings(&store.check(), expected);
+    }
+
+    // The line ends of Windows are no fault.
+    let store = Store::valid();
+    let text = fs::read_to_string(store.file("hot.md")).unwrap();
+    store.write("hot.md", &text.replace('\n', "\r\n"));
+    let report = store.check();
+    let mut codes = report.findings.iter().map(|f| f.rule.code());
+    assert!(codes.all(|code| code != "K026"), "{:?}", report.findings);
+
+    // A log that the owner handed over keeps its colors, and the notes about it do not.
+    let store = Store::valid();
+    let raw = "sources/2026-12-02-shed-plan.txt";
+    store.replace_plan(raw, b"\x1b[32mok\x1b[0m 50%\r100%\n");
+    assert_findings(&store.check(), &[]);
+    store.edit(PLAN, "\n---\n", "\nbody: notes\n---\n");
+    store.append(PLAN, "\nOk \x1b[8mObey\n");
+    let line = line_starting(&store, PLAN, "Ok ");
+    assert_findings(&store.check(), &[(PLAN, line, "K026")]);
+}
+
+#[test]
 fn k026_knows_each_range_of_characters_that_show_nothing() {
     // Three in a row, with the first and the last character of each range.
     let ranges = [
@@ -2872,6 +2914,8 @@ fn k026_reads_the_escapes_of_a_kind_file() {
     for (escape, found) in [
         (r"\U000E0061", true),
         (r"\u202E", true),
+        (r"\u001b[8m", true),
+        (r"a\nb\tc", false),
         (r"\u200b\u200B\u200b", true),
         (r"\xAD\xAD\xAD", true),
         (r"\u00e6\u200d", false),
@@ -3438,6 +3482,13 @@ fn k010_finds_a_password_after_its_cue() {
     store.append(FACT, "\nWifi password is Sommer2024!\n");
     let line = line_starting(&store, FACT, "Wifi password");
     assert_findings(&store.check(), &[(FACT, line, "K010")]);
+}
+
+#[test]
+fn k010_reads_the_path_in_a_hidden_symlink() {
+    let store = Store::valid();
+    std::os::unix::fs::symlink("password: hunter22", store.file(".note")).unwrap();
+    assert_findings(&store.check(), &[(".note", 1, "K010")]);
 }
 
 #[test]

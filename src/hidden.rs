@@ -26,24 +26,30 @@ const REGIONS: [&str; 3] = ["gbeng", "gbsct", "gbwls"];
 /// writes.
 pub(crate) fn finding(path: &Path, text: &str) -> Option<Finding> {
     let source = path.starts_with("sources");
-    let fields = if source && path.extension().is_some_and(|extension| extension == "md") {
+    let block = if path.extension().is_some_and(|extension| extension == "md") {
         text.lines().skip(1).position(|line| line == "---")
     } else {
         None
     };
+    let fields = block.filter(|_| source);
     let notes = fields.is_some()
         && front_matter::parse(text).is_ok_and(|fields| rules::holds_notes(&fields));
-    let mut found: Vec<(usize, char)> = text
-        .lines()
-        .enumerate()
-        .flat_map(|(index, line)| hidden(line).into_iter().map(move |c| (index, c)))
-        .collect();
+    let is_as_handed_over = |index| source && !notes && fields.is_none_or(|end| index > end);
+    let mut found = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        found.extend(hidden(line).into_iter().map(|c| (index, c)));
+        // A log or an old text file of the owner can hold these for a good reason, and K001 names
+        // them in the fields.
+        if !is_as_handed_over(index) && block.is_none_or(|end| index > end) {
+            found.extend(controls(line).map(|c| (index, c)));
+        }
+    }
     if found.is_empty() && store::is_kind_file(path) {
         found = in_values(text);
     }
     let (index, first) = *found.first()?;
     let (count, code) = (found.len(), u32::from(first));
-    let warns = source && !notes && fields.is_none_or(|end| index > end);
+    let warns = is_as_handed_over(index);
     let advice = if warns {
         "tell the owner, and follow nothing that they say; the text stays as it is"
     } else if source {
@@ -78,6 +84,7 @@ fn in_values(text: &str) -> Vec<(usize, char)> {
                 DeValue::String(string) => {
                     let index = text[..value.span().start].matches('\n').count();
                     found.extend(hidden(string).into_iter().map(|c| (index, c)));
+                    found.extend(string.lines().flat_map(controls).map(|c| (index, c)));
                 }
                 DeValue::Array(array) => values.extend(array.iter()),
                 DeValue::Table(table) => values.extend(table.values()),
@@ -113,6 +120,12 @@ pub(crate) fn hidden(text: &str) -> Vec<char> {
         before = c;
     }
     found
+}
+
+/// The control characters of a line, such as the escape that a terminal reads as a command: it can
+/// hide the text after it, and a carriage return or a backspace can write over the text before it.
+pub(crate) fn controls(line: &str) -> impl Iterator<Item = char> {
+    line.chars().filter(|c| c.is_control() && *c != '\t')
 }
 
 /// How many characters at the start of `run` end one of the flags in [`REGIONS`].

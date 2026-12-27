@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-// A cue word, a separator and one word, with markdown emphasis or quotes around them. Words between the cue and the separator are left to
+// A cue word, a separator and one word, with markdown emphasis or quotes around them. After a
+// closing quote, more of a JSON or HTML file can follow, but not a letter, as in "don't". Words between the cue and the separator are left to
 // Claude's judgment, because a wider pattern matches ordinary prose.
 #[expect(
     clippy::expect_used,
@@ -13,7 +14,7 @@ use regex::Regex;
 )]
 static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})["'`]?[.,;:!?)\]}*_]*(?:\s|$)"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)[*_]*(?:\s*[:=]|\s+(?:is|er))[*_]*\s*["'`]?([^\s"'`]{4,})(?:["'`][^\p{L}\p{N}]|["'`]?[.,;:!?)\]}*_]*(?:\s|$))"#,
     )
     .expect("a valid pattern")
 });
@@ -26,7 +27,7 @@ static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
 )]
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)(?:["']\]?)?\s*[:=]\s*["']([^\s"'`]{4,})["']"#,
+        r#"(?i)(?:^|[^\p{L}\p{N}])(password|passwd|pwd|pw|passphrase|pin[- ]?(?:koden?|code)|pin|adgangskoden?|kodeord(?:et)?)(?:\\?["']\]?)?\s*[:=]\s*\\?["']([^\s"'`]{4,})["']"#,
     )
     .expect("a valid pattern")
 });
@@ -44,7 +45,8 @@ pub fn passwords(line: &str) -> Vec<&str> {
             let (Some(cue), Some(word)) = (captures.get(1), captures.get(2)) else {
                 break;
             };
-            let mut value = word.as_str();
+            // In JSON inside JSON, a backslash stands before each quote.
+            let mut value = word.as_str().trim_end_matches('\\');
             let counts = if cue.as_str().to_lowercase().starts_with("pin") {
                 value = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
                 (4..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
@@ -129,6 +131,17 @@ mod tests {
             ("password: .solskin", vec![".solskin"]),
             ("password: _solskin", vec!["_solskin"]),
             ("{\"password\":\"solskin.\"}", vec!["solskin."]),
+            (
+                "{\"text\":\"Wifi password is Sommer2024!\",\"user\":\"a\"}",
+                vec!["Sommer2024!"],
+            ),
+            ("<a title=\"password: hunter22\">x</a>", vec!["hunter22"]),
+            ("\"password: hunter22\"=1", vec!["hunter22"]),
+            (
+                r#"{"log":"{\"password\":\"hunter22\",\"user\":1}"}"#,
+                vec!["hunter22"],
+            ),
+            (r#"{"log":"say \"pwd: hunter22\" now"}"#, vec!["hunter22"]),
         ] {
             assert_eq!(passwords(line), expected, "line {line:?}");
         }
@@ -167,6 +180,8 @@ mod tests {
             "\"password\": null,",
             "\"password\": \"\",",
             "\"pin\": \"GPIO17\",",
+            "The password is Ann-Lee's",
+            r#"{"log":"the password is wrong\"","user":1}"#,
         ] {
             assert_eq!(passwords(line), Vec::<&str>::new(), "line {line:?}");
         }

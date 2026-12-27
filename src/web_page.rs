@@ -1,7 +1,9 @@
 //! The text of a web page that a person sees, without its code (D-41).
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{self, RefCell};
+use std::collections::HashMap;
+use std::panic;
 use std::rc::Rc;
 use std::sync::{LazyLock, mpsc};
 use std::thread;
@@ -11,6 +13,8 @@ use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::{ElemName, ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::{Attribute, LocalName, Namespace, ParseOpts, QualName, ns, parse_document};
 use regex::Regex;
+
+use crate::rules::RAW_BYTES;
 
 /// The elements that start a line of their own. A list item, a row and a cell have their own rules.
 const LINES: [&str; 35] = [
@@ -111,6 +115,11 @@ const FALLBACK: [&str; 7] = [
 const CELL: usize = 200;
 /// The most columns of a row that a cell can widen it to: a page can ask for thousands in each row.
 const COLUMNS: usize = 100;
+/// The most elements, attributes and texts of a page. A browser copies the open elements into each
+/// paragraph, so that a page of a few kilobytes can ask for gigabytes.
+const PARTS: usize = 2_000_000;
+/// The marks around text that the page strikes out.
+const STRUCK: &str = "~~";
 
 /// The text of a page, and what was left out.
 #[derive(Debug, PartialEq, Eq)]
@@ -121,12 +130,17 @@ pub(crate) struct Page {
     pub(crate) hidden: usize,
 }
 
-/// Reads the text of an HTML page, or gives up after `limit`: a page can be made so that reading
-/// it takes hours. The thread then ends with the command.
+/// Reads the text of an HTML page, or gives up after `limit` or when the page grows too large: a
+/// page can be made so that reading it takes hours. The thread then ends with the command.
 pub(crate) fn read_within(html: String, limit: Duration) -> Option<Page> {
     let (send, receive) = mpsc::channel();
     thread::spawn(move || send.send(read(&html)));
     receive.recv_timeout(limit).ok()
+}
+
+/// Ends the thread that reads a page, without a message.
+fn give_up() -> ! {
+    panic::resume_unwind(Box::new("the page is too large"))
 }
 
 fn read(html: &str) -> Page {
@@ -176,9 +190,23 @@ impl Element {
     }
 
     fn value(&self, name: &str) -> Option<String> {
+        self.written(name).map(str::to_lowercase)
+    }
+
+    /// The value of an attribute, in the case that the page gives it.
+    fn written(&self, name: &str) -> Option<&str> {
         let mut all = self.attributes.iter();
         all.find(|attribute| *attribute.name.local == *name)
-            .map(|attribute| attribute.value.to_lowercase())
+            .map(|attribute| &*attribute.value)
+    }
+
+    /// The number that an attribute of a list or of its item gives.
+    fn number(&self, name: &str) -> Option<i64> {
+        let value = self.written(name)?.trim_start();
+        let digits = value.trim_start_matches(['+', '-']);
+        let end = digits.find(|c: char| !c.is_ascii_digit());
+        let end = value.len() - digits.len() + end.unwrap_or(digits.len());
+        value[..end].parse().ok()
     }
 
     /// How many columns or rows a cell takes. No rows at all means every row that follows.
@@ -208,16 +236,24 @@ impl ElemName for Name {
 #[derive(Debug)]
 struct Tree {
     nodes: RefCell<Vec<Node>>,
+    /// How many of [`PARTS`] the page has so far.
+    parts: cell::Cell<usize>,
 }
 
 impl Tree {
     fn new() -> Tree {
         Tree {
             nodes: RefCell::new(vec![Node::default()]),
+            parts: cell::Cell::new(0),
         }
     }
 
     fn add(&self, node: Node) -> usize {
+        let attributes = node.element.as_ref().map_or(0, |e| e.attributes.len());
+        self.parts.set(self.parts.get() + 1 + attributes);
+        if self.parts.get() > PARTS {
+            give_up();
+        }
         let mut nodes = self.nodes.borrow_mut();
         nodes.push(node);
         nodes.len() - 1
@@ -382,6 +418,10 @@ impl TreeSink for Tree {
 }
 
 /// What holds for a part of the page because of the elements around it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the elements around a part switch each of them on its own"
+)]
 #[derive(Debug, Default, Clone, Copy)]
 struct Around {
     content: Content,
@@ -393,6 +433,10 @@ struct Around {
     pre: bool,
     /// How many lists are around it.
     lists: usize,
+    /// The list that numbers its items, when that is the closest one.
+    numbered: Option<usize>,
+    /// The page strikes it out.
+    struck: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -425,6 +469,12 @@ impl Around {
             invisible: style.invisible.unwrap_or(self.invisible),
             pre: self.pre || matches!(name, "listing" | "plaintext" | "pre" | "textarea" | "xmp"),
             lists: self.lists + usize::from(matches!(name, "ul" | "ol" | "menu" | "dir")),
+            numbered: match name {
+                "ol" => Some(at),
+                "ul" | "menu" | "dir" => None,
+                _ => self.numbered,
+            },
+            struck: self.struck || matches!(name, "del" | "s" | "strike"),
         }
     }
 
@@ -522,6 +572,12 @@ struct Writer {
     cells: Vec<Cell>,
     /// What keeps a raised or lowered number apart from the number before it, until its text comes.
     apart: Option<char>,
+    /// The number of the next item of each numbered list.
+    numbers: HashMap<usize, i64>,
+    /// Where the mark of a list item ends, until the line has other text.
+    mark: Option<usize>,
+    /// Whether the text at the end is in [`STRUCK`] marks that are still open.
+    is_struck: bool,
 }
 
 /// An open row of a table.
@@ -552,6 +608,10 @@ impl Writer {
     fn write(&mut self, nodes: &[Node]) {
         let mut steps = vec![Step::Enter(0, Around::default())];
         while let Some(step) = steps.pop() {
+            // The store takes no larger copy.
+            if self.out.len() as u64 > RAW_BYTES {
+                give_up();
+            }
             match step {
                 Step::Enter(at, around) => {
                     let node = &nodes[at];
@@ -560,6 +620,13 @@ impl Writer {
                     if let Some(element) = &node.element {
                         let style = Style::of(element);
                         inside = around.within(element, &style, nodes, at);
+                        let number = if element.name() == "li" && !inside.gone {
+                            inside
+                                .numbered
+                                .and_then(|list| self.number(nodes, list, element))
+                        } else {
+                            None
+                        };
                         let mut visible = inside;
                         // An invisible row and cell keep their place in the table.
                         visible.invisible &=
@@ -570,7 +637,7 @@ impl Writer {
                             } else if let Some(sign) = sign_before(nodes, at) {
                                 self.apart = Some(sign);
                             }
-                            self.enter(element, inside.lists, style.block);
+                            self.enter(element, inside.lists, style.block, number.as_deref());
                             steps.push(Step::Leave(at, inside.lists, style.block));
                         }
                     }
@@ -587,28 +654,69 @@ impl Writer {
                 }
             }
         }
+        self.end_struck();
+    }
+
+    /// The number of an item as its list writes it, such as `5` or `b`.
+    fn number(&mut self, nodes: &[Node], list: usize, item: &Element) -> Option<String> {
+        let element = nodes[list].element.as_ref()?;
+        let is_reversed = element.value("reversed").is_some();
+        let next = self.numbers.entry(list).or_insert_with(|| {
+            element.number("start").unwrap_or_else(|| {
+                let items = nodes[list].children.iter().filter(|child| {
+                    let child = nodes[**child].element.as_ref();
+                    child.is_some_and(|child| child.name() == "li")
+                });
+                if is_reversed {
+                    i64::try_from(items.count()).unwrap_or(1)
+                } else {
+                    1
+                }
+            })
+        });
+        let number = item.number("value").unwrap_or(*next);
+        *next = number.saturating_add(if is_reversed { -1 } else { 1 });
+        Some(match element.written("type") {
+            Some("a") => letters(number),
+            Some("A") => letters(number).to_uppercase(),
+            Some("i") => roman(number),
+            Some("I") => roman(number).to_uppercase(),
+            _ => number.to_string(),
+        })
     }
 
     fn text(&mut self, text: &str, around: Around) {
         if around.content != Content::Text {
             return;
         }
-        if !around.shows() {
-            self.hidden += text.chars().filter(|c| !c.is_whitespace()).count();
-        } else if around.pre {
-            if let Some(first) = text.chars().next() {
-                self.keep_apart(first);
-            }
-            self.out.push_str(text);
-        } else {
-            for c in text.chars() {
+        if around.shows() {
+            // A soft hyphen shows only where a line breaks, and a search for the word misses it.
+            for c in text.chars().filter(|c| *c != '\u{AD}') {
+                let is_space = matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{0C}');
+                if !is_space && !around.struck {
+                    self.end_struck();
+                }
                 self.keep_apart(c);
-                if !matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{0C}') {
+                if !is_space && around.struck && !self.is_struck {
+                    self.out.push_str(STRUCK);
+                    self.is_struck = true;
+                }
+                if !is_space || around.pre {
                     self.out.push(c);
                 } else if !self.out.is_empty() && !self.out.ends_with([' ', '\n']) {
                     self.out.push(' ');
                 }
             }
+        } else {
+            self.hidden += text.chars().filter(|c| !c.is_whitespace()).count();
+        }
+    }
+
+    /// Closes the marks around struck text, before the spaces that follow it.
+    fn end_struck(&mut self) {
+        if std::mem::take(&mut self.is_struck) {
+            let end = self.out.trim_end_matches([' ', '\n']).len();
+            self.out.insert_str(end, STRUCK);
         }
     }
 
@@ -626,15 +734,23 @@ impl Writer {
         }
     }
 
-    fn enter(&mut self, element: &Element, lists: usize, block: bool) {
+    fn enter(&mut self, element: &Element, lists: usize, block: bool, number: Option<&str>) {
         match element.name() {
             "li" => {
                 self.line();
-                if !self.waits() {
+                let waits = self.waits();
+                if !waits {
                     self.out
                         .push_str(&"  ".repeat(lists.saturating_sub(1).min(9)));
+                }
+                // The first item of an inner list goes on the line of the outer item.
+                if let Some(number) = number {
+                    self.out.push_str(number);
+                    self.out.push_str(". ");
+                } else if !waits {
                     self.out.push_str("- ");
                 }
+                self.mark = Some(self.out.len());
             }
             "tr" => {
                 self.line();
@@ -699,7 +815,7 @@ impl Writer {
             return;
         }
         let end = start + row.len();
-        self.out.truncate(end);
+        self.cut(end);
         for _ in 0..count {
             let apart = self.out.len() == start || self.out.ends_with(' ');
             let bar = if apart { "| " } else { " | " };
@@ -714,7 +830,7 @@ impl Writer {
                     // The mark of the item goes, and not what stands before its cell.
                     let line = self.out.rfind('\n').map_or(0, |at| at + 1);
                     let cell = self.cells.last().map_or(0, |cell| cell.start);
-                    self.out.truncate(line.max(cell));
+                    self.cut(line.max(cell));
                 } else {
                     self.line();
                 }
@@ -730,19 +846,20 @@ impl Writer {
                         .chars()
                         .all(|c| matches!(c, '|' | ' '))
                     {
-                        self.out.truncate(row.start);
+                        self.cut(row.start);
                     }
                 }
                 self.line();
             }
             "td" | "th" => {
+                self.end_struck();
                 if let Some(cell) = self.cells.pop()
                     && !cell.table
                     && self.out.len() - cell.start <= CELL
                 {
                     let words: Vec<&str> = self.out[cell.start..].split_whitespace().collect();
                     let text = words.join(" ");
-                    self.out.truncate(cell.start);
+                    self.cut(cell.start);
                     self.out.push_str(&text);
                 }
             }
@@ -775,17 +892,69 @@ impl Writer {
 
     /// Whether the line holds only the mark of a list item, whose first block goes on that line.
     fn waits(&self) -> bool {
-        self.out.strip_suffix("- ").is_some_and(|before| {
-            let before = before.trim_end_matches(' ');
-            before.is_empty() || before.ends_with('\n')
-        })
+        self.mark == Some(self.out.len())
+    }
+
+    /// Takes away the text from `at` on.
+    fn cut(&mut self, at: usize) {
+        self.out.truncate(at);
+        if self.mark.is_some_and(|mark| mark > at) {
+            self.mark = None;
+        }
     }
 
     fn line(&mut self) {
+        self.end_struck();
         if !self.out.is_empty() && !self.out.ends_with('\n') && !self.waits() {
             self.out.push('\n');
         }
     }
+}
+
+/// A number as the letters of a list: a to z, then aa.
+fn letters(number: i64) -> String {
+    let mut left = match u32::try_from(number) {
+        Ok(left) if left > 0 => left,
+        _ => return number.to_string(),
+    };
+    let mut letters = Vec::new();
+    while left > 0 {
+        left -= 1;
+        letters.extend(char::from_digit(left % 26 + 10, 36));
+        left /= 26;
+    }
+    letters.iter().rev().collect()
+}
+
+/// A number in Roman numerals, which end before 4000.
+fn roman(number: i64) -> String {
+    const DIGITS: [(i64, &str); 13] = [
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    if !(1..4000).contains(&number) {
+        return number.to_string();
+    }
+    let mut left = number;
+    let mut roman = String::new();
+    for (value, digits) in DIGITS {
+        while left >= value {
+            roman.push_str(digits);
+            left -= value;
+        }
+    }
+    roman
 }
 
 /// Whether a browser shows the content of this template in the place of its parent's.
@@ -822,12 +991,20 @@ fn sign_before(nodes: &[Node], at: usize) -> Option<char> {
         _ => {}
     }
     let above = &nodes[nodes[at].parent?];
+    let name = above.element.as_ref()?.name();
+    // To count the parts of every element takes too long on a page with one long list.
+    if !matches!(
+        name,
+        "msup" | "mover" | "msubsup" | "munderover" | "msub" | "munder" | "mroot" | "mmultiscripts"
+    ) {
+        return None;
+    }
     let place = above
         .children
         .iter()
         .filter(|child| nodes[**child].element.is_some())
         .position(|child| *child == at)?;
-    match (above.element.as_ref()?.name(), place) {
+    match (name, place) {
         ("msup" | "mover", 1) | ("msubsup" | "munderover", 2) => Some('^'),
         ("msub" | "munder" | "mroot" | "msubsup" | "munderover", 1) => Some('_'),
         // The base, then pairs of a lowered and a raised part.
@@ -1074,6 +1251,97 @@ mod tests {
                 0,
             ),
         ]);
+    }
+
+    #[test]
+    fn marks_what_the_page_strikes_out() {
+        assert_pages(&[
+            (
+                "<p>Price <del>100</del><ins>200</ins> kr. You may <s>not</s> cancel. <strike>Old </strike>end.",
+                "Price ~~100~~200 kr. You may ~~not~~ cancel. ~~Old~~ end.\n",
+                0,
+            ),
+            // Each line and each cell has marks of its own, and a part in a part has no second ones.
+            (
+                "<del><p>One</p><p>Two <s>three</s></p></del><s></s><s> </s><p>four",
+                "~~One~~\n\n~~Two three~~\n\nfour\n",
+                0,
+            ),
+            (
+                "<table><tr><td><s>40</s><td>50</table><ul><li><del>No dogs</del></ul><pre><s>a  b\n</s>c</pre>",
+                "~~40~~ | 50\n\n- ~~No dogs~~\n\n~~a  b~~\nc\n",
+                0,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn keeps_the_numbers_of_a_list() {
+        assert_pages(&[
+            (
+                "<ol start=5><li>Pay rent<li>No dogs<li value=9>No cats<li>End</ol><ul><li>x</ul>",
+                "5. Pay rent\n6. No dogs\n9. No cats\n10. End\n\n- x\n",
+                0,
+            ),
+            (
+                "<ol reversed><li>a<li>b<li>c</ol><ol start=-1><li>d<li>e<li>f</ol>",
+                "3. a\n2. b\n1. c\n\n-1. d\n0. e\n1. f\n",
+                0,
+            ),
+            (
+                "<ol type=a start=26><li>x<li>y</ol><ol type=A><li>x</ol>\
+                 <ol type=i start=1994><li>x</ol><ol type=I start=4><li>x</ol><ol type=i start=4000><li>x</ol>",
+                "z. x\naa. y\n\nA. x\n\nmcmxciv. x\n\nIV. x\n\n4000. x\n",
+                0,
+            ),
+            // The inner list has numbers of its own, and the outer one goes on after it.
+            (
+                "<ol><li>One<ol type=a><li>in<li>out</ol><li>Two<ul><li>x</ul><li><ol><li>deep</ol></ol>",
+                "1. One\n  a. in\n  b. out\n2. Two\n  - x\n3. 1. deep\n",
+                0,
+            ),
+            // An invisible or empty item counts, as in a browser, and one that is gone does not.
+            (
+                "<ol><li style='visibility:hidden'>a<li><li hidden>b<li><p>c</p><p>d</p></ol>",
+                "3. c\n\nd\n",
+                2,
+            ),
+            // Text as long as the mark of the empty item before it.
+            ("<ul><li></li>ab<p>c</p></ul>", "ab\n\nc\n", 0),
+            // A line of a person that looks like the mark of an item is none.
+            ("<p>5. </p><p>- </p><p>Text</p>", "5.\n\n-\n\nText\n", 0),
+        ]);
+    }
+
+    #[test]
+    fn leaves_out_the_hyphens_that_a_person_does_not_see() {
+        assert_pages(&[(
+            "<p>energi&shy;politik</p><pre>a&shy;b</pre>",
+            "energipolitik\n\nab\n",
+            0,
+        )]);
+    }
+
+    #[test]
+    fn gives_up_on_a_page_that_grows_too_large() {
+        let minute = Duration::from_mins(1);
+        // A browser copies the open elements and their attributes into each paragraph.
+        let open = (0..3000).fold(String::new(), |all, n| all + &format!("<b id={n}>"));
+        let many = format!("<p>{open}{}", "<p>x".repeat(3000));
+        assert_eq!(read_within(many, minute), None);
+        let wide = (0..3000).fold(String::new(), |all, n| all + &format!(" a{n}"));
+        let many = format!("<p><b{wide}>{}", "<p>x".repeat(3000));
+        assert_eq!(read_within(many, minute), None);
+        // Each row is one cell longer than the one above.
+        let rows = format!("<table>{}", "<tr><td rowspan=0>1".repeat(10_000));
+        assert_eq!(read_within(rows, minute), None);
+    }
+
+    #[test]
+    fn reads_a_long_list() {
+        let html = format!("<ul>{}</ul>", "<li>x".repeat(100_000));
+        let page = read_within(html, Duration::from_secs(20)).unwrap();
+        assert_eq!(page.text.lines().count(), 100_000);
     }
 
     #[test]

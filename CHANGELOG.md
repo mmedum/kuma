@@ -42,6 +42,9 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - Joining two saves loses no line in four rare cases, such as a page that was deleted and made again under its name.
 - `kuma check` finds text below a nested list in a history item (K021), and a link without a text in linked text (K028).
 - `kuma log` shows a proposal that goes over several lines.
+- The text of a web page marks struck text as `~~100~~` and keeps the numbers of a list. `kuma new` refuses a page that needs too much memory.
+- `kuma new` refuses an empty file.
+- `kuma check` finds a password in a quoted text of a JSON or HTML file, and control characters on a page (K026).
 - A claim can name any topic page as its source, also one of a kind that you made.
 - `kuma new` writes every accented Latin letter plainly in a file name, such as `lukasz-skoda`.
 - `kuma use` refuses a folder without a git repository of its own, and one that `git worktree add` made.
