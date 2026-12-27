@@ -39,17 +39,17 @@ The shed gets larch boards.
 
 ## Set up
 
-You need [git](https://git-scm.com) with your name and email, [Rust](https://rustup.rs) and Claude Code. Kuma runs on Linux, macOS and Windows.
-[The setup page](docs/setup.md) holds the notes for macOS and Windows, and the way without Rust.
+You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tell-git-who-you-are), [Rust](https://rustup.rs) and Claude Code. Kuma runs on Linux, macOS and Windows.
+[The setup page](docs/setup.md) holds the notes for each system, and the way without Rust.
 
-1. Install `kuma` and [rumdl](https://github.com/rvben/rumdl), which checks the markdown:
+1. Install `kuma` and [rumdl](https://github.com/rvben/rumdl), which checks the markdown. This can take several minutes:
 
    ```sh
    cargo install --git https://github.com/mmedum/kuma --locked
    cargo install rumdl --locked
    ```
 
-2. Download [betterleaks 2.0.3](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3), which finds keys and tokens before they are saved. Unpack it, and move the program to `~/.cargo/bin`. Kuma accepts only this version.
+2. Download [betterleaks 2.0.3](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3), which finds keys and tokens before they are saved. Unpack it, and move the program to `~/.cargo/bin`. Kuma accepts only this version. [Which file to take, and what to do when macOS blocks it](docs/setup.md#install-betterleaks).
 
 3. Create your store in `~/.local/share/kuma`, and check it. The check ends with "0 errors", and the last command prints a version:
 
@@ -66,7 +66,7 @@ You need [git](https://git-scm.com) with your name and email, [Rust](https://rus
    claude plugin install kuma@kuma
    ```
 
-5. Let Claude use the store without a question each time. Ask Claude Code to add this block to `~/.claude/settings.json` and to keep what the file holds. [What the block allows](docs/setup.md#the-permission-block):
+5. Let Claude use the store without a question each time. Ask Claude Code to add this block to `~/.claude/settings.json` and to keep what the file holds. Look at the change before you allow it. [What the block allows, and the lines for Windows](docs/setup.md#the-permission-block):
 
    ```json
    {

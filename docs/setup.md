@@ -12,30 +12,31 @@ git config --global user.name "Jane Doe"
 git config --global user.email jane@example.com
 ```
 
-## Choose the file of betterleaks
+## Linux
 
-[The release page](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3) has one file per system, such as `darwin_arm64` for a Mac with an Apple chip, `linux_x64` or `windows_x64`.
-The program goes into `.cargo/bin` in your home folder, where Rust also puts `kuma`. A file manager can hide that folder, because its name starts with a period.
-
-## macOS
-
-When macOS blocks `betterleaks`, allow it under Privacy & Security in the system settings.
+Rust needs a C compiler to install a program. When `cargo install` names a missing `cc`, install one, such as the package `build-essential` on Debian and Ubuntu.
 
 ## Windows
 
-- In PowerShell, write `$HOME` for `~` in each command.
-- The program is named `betterleaks.exe`.
-- In the permission block of step 5, add each `Bash` line a second time with `PowerShell`, such as `"PowerShell(kuma check *)"`.
+In PowerShell, write `$HOME` for `~` in each command.
+
+## Install betterleaks
+
+[The release page](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3) has one file per system, such as `darwin_arm64` for a Mac with an Apple chip, `linux_x64` or `windows_x64`.
+The program is named `betterleaks`, on Windows `betterleaks.exe`. It goes into `.cargo/bin` in your home folder, where Rust also puts `kuma`. A file manager can hide that folder, because its name starts with a period.
+When macOS blocks the program, allow it under Privacy & Security in the system settings.
 
 ## The permission block
 
-Look at the change to `~/.claude/settings.json` before you allow it.
+The block lets Claude read and edit the files of the store, and run the listed `kuma` commands, without a question.
 The `ask` line opens a dialog before Claude loosens the rules for passwords and keys.
 Do not allow `curl` there, because it can send your store to any address.
+On Windows, add each `Bash` line a second time with `PowerShell`, such as `"PowerShell(kuma check *)"`.
 
 ## Keep the store in another folder
 
 Run `kuma init ~/brain` in step 3. In the permission block, write `~/brain` for `~/.local/share/kuma`.
+Change the block in the same way when you give `kuma use` another folder.
 
 ## Install without Rust
 
@@ -43,7 +44,7 @@ This works when a [release of `kuma`](https://github.com/mmedum/kuma/releases) e
 
 1. Download `kuma` from its release, and rumdl 0.2.72 or later from [its releases](https://github.com/rvben/rumdl/releases).
 
-2. Check that the file of `kuma` comes from this repository. Use the name that it has as you downloaded it, before you unpack it:
+2. With the [GitHub command line](https://cli.github.com), you can check that the file of `kuma` comes from this repository. Use the name that it has as you downloaded it, before you unpack it:
 
    ```sh
    gh attestation verify <file> --repo mmedum/kuma
