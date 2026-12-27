@@ -95,6 +95,7 @@ allowed = []
 ## What the store holds
 
 People, projects, decisions with their reasons, facts about the owner, concepts that the owner has learned, and whatever the owner hands over to keep (D-38).
+The order of a project's steps is part of what its page holds, and the steps of one task are not (D-56).
 The rules that decide what enters are planned; see [What the store holds](plans/2026-12-21-first-build.md#what-the-store-holds) in the plan.
 
 ## Kinds

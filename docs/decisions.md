@@ -65,6 +65,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-53 | [The tag of a release is made last](#d-53-the-tag-of-a-release-is-made-last) | accepted |
 | D-54 | [A heading that the kind does not declare is an error](#d-54-a-heading-that-the-kind-does-not-declare-is-an-error) | accepted |
 | D-55 | [Commands are single words in one flat list](#d-55-commands-are-single-words-in-one-flat-list) | accepted |
+| D-56 | [The order of a project's steps belongs in the store](#d-56-the-order-of-a-projects-steps-belongs-in-the-store) | accepted |
 
 ## Entries
 
@@ -822,3 +823,22 @@ Rejected:
 - Another name for `kuma start`: the hook of the plugin calls it, and the plugin and the program are updated apart.
 
 Cost: `kuma start` sounds like the start of a service. A settings file with the ask rule for `--confirm` opens no dialog until its owner writes `--loosen` there.
+
+### D-56: The order of a project's steps belongs in the store
+
+Status: accepted
+
+Adds to D-02.
+
+Claude Code keeps notes of its own for each folder, and a project often has a plan there.
+When the owner changes what comes next, what waits or what is dropped, Claude writes it into that plan and leaves the store as it was.
+A session in another folder reads only the store, and then works from an old order.
+So a change of the order is part of the state of a project, and Claude saves it on the page of the project, also when a plan elsewhere holds it.
+The steps of the task at hand, such as which file changes first, stay out, because they mean nothing after the session.
+
+Rejected:
+
+- A general advice at the start of a session to save as the work goes on: it showed no clear gain in a test with its rules fixed beforehand, although an earlier trial had favored it.
+- A copy of the plan with its details and its progress: two copies of one text can disagree. The page holds only the order.
+
+Cost: the order stands in two places when a plan elsewhere holds it too, and Claude has to keep both right.

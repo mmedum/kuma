@@ -51,6 +51,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma start` says when a check is due that you asked for, such as a price in March. A store made earlier needs revision 3 of `person`, `project` and `concept`, and every machine this `kuma` first.
 - `kuma health` prints what to look at in the whole store and what changed since the last check, which `kuma save --health-done` records. Allow `Bash(kuma health *)`.
 - Claude asks about an open proposal at most once in a session, and only when it fits the work.
+- Claude saves a changed order of a project's steps on the page of the project, also when its own notes or a plan file hold it.
 - Claude works each new thing into the pages that it matters for, names what contradicts, and saves a good answer as a topic page or as part of one.
 - `kuma --version` names the commit of the build, and `kuma version` also says whether a newer release exists.
 - Claude says at the start of a session when a newer release exists, and offers the update. `look_for_releases = false` in the settings turns it off.

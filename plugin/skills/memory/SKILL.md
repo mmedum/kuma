@@ -1,6 +1,6 @@
 ---
 name: memory
-description: Kuma, the owner's lasting memory across all sessions and folders. Use it when the owner names a person, project or decision that Kuma may hold, asks what was said or decided before, or refers to something from another session. Use it when the owner states something worth keeping, such as a decision with its reason, a fact about themselves, a person they deal with, a commitment, or the state of a project. Use it when the owner hands over a file, a text or a link to keep. Use it when the owner corrects such a thing, says "remember this", "forget this" or "wrap up", or answers a proposal with yes or no. Not for facts about one codebase, which belong in that codebase, and not for the plan of one task. What Kuma holds is private: keep it out of commits, pull requests, issues, messages and other repositories unless the owner asks.
+description: Kuma, the owner's lasting memory across all sessions and folders. Use it when the owner names a person, project or decision that Kuma may hold, asks what was said or decided before, or refers to something from another session. Use it when the owner states something worth keeping, such as a decision with its reason, a fact about themselves, a person they deal with, a commitment, or the state of a project. Use it when the owner hands over a file, a text or a link to keep. Use it when the owner corrects such a thing, says "remember this", "forget this" or "wrap up", or answers a proposal with yes or no. Use it when the order of a project's steps changes, also when a plan file or your own notes hold that order. Not for facts about one codebase, which belong in that codebase, and not for the steps of the task at hand. What Kuma holds is private: keep it out of commits, pull requests, issues, messages and other repositories unless the owner asks.
 ---
 
 # Kuma, the owner's memory
@@ -35,6 +35,8 @@ Save anything else unasked when all three answers are yes:
 1. Would a later session act or answer differently because of it? Small everyday things count, such as where something is kept or which size fits.
 2. Would a later session fail to find it in a live source, such as the code or the mail?
 3. Will it still be true in a few weeks? An open commitment counts as yes.
+
+The order of a project's steps is part of its state: what comes next, what waits, and what was added or dropped, such as "the roof before the door". Save each change to it on the page of the project, also when a plan file or your own notes hold it, because a session in another folder does not see those. The steps of the task at hand, such as which file you change first, stay out.
 
 Save it during the session, when it comes up, and tell the owner what you saved: in one line, or in a few when other pages changed. That belongs in the reply that follows the save, before any question.
 A session can end at any time, and what you did not save is then lost.
@@ -105,7 +107,7 @@ A later session has only the page, not this conversation. Write so that it can g
 - Write "the offer from Ann Lee is $4,200 and holds until January 10", not "there is an offer".
 - Put each detail on the page where a later session looks for it. One message can hold a decision, a person and a commitment: save each in its place and link them.
 - When an important detail is missing, such as why, ask one short question. Save what you have first.
-- Add nothing that the owner did not say or that you did not see. Leave out small talk and the steps of the work.
+- Add nothing that the owner did not say or that you did not see. Leave out small talk and the steps of the task at hand.
 
 ## Save
 
