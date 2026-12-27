@@ -8,21 +8,18 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 use kuma::answers::{Answer, Notes};
-use kuma::check;
+use kuma::change::Checked;
 use kuma::finding::Severity;
-use kuma::health;
 use kuma::items::{self, Handed, NewError, NewItem};
 use kuma::join::Side;
 use kuma::kind::is_date;
-use kuma::links;
-use kuma::location::{self, Env, STORE_FILE, normalize};
+use kuma::location::{self, Env};
 use kuma::pull::{self, Pull, Sync};
-use kuma::refresh;
-use kuma::release;
-use kuma::save::{self, Checked, Outcome};
+use kuma::save::{self, Outcome};
 use kuma::settle::Question;
 use kuma::start::{self, Start};
-use kuma::store;
+use kuma::store::{self, STORE_FILE, normalize};
+use kuma::{check, folder, health, links, refresh, release};
 
 // These take the place of the macros of the standard library, which panic when the reader of the
 // output has stopped, as in `kuma list | head -1`. The exit code must still tell the result.
@@ -784,7 +781,7 @@ fn run_save(
 /// Names once the files that were missing when a stopped pull was undone, and each file that the
 /// undo set aside, until somebody removes it.
 fn name_undone(command: &str, store: &Path) {
-    match pull::take_missing(store) {
+    match folder::take_missing(store) {
         Ok(files) if files.is_empty() => {}
         Ok(files) => {
             let files: Vec<String> = files
@@ -798,7 +795,7 @@ fn name_undone(command: &str, store: &Path) {
         }
         Err(error) => eprintln!("{command}: cannot list the files that were missing: {error}"),
     }
-    match pull::aside(store) {
+    match folder::aside(store) {
         Ok(files) => {
             for file in files {
                 eprintln!(

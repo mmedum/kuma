@@ -6,8 +6,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use crate::refresh;
-use crate::save::{self, Error};
+use crate::git::{self, Error};
+use crate::unattended;
 
 /// The version with the commit that the program is built from, when the build knew it.
 pub const VERSION: &str = env!("KUMA_VERSION");
@@ -64,15 +64,15 @@ pub fn newer() -> Result<Option<Release>, Error> {
 /// One line for the start of a session when a newer release exists. It looks at most once a day, and
 /// a look that fails says nothing, because the session loses nothing by it.
 pub fn note(store: &Path, today: &str) -> Option<String> {
-    let path = save::git_dir(store).ok()?.join(NOTE);
+    let path = git::git_dir(store).ok()?.join(NOTE);
     let text = fs::read_to_string(&path).unwrap_or_default();
     let (day, known) = text.split_once('\n').unwrap_or_default();
     let mut newest = Release::read(known);
     // The day is written first, because every session would look again without it.
-    if day != today && refresh::write(&path, &format!("{today}\n{known}")).is_ok() {
+    if day != today && unattended::write(&path, &format!("{today}\n{known}")).is_ok() {
         newest = look(START_LIMIT).ok().flatten().or(newest);
         if let Some(release) = newest {
-            let _ = refresh::write(&path, &format!("{today}\n{release}"));
+            let _ = unattended::write(&path, &format!("{today}\n{release}"));
         }
     }
     let newest = newest.filter(|release| is_newer(*release))?;
@@ -95,7 +95,7 @@ fn look(limit: Duration) -> Result<Option<Release>, Error> {
     let temp = std::path::absolute(Path::new(".").join(std::env::temp_dir())).map_err(io_error)?;
     let folder = tempfile::tempdir_in(&temp).map_err(io_error)?;
     let file = tempfile::NamedTempFile::new_in(&temp).map_err(io_error)?;
-    let mut command = save::git_command(folder.path());
+    let mut command = git::git_command(folder.path());
     command
         // The question needs no account, and the owner's settings and `.netrc` can add one. The
         // settings of the system stay, because Git for Windows keeps its certificates there.
@@ -110,11 +110,11 @@ fn look(limit: Duration) -> Result<Option<Release>, Error> {
         .args(["-c", "credential.helper="])
         .args(["ls-remote", "--tags", "--refs", REPOSITORY, "v*"])
         .stdout(Stdio::from(file.reopen().map_err(io_error)?));
-    if let Some(problem) = refresh::run_unattended(folder.path(), command, end)? {
-        return Err(Error::Git(refresh::short(&problem)));
+    if let Some(problem) = unattended::run_unattended(folder.path(), command, end)? {
+        return Err(Error::Git(unattended::short(&problem)));
     }
     let list = fs::read(file.path()).map_err(io_error)?;
-    let list = save::text(&list);
+    let list = git::text(&list);
     let tags = list
         .lines()
         .filter_map(|line| line.split_once("refs/tags/v"));

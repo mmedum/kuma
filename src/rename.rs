@@ -9,12 +9,11 @@ use std::rc::Rc;
 use pulldown_cmark::{Event, LinkType, Parser, Tag};
 
 use crate::body;
+use crate::commit;
+use crate::document::{self, Document};
+use crate::folder::Stop;
+use crate::git::{self, Error, Sides};
 use crate::kinds::{self, FieldType, FileName, Kinds};
-use crate::links;
-use crate::pull::{self, Sides, Stop};
-use crate::rules::{self, Document};
-use crate::save::{self, Error};
-use crate::settle;
 use crate::store::{self, Place};
 
 /// The message of the commit that gives the files their names.
@@ -32,7 +31,7 @@ pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
     if taken.is_empty() {
         return Ok(known);
     }
-    let kinds = kinds::load(&save::files_at(store, &sides.this, store::is_kind_file)?);
+    let kinds = kinds::load(&git::files_at(store, &sides.this, store::is_kind_file)?);
     let documents = documents(store, &sides.this, &kinds)?;
     let names = names(store, sides, &documents, &taken, Names::new())?;
     if names.is_empty() {
@@ -53,7 +52,7 @@ pub(crate) struct Renaming {
 
 /// The commits of `range` that gave files another name, the oldest first.
 pub(crate) fn renamings(store: &Path, range: &str) -> Result<Vec<Renaming>, Error> {
-    let log = save::git_ok(
+    let log = git::git_ok(
         store,
         [
             "log",
@@ -94,7 +93,7 @@ fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
         if renaming.parents[0] != sides.ancestor {
             continue;
         }
-        let here = pull::listing(store, &sides.this)?;
+        let here = git::listing(store, &sides.this)?;
         // A file of this side can have one of the new names meanwhile, so it gets another one.
         let given = renaming.names;
         let taken = given.values().filter(|new| here.contains(*new)).cloned();
@@ -105,7 +104,7 @@ fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
             if taken.is_empty() && given.is_empty() {
                 continue;
             }
-            let kinds = kinds::load(&save::files_at(store, &sides.this, store::is_kind_file)?);
+            let kinds = kinds::load(&git::files_at(store, &sides.this, store::is_kind_file)?);
             let documents = documents(store, &sides.this, &kinds)?;
             let names = names(store, sides, &documents, &taken, given)?;
             rename(store, sides, (&kinds, &documents), &names, with)?;
@@ -129,7 +128,7 @@ fn rename(
     let texts = relinked(documents, names)?;
     refuse_unsaved(store, kinds, names, &texts)?;
     let mut files: BTreeMap<&PathBuf, Option<Vec<u8>>> = BTreeMap::new();
-    for (path, bytes) in save::files_at(store, &sides.this, |path| names.contains_key(path))? {
+    for (path, bytes) in git::files_at(store, &sides.this, |path| names.contains_key(path))? {
         if let Some((old, new)) = names.get_key_value(&path) {
             files.insert(new, Some(bytes));
             files.insert(old, None);
@@ -139,37 +138,35 @@ fn rename(
         files.insert(names.get(path).unwrap_or(path), Some(text.clone().into()));
     }
     let files: Vec<_> = files.into_iter().collect();
-    let tree = settle::write_tree(store, &sides.this, &files)?;
+    let tree = commit::write_tree(store, &sides.this, &files)?;
     // The names stand in the message, because git only guesses which file became which.
     let pair = |(old, new): (&PathBuf, &PathBuf)| format!("{}\t{}", old.display(), new.display());
     let pairs: Vec<String> = names.iter().map(pair).collect();
     let pairs = pairs.join("\n");
-    let mut command = save::git_command(store);
+    let mut command = git::git_command(store);
     command.args(["commit-tree", &tree, "-p", &sides.this, "-F", "-"]);
     command.args(with.iter().flat_map(|commit| ["-p", commit]));
     // A command line has a limit that many names pass.
-    let commit = save::with_input(&mut command, format!("{MESSAGE}\n\n{pairs}\n").as_bytes())?;
-    pull::succeed("git commit-tree", &commit)?;
-    save::text(&commit.stdout)
-        .trim()
-        .clone_into(&mut sides.this);
+    let commit = git::with_input(&mut command, format!("{MESSAGE}\n\n{pairs}\n").as_bytes())?;
+    git::succeed("git commit-tree", &commit)?;
+    git::text(&commit.stdout).trim().clone_into(&mut sides.this);
     Ok(())
 }
 
 /// The files that both sides added under one name with another content.
 fn clashes(store: &Path, sides: &Sides) -> Result<BTreeSet<PathBuf>, Error> {
-    let mut files = pull::changed(store, &sides.ancestor, &sides.this)?;
+    let mut files = git::changed(store, &sides.ancestor, &sides.this)?;
     for (from, to) in [(&sides.ancestor, &sides.other), (&sides.this, &sides.other)] {
-        let changed = pull::changed(store, from, to)?;
+        let changed = git::changed(store, from, to)?;
         files.retain(|file| changed.contains(file));
     }
     if files.is_empty() {
         return Ok(files);
     }
-    let old = pull::listing(store, &sides.ancestor)?;
+    let old = git::listing(store, &sides.ancestor)?;
     let (this, other) = (
-        pull::listing(store, &sides.this)?,
-        pull::listing(store, &sides.other)?,
+        git::listing(store, &sides.this)?,
+        git::listing(store, &sides.other)?,
     );
     files.retain(|file| !old.contains(file) && this.contains(file) && other.contains(file));
     Ok(files)
@@ -178,7 +175,7 @@ fn clashes(store: &Path, sides: &Sides) -> Result<BTreeSet<PathBuf>, Error> {
 /// The items, the core and the erased list of a commit.
 fn documents(store: &Path, commit: &str, kinds: &Kinds) -> Result<Vec<Document>, Error> {
     let kind_names = Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
-    let files = save::files_at(store, commit, is_document)?;
+    let files = git::files_at(store, commit, is_document)?;
     // A file that is no text has no link that kuma reads, and no save takes it.
     let read = |(path, bytes)| {
         let text = String::from_utf8(bytes).ok()?;
@@ -218,8 +215,8 @@ fn names(
     taken: &BTreeSet<PathBuf>,
     given: Names,
 ) -> Result<Names, Error> {
-    let old = pull::listing(store, &sides.ancestor)?;
-    let mut used = pull::listing(store, &sides.this)?;
+    let old = git::listing(store, &sides.ancestor)?;
+    let mut used = git::listing(store, &sides.this)?;
     let is_new = |raw: &PathBuf| used.contains(raw) && !old.contains(raw);
     let mut groups: Vec<Vec<PathBuf>> = Vec::new();
     let mut histories: Vec<&Document> = Vec::new();
@@ -240,7 +237,7 @@ fn names(
     }
     used.extend(old);
     used.extend(given.values().cloned());
-    used.extend(pull::listing(store, &sides.other)?);
+    used.extend(git::listing(store, &sides.other)?);
     // The first numbers from `from` on that nobody holds, also in no file that no save took.
     let mut free = |stems: &[(PathBuf, String)], from: usize| -> Vec<PathBuf> {
         let mut number = from;
@@ -264,7 +261,7 @@ fn names(
         // Two items can name one raw file.
         group.retain(|path| !names.contains_key(path));
         let stem =
-            |path: &PathBuf| save::text(path.file_stem().unwrap_or_default().as_encoded_bytes());
+            |path: &PathBuf| git::text(path.file_stem().unwrap_or_default().as_encoded_bytes());
         let stems: Vec<_> = group
             .iter()
             .map(|path| (path.clone(), stem(path)))
@@ -285,7 +282,7 @@ fn names(
             continue;
         }
         let page = new_page.map_or_else(|| page.to_owned(), |page| page.display().to_string());
-        let stems = [(document.path.clone(), rules::history_stem(&page))];
+        let stems = [(document.path.clone(), document::history_stem(&page))];
         names.extend(
             free(&stems, 1)
                 .into_iter()
@@ -312,9 +309,9 @@ fn refuse_unsaved(
     texts: &BTreeMap<&PathBuf, String>,
 ) -> Result<(), Stop> {
     let mut found = BTreeSet::new();
-    for path in save::unsaved(store)? {
+    for path in git::unsaved(store)? {
         let text = std::fs::read(store.join(&path)).unwrap_or_default();
-        let text = save::text(&text);
+        let text = git::text(&text);
         let is_naming = |old: &PathBuf| {
             let name = old.file_name().unwrap_or_default();
             text.contains(&*name.to_string_lossy())
@@ -337,14 +334,16 @@ fn refuse_unsaved(
     }
     Err(Stop::Retry(format!(
         "another machine has another file under the name {}, so the one here gets a new name, and an edit that no save took can link to it; save {} first",
-        pull::names(names.keys()),
-        pull::names(&found)
+        git::names(names.keys()),
+        git::names(&found)
     )))
 }
 
 /// The renamed files that a document points to under their old names.
 fn renamed_targets(document: &Document, names: &Names) -> BTreeSet<PathBuf> {
-    let targets = links::targets(document).into_iter().map(|(_, path)| path);
+    let targets = document::targets(document)
+        .into_iter()
+        .map(|(_, path)| path);
     targets.filter(|path| names.contains_key(path)).collect()
 }
 
@@ -364,7 +363,7 @@ fn relinked<'a>(
             Document::new(path, document.place, text, true, kind, kind_names)
         };
         let paths = read(with_new_paths(document, names));
-        let text = if links::holds_raw_text(&paths) {
+        let text = if document::holds_raw_text(&paths) {
             paths.text
         } else {
             with_new_links(&paths, names)
@@ -375,7 +374,7 @@ fn relinked<'a>(
         if !left.is_empty() {
             return Err(Stop::Unsettled(format!(
                 "both machines have another file under the name {}, and kuma cannot change the link to it in {}; write that link in its plain form and save",
-                pull::names(&left),
+                git::names(&left),
                 document.path.display()
             )));
         }
@@ -410,10 +409,10 @@ fn with_new_paths(document: &Document, names: &Names) -> String {
     }
     let body = document.body.as_ref();
     for item in body
-        .filter(|_| !links::holds_raw_text(document))
+        .filter(|_| !document::holds_raw_text(document))
         .map_or(&[][..], |body| &body.items)
     {
-        let source = rules::source_of(item);
+        let source = document::source_of(item);
         if let Some((old, new)) = source.and_then(|path| names.get_key_value(&path)) {
             // The source is the last path of the item.
             for line in lines[item.line - 1..item.last_line].iter_mut().rev() {
@@ -450,14 +449,13 @@ fn with_new_links(document: &Document, names: &Names) -> String {
     let body = &document.text[start..];
     let mut edits: BTreeMap<usize, (usize, String)> = BTreeMap::new();
     let mut rename = |target: &str, range: Range<usize>, address: Option<usize>| {
-        let Some((old, new)) = rules::resolve_link(folder, target)
+        let Some((old, new)) = document::resolve_link(folder, target)
             .as_ref()
             .and_then(|path| names.get_key_value(path))
         else {
             return;
         };
-        let name =
-            |path: &Path| save::text(path.file_name().unwrap_or_default().as_encoded_bytes());
+        let name = |path: &Path| git::text(path.file_name().unwrap_or_default().as_encoded_bytes());
         let old = name(old);
         let address =
             address.and_then(|at| Some(at + body[range.start + at..range.end].find(&old)?));

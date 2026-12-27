@@ -1,7 +1,7 @@
 //! A break of a rule, found at one line of one file.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// How much a finding matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,5 +152,16 @@ impl fmt::Display for Finding {
             self.rule.code(),
             self.message
         )
+    }
+}
+
+/// A finding with the severity of an error.
+pub(crate) fn finding_at(path: &Path, line: usize, rule: Rule, message: String) -> Finding {
+    Finding {
+        severity: Severity::Error,
+        path: path.to_path_buf(),
+        line,
+        rule,
+        message,
     }
 }

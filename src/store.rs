@@ -140,6 +140,45 @@ pub fn place(relative: &Path, kinds: &Kinds) -> Place {
     }
 }
 
+/// The file at the root of a store that marks the folder as a store.
+pub const STORE_FILE: &str = ".kuma.toml";
+
+/// The store format that this kuma reads and writes.
+pub const STORE_FORMAT: i64 = 1;
+
+/// Removes `.` and `..` without reading the file system, so that a missing path still resolves.
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The `store_format` that the text of a `.kuma.toml` names, if it can be read.
+pub(crate) fn format_of(text: &str) -> Option<i64> {
+    text.parse::<toml::Table>()
+        .ok()?
+        .get("store_format")?
+        .as_integer()
+}
+
+/// The path of a folder without symlinks, in the form that a person types and git reads.
+pub(crate) fn real_path(folder: &Path) -> PathBuf {
+    let real = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    // On Windows, `canonicalize` writes `\\?\` before the drive.
+    match real.to_str().and_then(|real| real.strip_prefix(r"\\?\")) {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => PathBuf::from(plain),
+        _ => real,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

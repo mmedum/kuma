@@ -14,15 +14,13 @@ use jiff::{Span, Timestamp};
 
 use crate::answers;
 use crate::check;
+use crate::document::{self, Document};
 use crate::front_matter::FrontMatter;
-use crate::items;
+use crate::git::{self, Error};
 use crate::kinds::{Kind, Kinds};
 use crate::linked;
-use crate::links;
-use crate::location::normalize;
-use crate::rules::Document;
-use crate::save::{self, Error, Snapshot};
-use crate::store::{self, Place};
+use crate::snapshot::Snapshot;
+use crate::store::{self, Place, normalize};
 use crate::words;
 
 /// How long a proposal waits before the check names it, in days.
@@ -104,14 +102,14 @@ pub fn checked_commit(store: &Path, name: &str) -> Result<String, Error> {
         ))
     };
     let id = commit(store, name).map_err(|_| unknown())?;
-    let known = save::git(store, ["merge-base", "--is-ancestor", &id, "HEAD"])?;
+    let known = git::git(store, ["merge-base", "--is-ancestor", &id, "HEAD"])?;
     known.status.success().then_some(id).ok_or_else(unknown)
 }
 
 fn commit(store: &Path, name: &str) -> Result<String, Error> {
     let name = format!("{name}^{{commit}}");
     let id = ["rev-parse", "--verify", "--end-of-options", &name];
-    Ok(save::git_ok(store, id)?.trim().to_owned())
+    Ok(git::git_ok(store, id)?.trim().to_owned())
 }
 
 /// Why a health check is due, for the start of a session; `None` when it is not. `is_item` says
@@ -177,7 +175,7 @@ impl Since {
             head,
             "--",
         ];
-        let log = save::git_ok(store, log)?;
+        let log = git::git_ok(store, log)?;
         let mut last: Option<String> = None;
         let mut first = String::new();
         let mut range = vec![head.to_owned()];
@@ -215,7 +213,7 @@ impl Since {
             .into_iter()
             .chain(range.iter().map(String::as_str))
             .chain(["--"]);
-        let names = save::git_bytes(store, arguments)?;
+        let names = git::git_bytes(store, arguments)?;
         let mut names = names.split(|byte| *byte == 0);
         let (mut added, mut changed) = (BTreeSet::new(), BTreeSet::new());
         while let Some(status) = names.next() {
@@ -225,7 +223,7 @@ impl Since {
                 continue;
             }
             let Some(path) = names.next() else { break };
-            let path = save::path_of(path);
+            let path = git::path_of(path);
             // A merge has one letter for each side.
             if status.iter().all(|letter| *letter == b'A') {
                 added.insert(path.clone());
@@ -260,7 +258,7 @@ fn documents(tree: &Path, kinds: &Kinds) -> Result<Vec<Document>, Error> {
         }
         let bytes = std::fs::read(&full).map_err(|error| Error::Io(path.clone(), error))?;
         let kind = kinds.kinds.get(position).cloned();
-        let text = save::text(&bytes);
+        let text = git::text(&bytes);
         docs.push(Document::new(
             path,
             place,
@@ -314,7 +312,7 @@ fn outdated_links(docs: &[Document]) -> Vec<String> {
             continue;
         };
         for (section, block) in words::sections(&doc.text, fields.body_line) {
-            if !linked::is_linked(kind, &section) {
+            if !document::is_linked(kind, &section) {
                 continue;
             }
             let targets = linked::targets(&doc.path, &block);
@@ -383,7 +381,7 @@ fn old_proposals(
 fn days_of_lines(store: &Path, commit: &str, path: &Path) -> Result<Vec<String>, Error> {
     // No git option clears `blame.ignoreRevsFile` in every version, so git reads no settings of the
     // owner here. Every command before this one asked git whether it trusts the folder.
-    let output = save::git_command(store)
+    let output = git::git_command(store)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "safe.directory=*", "blame", "--line-porcelain"])
@@ -394,7 +392,7 @@ fn days_of_lines(store: &Path, commit: &str, path: &Path) -> Result<Vec<String>,
     if !output.status.success() {
         return Err(Error::Git(format!(
             "git blame failed: {}",
-            save::one_line(&output.stderr)
+            git::one_line(&output.stderr)
         )));
     }
     let blame = String::from_utf8_lossy(&output.stdout);
@@ -424,7 +422,7 @@ fn shared_names(docs: &[Document]) -> Vec<String> {
         let Some((kind, fields)) = in_use(doc).filter(|(kind, _)| kind.page) else {
             continue;
         };
-        for name in items::names(fields) {
+        for name in document::names(fields) {
             let same = pages.entry((&kind.name, name)).or_default();
             same.insert(&doc.path);
         }
@@ -449,7 +447,7 @@ fn unused_sources(docs: &[Document]) -> usize {
     let used: BTreeSet<PathBuf> = docs
         .iter()
         .filter(|doc| !is_source(doc))
-        .flat_map(links::targets)
+        .flat_map(document::targets)
         .map(|(_, target)| target)
         .collect();
     docs.iter()

@@ -5,16 +5,16 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::thread;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use crate::hidden;
-use crate::location::STORE_FILE;
-use crate::pull::{self, Sides, Stop};
-use crate::save::{self, Checked, Error};
-use crate::start::{count, named};
-use crate::store;
+use crate::change::Checked;
+use crate::folder::{self, Stop};
+use crate::git::{self, Error, Sides};
+use crate::pull;
+use crate::store::{self, STORE_FILE};
+use crate::text::{count, named};
+use crate::unattended::{TOO_LONG, run_unattended, short, write};
 
 /// How long the remote may take. The first message of the owner waits for it.
 const FETCH_LIMIT: Duration = Duration::from_secs(3);
@@ -26,9 +26,6 @@ const LOOK_LIMIT: Duration = Duration::from_secs(7);
 /// How long the result of one look counts for the other part of `kuma start`.
 const SAME_START: Duration = Duration::from_secs(5);
 
-/// Why a command stopped at its limit.
-const TOO_LONG: &str = "git took too long";
-
 /// The most changed files for the check here, because the check has to end before the hook.
 const CHECKED_FILES: usize = 200;
 
@@ -37,10 +34,6 @@ const CHECKED_BYTES: u64 = 10 * 1024 * 1024;
 
 /// The largest store for the check here, in bytes, because the check copies all of it.
 const CHECKED_STORE: u64 = 200 * 1024 * 1024;
-
-/// The most characters of a message or a list of names, which can come from the remote. A longer
-/// note takes the place of the core.
-const SHORT_LIMIT: usize = 300;
 
 /// The end of the news until the check of the files ended.
 const UNCHECKED: &str =
@@ -76,7 +69,7 @@ impl Refreshed {
 /// the news then wait for the other one.
 pub fn refresh(store: &Path, tells: bool) -> Refreshed {
     // The text of a session start names a missing upstream or branch itself.
-    if !pull::has_upstream(store) {
+    if !git::has_upstream(store) {
         return Refreshed::default();
     }
     look(store, tells).unwrap_or_else(|error| missing(&error.to_string()).into())
@@ -98,28 +91,15 @@ fn missing(reason: &str) -> String {
     )
 }
 
-/// The start of a message on one line, without characters that nobody sees.
-pub(crate) fn short(message: &str) -> String {
-    let mut seen = message
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .filter(|c| !hidden::is_invisible(*c) && !hidden::changes_order(*c));
-    let mut short: String = seen.by_ref().take(SHORT_LIMIT).collect();
-    if seen.next().is_some() {
-        short.push('…');
-    }
-    short
-}
-
 fn look(store: &Path, tells: bool) -> Result<Refreshed, Error> {
     let end = Instant::now() + LOOK_LIMIT;
-    let begun = match save::begin_waiting(store) {
+    let begun = match folder::begin_waiting(store) {
         Err(Error::Locked) => {
             return Ok(missing("another kuma command is at work in the store").into());
         }
         begun => begun?,
     };
-    let last = begun.git_dir.join(save::LAST_LOOK);
+    let last = begun.git_dir.join(folder::LAST_LOOK);
     let age = fs::metadata(&last).and_then(|meta| meta.modified());
     let is_new = age.is_ok_and(|time| time.elapsed().is_ok_and(|age| age < SAME_START));
     let known = fs::read_to_string(&last).ok().filter(|_| is_new);
@@ -151,7 +131,7 @@ fn look(store: &Path, tells: bool) -> Result<Refreshed, Error> {
         .map(|(_, text)| text.to_owned())
         .collect();
     texts.push(problem);
-    match pull::aside(store) {
+    match folder::aside(store) {
         Ok(files) if files.is_empty() => {}
         Ok(files) => texts.push(format!(
             "A pull that stopped halfway left {}. Take over what the store lacks, then delete them.",
@@ -180,26 +160,16 @@ fn held<'a>(store: &Path, content: &'a str) -> impl Iterator<Item = &'a str> {
 /// Whether the branch is known not to hold `commit`. When git cannot tell, the news stay, because
 /// nothing brings lost news back.
 fn lacks(store: &Path, commit: &str) -> bool {
-    save::git(store, ["merge-base", "--is-ancestor", commit, "HEAD"])
+    git::git(store, ["merge-base", "--is-ancestor", commit, "HEAD"])
         .is_ok_and(|output| output.status.code() == Some(1))
 }
 
-pub(crate) fn write(path: &Path, text: &str) -> Result<(), Error> {
-    let draft = path.with_extension("draft");
-    path.parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        // A stop halfway leaves the old file whole.
-        .and_then(|()| fs::write(&draft, text))
-        .and_then(|()| fs::rename(&draft, path))
-        .map_err(|error| Error::Io(path.to_path_buf(), error))
-}
-
 /// Moves the store folder to the last commit of the remote when that one descends from its own.
-fn forward(store: &Path, begun: &save::Begun) -> Result<(), Stop> {
-    let branch = pull::branch(store)?;
-    let this = pull::commit_id(store, "HEAD")?;
-    let other = pull::commit_id(store, "@{upstream}")?;
-    let ancestor = pull::ancestor(store, &this, &other)?;
+fn forward(store: &Path, begun: &folder::Begun) -> Result<(), Stop> {
+    let branch = git::branch(store)?;
+    let this = git::commit_id(store, "HEAD")?;
+    let other = git::commit_id(store, "@{upstream}")?;
+    let ancestor = folder::ancestor(store, &this, &other)?;
     if ancestor == other {
         // The text names the saves that wait for a push.
         return Ok(());
@@ -217,7 +187,7 @@ fn forward(store: &Path, begun: &save::Begun) -> Result<(), Stop> {
     }
     // Every later session would lose its memory to a format that this program cannot read.
     pull::refuse_other_format(store, &sides)?;
-    let files = pull::changed(store, &sides.this, &sides.other)?;
+    let files = git::changed(store, &sides.this, &sides.other)?;
     let path = begun.git_dir.join(NEWS);
     let waiting = fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = held(store, &waiting).map(str::to_owned).collect();
@@ -230,7 +200,7 @@ fn forward(store: &Path, begun: &save::Begun) -> Result<(), Stop> {
     if !files.is_empty() {
         write_with(&mut lines, UNCHECKED)?;
     }
-    let moved = pull::move_to(store, begun, &branch, &sides.this, &sides.other);
+    let moved = folder::move_to(store, begun, &branch, &sides.this, &sides.other);
     if !files.is_empty() {
         lines.pop();
         if moved.is_err() {
@@ -289,7 +259,7 @@ fn is_small(store: &Path, commit: &str, files: &BTreeSet<PathBuf>) -> bool {
         return false;
     }
     let format = "--format=%(objectsize) %(path)";
-    let Ok(list) = save::git_bytes(store, ["ls-tree", "-r", "-z", format, commit]) else {
+    let Ok(list) = git::git_bytes(store, ["ls-tree", "-r", "-z", format, commit]) else {
         return false;
     };
     let (mut all, mut changed) = (0, 0);
@@ -297,11 +267,11 @@ fn is_small(store: &Path, commit: &str, files: &BTreeSet<PathBuf>) -> bool {
         let mut parts = entry.splitn(2, |byte| *byte == b' ');
         let size = parts
             .next()
-            .map(save::text)
+            .map(git::text)
             .and_then(|size| size.parse::<u64>().ok());
         if let (Some(size), Some(name)) = (size, parts.next()) {
             all += size;
-            if files.contains(&save::path_of(name)) {
+            if files.contains(&git::path_of(name)) {
                 changed += size;
             }
         }
@@ -311,8 +281,8 @@ fn is_small(store: &Path, commit: &str, files: &BTreeSet<PathBuf>) -> bool {
 
 /// Fetches from the remote, and returns why that failed.
 fn fetch(store: &Path, end: Instant) -> Result<Option<String>, Error> {
-    let (remote, name) = pull::upstream(store, &pull::branch(store)?)?;
-    let mut command = save::git_command(store);
+    let (remote, name) = git::upstream(store, &git::branch(store)?)?;
+    let mut command = git::git_command(store);
     command
         .args(["fetch", "--quiet", "--no-auto-maintenance"])
         // By name, git reports a branch that is gone and asks no other remote.
@@ -327,89 +297,6 @@ fn fetch(store: &Path, end: Instant) -> Result<Option<String>, Error> {
         }
         problem => format!("the fetch failed: {problem}"),
     }))
-}
-
-/// Runs a git command of `folder` that needs the network until `end`, and returns why it failed.
-pub(crate) fn run_unattended(
-    folder: &Path,
-    mut command: Command,
-    end: Instant,
-) -> Result<Option<String>, Error> {
-    let errors =
-        tempfile::NamedTempFile::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
-    let output = errors
-        .reopen()
-        .map_err(|error| Error::Io(errors.path().to_path_buf(), error))?;
-    command
-        // Nobody sits at a hook, so no window and no prompt may ask for a password.
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never")
-        .env("GCM_INTERACTIVE", "never")
-        .stdin(Stdio::null())
-        // The ssh of a stopped git can live on, and kuma would wait for the end of a pipe.
-        .stderr(output);
-    let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-        || save::git(folder, ["config", "core.sshCommand"])?
-            .status
-            .success();
-    if !own_ssh {
-        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-    }
-    // Outside the group of the terminal, an ssh of the owner cannot read what the owner types, and
-    // `stop` reaches it too.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command
-        .spawn()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    loop {
-        let status = child
-            .try_wait()
-            .map_err(|error| Error::Git(format!("cannot wait for git: {error}")))?;
-        if let Some(status) = status {
-            if status.success() {
-                return Ok(None);
-            }
-            let message = fs::read(errors.path()).unwrap_or_default();
-            let message = save::one_line(&message);
-            // With `--quiet`, git names no reference that it refuses to change.
-            return Ok(Some(if message.is_empty() {
-                "git gave no reason".to_owned()
-            } else {
-                message
-            }));
-        }
-        if Instant::now() >= end {
-            stop(&mut child);
-            return Ok(Some(TOO_LONG.to_owned()));
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Ends git and the programs that it started. Git first gets the time to remove its lock files.
-fn stop(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let group = format!("-{}", child.id());
-        let signal = |name: &str| {
-            let _ = Command::new("sh")
-                .args(["-c", "kill -s \"$1\" -- \"$2\"", "sh", name, &group])
-                .stderr(Stdio::null())
-                .status();
-        };
-        signal("TERM");
-        let end = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < end && !matches!(child.try_wait(), Ok(Some(_))) {
-            thread::sleep(Duration::from_millis(20));
-        }
-        signal("KILL");
-    }
-    // Either one fails only when git ended meanwhile.
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[cfg(test)]

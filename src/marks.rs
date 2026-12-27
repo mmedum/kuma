@@ -7,10 +7,9 @@ use std::path::{Path, PathBuf};
 use crate::answers::{Answer, Fact, STATUS, Version, words_of};
 use crate::body;
 use crate::front_matter;
-use crate::pull::{self, Sides};
+use crate::git::{self, Error, Sides};
 use crate::record::{self, Commit};
 use crate::rename;
-use crate::save::{self, Error};
 use crate::store;
 
 /// The markdown files of one version of the store, as far as the merge concerns them.
@@ -174,13 +173,13 @@ pub(crate) fn is_about(message: &str, file: &Path) -> bool {
 /// Finds the files whose merge needs the owner.
 pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error> {
     let commits = |side: &str| record::commits(store, &format!("{}..{side}", sides.ancestor));
-    let changed = |side: &str| pull::changed(store, &sides.ancestor, side);
+    let changed = |side: &str| git::changed(store, &sides.ancestor, side);
     let (this, other) = (commits(&sides.this)?, commits(&sides.other)?);
     let mut contested = Contested {
         answers: opposite_answers(store, sides, [&this, &other])?,
         ..Contested::default()
     };
-    let listing = |side: &str| pull::listing(store, side);
+    let listing = |side: &str| git::listing(store, side);
     let by = [changed(&sides.this)?, changed(&sides.other)?];
     for (side, tip) in [&sides.this, &sides.other].into_iter().enumerate() {
         // A line of the old file must not land in the one that has only its name.
@@ -201,13 +200,13 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
         let tip = [&sides.this, &sides.other][side];
         let renamings = rename::renamings(store, &format!("{}..{tip}", sides.ancestor))?;
         for commit in commits.iter().filter(|commit| commit.forgets) {
-            let mut files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
+            let mut files = git::changed(store, &format!("{}^", commit.id), &commit.id)?;
             // A file that the machines did not share then is another one than theirs of that name.
-            let shared = pull::shared_files(store, &commit.id, against)?;
+            let shared = git::shared_files(store, &commit.id, against)?;
             files.retain(|file| shared.contains(file));
             for renaming in &renamings {
                 let parent = &renaming.parents[0];
-                if save::git_ok(store, ["merge-base", &commit.id, parent])?.trim() == commit.id {
+                if git::git_ok(store, ["merge-base", &commit.id, parent])?.trim() == commit.id {
                     // A file made after a deletion is another one of that name.
                     let old = deleted(store, &commit.id, parent)?;
                     let new = |file| match renaming.names.get(&file) {
@@ -278,26 +277,26 @@ fn named_by_log(
         "--name-only",
         "--no-renames",
     ];
-    let names = save::git_bytes(store, log.iter().chain(options).chain([&range.as_str()]))?;
-    Ok(pull::paths_of(&names).collect())
+    let names = git::git_bytes(store, log.iter().chain(options).chain([&range.as_str()]))?;
+    Ok(git::paths_of(&names).collect())
 }
 
 /// The files that a merge between `ancestor` and `side` took from the parent that kept the old one,
 /// although the other parent has a new one under its name.
 fn brought_back(store: &Path, ancestor: &str, side: &str) -> Result<BTreeSet<PathBuf>, Error> {
     let range = format!("{ancestor}..{side}");
-    let merges = save::git_ok(store, ["rev-list", "--merges", "--parents", &range])?;
+    let merges = git::git_ok(store, ["rev-list", "--merges", "--parents", &range])?;
     let mut files = BTreeSet::new();
     for merge in merges.lines() {
         let ids: Vec<&str> = merge.split(' ').collect();
         let &[merge, first, second] = ids.as_slice() else {
             continue;
         };
-        let base = save::git_ok(store, ["merge-base", first, second])?;
+        let base = git::git_ok(store, ["merge-base", first, second])?;
         for parent in [first, second] {
             let mut gone = remade(store, base.trim(), parent)?;
             if !gone.is_empty() {
-                let changed = pull::changed(store, parent, merge)?;
+                let changed = git::changed(store, parent, merge)?;
                 gone.retain(|file| changed.contains(file));
                 files.append(&mut gone);
             }
@@ -315,7 +314,7 @@ pub(crate) fn unsettled(
     tree: &str,
     answered: &Answered,
 ) -> Result<Vec<String>, Error> {
-    let changed = |to: &str| pull::changed(store, &sides.ancestor, to);
+    let changed = |to: &str| git::changed(store, &sides.ancestor, to);
     let (by_this, by_other) = (changed(&sides.this)?, changed(&sides.other)?);
     let mut files = changed(tree)?;
     // The result can hold a file as the ancestor does, although a side changed it.
@@ -345,10 +344,10 @@ fn versions(store: &Path, tree: &str, files: &BTreeSet<PathBuf>) -> Result<Files
 }
 
 fn read(store: &Path, tree: &str, wanted: impl Fn(&Path) -> bool) -> Result<Files, Error> {
-    let read = save::files_at(store, tree, |path| store::is_markdown(path) && wanted(path))?;
+    let read = git::files_at(store, tree, |path| store::is_markdown(path) && wanted(path))?;
     Ok(read
         .into_iter()
-        .map(|(path, bytes)| (path, Version::read(&save::text(&bytes))))
+        .map(|(path, bytes)| (path, Version::read(&git::text(&bytes))))
         .collect())
 }
 
@@ -530,9 +529,9 @@ fn opposite_answers(
 }
 
 fn blobs(store: &Path, objects: &[String]) -> Result<Vec<Version>, Error> {
-    let blobs = save::blobs(store, objects)?.into_iter();
+    let blobs = git::blobs(store, objects)?.into_iter();
     Ok(blobs
-        .map(|bytes| bytes.map_or_default(|bytes| Version::read(&save::text(&bytes))))
+        .map(|bytes| bytes.map_or_default(|bytes| Version::read(&git::text(&bytes))))
         .collect())
 }
 
@@ -630,7 +629,7 @@ fn answers_after(
 fn gone(store: &Path, commit: &Commit, tip: &str) -> Result<Gone, Error> {
     let erased = Path::new("erased.md");
     let before = format!("{}^", commit.id);
-    let mut files = pull::changed(store, &before, &commit.id)?;
+    let mut files = git::changed(store, &before, &commit.id)?;
     files.remove(erased);
     let mut after = versions(store, &commit.id, &files)?;
     let mut gone = Gone::default();

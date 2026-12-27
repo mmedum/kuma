@@ -6,15 +6,13 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use crate::{defaults, kinds, save};
-
-/// The file at the root of a store that marks the folder as a store.
-pub const STORE_FILE: &str = ".kuma.toml";
-
-/// The store format that this kuma reads and writes.
-pub const STORE_FORMAT: i64 = 1;
+use crate::defaults;
+use crate::git;
+use crate::kinds;
+use crate::setup;
+use crate::store::{STORE_FILE, STORE_FORMAT, normalize};
 
 /// The rumdl settings of a new store: the markdown rules that the items follow.
 const STORE_RUMDL: &str = r##"[global]
@@ -138,21 +136,6 @@ fn base(xdg: Option<&Path>, home: Option<&Path>, fallback: &str) -> Result<PathB
         (None, Some(home)) => Ok(home.join(fallback)),
         (None, None) => Err(Error::NoHome),
     }
-}
-
-/// Removes `.` and `..` without reading the file system, so that a missing path still resolves.
-pub fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// Where the path of the store came from.
@@ -482,14 +465,6 @@ pub fn check_store(folder: &Path) -> Result<(), Error> {
     }
 }
 
-/// The `store_format` that the text of a `.kuma.toml` names, if it can be read.
-pub(crate) fn format_of(text: &str) -> Option<i64> {
-    text.parse::<toml::Table>()
-        .ok()?
-        .get("store_format")?
-        .as_integer()
-}
-
 /// What `kuma init` or `kuma use` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -531,13 +506,13 @@ pub fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outco
         }
         None => None,
     };
-    let failed = |error: save::Error| Error::Git(store.clone(), error.to_string());
+    let failed = |error: git::Error| Error::Git(store.clone(), error.to_string());
     if store.join(STORE_FILE).exists() {
-        if !save::is_prepared(&store) {
+        if !setup::is_prepared(&store) {
             return Err(Error::AlreadyAStore(store));
         }
         // An earlier run was killed right before the first commit.
-        save::first_commit(&store).map_err(failed)?;
+        setup::first_commit(&store).map_err(failed)?;
         if let Some(file) = &settings_file {
             write_store_setting(file, &store)?;
         }
@@ -552,13 +527,13 @@ pub fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outco
     let made = if created.is_some() {
         create_aside(&store)
     } else {
-        fill_store(&store).and_then(|()| save::prepare(&store).map_err(failed))
+        fill_store(&store).and_then(|()| setup::prepare(&store).map_err(failed))
     };
     let is_made = made.is_ok();
     if is_made {
         // Git can choose the identity by the folder, so the commit waits until the store is in its
         // place. Another run can finish the store meanwhile, so a failure here removes nothing.
-        save::first_commit(&store).map_err(|error| {
+        setup::first_commit(&store).map_err(|error| {
             let message = format!("{error}; when that is solved, run the same `kuma init` again");
             Error::Git(store.clone(), message)
         })?;
@@ -570,7 +545,7 @@ pub fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outco
     if let Err(error) = result {
         // AlreadyAStore here means that another run finished the store meanwhile; it stays.
         // A finished store stays too when somebody saved or wrote something in it.
-        let is_used = is_made && !save::is_new(&store);
+        let is_used = is_made && !setup::is_new(&store);
         if !matches!(error, Error::AlreadyAStore(_)) && !is_used {
             undo_init(&store, created.as_deref(), is_made);
         }
@@ -599,7 +574,7 @@ fn create_aside(store: &Path) -> Result<(), Error> {
         Error::Git(_, message) => named(message),
         error => error,
     })?;
-    save::prepare(&build).map_err(|error| named(error.to_string()))?;
+    setup::prepare(&build).map_err(|error| named(error.to_string()))?;
     fs::rename(&build, store).map_err(|error| {
         if store.join(STORE_FILE).exists() {
             Error::AlreadyAStore(store.to_path_buf())
@@ -708,7 +683,7 @@ fn undo_init(store: &Path, created: Option<&Path>, is_made: bool) {
 
 /// Runs git with `args`, and turns a failure into an error that names `store`.
 fn git(store: &Path, args: &[&std::ffi::OsStr]) -> Result<(), Error> {
-    let output = save::plain_git()
+    let output = git::plain_git()
         .args(args)
         .output()
         .map_err(|error| Error::Git(store.to_path_buf(), error.to_string()))?;
@@ -738,13 +713,13 @@ pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
     if !store.join(".git").exists() {
         return Err(Error::NoRepository(store));
     }
-    let failed = |error: save::Error| Error::Git(store.clone(), error.to_string());
+    let failed = |error: git::Error| Error::Git(store.clone(), error.to_string());
     // The setting for the hook would change for the first working folder too.
-    if save::is_linked_worktree(&store).map_err(failed)? {
+    if setup::is_linked_worktree(&store).map_err(failed)? {
         return Err(Error::Worktree(store));
     }
     // The answers of the owner stand in the history, so part of them would be missing (D-24).
-    let shallow = save::plain_git()
+    let shallow = git::plain_git()
         .arg("-C")
         .arg(&store)
         .args(["rev-parse", "--is-shallow-repository"])
@@ -753,7 +728,7 @@ pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
     if String::from_utf8_lossy(&shallow.stdout).trim() == "true" {
         return Err(Error::Shallow(store));
     }
-    save::install_hook(&store).map_err(|error| Error::Git(store.clone(), error.to_string()))?;
+    setup::install_hook(&store).map_err(|error| Error::Git(store.clone(), error.to_string()))?;
     let settings_file = env.settings_file()?;
     write_store_setting(&settings_file, &store)?;
     Ok(Outcome {

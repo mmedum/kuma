@@ -11,13 +11,14 @@ use std::rc::Rc;
 
 use crate::answers::Version;
 use crate::front_matter::{self, FrontMatter, Value};
+use crate::git;
 use crate::health;
 use crate::items;
 use crate::kinds::{self, Kind, Kinds};
-use crate::location::STORE_FILE;
 use crate::never;
-use crate::save;
-use crate::store::{self, Place};
+use crate::pull;
+use crate::store::{self, Place, STORE_FILE};
+use crate::text::{count, named, shown};
 
 /// The most that Claude Code passes on from one hook, counted as JavaScript counts a text:
 /// <https://code.claude.com/docs/en/hooks>.
@@ -31,9 +32,6 @@ const SUMMARY_LIMIT: usize = 200;
 
 /// The most characters of an error, which can quote a file.
 const ERROR_LIMIT: usize = 500;
-
-/// The most paths that one line names.
-const NAMED: usize = 10;
 
 /// What the text is made from: the files of the last commit.
 pub struct Start<'a> {
@@ -52,8 +50,8 @@ pub fn unavailable(error: &str) -> String {
 
 impl Start<'_> {
     /// Reads the last commit of the store.
-    pub fn read(store: &Path) -> Result<Start<'_>, save::Error> {
-        let files = save::committed(store)?;
+    pub fn read(store: &Path) -> Result<Start<'_>, git::Error> {
+        let files = git::committed(store)?;
         let kind_files: Vec<_> = files
             .iter()
             .filter(|(path, _)| store::is_kind_file(path))
@@ -274,7 +272,7 @@ impl Start<'_> {
                 proposals.places()
             ));
         }
-        match save::unsaved(self.store) {
+        match git::unsaved(self.store) {
             Ok(files) if files.is_empty() => {}
             Ok(files) => notes.push(format!(
                 "{} not saved, and this text leaves the edits out: {}. Another session may be at work there, so do not save them. Tell the owner when they are still there at the end.",
@@ -283,7 +281,7 @@ impl Start<'_> {
             )),
             Err(error) => notes.push(format!("Kuma cannot tell what is not saved: {error}")),
         }
-        match save::unpushed(self.store) {
+        match pull::unpushed(self.store) {
             Ok(None) => {}
             Ok(Some(message)) => notes.push(message),
             Err(error) => notes.push(format!("Kuma cannot tell what is not pushed: {error}")),
@@ -381,25 +379,6 @@ fn is_unconfirmed_outside(fields: &FrontMatter, kind: Option<&Kind>) -> bool {
     kind.is_none_or(|kind| kind.status)
         && fields.text("origin") == Some("external")
         && fields.text("status") != Some("current")
-}
-
-pub(crate) fn count(number: usize, one: &str, more: &str) -> String {
-    format!("{number} {}", if number == 1 { one } else { more })
-}
-
-/// A path on one line, because a file name can hold a line break.
-fn shown(path: &Path) -> String {
-    path.display().to_string().replace(char::is_control, " ")
-}
-
-pub(crate) fn named(paths: &[&PathBuf]) -> String {
-    let names: Vec<String> = paths.iter().take(NAMED).map(|path| shown(path)).collect();
-    let names = names.join(", ");
-    if paths.len() > NAMED {
-        format!("{names} and {} more", paths.len() - NAMED)
-    } else {
-        names
-    }
 }
 
 /// The summary, cut at [`SUMMARY_LIMIT`].

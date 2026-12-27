@@ -73,14 +73,19 @@ D-55 says why the commands are flat and what an option is called.
 
 | Job | Files |
 |---|---|
-| Find, open and create a store | `src/location.rs`; `src/store.rs` finds its files, and `src/defaults.rs` holds the default kinds |
-| Read an item | `src/front_matter.rs` reads the fields, `src/body.rs` the markdown and `src/kinds.rs` the kinds; `src/kind.rs` holds the values that every kind shares |
+| Find, open and create a store | `src/location.rs`; `src/setup.rs` prepares its git repository, `src/store.rs` finds its files, and `src/defaults.rs` holds the default kinds |
+| Read an item | `src/document.rs` reads a file once; `src/front_matter.rs` reads the fields, `src/body.rs` the markdown and `src/kinds.rs` the kinds, and `src/kind.rs` holds the values that every kind shares |
 | Check a store | `src/check.rs` and `src/rules.rs`; `src/finding.rs` holds the code of each rule, `src/linked.rs` checks the links of a topic page, `src/hidden.rs` finds hidden characters, and `src/never.rs` finds secrets with `src/betterleaks.rs` |
-| Save | `src/save.rs`, with the pre-commit hook of the store; `src/answers.rs` checks the answers that a save names, and `src/words.rs` finds the words of the facts outside the dated lines |
-| Join saves | `src/pull.rs` holds the pull, the push and the undo of a move; `src/join.rs` joins a page line by line, `src/settle.rs` holds the questions and their answers, `src/rename.rs` gives a new file another name, `src/marks.rs` holds the rules for proposals, and `src/record.rs` reads the answers in the commits |
+| Save | `src/save.rs`, with the pre-commit hook of the store; `src/change.rs` holds what the checks say about a change, `src/answers.rs` checks the answers that a save names, and `src/words.rs` finds the words of the facts outside the dated lines |
+| Join saves | `src/pull.rs` holds the pull and the push; `src/join.rs` joins a page line by line, `src/settle.rs` holds the questions and their answers, `src/rename.rs` gives a new file another name, `src/marks.rs` holds the rules for proposals, and `src/record.rs` reads the answers in the commits |
 | Create and list items | `src/items.rs`; `src/web_page.rs` reads the text of a web page |
 | Show what the store holds | `src/links.rs` computes `kuma links`, and `src/health.rs` finds what `kuma health` prints |
 | Start a session | `src/start.rs` writes the text, `src/refresh.rs` looks for new saves before it, and `src/release.rs` looks for a newer release |
+| Work with git and the folder | `src/git.rs` runs git and reads commits, `src/lock.rs` holds the locks, `src/snapshot.rs` copies the files of a commit for the checks, `src/commit.rs` makes a commit, and `src/folder.rs` moves the folder to other commits and undoes a move that stopped |
+| Run other programs | `src/rumdl.rs`; `src/unattended.rs` runs a command with a time limit |
+| Handle text | `src/text.rs` |
+
+No part depends on itself through another part (D-60).
 
 `build.rs` puts the commit into the version.
 

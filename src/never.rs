@@ -9,10 +9,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::betterleaks;
-use crate::check::hex;
 use crate::finding::{Finding, Rule, Severity};
-use crate::location::STORE_FILE;
-use crate::store;
+use crate::store::{self, STORE_FILE};
+use crate::text::hex;
 
 /// What a finding of one category does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

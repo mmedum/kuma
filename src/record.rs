@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::answers::Answer;
-use crate::save::{self, Error};
+use crate::git::{self, Error};
 use crate::store;
 
 /// One commit of the history.
@@ -21,7 +21,7 @@ pub(crate) struct Commit {
 
 /// The commits of `range`, newest first.
 pub(crate) fn commits(store: &Path, range: &str) -> Result<Vec<Commit>, Error> {
-    let log = save::git_ok(
+    let log = git::git_ok(
         store,
         // The options fix what the owner's git settings could change.
         [
@@ -59,10 +59,10 @@ fn find_forgetting(store: &Path, commits: &mut [Commit]) -> Result<(), Error> {
             [&commit.id, parent].map(|id| format!("{id}:erased.md"))
         })
         .collect();
-    let topics: Vec<usize> = save::blobs(store, &objects)?
+    let topics: Vec<usize> = git::blobs(store, &objects)?
         .into_iter()
         .map(|bytes| {
-            let text = save::text(&bytes.unwrap_or_default());
+            let text = git::text(&bytes.unwrap_or_default());
             text.lines().filter(|line| line.starts_with("- ")).count()
         })
         .collect();

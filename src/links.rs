@@ -6,16 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
-use crate::body::LinkForm;
 use crate::check;
-use crate::front_matter::Value;
+use crate::document::{Document, targets};
 use crate::items::{self, Listed};
-use crate::kinds::{FieldType, Kind};
-use crate::location::normalize;
-use crate::rules::{self, Document};
 use crate::store::{self, Place};
 
 /// Which of the two files points to the other.
@@ -129,61 +125,4 @@ pub fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, check::Erro
         })
         .collect();
     Ok(Some(Links { relations, unread }))
-}
-
-/// Whether the body is the raw text of a source, which is no writing of Claude, so a link in it is
-/// no relation.
-pub(crate) fn holds_raw_text(doc: &Document) -> bool {
-    !doc.holds_notes()
-        && (doc.kind().is_some_and(Kind::is_source) || store::is_raw_place(&doc.path))
-}
-
-/// Every file that `doc` points to, with the place where it does.
-pub(crate) fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
-    let mut targets = Vec::new();
-    if let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) {
-        for field in &fm.fields {
-            if kind
-                .field(&field.key)
-                .is_none_or(|declared| declared.field_type != FieldType::Path)
-            {
-                continue;
-            }
-            let values = match &field.value {
-                Value::Empty => &[],
-                Value::Text(value) => std::slice::from_ref(value),
-                Value::List(values) => values.as_slice(),
-            };
-            targets.extend(values.iter().map(|value| {
-                (
-                    field.key.clone(),
-                    store::portable(&normalize(Path::new(value))),
-                )
-            }));
-        }
-    }
-    if let Some(body) = doc.body.as_ref().filter(|_| !holds_raw_text(doc)) {
-        let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-        for link in &body.links {
-            if link.form == LinkForm::DoubleBracket {
-                continue;
-            }
-            if let Some(target) = rules::resolve_link(folder, &link.target) {
-                let place = if link.section.is_empty() {
-                    "link".to_owned()
-                } else {
-                    // A tab or a line break in a heading would split the line.
-                    let words: Vec<&str> = link.section.split_whitespace().collect();
-                    format!("## {}", words.join(" "))
-                };
-                targets.push((place, target));
-            }
-        }
-        targets.extend(
-            rules::sources(body)
-                .into_iter()
-                .map(|path| ("source".to_owned(), path)),
-        );
-    }
-    targets
 }

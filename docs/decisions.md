@@ -69,6 +69,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-57 | [A save commits the files that it checked](#d-57-a-save-commits-the-files-that-it-checked) | accepted |
 | D-58 | [No rule for ordinary passwords](#d-58-no-rule-for-ordinary-passwords) | accepted |
 | D-59 | [Parts that cost more than they give are deleted](#d-59-parts-that-cost-more-than-they-give-are-deleted) | accepted |
+| D-60 | [The program is built in layers](#d-60-the-program-is-built-in-layers) | accepted |
 
 ## Entries
 
@@ -909,3 +910,20 @@ Rejected:
 - Numbers and dates in more languages for the comparison: it never ends, as for passwords (D-58).
 
 Cost: a number that Claude copies wrong is found only by Claude or the owner. `kuma kinds` does not say whether an older copy of a kind was edited.
+
+### D-60: The program is built in layers
+
+Status: accepted
+
+Kuma worked, but 17 of its 30 parts depended on each other, directly or through another part.
+Nobody could read, test or change one of them alone.
+So the program is built in five layers: files, then pages and the outside programs, then decisions, then the one way to publish a change, and the commands on top.
+A part uses only the layers below it. A rule about text is a function from text to a result, so that a small test needs no git and no folder.
+The measure is the complexity of the code, which is the paths through a function and the dependencies between parts. The number of lines is no measure.
+
+Rejected:
+
+- A rewrite from nothing: it risks the behavior that the tests and the daily use have proved.
+- Only deleting parts, as in D-59: it makes the program smaller and leaves the dependencies as they are.
+
+Cost: it takes several pull requests, and the history of a moved function starts in another file.

@@ -10,16 +10,19 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::answers::{Answer, Version};
+use crate::change;
 use crate::check;
+use crate::commit::write_tree;
 use crate::finding::Rule;
+use crate::folder::Stop;
+use crate::git::{self, Error, Sides};
 use crate::hidden::hidden;
 use crate::join::{self, Rules, Side};
 use crate::kinds::{Kinds, Lines};
-use crate::location::STORE_FILE;
 use crate::marks::{Answered, Contested, Opposed};
-use crate::pull::{self, Sides, Stop};
-use crate::save::{self, Error, Snapshot, git_command, git_ok_with_index, one_line, with_input};
-use crate::store::{self, Place};
+use crate::snapshot::Snapshot;
+use crate::store::{self, Place, STORE_FILE};
+use crate::text;
 
 /// The file in the git folder that keeps the answers until the last question has one.
 const ANSWERS: &str = "kuma/answers";
@@ -188,7 +191,7 @@ pub(crate) fn settle(
     if !unfit.is_empty() {
         return Err(Stop::Unsettled(format!(
             "both machines have another file under the name {}, and kuma cannot keep both",
-            pull::names(&unfit)
+            git::names(&unfit)
         )));
     }
     refuse_open(questions)?;
@@ -206,7 +209,7 @@ fn refuse_open(questions: &[Question]) -> Result<(), Stop> {
     if !open.is_empty() {
         return Err(Stop::Unsettled(format!(
             "the changes of both machines to {} do not fit together",
-            pull::names(&open)
+            git::names(&open)
         )));
     }
     Ok(())
@@ -219,7 +222,7 @@ fn versions(
     files: &BTreeSet<PathBuf>,
 ) -> Result<[BTreeMap<PathBuf, Vec<u8>>; 3], Error> {
     let read = |commit: &str| -> Result<BTreeMap<PathBuf, Vec<u8>>, Error> {
-        let read = save::files_at(store, commit, |path| files.contains(path))?;
+        let read = git::files_at(store, commit, |path| files.contains(path))?;
         Ok(read.into_iter().collect())
     };
     Ok([
@@ -451,7 +454,7 @@ fn question(
         hash.update(bytes.len().to_le_bytes());
         hash.update(bytes);
     }
-    let key = check::hex(&hash.finalize())[..10].to_owned();
+    let key = text::hex(&hash.finalize())[..10].to_owned();
     Question {
         answer: answers.get(&key).copied(),
         key,
@@ -500,44 +503,6 @@ fn join_page(
     join::join(ancestor, this, other, &mut rules)
 }
 
-/// The tree with the given files in place of its own; `None` deletes one.
-pub(crate) fn write_tree(
-    store: &Path,
-    tree: &str,
-    files: &[(&PathBuf, Option<Vec<u8>>)],
-) -> Result<String, Stop> {
-    let mut entries = Vec::new();
-    for (path, content) in files {
-        let (mode, object) = if let Some(content) = content {
-            let object = with_input(
-                git_command(store).args(["hash-object", "-w", "--stdin"]),
-                content,
-            )?;
-            pull::succeed("git hash-object", &object)?;
-            ("100644", one_line(&object.stdout))
-        } else {
-            ("0", "0".repeat(tree.len()))
-        };
-        entries.extend_from_slice(format!("{mode} {object}\t").as_bytes());
-        entries.extend(pull::listed([*path]));
-    }
-    let dir = tempfile::TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
-    let index = dir.path().join("index");
-    git_ok_with_index(store, &index, ["read-tree", tree])?;
-    let added = with_input(
-        git_command(store).env("GIT_INDEX_FILE", &index).args([
-            "update-index",
-            "-z",
-            "--index-info",
-        ]),
-        &entries,
-    )?;
-    pull::succeed("git update-index", &added)?;
-    Ok(git_ok_with_index(store, &index, ["write-tree"])?
-        .trim()
-        .to_owned())
-}
-
 /// Takes the text out of each version whose file holds a secret or hidden characters, because Claude
 /// reads the questions. Without the check, it takes out every text.
 pub(crate) fn hide_secrets(store: &Path, sides: &Sides, questions: &mut [Question]) {
@@ -576,9 +541,9 @@ fn unprintable(
 ) -> Result<BTreeMap<PathBuf, &'static str>, Error> {
     let snapshot = Snapshot::of_tree(store, commit)?;
     let report = check::run(snapshot.tree(), Some(files))
-        .map_err(|error| save::check_failed(store, snapshot.tree(), &error))?;
+        .map_err(|error| change::check_failed(store, snapshot.tree(), &error))?;
     let mut refused = BTreeMap::new();
-    for (path, stored) in save::files_at(store, commit, |path| files.contains(&path.to_owned()))? {
+    for (path, stored) in git::files_at(store, commit, |path| files.contains(&path.to_owned()))? {
         // An attribute of git can give the check other bytes than the ones that a question shows,
         // and the check skips a hidden file with a zero byte. Only the line ends may differ.
         let without_cr = |bytes: &[u8]| -> Vec<u8> {
@@ -611,7 +576,7 @@ fn unprintable(
 
 /// The answers of earlier commands, unless the two machines have joined since.
 fn stored(store: &Path, sides: &Sides) -> Result<BTreeMap<String, Side>, Error> {
-    let path = save::git_dir(store)?.join(ANSWERS);
+    let path = git::git_dir(store)?.join(ANSWERS);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
@@ -641,7 +606,7 @@ pub(crate) fn keep(store: &Path, sides: &Sides, given: &[(Side, String)]) -> Res
     for (key, side) in &answers {
         let _ = writeln!(text, "{} {key}", side.option());
     }
-    let git_dir = save::git_dir(store)?;
+    let git_dir = git::git_dir(store)?;
     let path = git_dir.join(ANSWERS);
     fs::create_dir_all(git_dir.join("kuma"))
         .and_then(|()| fs::write(&path, text))
@@ -650,7 +615,7 @@ pub(crate) fn keep(store: &Path, sides: &Sides, given: &[(Side, String)]) -> Res
 
 /// Drops the answers, after they settled the merge or when its result breaks a rule.
 pub(crate) fn forget_answers(store: &Path) -> Result<(), Error> {
-    let path = save::git_dir(store)?.join(ANSWERS);
+    let path = git::git_dir(store)?.join(ANSWERS);
     match fs::remove_file(&path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(Error::Io(path, error)),
         _ => Ok(()),

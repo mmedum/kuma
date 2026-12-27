@@ -8,10 +8,10 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::body;
+use crate::document;
 use crate::front_matter;
 use crate::kind::is_date;
 use crate::kinds::{Kind, Kinds};
-use crate::rules;
 use crate::words::{self, Reader, Words};
 
 /// An answer that Claude names for an item.
@@ -158,7 +158,7 @@ impl Line {
             return None;
         }
         let source = parts.len() - 1 - usize::from(mark || claimed);
-        let address = rules::address(&parts[source]).map(str::to_owned);
+        let address = document::address(&parts[source]).map(str::to_owned);
         if let Some(address) = address {
             parts[source] = address;
         }
@@ -216,7 +216,7 @@ impl Line {
     fn is_dated(&self) -> bool {
         let source = self.source();
         is_date(self.date())
-            && rules::is_source(source)
+            && document::is_source(source)
             && !(self.claimed && matches!(source, "owner" | "claude"))
     }
 
@@ -233,7 +233,7 @@ impl Line {
         }
         let state = parts[1].as_str();
         // Another text can start with the word of a state, such as "open house".
-        rules::read_state(state)?.ok()?;
+        document::read_state(state)?.ok()?;
         Some((parts[0].as_str(), state, &parts[2..parts.len() - 1]))
     }
 }

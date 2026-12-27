@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::fmt::Write;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,14 +10,15 @@ use std::rc::Rc;
 use sha2::{Digest, Sha256};
 
 use crate::betterleaks;
+use crate::document::{self, Document, Index, RawFile};
 use crate::finding::{Finding, Severity};
 use crate::hidden;
 use crate::kinds::{self, KindFile, Kinds};
 use crate::linked;
-use crate::location::{STORE_FILE, normalize};
 use crate::never;
-use crate::rules::{self, Document, Index, RawFile};
-use crate::store;
+use crate::rules;
+use crate::store::{self, STORE_FILE, normalize};
+use crate::text::{self, decode_text, hex};
 
 /// The result of a check.
 #[derive(Debug)]
@@ -213,7 +213,7 @@ fn hidden_texts(
             Err(error) if store::is_out_of_reach(&error) => continue,
             Err(error) => return Err(Error::Io(full, error)),
         };
-        if rules::is_text(&content) {
+        if text::is_text(&content) {
             texts.push((path, decode_text(&content)));
         }
     }
@@ -256,7 +256,7 @@ fn read_files(
         } else {
             let bytes = fs::metadata(&full).map_err(io_error)?.len();
             // A file over the limit is reported by its size and not read.
-            let (sha256, text) = if bytes <= rules::RAW_BYTES {
+            let (sha256, text) = if bytes <= document::RAW_BYTES {
                 let content = fs::read(&full).map_err(io_error)?;
                 let extension = path.extension().and_then(|ext| ext.to_str());
                 let text = RawFile::holds_text(extension.unwrap_or(""), &content)
@@ -418,37 +418,6 @@ fn with_items_of_kinds(
         }
     }
     paths
-}
-
-/// The text of a raw file: UTF-16 when it starts with a byte order mark for it, else UTF-8 with
-/// U+FFFD for bytes that are not.
-pub(crate) fn decode_text(content: &[u8]) -> String {
-    let utf16 = |big_endian: bool| {
-        let units = content[2..].as_chunks::<2>().0.iter().map(|&pair| {
-            if big_endian {
-                u16::from_be_bytes(pair)
-            } else {
-                u16::from_le_bytes(pair)
-            }
-        });
-        char::decode_utf16(units)
-            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect()
-    };
-    match content {
-        [0xFF, 0xFE, ..] => utf16(false),
-        [0xFE, 0xFF, ..] => utf16(true),
-        _ => String::from_utf8_lossy(content).into_owned(),
-    }
-}
-
-/// The bytes as lowercase hex, such as a SHA-256.
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        // Writing to a String cannot fail.
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
 }
 
 /// Turns the paths that a user gave into paths from the store root.

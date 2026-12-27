@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use kuma::check::{self, Report};
+use kuma::document::RAW_BYTES;
 use kuma::finding::Severity;
-use kuma::rules::{PAGE_CHARS, RAW_BYTES};
+use kuma::rules::PAGE_CHARS;
 use sha2::{Digest, Sha256};
 
 /// A valid store: one item of each kind, a second source with its raw file, the core and the

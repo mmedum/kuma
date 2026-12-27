@@ -4,10 +4,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::body::LinkForm;
+use crate::document::{self, Document, Index, is_linked};
 use crate::finding::{Finding, Rule};
 use crate::front_matter;
-use crate::kinds::{Kind, Lines};
-use crate::rules::{self, Document, Index};
 use crate::store::Place;
 use crate::words::{self, Block, Part};
 
@@ -45,17 +44,12 @@ pub(crate) fn unlinked_text(doc: &Document, index: &Index) -> Vec<Finding> {
     findings
 }
 
-pub(crate) fn is_linked(kind: &Kind, section: &str) -> bool {
-    kind.section(section)
-        .is_some_and(|section| section.lines == Lines::Linked)
-}
-
 /// The files that a block of the item at `path` links to.
 pub(crate) fn targets(path: &Path, block: &Block) -> BTreeSet<PathBuf> {
     let folder = path.parent().unwrap_or_else(|| Path::new(""));
     let links = block.links.iter();
     links
-        .filter_map(|(_, target)| rules::resolve_link(folder, target))
+        .filter_map(|(_, target)| document::resolve_link(folder, target))
         .collect()
 }
 
@@ -70,7 +64,7 @@ fn problem(
     let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
     let mut supported = needs_no_link;
     for (form, target) in links {
-        match rules::resolve_link(folder, target) {
+        match document::resolve_link(folder, target) {
             Some(path) if !index.files.contains(&path) => {
                 return Some(
                     "this text links to a file that the store does not hold; correct the link, or rewrite the text without what it took from that file",

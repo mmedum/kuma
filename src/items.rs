@@ -15,13 +15,14 @@ use unicode_normalization::char::is_combining_mark;
 
 use crate::check;
 use crate::defaults::{self, State};
+use crate::document::{self, RAW_BYTES, RawFile, names};
 use crate::finding::{Finding, Severity};
-use crate::front_matter::{self, FrontMatter, Value};
+use crate::front_matter::{self, Value};
+use crate::git;
 use crate::kind::{Origin, Status, is_date};
 use crate::kinds::{self, FieldType, FileName, Kind, Kinds, Lines, Target};
-use crate::rules::{self, RAW_BYTES, RawFile};
-use crate::save;
 use crate::store::{self, Place};
+use crate::text;
 use crate::web_page;
 
 /// What `kuma new` creates.
@@ -228,7 +229,7 @@ pub fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewE
         None => None,
     };
     if let Some(raw) = &raw {
-        values.push(("sha256".to_owned(), check::hex(&Sha256::digest(&raw.bytes))));
+        values.push(("sha256".to_owned(), text::hex(&Sha256::digest(&raw.bytes))));
     }
     let text = fill(template, &values)?;
     let stem = file_stem(kind, request, &values)?;
@@ -286,9 +287,9 @@ fn create_checked(
 /// `*.zip`. A line in `info/exclude` wins over that setting, and git needs it only until the first
 /// save. A `.gitignore` of the store wins over that line, and its owner wrote it for this store.
 fn allow_in_git(store_dir: &Path, paths: &[PathBuf]) -> Result<(), NewError> {
-    let failed = |error: save::Error| NewError::File(error.to_string());
+    let failed = |error: git::Error| NewError::File(error.to_string());
     let is_ignored = |path: &PathBuf| {
-        let ignored = save::ignored(store_dir, [path]).map_err(failed)?;
+        let ignored = git::ignored(store_dir, [path]).map_err(failed)?;
         Ok(!ignored.is_empty())
     };
     let mut ignored = Vec::new();
@@ -301,7 +302,7 @@ fn allow_in_git(store_dir: &Path, paths: &[PathBuf]) -> Result<(), NewError> {
         return Ok(());
     }
     let name =
-        save::git_ok(store_dir, ["rev-parse", "--git-path", "info/exclude"]).map_err(failed)?;
+        git::git_ok(store_dir, ["rev-parse", "--git-path", "info/exclude"]).map_err(failed)?;
     let exclude = store_dir.join(name.trim_end());
     let io_error = |error| NewError::Io(exclude.clone(), error);
     if let Some(folder) = exclude.parent() {
@@ -366,7 +367,7 @@ fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
         "htm" => "html".to_owned(),
         _ => extension,
     };
-    let extension = if rules::is_raw_extension(&extension) {
+    let extension = if document::is_raw_extension(&extension) {
         extension
     } else if RawFile::is_readable("", &bytes) {
         "txt".to_owned()
@@ -469,22 +470,6 @@ fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError>
         }
     }
     Ok(None)
-}
-
-/// The title and the aliases of an item in lowercase, with runs of whitespace read as one.
-pub(crate) fn names(fields: &FrontMatter) -> BTreeSet<String> {
-    let aliases = match fields.get("aliases").map(|field| &field.value) {
-        Some(Value::List(aliases)) => aliases.as_slice(),
-        _ => &[],
-    };
-    fields
-        .text("title")
-        .into_iter()
-        .chain(aliases.iter().map(String::as_str))
-        .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
-        .map(|name| name.to_lowercase())
-        .filter(|name| !name.is_empty())
-        .collect()
 }
 
 /// The other pages of the same kind that share a title or an alias with the page at `path`, whatever

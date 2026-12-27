@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Parser, Tag, TagEnd};
 
 use crate::body::{self, LinkForm};
+use crate::document;
 use crate::front_matter::{FrontMatter, Value};
 use crate::kinds::{FieldType, Kind, Kinds, Lines};
-use crate::rules;
 use crate::store::{self, Place};
 
 /// What a block is, where its text alone does not tell.
@@ -336,7 +336,7 @@ impl Words {
         if let Some(hash) = front_matter.text("sha256") {
             self.fields.insert(("sha256".to_owned(), hash.to_owned()));
         }
-        if !rules::holds_notes(front_matter) {
+        if !document::holds_notes(front_matter) {
             let raw = after_fields(text, front_matter.body_line).trim();
             if !raw.is_empty() {
                 self.texts.insert(String::new(), vec![raw.to_owned()]);

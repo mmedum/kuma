@@ -5,9 +5,9 @@ use std::path::Path;
 
 use toml::de::{DeTable, DeValue};
 
+use crate::document;
 use crate::finding::{Finding, Rule, Severity};
 use crate::front_matter;
-use crate::rules;
 use crate::store;
 
 /// How many invisible characters in a row can hide a text. An emoji with a selector and a joiner
@@ -32,7 +32,7 @@ pub(crate) fn finding(path: &Path, text: &str) -> Option<Finding> {
         None
     };
     let notes = fields.is_some()
-        && front_matter::parse(text).is_ok_and(|fields| rules::holds_notes(&fields));
+        && front_matter::parse(text).is_ok_and(|fields| document::holds_notes(&fields));
     let mut found: Vec<(usize, char)> = text
         .lines()
         .enumerate()
