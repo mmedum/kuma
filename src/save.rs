@@ -26,9 +26,9 @@ use crate::never;
 use crate::pull::{self, Pull, Sync};
 use crate::store::{self, Place};
 
-/// The variable that `kuma save --confirm` sets for its commit, so that the hook lets the never
+/// The variable that `kuma save --loosen` sets for its commit, so that the hook lets the never
 /// rules loosen (D-32). Anyone can set it, so the guard stops mistakes, not a determined agent.
-pub const CONFIRM: &str = "KUMA_SAVE_CONFIRM";
+pub const LOOSEN: &str = "KUMA_SAVE_LOOSEN";
 
 /// The folder in the git folder of a store that holds the hook.
 const HOOKS: &str = "kuma/hooks";
@@ -100,7 +100,7 @@ pub struct Checked {
     pub findings: Vec<Finding>,
     /// The findings of `rumdl check`, one line each.
     pub markdown: Vec<String>,
-    /// How the change loosens the never rules without `--confirm`.
+    /// How the change loosens the never rules without `--loosen`.
     pub loosened: Vec<String>,
     /// Where the answers that Claude named disagree with the change, or a change answers a
     /// proposal that no answer names.
@@ -161,7 +161,7 @@ pub enum Outcome {
 pub fn save(
     store: &Path,
     paths: &[PathBuf],
-    confirm: bool,
+    loosen: bool,
     notes: &Notes,
 ) -> Result<Outcome, Error> {
     let begun = begin(store)?;
@@ -216,7 +216,7 @@ pub fn save(
         stage(store, &files, &begun.lock)?;
         return Ok(Outcome::Nothing(pull::catch_up(store, &begun)));
     }
-    let mut checked = check_tree(store, snapshot.tree(), &files, confirm)?;
+    let mut checked = check_tree(store, snapshot.tree(), &files, loosen)?;
     check_notes(snapshot.tree(), notes)?;
     let edits = edits(store, snapshot.tree(), &files)?;
     checked.answers =
@@ -245,8 +245,8 @@ pub fn save(
         stage(store, &files, &begun.lock)?;
         commit.args(args(&["commit", "--quiet", "-m", &message, "--"], &files));
     }
-    if confirm {
-        commit.env(CONFIRM, "1");
+    if loosen {
+        commit.env(LOOSEN, "1");
     }
     let output = commit
         .stdin(begun.lock.share()?)
@@ -394,7 +394,7 @@ fn stage(store: &Path, files: &[PathBuf], lock: &Lock) -> Result<(), Error> {
 
 /// The checks of the pre-commit hook: what the commit stores, as the index holds it, against
 /// Kuma's rules, rumdl and the guard on the never rules.
-pub fn pre_commit(store: &Path, confirm: bool) -> Result<Checked, Error> {
+pub fn pre_commit(store: &Path, loosen: bool) -> Result<Checked, Error> {
     // For a commit of named files, git writes an index of its own and names it here.
     let index = std::env::var_os("GIT_INDEX_FILE").map(PathBuf::from);
     let mut diff = git_command(store);
@@ -418,7 +418,7 @@ pub fn pre_commit(store: &Path, confirm: bool) -> Result<Checked, Error> {
         .map(path_of)
         .collect();
     let snapshot = Snapshot::of_index(store, index.as_deref())?;
-    check_tree(store, snapshot.tree(), &changed, confirm)
+    check_tree(store, snapshot.tree(), &changed, loosen)
 }
 
 /// Runs `kuma check` and `rumdl check` on the changed files in `tree`, a copy of what the
@@ -427,7 +427,7 @@ fn check_tree(
     store: &Path,
     tree: &Path,
     changed: &[PathBuf],
-    confirm: bool,
+    loosen: bool,
 ) -> Result<Checked, Error> {
     let store_file = tree.join(STORE_FILE);
     let new_never = fs::read_to_string(&store_file).ok();
@@ -440,7 +440,7 @@ fn check_tree(
     let whole = new_never != old_never;
     let mut checked = check_files(store, tree, changed, whole)?;
     checked.loosened = match &new_never {
-        Some(new) if !confirm && whole => {
+        Some(new) if !loosen && whole => {
             let new = never::parse(new).map_err(Error::Never)?;
             match old_never.map(|old| never::parse(&old)) {
                 Some(Ok(old)) => never::loosened(&old, &new),

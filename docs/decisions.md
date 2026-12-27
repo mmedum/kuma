@@ -64,6 +64,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-52 | [A session start names a newer release](#d-52-a-session-start-names-a-newer-release) | accepted |
 | D-53 | [The tag of a release is made last](#d-53-the-tag-of-a-release-is-made-last) | accepted |
 | D-54 | [A heading that the kind does not declare is an error](#d-54-a-heading-that-the-kind-does-not-declare-is-an-error) | accepted |
+| D-55 | [Commands are single words in one flat list](#d-55-commands-are-single-words-in-one-flat-list) | accepted |
 
 ## Entries
 
@@ -799,3 +800,25 @@ Rejected:
 - An error only for a heading that looks like a declared one: it needs a measure of likeness, and it misses a heading in other words.
 
 Cost: a new section goes into the kind before a page can use it. A change to a kind that drops a section also changes every page that has it. Below a `##` heading inside a quote the same rules stop, so a quoted heading needs a smaller level.
+
+### D-55: Commands are single words in one flat list
+
+Status: accepted
+
+Changes D-51: the option `--join` of `kuma sync` has the name `--correct`, because a plain `kuma sync` joins too.
+
+Claude reads the help and types the commands, and permission rules name them one by one.
+So each job has one command, no two names say the same, and `kuma --help` groups them by who runs them and what for.
+An option has the name of what it does: `--loosen` loosens the rules for secrets, and `--health-done` records a finished `kuma health`.
+Each command shows an example in its help, because people look for examples before other help ([Command Line Interface Guidelines](https://clig.dev/)).
+That guide puts the examples first. Here they stand last, where a terminal shows them right above the next prompt.
+
+Rejected:
+
+- Commands grouped by a noun, such as `kuma item new`: there is one main object, the item, so the noun adds a word and says nothing.
+- Fewer commands with more options: a permission rule could no longer allow `kuma list` and ask about something else.
+- An MCP server instead: the guidance for Claude Code calls a command line usually the easiest way in when a system has one ([Claude Code, best practices](https://code.claude.com/docs/en/best-practices)). It can come beside the commands for a program without a shell.
+- A `search` command: Claude searches the files with its own tools, and no recorded miss asks for one.
+- Another name for `kuma start`: the hook of the plugin calls it, and the plugin and the program are updated apart.
+
+Cost: `kuma start` sounds like the start of a service. A settings file with the ask rule for `--confirm` opens no dialog until its owner writes `--loosen` there.

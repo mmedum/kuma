@@ -60,16 +60,16 @@ When both changed the same line, field or text, `kuma` names the file and pushes
 kuma sync                  # Pull, join and push, and print each open question.
 kuma sync --this <key>     # Keep the version of this machine.
 kuma sync --other <key>    # Keep the version of the other machine.
-kuma sync --join           # Bring joined files that break a rule into the store, to correct them.
+kuma sync --correct        # Bring joined files that break a rule into the store, to correct them.
 ```
 
 `kuma sync` exits 0 when it is done, 1 when a question is open or the joined files break a rule, 2 when it cannot run, and 3 when the pull or the push failed.
-When the joined files break a rule, such as the size limit of a page, `kuma sync --join` brings them into the store without a push. Correct and save them there, and the save pushes.
+When the joined files break a rule, such as the size limit of a page, `kuma sync --correct` brings them into the store without a push. Correct and save them there, and the save pushes.
 When both machines made a new item under one name, the one that is not pushed gets the next free name, such as `jane-doe-2.md`, and the links to it follow.
 
 Claude names the owner's answers to proposals with `--yes`, `--no` and `--withdraw`, and what a session used and missed with `--used` and `--missed`; the save checks the answers against the change and writes all five as trailers of the commit.
 It refuses a change that states as a fact, without an answer, what Claude inferred or took from outside, and one that changes the words of a fact.
-A change that loosens the never rules in `.kuma.toml` needs `kuma save --confirm`.
+A change that loosens the never rules in `.kuma.toml` needs `kuma save --loosen`.
 
 `kuma init` and `kuma use` install a pre-commit hook in the store, so a plain `git commit` runs the same checks.
 
@@ -116,7 +116,7 @@ Name your own path when the store is not in the default place.
       "Bash(kuma sync *)",
       "Bash(kuma version *)"
     ],
-    "ask": ["Bash(kuma *--confirm*)"]
+    "ask": ["Bash(kuma *--loosen*)"]
   }
 }
 ```
@@ -124,8 +124,8 @@ Name your own path when the store is not in the default place.
 Leave `curl` out of the allowed commands, because it can send content of the store to any address. Claude uses it to download a web page that you hand over, and Claude Code then asks once for each page.
 
 Claude asks for your yes before it forgets something. In Claude Code's default permission mode, deleting a page also opens a dialog.
-The `ask` line opens a dialog before Claude runs `kuma save --confirm`, wherever `--confirm` stands after `kuma`.
-It guards against a mistake and does not cover every way to write the command: `echo --confirm .kuma.toml | xargs kuma save` runs without a dialog.
+The `ask` line opens a dialog before Claude runs `kuma save --loosen`, wherever `--loosen` stands after `kuma`.
+It guards against a mistake and does not cover every way to write the command: `echo --loosen .kuma.toml | xargs kuma save` runs without a dialog.
 On Windows, add the same lines with `PowerShell` in the place of `Bash`, because Claude Code can use either shell there.
 
 Start a new session and talk to Claude as usual. You can say "remember this", "forget this" and "wrap up".

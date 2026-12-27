@@ -683,7 +683,7 @@ fn a_changed_kind_or_never_rule_widens_the_check_of_the_joined_files() {
     let m = Machines::with(&[]);
     let strict = m.read("one", ".kuma.toml");
     let warns = strict.replace("\"block\"", "\"warn\"");
-    m.save("one", &[(".kuma.toml", &warns)], &["--confirm"])
+    m.save("one", &[(".kuma.toml", &warns)], &["--loosen"])
         .is(0);
     m.save("one", &[("hot.md", &token)], &[]).is(0);
     m.git("two", &["pull", "-q"]);
@@ -4072,7 +4072,7 @@ fn a_new_name_is_announced_before_the_file_has_it() {
         .is(3)
         .prints(&later);
     assert_eq!(m.read("one", kim), line("one"));
-    m.kuma("one", &["sync", "--join"])
+    m.kuma("one", &["sync", "--correct"])
         .is(1)
         .prints(&format!("{name}read both, "));
     assert_eq!(m.read("one", "people/kim-poe-2.md"), line("one"));
@@ -4369,7 +4369,7 @@ fn a_link_that_cannot_follow_stops_the_pull() {
 
 // Joined files that break a rule.
 
-const CAN_JOIN: &str = "; run kuma sync --join to correct the joined files in the store";
+const CAN_JOIN: &str = "; run kuma sync --correct to correct the joined files in the store";
 const HELD: &str = "the store holds the joined files of two machines, which need the changes that the lines above name, so nothing was pushed; correct and save them";
 
 /// Machines of which the first one deleted a page that the other one links to, and the page with
@@ -4393,7 +4393,7 @@ fn a_file_of_the_other_machine_is_corrected_in_the_store() {
         .says(CAN_JOIN);
     assert!(!m.path("one").join(JANE).exists());
 
-    m.kuma("one", &["sync", "--join"])
+    m.kuma("one", &["sync", "--correct"])
         .is(1)
         .prints("people/jane-doe.md:24:16: [MD057]")
         .says(HELD);
@@ -4422,14 +4422,14 @@ fn a_file_of_the_other_machine_is_corrected_in_the_store() {
 #[test]
 fn a_correction_waits_while_the_other_machine_saves_more() {
     let (m, jane) = broken();
-    m.kuma("one", &["sync", "--join"]).is(1);
+    m.kuma("one", &["sync", "--correct"]).is(1);
     let kim = page("Kim Poe", &[], &[]);
     m.save("two", &[("people/kim-poe.md", &kim)], &[]).is(0);
     let remote = m.remote();
     m.kuma("one", &["sync"])
         .is(1)
         .prints("people/jane-doe.md:24:16: [MD057]");
-    m.kuma("one", &["sync", "--join"]).is(1).says(HELD);
+    m.kuma("one", &["sync", "--correct"]).is(1).says(HELD);
     assert_eq!(m.read("one", "people/kim-poe.md"), kim);
     m.kuma("one", &["sync"]).is(1).says(HELD);
     assert_eq!(m.remote(), remote);
@@ -4450,7 +4450,7 @@ fn no_broken_page_is_pushed_from_joined_files_that_wait() {
     m.save("two", &[(JOHN, "")], &[]).is(0);
     m.save("one", &[(JANE, &linked)], &[]).is(3);
     let remote = m.remote();
-    m.kuma("one", &["sync", "--join"]).is(1).says(HELD);
+    m.kuma("one", &["sync", "--correct"]).is(1).says(HELD);
     m.kuma("one", &["sync"]).is(1).says(HELD);
     assert_eq!(m.remote(), remote);
 
@@ -4469,12 +4469,12 @@ fn no_broken_page_is_pushed_from_joined_files_that_wait() {
     ]);
     m.save("two", &[(JANE, &plain), (kim, &friend)], &[]).is(0);
     m.save("one", &[(lee, "")], &[]).is(3);
-    m.kuma("one", &["sync", "--join"]).is(1).says(HELD);
+    m.kuma("one", &["sync", "--correct"]).is(1).says(HELD);
     m.save("two", &[(JANE, &linked)], &[]).is(0);
     let remote = m.remote();
     let friend = friend.replace("[Lee](lee-fox.md)", "Lee");
     m.save("one", &[(kim, &friend), (JOHN, "")], &[]).is(3);
-    for args in [&["sync", "--join"][..], &["sync"]] {
+    for args in [&["sync", "--correct"][..], &["sync"]] {
         m.kuma("one", args)
             .is(1)
             .prints("people/jane-doe.md:26:")
@@ -4488,9 +4488,9 @@ fn only_a_rule_that_a_save_can_correct_brings_the_files_into_the_store() {
     // An open question comes first.
     let (m, _) = disputed();
     let head = m.head("one");
-    let run = m.kuma("one", &["sync", "--join"]).is(1);
+    let run = m.kuma("one", &["sync", "--correct"]).is(1);
     assert_eq!(run.keys().len(), 2);
-    assert!(!run.err.contains("--join"), "{}", run.err);
+    assert!(!run.err.contains("--correct"), "{}", run.err);
     assert_eq!(m.head("one"), head);
 
     // Without a broken rule, the join is pushed.
@@ -4501,22 +4501,22 @@ fn only_a_rule_that_a_save_can_correct_brings_the_files_into_the_store() {
     m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
         .is(3);
     m.git("one", &["remote", "set-url", "origin", "../remote.git"]);
-    m.kuma("one", &["sync", "--join"]).is(0);
+    m.kuma("one", &["sync", "--correct"]).is(0);
     assert_eq!(m.head("one"), m.remote());
 
     // A secret stays out.
     let m = Machines::with(&[]);
     let strict = m.read("one", ".kuma.toml");
     let warns = strict.replace("\"block\"", "\"warn\"");
-    m.save("one", &[(".kuma.toml", &warns)], &["--confirm"])
+    m.save("one", &[(".kuma.toml", &warns)], &["--loosen"])
         .is(0);
     m.git("two", &["pull", "-q"]);
     m.commit("two", &[("hot.md", &m.core(&fake_token()))], "By hand");
     m.git("two", &["push", "-q"]);
     m.save("one", &[(".kuma.toml", &strict)], &[]).is(3);
     let head = m.head("one");
-    let run = m.kuma("one", &["sync", "--join"]).is(1).prints("[K010]");
-    assert!(!run.err.contains("--join"), "{}", run.err);
+    let run = m.kuma("one", &["sync", "--correct"]).is(1).prints("[K010]");
+    assert!(!run.err.contains("--correct"), "{}", run.err);
     assert_eq!(m.head("one"), head);
 
     // So do hidden characters.
@@ -4526,13 +4526,13 @@ fn only_a_rule_that_a_save_can_correct_brings_the_files_into_the_store() {
     m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
         .is(3);
     let head = m.head("one");
-    let run = m.kuma("one", &["sync", "--join"]).is(1).prints("[K026]");
-    assert!(!run.err.contains("--join"), "{}", run.err);
+    let run = m.kuma("one", &["sync", "--correct"]).is(1).prints("[K026]");
+    assert!(!run.err.contains("--correct"), "{}", run.err);
     assert_eq!(m.head("one"), head);
 
     // A secret that the owner's settings allow with a warning stops nothing.
     let m = Machines::with(&[(JOHN, &page("John Roe", &[], &[]))]);
-    m.save("one", &[(".kuma.toml", &warns)], &["--confirm"])
+    m.save("one", &[(".kuma.toml", &warns)], &["--loosen"])
         .is(0);
     m.kuma("two", &["sync"]).is(0);
     let jane = page(
@@ -4544,7 +4544,7 @@ fn only_a_rule_that_a_save_can_correct_brings_the_files_into_the_store() {
     m.save("two", &[(JANE, &jane), ("hot.md", &core)], &[])
         .is(0);
     m.save("one", &[(JOHN, "")], &[]).is(3);
-    m.kuma("one", &["sync", "--join"])
+    m.kuma("one", &["sync", "--correct"])
         .is(1)
         .prints("[K010]")
         .says(HELD);
@@ -4565,9 +4565,9 @@ fn a_forgotten_line_does_not_come_into_the_store_to_correct_it() {
     .is(3);
     let keys = m.kuma("one", &["sync"]).is(1).keys();
     let run = m
-        .kuma("one", &["sync", "--other", &keys[0], "--join"])
+        .kuma("one", &["sync", "--other", &keys[0], "--correct"])
         .is(1);
-    assert!(!run.err.contains("--join"), "{}", run.err);
+    assert!(!run.err.contains("--correct"), "{}", run.err);
     assert_eq!(m.read("one", JANE), sheds(&[], &[]));
 }
 
@@ -4591,16 +4591,17 @@ fn answers_and_a_correction_settle_a_join_together() {
         .is(1)
         .prints("people/jane-doe.md:9: [K006]")
         .says(&format!(
-            "; run kuma sync --this {} --join to correct",
+            "; run kuma sync --this {} --correct to correct",
             keys[0]
         ));
 
     // An answer stays when the store folder cannot change.
     let people = m.path("one/people");
     fs::set_permissions(&people, fs::Permissions::from_mode(0o555)).unwrap();
-    m.kuma("one", &["sync", "--this", &keys[0], "--join"]).is(3);
+    m.kuma("one", &["sync", "--this", &keys[0], "--correct"])
+        .is(3);
     fs::set_permissions(&people, fs::Permissions::from_mode(0o755)).unwrap();
-    m.kuma("one", &["sync", "--join"])
+    m.kuma("one", &["sync", "--correct"])
         .is(1)
         .prints("people/jane-doe.md:9: [K006]")
         .says(HELD);

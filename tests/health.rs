@@ -144,7 +144,7 @@ impl Fixture {
 
     /// Records a check that read the last commit.
     fn check(&self, today: &str) {
-        self.ok(today, &["save", "--checked", "HEAD"]);
+        self.ok(today, &["save", "--health-done", "HEAD"]);
     }
 
     /// The lines of `kuma health` that name something to look at, without the items to read.
@@ -189,7 +189,7 @@ fn a_finished_check_is_an_event_of_the_record_also_without_a_change() {
     let read = fixture.head();
     fixture.check("2026-02-01");
     fixture.write(JANE, &person("Jane Doe", "", ""));
-    fixture.ok("2026-02-09", &["save", JANE, "--checked", &read[..12]]);
+    fixture.ok("2026-02-09", &["save", JANE, "--health-done", &read[..12]]);
     let (stdout, _) = fixture.ok("2026-02-09", &["log", "--days", "10"]);
     assert_eq!(
         stdout,
@@ -200,18 +200,32 @@ fn a_finished_check_is_an_event_of_the_record_also_without_a_change() {
 }
 
 #[test]
+fn a_check_in_the_history_of_a_store_counts_by_its_trailer() {
+    let fixture = Fixture::new();
+    let read = fixture.head();
+    fixture.commit_with("2026-02-01", JANE, &format!("x\n\nChecked: {read}"));
+    assert_eq!(
+        fixture.ok("2026-02-01", &["health"]).0,
+        format!("{JANE}: changed since the check of 2026-02-01\n")
+    );
+    let (record, _) = fixture.ok("2026-02-01", &["log"]);
+    let line = format!("- 2026-02-01 | checked | {read}");
+    assert!(record.lines().any(|found| found == line), "{record}");
+}
+
+#[test]
 fn a_finished_check_covers_only_the_commit_that_it_read() {
     let fixture = Fixture::new();
     fixture.commit_with("2026-02-01", JANE, "x");
     let read = fixture.head();
     let (_, stderr) = fixture.ok("2026-02-01", &["health"]);
     assert!(
-        stderr.contains(&format!("`kuma save --checked {read}`")),
+        stderr.contains(&format!("`kuma save --health-done {read}`")),
         "{stderr}"
     );
     // Another session saves while this one still reads.
     fixture.commit_with("2026-02-01", "people/late.md", "x");
-    fixture.ok("2026-02-01", &["save", "--checked", &read]);
+    fixture.ok("2026-02-01", &["save", "--health-done", &read]);
     // Nobody finished the checks that these messages name.
     fixture.commit_with("2026-02-01", "people/by-hand.md", "x\n\nChecked: HEAD");
     let gone = format!("x\n\nChecked: {}", "0".repeat(40));
@@ -233,7 +247,7 @@ fn a_finished_check_names_a_commit_that_the_store_descends_from() {
     fixture.git("2026-02-01", &["switch", "--quiet", "main"]);
     let before = fixture.head();
     for name in ["nothing", "HEAD:hot.md", "--all", &other] {
-        let args = ["save", &format!("--checked={name}")];
+        let args = ["save", &format!("--health-done={name}")];
         let output = fixture.run(env!("CARGO_BIN_EXE_kuma"), "2026-02-01", &args);
         assert_eq!(output.status.code(), Some(2), "{name}: {output:?}");
     }
