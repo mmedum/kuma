@@ -46,23 +46,15 @@ A folder without `.kuma.toml` is not a store.
 
 ### Commands
 
-| Command | What it does |
-|---|---|
-| `kuma init [path]` | Creates a store with the default kinds, and installs the pre-commit hook. It writes a path given as `[path]` into the settings file when `kuma` would not find that store otherwise. A store chosen by `--store` or `KUMA_STORE` is not written. It refuses an existing store and points to `kuma use`, and it refuses a folder that is not empty. |
-| `kuma use <path>` | Points the settings file at an existing store, such as a clone on a second machine, and installs the pre-commit hook. It refuses a folder that is not a store, and a shallow clone. |
-| `kuma path` | Prints the path of the store. |
-| `kuma edit` | Pulls and pushes, then opens `$VISUAL`, else `$EDITOR`, in the store. When the pull or the push fails, it says why and opens the store as it is. |
-| `kuma sync` | Pulls, joins and pushes, and prints each question of the join. `--this <key>` and `--other <key>` answer one; see [Settling a question](#settling-a-question). `--correct` brings joined files that break a rule into the store; see [Correcting joined files](#correcting-joined-files). |
-| `kuma kinds` | Prints the texts of every kind, and reports a default kind that has a newer revision. |
-| `kuma list` | Prints the list of all items, each with its title and summary. `--kind` and `--status` limit it, and a kind or a status that does not exist is an error, because an empty list would say that Kuma holds nothing. |
-| `kuma links <path>` | Prints what a file points to and what points to it; see [Links](#links). |
-| `kuma new <kind>` | Creates an item from the template of its kind, and prints the texts of that kind. With `--file`, a source also gets a copy of that file, and with `--web-page` the text of a downloaded page; see [Raw files](#raw-files). When a page of the same kind has the same title or alias, it names that page and creates the item all the same, because two people can share a name. |
-| `kuma check [<path>…]` | Checks the store against Kuma's own rules. A path starts at the store root, as in every command that takes a file of the store. |
-| `kuma save [<path>…]` | Formats, runs both checks, checks the owner's answers that Claude names against the diff, commits the named files, pulls and pushes. Claude names the files that the session changed, deleted ones included; a save with only `--used`, `--missed` or `--health-done` names none. |
-| `kuma log` | Prints the running record, derived from the git history. |
-| `kuma health` | Prints what a program can find in the whole store for Claude to look at, and the items that changed since the last health check; see [The health check](#the-health-check). |
-| `kuma start [core\|index]` | Prints what Claude reads when a session starts; see [The start of a session](#the-start-of-a-session). |
-| `kuma version` | Prints the version, and looks whether a newer release exists. `kuma --version` prints the version only. |
+[The command page](commands.md) holds every command with its options and examples, and the exit codes.
+It is the help of the program: `just commands` writes it, and a test fails when the two differ.
+These points give a reason, or lead to a part of this document:
+
+- `kuma init` refuses a folder that is a store and points to `kuma use`.
+- `kuma use` refuses a shallow clone, because the running record comes from the whole history.
+- `kuma list` refuses a kind or a status that does not exist, because an empty list would say that Kuma holds nothing.
+- `kuma new` creates an item also when a page has the same title or alias, because two people can share a name.
+- These commands have a section of their own: [`kuma sync`](#settling-a-question), with its option [`--correct`](#correcting-joined-files), [`kuma links`](#links), [`kuma new` with a file or a web page](#raw-files), [`kuma health`](#the-health-check) and [`kuma start`](#the-start-of-a-session).
 
 `kuma --help` shows the commands in groups.
 The first group is for a person who sets Kuma up or looks into it: `init`, `use`, `path`, `edit` and `version`.

@@ -3269,10 +3269,13 @@ fn a_deletion_that_git_already_staged_is_saved() {
 }
 
 #[test]
-fn log_refuses_zero_days() {
+fn log_refuses_zero_days_and_more_than_the_calendar_holds() {
     let fixture = with_jane(&[]);
-    let (code, _, stderr) = fixture.kuma(&["log", "--days", "0"]);
-    assert_eq!(code, Some(2), "{stderr}");
+    // The last number is the largest that the option can hold.
+    for days in ["0", "7304485", "4294967295"] {
+        let (code, stdout, stderr) = fixture.kuma(&["log", "--days", days]);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{days}: {stderr}");
+    }
 }
 
 #[test]

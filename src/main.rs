@@ -69,7 +69,10 @@ Examples:
 
 'kuma new' prints the path of a file, which starts at the folder that 'kuma path' prints.
 Write in that file, then save it.
-'kuma <command> --help' says more about a command.")]
+'kuma <command> --help' says more about a command.
+
+A command exits 0 when it did its work and 2 when it cannot run.
+The help of a command names any other exit code.")]
 struct Cli {
     /// The store folder. By default, `KUMA_STORE`, then the `store` key of the settings file, then `$XDG_DATA_HOME/kuma`, else `~/.local/share/kuma`.
     #[arg(long, global = true)]
@@ -92,7 +95,7 @@ enum Command {
     },
     /// Create a store in a new or empty folder.
     ///
-    /// The store is a git repository. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
+    /// The store is a git repository with the default kinds and a pre-commit hook, which runs the checks. A folder that holds files is refused. Without PATH, it is made in the folder that `--store`, `KUMA_STORE` or the settings file names, else in the default folder.
     ///
     /// When neither the settings file nor the default leads to the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
     ///
@@ -104,7 +107,7 @@ enum Command {
     },
     /// Use a store that exists, such as a clone on a second machine.
     ///
-    /// It writes the folder into the settings file, and installs the pre-commit hook of the store.
+    /// It writes the folder into the settings file, and installs the pre-commit hook of the store. It refuses a folder that is not a store, and a shallow clone.
     #[command(after_help = "Example:\n  kuma use ~/brain")]
     Use {
         /// The folder of the store.
@@ -115,7 +118,7 @@ enum Command {
     Path,
     /// Open the store in your editor, after a pull and a push.
     ///
-    /// The editor is $VISUAL, else $EDITOR. When the pull or the push fails, it says why and opens the store as it is.
+    /// The editor is $VISUAL, else $EDITOR. When the pull or the push fails, it says why, opens the store as it is and still exits 0. It exits 2 when the editor fails.
     #[command(after_help = "Example:\n  kuma edit")]
     Edit,
     /// Join the saves of other machines, and settle what both sides changed.
@@ -179,7 +182,7 @@ Examples:
         /// A file that a source keeps unchanged. kuma copies it beside the item and fills `file` and `sha256`. A markdown file is kept as `.txt`.
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
-        /// An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`.
+        /// An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`, and does not go together with `--file`.
         #[arg(long, value_name = "PATH", conflicts_with = "file")]
         web_page: Option<PathBuf>,
     },
@@ -198,9 +201,10 @@ Examples:
   kuma save projects/shed.md people/jane-doe.md --used facts/workshop-hours.md
   kuma save facts/shoe-size.md --yes facts/shoe-size.md")]
     Save {
-        /// The files to save, as paths from the store root, such as `people/jane-doe.md`. A
+        /// The files to save, as paths from the store root, such as `people/jane-doe.md`. Each ITEM
+        /// below is such a path too. A
         /// deleted file is named too. Only these files go into the commit. None are needed when
-        /// the save carries only --used, --missed or --health-done.
+        /// the save carries only `--used`, `--missed` or `--health-done`.
         paths: Vec<PathBuf>,
         /// Let the change loosen the rules for secrets in `.kuma.toml`; only with the owner's yes.
         #[arg(long)]
@@ -309,6 +313,9 @@ const GROUPS: [(&str, &[&str]); 4] = [
     ("Keep in order (for Claude)", &["health", "sync"]),
 ];
 
+/// Who types the commands, for the help and for its page.
+const WHO: &str = "You talk to Claude, and Claude runs most of the commands.";
+
 /// The command line, with the commands of the help in their groups.
 fn command_line() -> clap::Command {
     let command = Cli::command();
@@ -330,7 +337,7 @@ fn command_line() -> clap::Command {
         groups.push('\n');
     }
     command.help_template(format!(
-        "{{about}}\nYou talk to Claude, and Claude runs most of the commands.\n\n{{usage-heading}} {{usage}}\n\n{groups}Options:\n{{options}}{{after-help}}"
+        "{{about}}\n{WHO}\n\n{{usage-heading}} {{usage}}\n\n{groups}Options:\n{{options}}{{after-help}}"
     ))
 }
 
@@ -1004,8 +1011,9 @@ fn since(days: u32) -> Result<String, String> {
     let today: jiff::civil::Date = today()?
         .parse()
         .map_err(|error| format!("cannot read today's date: {error}"))?;
-    today
-        .checked_sub(jiff::Span::new().days(i64::from(days) - 1))
+    jiff::Span::new()
+        .try_days(i64::from(days) - 1)
+        .and_then(|span| today.checked_sub(span))
         .map(|date| date.to_string())
         .map_err(|error| format!("cannot count back {days} days: {error}"))
 }
@@ -1241,8 +1249,9 @@ fn run_list(flag: Option<&Path>, env: &Env, kind: Option<&str>, status: Option<&
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fmt::Write as _;
 
-    use super::{GROUPS, command_line};
+    use super::{GROUPS, WHO, command_line};
 
     #[test]
     fn each_command_stands_once_in_the_groups_of_the_help() {
@@ -1301,6 +1310,136 @@ mod tests {
             if let Err(error) = command_line().try_get_matches_from(words(&line)) {
                 panic!("{line}: {error}");
             }
+        }
+    }
+
+    /// A help text as markdown. clap drops the last period of a text with one paragraph.
+    fn sentences(text: Option<&clap::builder::StyledStr>) -> String {
+        let text = text.map_or_default(ToString::to_string);
+        let text = text.trim();
+        if text.ends_with(['.', ':']) {
+            text.to_owned()
+        } else {
+            format!("{text}.")
+        }
+    }
+
+    /// The examples of a command as a code block, and the text after them.
+    fn examples(command: &clap::Command) -> String {
+        let text = command.get_after_help().unwrap().to_string();
+        let (list, rest) = text.split_once("\n\n").unwrap_or((&text, ""));
+        let lines: Vec<&str> = list.lines().skip(1).map(str::trim).collect();
+        let mut block = format!("```sh\n{}\n```\n", lines.join("\n"));
+        if !rest.is_empty() {
+            let _ = write!(block, "\n{rest}\n");
+        }
+        block
+    }
+
+    /// The arguments of a command as a list, without those that every command takes.
+    fn arguments(command: &clap::Command, global: bool) -> String {
+        let mut list = String::new();
+        for arg in command.get_arguments() {
+            let common = ["help", "version"].contains(&arg.get_id().as_str());
+            if common || arg.is_hide_set() || arg.is_global_set() != global {
+                continue;
+            }
+            let text = sentences(arg.get_long_help().or(arg.get_help()));
+            let text = text.replace("\n\n", " ");
+            let _ = write!(list, "- `{arg}`: {text}");
+            let values = arg.get_possible_values();
+            if arg.get_action().takes_values() && !values.is_empty() {
+                let names: Vec<&str> = values
+                    .iter()
+                    .map(clap::builder::PossibleValue::get_name)
+                    .collect();
+                let _ = write!(list, " [possible values: {}]", names.join(", "));
+            }
+            list.push('\n');
+        }
+        list
+    }
+
+    /// The usage line of a command as a code block.
+    fn usage(command: &mut clap::Command) -> String {
+        let usage = command.render_usage().to_string();
+        let usage = usage.trim_start_matches("Usage: ");
+        format!("```text\n{usage}\n```\n")
+    }
+
+    /// `docs/commands.md`, made from the same texts as the help.
+    fn command_reference() -> String {
+        let mut command = command_line();
+        command.build();
+        let mut page = String::from(
+            "# Commands\n\n\
+             This page holds the help of every `kuma` command.\n\
+             `just commands` writes it from `src/main.rs`, so change the text there.\n\n",
+        );
+        let about = sentences(command.get_about());
+        let _ = write!(page, "{about}\n{WHO}\n\n{}\n", usage(&mut command));
+        let _ = write!(page, "{}\n## For every command\n\n", examples(&command));
+        let _ = writeln!(page, "{}", arguments(&command, true));
+        page.push_str(
+            "`-h` prints a short help, `--help` prints all of it, and `kuma --version` prints the version.\n",
+        );
+        for (title, names) in GROUPS {
+            let _ = write!(page, "\n## {title}\n");
+            for name in names {
+                let found = command.find_subcommand_mut(name).unwrap();
+                let about = sentences(found.get_long_about().or(found.get_about()));
+                let usage = usage(found);
+                let _ = write!(page, "\n### `kuma {name}`\n\n{about}\n\n{usage}\n");
+                let list = arguments(found, false);
+                if !list.is_empty() {
+                    let _ = writeln!(page, "{list}");
+                }
+                page.push_str(&examples(found));
+            }
+        }
+        page
+    }
+
+    #[test]
+    fn the_command_page_holds_the_help_of_every_command() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/commands.md");
+        let expected = command_reference();
+        if std::env::var_os("KUMA_WRITE_DOCS").is_some() {
+            std::fs::write(file, &expected).unwrap();
+        }
+        let found = std::fs::read_to_string(file).unwrap_or_default();
+        let differs = expected.lines().zip(found.lines()).find(|(a, b)| a != b);
+        assert!(
+            found == expected,
+            "docs/commands.md is not the help; run `just commands`. The first line of the help that differs: {differs:?}"
+        );
+    }
+
+    #[test]
+    fn the_command_page_leaves_out_no_line_of_the_help_of_a_command() {
+        let page = command_reference();
+        let mut command = command_line();
+        command.build();
+        for name in GROUPS.iter().flat_map(|(_, names)| *names) {
+            let found = command.find_subcommand_mut(name).unwrap();
+            let help = found.render_long_help().to_string();
+            let mut seen = 0;
+            for line in help.lines().map(str::trim) {
+                let line = line.trim_start_matches("Usage: ");
+                let own = [
+                    "Arguments:",
+                    "Options:",
+                    "Example:",
+                    "Examples:",
+                    "-h, --help",
+                ];
+                if own.contains(&line) || line.starts_with("Print help") {
+                    continue;
+                }
+                assert!(page.contains(line), "{name}: the page lacks {line:?}");
+                seen += usize::from(!line.is_empty());
+            }
+            assert!(seen >= 4, "{name}: only {seen} lines of help");
         }
     }
 }

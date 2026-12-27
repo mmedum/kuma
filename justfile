@@ -36,6 +36,10 @@ lint:
 test:
     cargo test --workspace --all-features --locked
 
+# Write docs/commands.md from the help of the program.
+commands:
+    KUMA_WRITE_DOCS=1 cargo test --bin kuma the_command_page --locked
+
 # Build the documentation.
 doc:
     cargo doc --workspace --no-deps --document-private-items --locked
