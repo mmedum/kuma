@@ -71,9 +71,10 @@ impl Contested {
 }
 
 /// `text` without the lines in `gone`, unless the machine that forgot them holds a dated one in the
-/// file, in its version `kept`. The same words on another date are another line.
-fn without(text: &str, gone: &Gone, kept: &str) -> String {
-    let kept = Version::read(kept).undated();
+/// file, in its version `forgetting`. A title or a summary comes from there. The same words on
+/// another date are another line.
+fn without(text: &str, gone: &Gone, forgetting: &str) -> String {
+    let kept = Version::read(forgetting).undated();
     let read = |line: &str| Version::read(&format!("---\n---\n\n{line}\n"));
     let first = front_matter::parse(text).map_or(1, |front| front.body_line);
     let start = text.split_inclusive('\n').take(first - 1);
@@ -91,6 +92,16 @@ fn without(text: &str, gone: &Gone, kept: &str) -> String {
             cut.extend(lines);
         }
     }
+    // The line of the other version for a title or a summary that is gone.
+    let field = |line: &str| {
+        let is_gone = |line: &str| {
+            let field = Version::read(&format!("---\n{}\n---\n", line.trim_end()));
+            !field.plain().is_disjoint(&gone.plain)
+        };
+        let (key, _) = line.split_once(':').filter(|_| is_gone(line))?;
+        let mut lines = forgetting.split_inclusive('\n');
+        lines.find(|other| other.split_once(':').is_some_and(|(other, _)| other == key))
+    };
     let mut left = String::new();
     for (number, line) in (1..).zip(text.split_inclusive('\n')) {
         let is_plain = number >= first && !dated.contains(&number);
@@ -108,6 +119,7 @@ fn without(text: &str, gone: &Gone, kept: &str) -> String {
             cut.insert(number);
         }
         if !cut.contains(&number) {
+            let line = field(line).filter(|_| number < first).unwrap_or(line);
             left.push_str(line);
         }
     }
@@ -172,7 +184,7 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
     let by = [changed(&sides.this)?, changed(&sides.other)?];
     for (side, tip) in [&sides.this, &sides.other].into_iter().enumerate() {
         // A line of the old file must not land in the one that has only its name.
-        let mut again = deleted(store, &sides.ancestor, tip)?;
+        let mut again = remade(store, &sides.ancestor, tip)?;
         // The new file is the shared one, and this side went back to the old one.
         again.extend(brought_back(store, &sides.ancestor, tip)?);
         for file in again {
@@ -187,14 +199,18 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
         (1, &other, by_this, &sides.this),
     ] {
         let tip = [&sides.this, &sides.other][side];
+        let renamings = rename::renamings(store, &format!("{}..{tip}", sides.ancestor))?;
         for commit in commits.iter().filter(|commit| commit.forgets) {
             let mut files = pull::changed(store, &format!("{}^", commit.id), &commit.id)?;
             // A file that the machines did not share then is another one than theirs of that name.
             let shared = pull::shared_files(store, &commit.id, against)?;
             files.retain(|file| shared.contains(file));
-            if side == 0 {
-                let new = |file| sides.followed.get(&file).cloned().unwrap_or(file);
-                files = files.into_iter().map(new).collect();
+            for renaming in &renamings {
+                let parent = &renaming.parents[0];
+                if save::git_ok(store, ["merge-base", &commit.id, parent])?.trim() == commit.id {
+                    let new = |file| renaming.names.get(&file).cloned().unwrap_or(file);
+                    files = files.into_iter().map(new).collect();
+                }
             }
             let both = files.intersection(&others);
             contested.forgotten.extend(both.cloned());
@@ -217,33 +233,41 @@ pub(crate) fn contested(store: &Path, sides: &Sides) -> Result<Contested, Error>
     Ok(contested)
 }
 
-/// The files that a commit between `ancestor` and `side` deleted.
-fn deleted(store: &Path, ancestor: &str, side: &str) -> Result<BTreeSet<PathBuf>, Error> {
-    let names = save::git_bytes(
-        store,
-        [
-            "log",
-            "-z",
-            "--no-color",
-            "--no-show-signature",
-            "--diff-merges=off",
-            // A new name is no deletion.
-            "--invert-grep",
-            "--fixed-strings",
-            "--grep",
-            rename::MESSAGE,
-            "--format=",
-            "--name-only",
-            "--no-renames",
-            "--diff-filter=D",
-            &format!("{ancestor}..{side}"),
-        ],
-    )?;
-    Ok(pull::paths_of(&names).collect())
+/// The files that the commits between `ancestor` and `side` deleted and made again.
+fn remade(store: &Path, ancestor: &str, side: &str) -> Result<BTreeSet<PathBuf>, Error> {
+    let named = |filter: &str| -> Result<BTreeSet<PathBuf>, Error> {
+        let names = save::git_bytes(
+            store,
+            [
+                "log",
+                "-z",
+                "--no-color",
+                "--no-show-signature",
+                "--diff-merges=off",
+                // A new name is no deletion.
+                "--invert-grep",
+                "--fixed-strings",
+                "--grep",
+                rename::MESSAGE,
+                "--format=",
+                "--name-only",
+                "--no-renames",
+                filter,
+                &format!("{ancestor}..{side}"),
+            ],
+        )?;
+        Ok(pull::paths_of(&names).collect())
+    };
+    let mut files = named("--diff-filter=D")?;
+    if !files.is_empty() {
+        let added = named("--diff-filter=A")?;
+        files.retain(|file| added.contains(file));
+    }
+    Ok(files)
 }
 
-/// The files that a merge between `ancestor` and `side` took from the parent that did not delete
-/// them, although the other parent did.
+/// The files that a merge between `ancestor` and `side` took from the parent that kept the old one,
+/// although the other parent has a new one under its name.
 fn brought_back(store: &Path, ancestor: &str, side: &str) -> Result<BTreeSet<PathBuf>, Error> {
     let range = format!("{ancestor}..{side}");
     let merges = save::git_ok(store, ["rev-list", "--merges", "--parents", &range])?;
@@ -255,7 +279,7 @@ fn brought_back(store: &Path, ancestor: &str, side: &str) -> Result<BTreeSet<Pat
         };
         let base = save::git_ok(store, ["merge-base", first, second])?;
         for parent in [first, second] {
-            let mut gone = deleted(store, base.trim(), parent)?;
+            let mut gone = remade(store, base.trim(), parent)?;
             if !gone.is_empty() {
                 let changed = pull::changed(store, parent, merge)?;
                 gone.retain(|file| changed.contains(file));

@@ -61,7 +61,7 @@ Git decides nothing that its settings can change:
 Two clones can each make an item under one name, such as a page about the same person.
 The file that is on the remote keeps its name, and the one of this side gets the next free name, such as `jane-doe-2.md` (D-50).
 
-- The new name stands in a commit of its own on top of this side, which the merge then joins. Nobody else has seen the old name, because it was not pushed.
+- The new name stands in a commit of its own on top of this side, which the merge then joins. The message of that commit lists each old name with the new one, because git only guesses which file became which. Nobody else has seen the old name, because it was not pushed.
 - A name is free when no file of the ancestor, of either side or of the store folder has it. An item of `history/` is named after its page, so it follows a page that gets another name, and otherwise gets the next number.
 - The raw file of a source gets the same number as its item, also when both machines took in the same file.
 - Every field, link and source of a dated line on this side that names the old file gets the new name. The files of the other side keep theirs, because they mean the other file. The words of a dated line, code and the raw text of a source stay as they are, also when they hold the path.
@@ -103,7 +103,7 @@ Two raw files with one name that no item names are no question, because an answe
 - The answers wait in `kuma/answers` in the git folder until the push. They hold only as long as both machines share the same last commit. A command with an answer to no question stores none of its answers. `kuma` also deletes them when the joined files break a rule, so that Claude can answer otherwise.
 - A version is not printed when its file holds a secret or hidden characters, or when that check did not run or read other bytes.
 - Every check of a merge runs on the result. An answer replaces the checks of the proposals and the facts for the lines that its question showed, but nothing that a machine forgot can come back.
-- When both machines forgot something in one file, each version is shown and kept without the lines that the other one forgot. When both versions are then the same, there is no question. When one machine forgot the whole page, only its deletion settles the question.
+- When both machines forgot something in one file, each version is shown and kept without the lines that the other one forgot. When both versions are then the same, there is no question. When one machine forgot the whole page, only its deletion settles the question. An answer is also refused when its version holds the words of a forgotten line under another date or in a code block. Then choose the other version, or take the line out in a save and run `kuma sync` again.
 - When one machine holds the owner's yes and the other the no, the answer that stays becomes a [trailer](format.md#the-running-record) of the merge commit, unless a yes stays for one proposal of the item and a no for another. A yes stays when the joined file states the proposal, and otherwise a no. Where one of the three versions holds the same words on two dates, or the yes reworded the proposal, the answers to the questions that replace the line decide.
 
 ### Correcting joined files

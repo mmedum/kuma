@@ -43,12 +43,17 @@ pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
     Ok(known)
 }
 
-/// Joins this side with each commit that gave files of this side another name and that the remote
-/// holds already, because the folder did not move after the push. An edit since then goes to the
-/// file under its new name, and not to the one of the other machine.
-fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
-    let range = format!("{}..{}", sides.ancestor, sides.other);
-    let commits = save::git_ok(
+/// A commit that gave files another name.
+pub(crate) struct Renaming {
+    pub(crate) commit: String,
+    /// The commit whose files got the names, and the one that joined them, if any.
+    pub(crate) parents: Vec<String>,
+    pub(crate) names: Names,
+}
+
+/// The commits of `range` that gave files another name, the oldest first.
+pub(crate) fn renamings(store: &Path, range: &str) -> Result<Vec<Renaming>, Error> {
+    let log = save::git_ok(
         store,
         [
             "log",
@@ -57,28 +62,45 @@ fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
             "--no-color",
             "--no-show-signature",
             "--diff-merges=off",
-            "--format=%H %P%n%s",
-            &range,
+            "--format=%H%x00%P%x00%s%x00%b%x01",
+            range,
         ],
     )?;
+    let read = |entry: &str| {
+        let mut parts = entry.trim_start().split('\0');
+        let (commit, parents, subject) = (parts.next()?, parts.next()?, parts.next()?);
+        let pairs = parts
+            .next()?
+            .lines()
+            .filter_map(|line| line.split_once('\t'));
+        let names: Names = pairs.map(|(old, new)| (old.into(), new.into())).collect();
+        (subject == MESSAGE && !names.is_empty()).then(|| Renaming {
+            commit: commit.to_owned(),
+            parents: parents.split(' ').map(str::to_owned).collect(),
+            names,
+        })
+    };
+    Ok(log.split('\u{1}').filter_map(read).collect())
+}
+
+/// Joins this side with each commit that gave files of this side another name and that the remote
+/// holds already, because the folder did not move after the push. An edit since then goes to the
+/// file under its new name, and not to the one of the other machine.
+fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
+    let range = format!("{}..{}", sides.ancestor, sides.other);
     let mut known = Names::new();
-    let mut lines = commits.lines();
-    while let (Some(ids), Some(subject)) = (lines.next(), lines.next()) {
-        let mut ids = ids.split(' ');
-        let (Some(commit), Some(parent)) = (ids.next(), ids.next()) else {
-            continue;
-        };
+    for renaming in renamings(store, &range)? {
         // The names were given on top of the last commit that this side shares with the remote.
-        if subject != MESSAGE || parent != sides.ancestor {
+        if renaming.parents[0] != sides.ancestor {
             continue;
         }
-        let given = names_given(store, parent, commit)?;
         let here = pull::listing(store, &sides.this)?;
         // A file of this side can have one of the new names meanwhile, so it gets another one.
+        let given = renaming.names;
         let taken = given.values().filter(|new| here.contains(*new)).cloned();
         for (taken, given, with) in [
             (taken.collect(), Names::new(), None),
-            (BTreeSet::new(), given, Some(commit)),
+            (BTreeSet::new(), given, Some(renaming.commit.as_str())),
         ] {
             if taken.is_empty() && given.is_empty() {
                 continue;
@@ -87,11 +109,11 @@ fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
             let documents = documents(store, &sides.this, &kinds)?;
             let names = names(store, sides, &documents, &taken, given)?;
             rename(store, sides, (&kinds, &documents), &names, with)?;
-            known.extend(names);
+            // This side can have deleted the file meanwhile.
+            known.extend(names.into_iter().filter(|(old, _)| here.contains(old)));
         }
-        commit.clone_into(&mut sides.ancestor);
+        sides.ancestor = renaming.commit;
     }
-    sides.followed.clone_from(&known);
     Ok(known)
 }
 
@@ -118,30 +140,16 @@ fn rename(
     }
     let files: Vec<_> = files.into_iter().collect();
     let tree = settle::write_tree(store, &sides.this, &files)?;
-    let mut arguments = vec!["commit-tree", &tree, "-p", &sides.this, "-m", MESSAGE];
+    // The names stand in the message, because git only guesses which file became which.
+    let pair = |(old, new): (&PathBuf, &PathBuf)| format!("{}\t{}", old.display(), new.display());
+    let pairs: Vec<String> = names.iter().map(pair).collect();
+    let pairs = pairs.join("\n");
+    let mut arguments = vec!["commit-tree", &tree, "-p", &sides.this];
+    arguments.extend(["-m", MESSAGE, "-m", &pairs]);
     arguments.extend(with.iter().flat_map(|commit| ["-p", commit]));
     let commit = save::git_ok(store, arguments)?;
     commit.trim().clone_into(&mut sides.this);
     Ok(())
-}
-
-/// The names that `commit` gave to files of its `parent`.
-fn names_given(store: &Path, parent: &str, commit: &str) -> Result<Names, Error> {
-    let options = [
-        "--find-renames",
-        "--diff-filter=R",
-        "--name-status",
-        parent,
-        commit,
-    ];
-    let renamed = save::git_bytes(store, ["diff-tree", "-r", "-z"].into_iter().chain(options))?;
-    let mut parts = pull::paths_of(&renamed);
-    let mut names = Names::new();
-    // Each file has a letter for the change, the old name and the new one.
-    while let (Some(_), Some(old), Some(new)) = (parts.next(), parts.next(), parts.next()) {
-        names.insert(old, new);
-    }
-    Ok(names)
 }
 
 /// The files that both sides added under one name with another content.

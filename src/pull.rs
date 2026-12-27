@@ -112,9 +112,6 @@ pub(crate) struct Sides {
     pub(crate) this: String,
     /// The last commit of the remote.
     pub(crate) other: String,
-    /// The files of this machine whose new names the remote holds already, with those names. The
-    /// commits of this machine have them under the old ones.
-    pub(crate) followed: rename::Names,
 }
 
 /// Pulls and pushes, for a command that commits nothing itself.
@@ -206,7 +203,6 @@ fn join(
         ancestor,
         this: this.clone(),
         other,
-        followed: rename::Names::new(),
     };
     refuse_clashes(store, &changed(store, &sides.ancestor, &sides.other)?)?;
     refuse_other_format(store, &sides)?;

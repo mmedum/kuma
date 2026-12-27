@@ -190,7 +190,7 @@ When it says that the changes of both machines do not fit together, run `kuma sy
 
 1. When the versions say the same in other words, or one only adds to the other, choose yourself: `kuma sync --this <key>` keeps the version of this machine and `kuma sync --other <key>` that of the other one.
 2. When two facts exclude each other, or the owner said yes on one machine and no on the other, show both versions and ask the owner.
-3. When a machine forgot something in the file, choose the version of that machine, also when it is deleted, and tell the owner that the other machine had changed the file. When both forgot something, each version leaves out the dated lines that the other one forgot, so choose as in steps 1 and 2.
+3. When a machine forgot something in the file, choose the version of that machine, also when it is deleted, and tell the owner that the other machine had changed the file. When both forgot something, each version leaves out the lines that the other one forgot, so choose as in steps 1 and 2.
 4. When a machine deleted the file and made another one under its name, the versions can be about two things. Choose the version that the owner needs under this name, and make a new item for what is still true in the other one.
 5. After the last answer, save again what is still true in a version that went, such as a line under "Entries".
 

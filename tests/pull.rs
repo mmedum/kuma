@@ -2894,6 +2894,28 @@ fn a_page_whose_new_version_an_answer_kept_is_joined_again() {
 }
 
 #[test]
+fn an_edit_that_an_answer_kept_against_a_deletion_makes_no_new_page() {
+    let start = "- 2030-01-05 | Likes ash. | owner";
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[start], &[]))]);
+    m.save("two", &[(JANE, "")], &["--yes", JANE]).is(0);
+    let one = "- 2030-01-08 | Moved to Oslo. | owner";
+    m.save("one", &[(JANE, &page("Jane Doe", &[one, start], &[]))], &[])
+        .is(3);
+    let asked = m.kuma("one", &["sync"]).is(1);
+    m.kuma("one", &["sync", "--this", &asked.keys()[0]]).is(0);
+    // A clone that saw neither the deletion nor the answer.
+    m.git("two", &["reset", "--quiet", "--hard", "HEAD^"]);
+    let third = "- 2030-01-09 | Has a dog. | owner";
+    m.save(
+        "two",
+        &[(JANE, &page("Jane Doe", &[third, start], &[]))],
+        &[],
+    )
+    .is(0);
+    assert_eq!(lines_of(&m.read("two", JANE)), [third, one, start]);
+}
+
+#[test]
 fn a_new_proposal_does_not_stand_for_a_line_that_both_machines_took_away() {
     let line = |words: &str| format!("- 2030-01-02 | Works {words} days a week. | owner");
     let proposal = "- 2030-01-07 | Call her on two days a week. | claude | proposed";
@@ -3003,6 +3025,13 @@ fn nothing_is_left_to_ask_when_both_machines_only_forgot() {
             page("Jane Doe", &[&ill], &[&debt]),
             page("Jane Doe", &[], &[&debt]),
             page("Jane Doe", &[&ill], &[]),
+            empty.clone(),
+        ),
+        // The title and the summary.
+        (
+            page("Jane Oak Doe", &[], &[]).replace("summary: ", "summary: Is ill. "),
+            page("Jane Doe", &[], &[]).replace("summary: ", "summary: Is ill. "),
+            page("Jane Oak Doe", &[], &[]),
             empty.clone(),
         ),
         // Lines without a date.
@@ -4370,6 +4399,92 @@ fn forgetting_a_line_of_a_page_with_a_new_name_leaves_the_other_page_alone() {
     assert_eq!(m.read("one", JANE), other);
     assert_eq!(m.read("one", SECOND_JANE), empty);
     assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn a_forgotten_line_of_a_page_with_a_new_name_is_a_question_only_there() {
+    let forgets = "The other machine forgot something in a save that changed this file.";
+    for (path, asks) in [(JANE, false), (SECOND_JANE, true)] {
+        let m = Machines::with(&[]);
+        behind_the_new_name(&m);
+        m.kuma("two", &["sync"]).is(0);
+        let erased = m.erased("one");
+        let empty = page("Jane Doe", &[], &[]);
+        m.save("one", &[(JANE, &empty), ("erased.md", &erased)], &[])
+            .is(0);
+        let line = "- 2030-01-09 | Oak is what Jane likes. | owner";
+        let edited = agreed(&m.read("two", path), line);
+        m.save("two", &[(path, &edited)], &[])
+            .is(if asks { 3 } else { 0 });
+        let asked = m.kuma("two", &["sync"]).is(i32::from(asks));
+        assert_eq!(asked.out.contains(forgets), asks, "{path}: {}", asked.out);
+    }
+}
+
+#[test]
+fn a_page_that_is_deleted_behind_its_new_name_gets_no_message() {
+    let m = Machines::with(&[]);
+    let [_, other] = behind_the_new_name(&m);
+    let saved = m.save("one", &[(JANE, "")], &["--yes", JANE]).is(0);
+    assert!(!saved.out.contains(SECOND_JANE), "{}", saved.out);
+    assert_eq!(m.read("one", JANE), other);
+    assert!(!m.path("one").join(SECOND_JANE).exists());
+    assert_eq!(m.head("one"), m.remote());
+}
+
+#[test]
+fn a_commit_with_the_message_of_a_new_name_is_joined_like_any_other() {
+    let start = "- 2030-01-05 | Likes ash. | owner";
+    let m = Machines::with(&[(JANE, &page("Jane Doe", &[start], &[]))]);
+    let two = "- 2030-01-07 | Has a dog. | owner";
+    fs::write(
+        m.path("two").join(JANE),
+        page("Jane Doe", &[two, start], &[]),
+    )
+    .unwrap();
+    let message = "Give a file another name, because another machine took it first";
+    m.git("two", &["commit", "--quiet", "--all", "-m", message]);
+    m.git("two", &["push", "--quiet"]);
+    let one = "- 2030-01-08 | Moved to Oslo. | owner";
+    m.save("one", &[(JANE, &page("Jane Doe", &[one, start], &[]))], &[])
+        .is(0);
+    assert_eq!(lines_of(&m.read("one", JANE)), [one, two, start]);
+}
+
+#[test]
+fn a_page_that_a_new_name_changes_a_lot_is_followed_too() {
+    let john = page("John Roe", &[], &[]);
+    let lines = |number: u8, file: &str| -> Vec<String> {
+        let line = |day| format!("- 2030-01-0{day} | {number}{day} | people/{file}.md");
+        (1..=9).rev().map(line).collect()
+    };
+    let jane = |lines: &[String]| {
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        page("Jane Doe", &lines, &[])
+    };
+    let m = Machines::with(&[]);
+    let two = page("Jane Doe", &["- 2030-01-05 | Likes ash. | owner"], &[]);
+    let other_john = john.replace(
+        "## Entries\n",
+        "## Entries\n\n- 2030-01-01 | By two. | owner\n",
+    );
+    m.save("two", &[(JANE, &two), (JOHN, &other_john)], &[])
+        .is(0);
+    let first = jane(&lines(1, "john-roe"));
+    m.save("one", &[(JANE, &first), (JOHN, &john)], &["--yes", JANE])
+        .is(0);
+    // Git calls a page a new one when most of its lines changed.
+    let options = ["diff-tree", "--find-renames", "--name-status", "-r"];
+    let changes = m.git("one", &[&options[..], &["HEAD^1^1", "HEAD^1"]].concat());
+    assert!(changes.contains(&format!("A\t{SECOND_JANE}")), "{changes}");
+    m.git("one", &["reset", "--quiet", "--hard", "HEAD^1^1"]);
+    let line = "- 2030-01-09 | Moved to Oslo. | owner";
+    m.save("one", &[(JANE, &agreed(&first, line))], &[]).is(0);
+    assert_eq!(m.read("one", JANE), two);
+    assert_eq!(
+        m.read("one", SECOND_JANE),
+        agreed(&jane(&lines(1, "john-roe-2")), line)
+    );
 }
 
 #[test]

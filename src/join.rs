@@ -265,7 +265,8 @@ fn taken<'a>(ancestor: &'a Page, this: &Page, other: &Page) -> Vec<(&'a str, &'a
 /// sides took away, and the lines that they stand for. Nothing in the text says which one does, so
 /// a line counts that has the same date or at least half of the words, and without such a line every
 /// new one that is not like another line that both took away. For a line of another section, which
-/// can have moved, the words count.
+/// can have moved, more than half of the words count, unless the new line is at least as much like
+/// one that only this side took away here.
 fn disputed<'a>(
     old: &[String],
     side: &[String],
@@ -290,9 +291,17 @@ fn disputed<'a>(
         }
         add(line, like);
     }
+    let is_own = |line: &&String| {
+        count(side, line) < count(old, line) && !here.iter().any(|(_, taken)| taken == line)
+    };
+    let own: Vec<&String> = old.iter().filter(is_own).collect();
     for (_, line) in &elsewhere {
         // A line that moved word for word is the old version.
-        let is_like = |new: &&&String| new.as_str() != *line && has_like_words(line, new);
+        let is_like = |new: &&&String| {
+            let (shared, all) = shared_words(line, new);
+            let is_other = |own: &&String| shared_words(own, new).0 >= shared;
+            new.as_str() != *line && 2 * shared > all && !own.iter().any(is_other)
+        };
         add(line, new.iter().filter(is_like).collect());
     }
     (disputed, replaced)
@@ -304,6 +313,12 @@ fn has_same_date(one: &str, two: &str) -> bool {
 
 /// Whether two lines share at least half of the words of the shorter one.
 fn has_like_words(one: &str, two: &str) -> bool {
+    let (shared, all) = shared_words(one, two);
+    shared > 0 && 2 * shared >= all
+}
+
+/// How many words two lines share, and how many the shorter one has.
+fn shared_words(one: &str, two: &str) -> (usize, usize) {
     let words = |line: &str| -> BTreeSet<String> {
         // The source is the same on many lines, and so is the state of a commitment.
         let mut columns = line.split('|').map(str::trim).skip(1);
@@ -325,7 +340,7 @@ fn has_like_words(one: &str, two: &str) -> bool {
     };
     let (first, second) = (words(one), words(two));
     let shared = first.intersection(&second).count();
-    shared > 0 && 2 * shared >= first.len().min(second.len())
+    (shared, first.len().min(second.len()))
 }
 
 /// Joins the lines of a list, each with the count that the changes of both sides give.
@@ -525,6 +540,34 @@ mod tests {
                 let (text, asked) = joined(BASE, &gone, &moved, side).unwrap();
                 assert_eq!(asked.len(), 1, "{line}: {asked:?}");
                 assert_eq!(&text, result, "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_that_has_an_old_version_here_does_not_stand_for_one_of_another_section() {
+        let base = |agreed: &str, entry: &str| {
+            let text = with(&[("- 2026-12-05 | Oak | owner", agreed)]);
+            format!("{text}\n{entry}")
+        };
+        let roof = "- 2026-12-05 | The roof of the shed is green. | owner";
+        let start = base(
+            roof,
+            "- 2026-12-07 | The door of the shed is green. | owner\n",
+        );
+        let gone = base(
+            "",
+            "- 2026-12-07 | The door of the shed is green. | owner\n",
+        )
+        .replace("\n\n\n", "\n\n");
+        for entry in [
+            "- 2026-12-07 | The door of the shed is red. | owner\n",
+            "- 2026-12-08 | The neighbor of Jane is ill. | owner\n- 2026-12-07 | The door of the shed is green. | owner\n",
+        ] {
+            let edited = base("", entry).replace("\n\n\n", "\n\n");
+            for (this, other) in [(&gone, &edited), (&edited, &gone)] {
+                let (text, asked) = joined(&start, this, other, Side::This).unwrap();
+                assert_eq!((&text, asked), (&edited, Vec::new()), "{entry}");
             }
         }
     }
