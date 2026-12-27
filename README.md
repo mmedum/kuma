@@ -110,25 +110,18 @@ To keep the store in another folder, run `kuma init ~/brain` in step 3, and writ
 When a [release of `kuma`](https://github.com/mmedum/kuma/releases) exists, you can do without Rust: download `kuma` there and rumdl from [its releases](https://github.com/rvben/rumdl/releases), and put them and betterleaks in a folder on your `PATH`. macOS and Windows warn about `kuma`, because it is not signed for them.
 `gh attestation verify <file> --repo mmedum/kuma` checks that a downloaded file comes from this repository. Name the file as you downloaded it, before you unpack it.
 
-## Backup and other machines
+## Backup
 
 The store stays on your machine until you connect it to a repository somewhere else.
-Create an empty **private** repository, for example on GitHub. Put its address in the place of `<address>`, and send the store there once:
+Create an empty **private** repository, for example on GitHub, and send the store there once:
 
 ```sh
 git -C "$(kuma path)" remote add origin <address>
 git -C "$(kuma path)" push --set-upstream origin HEAD
 ```
 
-From then on, each save goes there too. Git must remember your login, because Kuma cannot ask for it. When a save does not get there, it stays on your machine, and the next save sends it. On another machine, do the steps above with this in the place of `kuma init`:
-
-```sh
-git clone --branch main <address> ~/.local/share/kuma
-kuma use ~/.local/share/kuma
-```
-
-Kuma joins what you save on several machines. When two changes contradict each other, Claude asks you which one stays.
-Cloud sessions of Claude Code do not reach the store, because it is on your machine.
+From then on, each save goes there too, as long as git remembers your login.
+On a second machine, clone that repository and run `kuma use <folder>` in the place of `kuma init`. Kuma joins what you save on both.
 
 ## What is private
 
