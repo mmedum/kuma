@@ -88,7 +88,7 @@ pub(crate) fn join(ancestor: &str, this: &str, other: &str, rules: &mut Rules) -
     }
     text.push_str("---\n");
     let taken = taken(&ancestor, &this, &other);
-    let is_fact = |(_, line): &&(&str, &str)| !WAITING.iter().any(|mark| line.ends_with(mark));
+    let is_fact = |(_, line): &&(&str, &str)| !is_waiting(line);
     let facts: Vec<(&str, &str)> = taken.iter().filter(is_fact).copied().collect();
     for name in order(&this.sections, &other.sections) {
         let section = |page: &Page| find(&page.sections, name).cloned();
@@ -109,6 +109,12 @@ pub(crate) fn join(ancestor: &str, this: &str, other: &str, rules: &mut Rules) -
     Some(text)
 }
 
+/// Whether the line is a proposal, about which the answers of the owner decide.
+fn is_waiting(line: &str) -> bool {
+    let end = line.rsplit_once('|').map(|(_, end)| end.trim());
+    end.is_some_and(|end| WAITING.contains(&end))
+}
+
 /// Whether a side has a line in this section that can stand for one that both took away.
 fn is_disputed(
     (ancestor, this, other): &(Option<Section>, Option<Section>, Option<Section>),
@@ -117,7 +123,9 @@ fn is_disputed(
 ) -> bool {
     let items = |section: &Option<Section>| {
         let items = section.as_ref().map(|section| section.items.clone());
-        items.unwrap_or(Some(Vec::new()))
+        let mut items = items.unwrap_or(Some(Vec::new()))?;
+        items.retain(|line| !is_waiting(line));
+        Some(items)
     };
     let (Some(old), Some(mine), Some(theirs)) = (items(ancestor), items(this), items(other)) else {
         return false;
@@ -215,6 +223,10 @@ fn join_section(
         }
     }
     let joined = join_items(&old, &mine, &theirs, (rules.order)(name));
+    // The version that stayed can be the one without the section.
+    if joined.is_empty() && (this.is_none() || other.is_none()) {
+        return None;
+    }
     Some(Section {
         heading: this.or(other)?.heading,
         text: joined.join("\n"),
@@ -500,6 +512,20 @@ mod tests {
         for (this, other) in [(&this, &other), (&other, &this)] {
             let (text, asked) = joined(BASE, this, other, Side::This).unwrap();
             assert_eq!((&text, asked), (&result, Vec::new()), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_both_took_away_is_a_question_in_a_section_of_one_side() {
+        const OAK: &str = "- 2026-12-05 | Oak | owner\n";
+        let gone = with(&[(OAK, "")]);
+        for line in ["- 2026-12-05 | Oak wood | owner", "- Oak was proposed"] {
+            let moved = format!("{gone}\n## Earlier\n\n{line}\n");
+            for (side, result) in [(Side::This, &gone), (Side::Other, &moved)] {
+                let (text, asked) = joined(BASE, &gone, &moved, side).unwrap();
+                assert_eq!(asked.len(), 1, "{line}: {asked:?}");
+                assert_eq!(&text, result, "{line}");
+            }
         }
     }
 

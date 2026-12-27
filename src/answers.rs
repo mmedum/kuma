@@ -425,6 +425,12 @@ impl Version {
             .collect()
     }
 
+    /// Each line as its parts without the mark.
+    pub(crate) fn dated(&self) -> BTreeSet<Vec<String>> {
+        let lines = self.lines.iter();
+        lines.map(|line| line.unmarked().to_vec()).collect()
+    }
+
     /// Each line that states a fact.
     pub(crate) fn facts(&self) -> BTreeSet<Fact> {
         let facts = self.lines.iter().filter(|line| line.is_fact());

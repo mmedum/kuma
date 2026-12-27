@@ -18,7 +18,7 @@ use crate::settle;
 use crate::store::{self, Place};
 
 /// The message of the commit that gives the files their names.
-const MESSAGE: &str = "Give a file another name, because another machine took it first";
+pub(crate) const MESSAGE: &str = "Give a file another name, because another machine took it first";
 
 /// The old name of each file, with the new one.
 pub(crate) type Names = BTreeMap<PathBuf, PathBuf>;
@@ -34,7 +34,7 @@ pub(crate) fn free(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
     }
     let kinds = kinds::load(&save::files_at(store, &sides.this, store::is_kind_file)?);
     let documents = documents(store, &sides.this, &kinds)?;
-    let names = names(store, sides, &documents, &taken)?;
+    let names = names(store, sides, &documents, &taken, Names::new())?;
     if names.is_empty() {
         return Ok(known);
     }
@@ -52,39 +52,46 @@ fn follow(store: &Path, sides: &mut Sides) -> Result<Names, Stop> {
         store,
         [
             "log",
+            "--topo-order",
             "--reverse",
-            "--no-merges",
-            "--format=%H %P %s",
+            "--no-color",
+            "--no-show-signature",
+            "--diff-merges=off",
+            "--format=%H %P%n%s",
             &range,
         ],
     )?;
     let mut known = Names::new();
-    for line in commits.lines() {
-        let mut parts = line.splitn(3, ' ');
-        let (Some(commit), Some(parent), Some(MESSAGE)) =
-            (parts.next(), parts.next(), parts.next())
-        else {
+    let mut lines = commits.lines();
+    while let (Some(ids), Some(subject)) = (lines.next(), lines.next()) {
+        let mut ids = ids.split(' ');
+        let (Some(commit), Some(parent)) = (ids.next(), ids.next()) else {
             continue;
         };
-        if save::git_ok(store, ["merge-base", &sides.this, commit])?.trim() != parent {
+        // The names were given on top of the last commit that this side shares with the remote.
+        if subject != MESSAGE || parent != sides.ancestor {
             continue;
         }
-        let names = names_given(store, parent, commit)?;
-        if names.is_empty() {
-            continue;
-        }
-        let taken = taken_since(store, sides, &names)?;
-        for (names, with) in [(taken, None), (names, Some(commit))] {
-            if names.is_empty() {
+        let given = names_given(store, parent, commit)?;
+        let here = pull::listing(store, &sides.this)?;
+        // A file of this side can have one of the new names meanwhile, so it gets another one.
+        let taken = given.values().filter(|new| here.contains(*new)).cloned();
+        for (taken, given, with) in [
+            (taken.collect(), Names::new(), None),
+            (BTreeSet::new(), given, Some(commit)),
+        ] {
+            if taken.is_empty() && given.is_empty() {
                 continue;
             }
             let kinds = kinds::load(&save::files_at(store, &sides.this, store::is_kind_file)?);
             let documents = documents(store, &sides.this, &kinds)?;
+            let names = names(store, sides, &documents, &taken, given)?;
             rename(store, sides, (&kinds, &documents), &names, with)?;
             known.extend(names);
         }
         commit.clone_into(&mut sides.ancestor);
     }
+    sides.followed.clone_from(&known);
     Ok(known)
 }
 
@@ -133,25 +140,6 @@ fn names_given(store: &Path, parent: &str, commit: &str) -> Result<Names, Error>
     // Each file has a letter for the change, the old name and the new one.
     while let (Some(_), Some(old), Some(new)) = (parts.next(), parts.next(), parts.next()) {
         names.insert(old, new);
-    }
-    Ok(names)
-}
-
-/// A free name for each file of this side that took one of the names `given` meanwhile.
-fn taken_since(store: &Path, sides: &Sides, given: &Names) -> Result<Names, Error> {
-    let mut used = pull::listing(store, &sides.this)?;
-    let taken: Vec<&PathBuf> = given.values().filter(|new| used.contains(*new)).collect();
-    used.extend(pull::listing(store, &sides.other)?);
-    let mut names = Names::new();
-    for path in taken {
-        let stem = save::text(path.file_stem().unwrap_or_default().as_encoded_bytes());
-        let mut number = 2;
-        while used.contains(&numbered(path, &stem, number)) {
-            number += 1;
-        }
-        let free = numbered(path, &stem, number);
-        used.insert(free.clone());
-        names.insert(path.clone(), free);
     }
     Ok(names)
 }
@@ -210,12 +198,13 @@ fn raw_of(document: &Document) -> Option<PathBuf> {
 
 /// A free name for each file in `taken` that is an item or the raw file of one. An item and its raw
 /// file get the same number, as `kuma new` gives them. A history item is named after its page, so it
-/// follows the page.
+/// follows the page, also one of the files that have a `given` name.
 fn names(
     store: &Path,
     sides: &Sides,
     documents: &[Document],
     taken: &BTreeSet<PathBuf>,
+    given: Names,
 ) -> Result<Names, Error> {
     let old = pull::listing(store, &sides.ancestor)?;
     let mut used = pull::listing(store, &sides.this)?;
@@ -238,6 +227,7 @@ fn names(
         }
     }
     used.extend(old);
+    used.extend(given.values().cloned());
     used.extend(pull::listing(store, &sides.other)?);
     // The first numbers from `from` on that nobody holds, also in no file that no save took.
     let mut free = |stems: &[(PathBuf, String)], from: usize| -> Vec<PathBuf> {
@@ -257,7 +247,7 @@ fn names(
             number += 1;
         }
     };
-    let mut names = Names::new();
+    let mut names = given;
     for mut group in groups {
         // Two items can name one raw file.
         group.retain(|path| !names.contains_key(path));
@@ -277,7 +267,9 @@ fn names(
             continue;
         };
         let new_page = names.get(Path::new(page));
-        if new_page.is_none() && !taken.contains(&document.path) {
+        if names.contains_key(&document.path)
+            || (new_page.is_none() && !taken.contains(&document.path))
+        {
             continue;
         }
         let page = new_page.map_or_else(|| page.to_owned(), |page| page.display().to_string());

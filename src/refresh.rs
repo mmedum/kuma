@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use crate::hidden;
 use crate::location::STORE_FILE;
 use crate::pull::{self, Sides, Stop};
+use crate::rename;
 use crate::save::{self, Checked, Error};
 use crate::start::{count, named};
 use crate::store;
@@ -208,6 +209,7 @@ fn forward(store: &Path, begun: &save::Begun) -> Result<(), Stop> {
         ancestor,
         this,
         other,
+        followed: rename::Names::new(),
     };
     if sides.ancestor != sides.this {
         return Err(Stop::Retry(
