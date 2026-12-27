@@ -88,7 +88,7 @@ D-55 says why the commands are flat and what an option is called.
 
 | Part | Content |
 |---|---|
-| `core` | The path of the store, the advice to load the skill again after a compaction, what needs attention, the forgotten topics, and the core. |
+| `core` | The path of the store, the advice to load the skill again after a compaction, what needs attention, the forgotten topics in `erased.md`, and the core, which is `hot.md`; see [The store](format.md#the-store). |
 | `index` | Each kind with its what and when, the number of items of each kind that is no page, and the title, the aliases, the path and the summary of each page that is not `replaced` or `rejected`. |
 
 - The text shows the last commit and not the files on disk, so an edit that waits for the owner's yes reads as a fact in no other session.
@@ -103,7 +103,7 @@ D-55 says why the commands are flat and what an option is called.
 - The never rules run after the move, and the news then say what they found. Until then, and above 200 changed files, 10 MiB of changes or a store of 200 MiB, the news say to run `kuma check`. So a check that is too slow for the hook is not repeated by the next start.
 - A fetch that needs more than its 3 seconds brings nothing, so a large save of another machine comes with the next save that changes something, which has no such limit. The text also names each file that [the undo of a stopped move](sync.md#a-crash) set aside.
 - When the look brings nothing for a reason that the owner can act on, the text gives that reason in at most 300 characters: this machine has commits that are not joined, an unsaved edit is in the way, another `kuma` command is at work, or the fetch failed. The rest of the text is then the last commit of this machine.
-- The fetch gets 3 seconds and runs apart from the terminal, so that it cannot take what the owner types. `kuma` asks git and ssh for no password prompt; an ssh command of the owner keeps its own options. The two hooks run at the same time, so the second one waits up to 5 seconds for the lock and takes over the result of the first. A save waits as long. The wait and the fetch take at most 7 seconds together.
+- The fetch gets 3 seconds and runs apart from the terminal, so that it cannot take what the owner types. `kuma` asks git and ssh for no password prompt; an ssh command of the owner keeps its own options. The two hooks run at the same time, so the second one waits up to 5 seconds for [the lock](sync.md#a-crash) and takes over the result of the first. A save waits as long. The wait and the fetch take at most 7 seconds together.
 - When a newer release of `kuma` exists, the text names it with the commands of the update, and tells Claude to offer it. `kuma` looks once a day for each store, for at most 3 seconds and at the same time as the fetch, and keeps the day and the newest release in the git folder of the store. A look that fails says nothing (D-52).
 - The look for saves changes nothing for a store without a remote, and a session that runs on sees the saves of other machines only when it saves or after a compaction.
 
@@ -112,7 +112,7 @@ D-55 says why the commands are flat and what an option is called.
 Claude checks the whole store now and then, because a rule that reads one save cannot see that two pages contradict each other (D-45).
 `kuma health` prints what Claude starts from, and changes nothing:
 
-- linked text that rests on an item which another one replaced, unless the same text links to the other one too;
+- [linked text](format.md#linked-text) that rests on an item which another one replaced, unless the same text links to the other one too;
 - a proposal that has waited for 30 days;
 - two pages of one kind that share a title or an alias;
 - a quote, a date or a number that its source does not hold, in the whole store;

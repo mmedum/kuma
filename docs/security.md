@@ -9,7 +9,7 @@ To report a vulnerability, follow [SECURITY.md](../SECURITY.md).
 | Group | Content | Rule |
 |---|---|---|
 | Never | Passwords, keys and tokens | The never rules of `kuma check`, at the level that the store sets: keys and tokens, and a password after its cue word. |
-| Normal | Everything else | The other rules of [the architecture](architecture.md) apply. |
+| Normal | Everything else | The rules of [the format](format.md) apply. |
 
 The store holds no secret, only a reference to where it is kept, such as "in the password manager under X". The owner can decide otherwise for one text or for all.
 
