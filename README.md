@@ -39,7 +39,7 @@ The shed gets larch boards.
 
 ## Set up
 
-You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tell-git-who-you-are), [Rust](https://rustup.rs) and Claude Code. Kuma runs on Linux, macOS and Windows.
+You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tell-git-who-you-are), [Rust](https://rustup.rs) 1.100 or later and Claude Code. Kuma runs on Linux, macOS and Windows.
 [The setup page](docs/setup.md) holds the notes for each system, and the way without Rust.
 
 1. Install `kuma` and [rumdl](https://github.com/rvben/rumdl), which checks the markdown. This can take several minutes:
@@ -94,9 +94,9 @@ You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tel
 
 6. Start a new session, and tell Claude something worth keeping.
 
-## Backup
+## Backup and sync
 
-The store stays on your machine until you connect it to a repository somewhere else.
+One store can serve all your machines, and a private repository in the middle keeps them in step. It is also your backup.
 Create an empty **private** repository, for example on GitHub, and send the store there once:
 
 ```sh
@@ -104,8 +104,16 @@ git -C "$(kuma path)" remote add origin <address>
 git -C "$(kuma path)" push --set-upstream origin HEAD
 ```
 
-From then on, each save goes there too, as long as git remembers your login.
-On a second machine, clone that repository and run `kuma use <folder>` in the place of `kuma init`. Kuma joins what you save on both.
+From then on, each save goes there too. Git must [remember your login](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) for that.
+
+On each other machine, do the setup with these commands in the place of `kuma init`:
+
+```sh
+git clone --branch main <address> ~/.local/share/kuma
+kuma use ~/.local/share/kuma
+```
+
+A session starts with what your other machines saved, and a save joins their changes with yours. When two machines changed the same thing differently, Claude asks you.
 
 ## What is private
 
