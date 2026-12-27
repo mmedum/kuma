@@ -838,7 +838,7 @@ The steps of the task at hand, such as which file changes first, stay out, becau
 
 Rejected:
 
-- A general advice at the start of a session to save as the work goes on: in a test with its rules fixed beforehand, it saved no more than the text without it.
-- A copy of the whole plan in the store: two copies of one text can disagree.
+- A general advice at the start of a session to save as the work goes on: it showed no clear gain in a test with its rules fixed beforehand, although an earlier trial had favored it.
+- A copy of the plan with its details and its progress: two copies of one text can disagree. The page holds only the order.
 
 Cost: the order stands in two places when a plan elsewhere holds it too, and Claude has to keep both right.

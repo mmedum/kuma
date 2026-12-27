@@ -107,7 +107,7 @@ A later session has only the page, not this conversation. Write so that it can g
 - Write "the offer from Ann Lee is $4,200 and holds until January 10", not "there is an offer".
 - Put each detail on the page where a later session looks for it. One message can hold a decision, a person and a commitment: save each in its place and link them.
 - When an important detail is missing, such as why, ask one short question. Save what you have first.
-- Add nothing that the owner did not say or that you did not see. Leave out small talk and the steps of the work.
+- Add nothing that the owner did not say or that you did not see. Leave out small talk and the steps of the task at hand.
 
 ## Save
 
