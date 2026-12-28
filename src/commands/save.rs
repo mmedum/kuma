@@ -1,23 +1,26 @@
 //! `kuma save` and the pre-commit hook of a store: format, check, commit, then pull and push
 //! (D-15), with the guard on the never rules (D-32).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::check;
 use crate::check::answers::{self, Notes};
-use crate::check::change::{Checked, DEAD_LINK, check_tree, edits, look_again, rumdl_failed};
+use crate::check::change::{Checked, DEAD_LINK, check_change, edits, look_again, rumdl_failed};
 use crate::check::health;
 use crate::check::rumdl::{linted, rumdl};
 use crate::commands::from_store_root;
 use crate::commands::output::{fail, name_undone, print_checked, print_pull, sync_code, sync_note};
 use crate::page::files::{self, normalize};
 use crate::page::finding::{Finding, Rule};
+use crate::page::{kinds, parts};
 use crate::store::commit::{make_commit, move_with_index, tidy};
+use crate::store::files::Files;
 use crate::store::folder::{self, begin};
 use crate::store::git::{
-    Error, args, git_command, git_ok, ignored, one_line, path_of, text, unsaved,
+    Error, args, files_at, git, git_command, git_ok, ignored, one_line, path_of, text, unsaved,
 };
 use crate::store::location::{self, Env};
 use crate::store::snapshot::Snapshot;
@@ -115,8 +118,10 @@ pub(crate) fn save(
     if !markdown.is_empty() {
         let output = rumdl(store, "fmt", &markdown)?;
         if !output.status.success() {
-            return Err(rumdl_failed(store, "fmt", &text(&output.stderr)));
+            let message = text(&output.stderr);
+            return Err(rumdl_failed("fmt", &message, check::run(store, None)));
         }
+        sort_lines(store, &files, &markdown)?;
     }
     let head = git_ok(store, ["rev-parse", "HEAD"])?.trim().to_owned();
     let snapshot = Snapshot::of_save(store, &head, &files)?;
@@ -139,14 +144,16 @@ pub(crate) fn save(
         snapshot.stage(store, &files, &begun.lock, None)?;
         return Ok(Outcome::Nothing(pull::catch_up(store, &begun)));
     }
-    let mut checked = check_tree(store, snapshot.tree(), &files, loosen)?;
-    let edits = edits(store, snapshot.tree(), &files)?;
+    let new = Files::of_index(store, Some(&snapshot.index()))?;
+    let last = Files::of_tree(store, &head, Some(&new))?;
+    let mut checked = check_change(&new, &last, &files, loosen)?;
+    let edits = edits(store, &last, &new, &files)?;
     checked.answers =
         answers::disagreements(notes, &answers::changes(&edits), answers::forgets(&edits));
     if checked.refuses() {
-        return refused(store, snapshot.tree(), checked);
+        return refused(store, &new, checked);
     }
-    checked.look_again = look_again(store, &snapshot, &files, &edits);
+    checked.look_again = look_again(&last, &new, &files, &edits);
     let named = files;
     let files: Vec<PathBuf> = differing.into_iter().collect();
     let tree = snapshot.written(store)?;
@@ -167,9 +174,38 @@ pub(crate) fn save(
     })
 }
 
+/// Puts the dated lines of `pages` in the order that their kinds declare. The kinds are those that the
+/// commit will hold: the last ones, with the kind files among the named `files`. Another session can
+/// have an unsaved edit in any other file.
+fn sort_lines(store: &Path, files: &[PathBuf], pages: &[PathBuf]) -> Result<(), Error> {
+    let mut held: BTreeMap<PathBuf, Vec<u8>> = files_at(store, "HEAD", files::is_kind_file)?
+        .into_iter()
+        .collect();
+    for file in files.iter().filter(|file| files::is_kind_file(file)) {
+        // The save deletes a named file that is gone.
+        match fs::read(store.join(file)) {
+            Ok(content) => held.insert(file.clone(), content),
+            Err(_) => held.remove(file),
+        };
+    }
+    let texts = held.iter();
+    let kinds = kinds::load(texts.map(|(path, text)| (path.as_path(), str::from_utf8(text).ok())));
+    for page in pages {
+        let full = store.join(page);
+        let error = |error| Error::Io(page.clone(), error);
+        // The check names a page that is no UTF-8 text.
+        let text = String::from_utf8(fs::read(&full).map_err(error)?).ok();
+        let read = files::kind_of(page, &kinds).zip(text);
+        if let Some(sorted) = read.and_then(|(kind, text)| parts::in_order(&text, kind)) {
+            fs::write(&full, sorted).map_err(error)?;
+        }
+    }
+    Ok(())
+}
+
 /// A refused save. When a finding misses a file, the new files that the save does not name are listed,
 /// because one of them can be the missing one.
-fn refused(store: &Path, tree: &Path, mut checked: Checked) -> Result<Outcome, Error> {
+fn refused(store: &Path, new: &Files, mut checked: Checked) -> Result<Outcome, Error> {
     let misses_file = |finding: &Finding| {
         matches!(
             finding.rule,
@@ -187,7 +223,7 @@ fn refused(store: &Path, tree: &Path, mut checked: Checked) -> Result<Outcome, E
     let files: Vec<String> = unsaved(store)?
         .iter()
         .filter(|file| !files::is_hidden(file))
-        .filter(|file| store.join(file).exists() && !tree.join(file).exists())
+        .filter(|file| store.join(file).exists() && new.file(file).is_none())
         .map(|file| file.display().to_string().replace(char::is_control, " "))
         .collect();
     if !files.is_empty() {
@@ -224,8 +260,17 @@ pub(crate) fn pre_commit(store: &Path, loosen: bool) -> Result<Checked, Error> {
         .filter(|name| !name.is_empty())
         .map(path_of)
         .collect();
-    let snapshot = Snapshot::of_index(store, index.as_deref())?;
-    check_tree(store, snapshot.tree(), &changed, loosen)
+    let new = Files::of_index(store, index.as_deref())?;
+    // The first commit of a store has none before it.
+    let has_commit = git(store, ["rev-parse", "--verify", "--quiet", "HEAD"])?
+        .status
+        .success();
+    let last = if has_commit {
+        Files::of_tree(store, "HEAD", Some(&new))?
+    } else {
+        Files::default()
+    };
+    check_change(&new, &last, &changed, loosen)
 }
 
 /// The path given to a save as a path from `root`, the store root.

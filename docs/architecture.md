@@ -85,17 +85,17 @@ Each folder uses only the ones below it in this table (D-60).
 
 | Job | Files |
 |---|---|
-| Find, open and create a store | `store/location.rs`; `store/setup.rs` prepares its git repository, `page/files.rs` finds its files, and `page/defaults.rs` holds the default kinds |
+| Find, open and create a store | `store/location.rs`; `store/setup.rs` prepares its git repository, `page/files.rs` says where each file belongs, and `page/defaults.rs` holds the default kinds |
 | Read an item | `page/document.rs` reads a file once; `page/front_matter.rs` reads the fields, `page/body.rs` the items, links and headings that the rules count, `page/blocks.rs` the text as a reader sees it, `page/line.rs` the dated lines and `page/kinds.rs` the kinds, and `page/kind.rs` holds the values that every kind shares |
-| Check a store | `check.rs` and `check/rules.rs`; `page/finding.rs` holds the code of each rule, `check/linked.rs` checks the links of a topic page, `page/hidden.rs` finds hidden characters, and `check/never.rs` finds secrets with `check/betterleaks.rs` |
+| Check a store | `store/files.rs` reads the files once, from the folder or from git, and no rule opens a file or starts a program; `check.rs` and `check/rules.rs` hold the rules; `page/finding.rs` holds the code of each rule, `check/linked.rs` checks the links of a topic page, `page/hidden.rs` finds hidden characters, and `check/never.rs` finds secrets with `check/betterleaks.rs` |
 | Save | `commands/save.rs`, also for the pre-commit hook of the store; `check/change.rs` holds what the checks say about a change, `check/answers.rs` checks the answers that a save names, and `check/words.rs` finds the words of the facts in the text outside the dated lines |
-| Join saves | `sync/pull.rs` holds the pull and the push, and hands the versions of the files to `sync/join.rs`, which joins the files of a store; `sync/lines.rs` holds the six rules for the lines of a page, `sync/rename.rs` gives a new source another name, and `page/parts.rs` takes a page apart and writes it |
+| Join saves | `sync/pull.rs` holds the pull and the push, and hands the versions of the files to `sync/join.rs`, which joins the files of a store; `sync/lines.rs` holds the six rules for the lines of a page, `sync/rename.rs` gives a new source another name, and `page/parts.rs` takes a page apart, puts dated lines in order and writes the page |
 | Look for what is worth a look | `check/health.rs` |
 | Create an item | `commands/new.rs`; `page/web_page.rs` reads the text of a web page |
 | Print the lines of items | `commands/items.rs`, which `list`, `links`, `start` and `new` share |
 | Print what several commands say | `commands/output.rs` |
 | Start a session | `commands/start.rs` writes the text, and `sync/refresh.rs` looks for new saves before it |
-| Work with git and the folder | `store/git.rs` runs git and reads commits, `store/lock.rs` holds the locks, `store/snapshot.rs` copies the files of a commit for the checks, `store/commit.rs` makes a commit, and `store/folder.rs` moves the folder to other commits and undoes a move that stopped |
+| Work with git and the folder | `store/git.rs` runs git and reads commits, `store/lock.rs` holds the locks, `store/snapshot.rs` holds the named files of a save as git stores them, `store/commit.rs` makes a commit, and `store/folder.rs` moves the folder to other commits and undoes a move that stopped |
 | Run other programs | `check/rumdl.rs` and `check/betterleaks.rs`; `store/unattended.rs` runs a command with a time limit |
 
 The paths in this table start at `src/`.

@@ -37,8 +37,7 @@ kuma rejects a key that this table does not list.
 | `moves_to` | For dated lines: the other section of dated lines that takes the ones which are no longer true, such as "Earlier". |
 | `due` | For dated lines: `true` when the date of a line is the day of the next look, so that `kuma start` counts the line from that day on. |
 | `order` | For dated lines and commitments: `newest-first` (the default) or `oldest-first`, by the first date of each line. |
-| `links` | The most links that the section holds. |
-| `lists_rests_on` | `true` for the one section of links that names every path in `rests_on`. The kind needs a field `rests_on`. |
+| `links`, `lists_rests_on` | Nothing reads these two. A kind can hold them, because older defaults did (D-63). |
 | `about` | What goes in the section, for Claude. |
 
 The common fields `type`, `title`, `summary`, `created`, `updated` and `origin` are on every item, and no kind declares them.

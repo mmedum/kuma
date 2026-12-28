@@ -31,13 +31,13 @@ impl File {
 }
 
 /// The files of one version, as paths from the store root.
-pub(crate) type Files = BTreeMap<PathBuf, File>;
+pub(crate) type Tree = BTreeMap<PathBuf, File>;
 
 /// The result of a join.
 #[derive(Debug)]
 pub(crate) struct Joined {
     /// Every file of the joined store.
-    pub(crate) files: Files,
+    pub(crate) files: Tree,
     /// What Claude has to settle. `unsettled.md` holds a line for each.
     pub(crate) notes: Notes,
     /// The other pages that both sides changed.
@@ -62,11 +62,11 @@ fn is_page(path: &Path) -> bool {
 }
 
 /// Joins `this` with `other`, the version on the remote.
-pub(crate) fn join(old: &Files, this: &Files, other: &Files) -> Joined {
+pub(crate) fn join(old: &Tree, this: &Tree, other: &Tree) -> Joined {
     let mut notes = Notes::new();
     let forgot = [this, other].map(|side| topics(side) > topics(old));
-    let mut files = Files::new();
-    let kind_files: BTreeSet<&PathBuf> = [this, other].into_iter().flat_map(Files::keys).collect();
+    let mut files = Tree::new();
+    let kind_files: BTreeSet<&PathBuf> = [this, other].into_iter().flat_map(Tree::keys).collect();
     for path in kind_files
         .into_iter()
         .filter(|path| files::is_kind_file(path))
@@ -80,10 +80,10 @@ pub(crate) fn join(old: &Files, this: &Files, other: &Files) -> Joined {
 
     let mut pages = [Pages::new(), Pages::new(), Pages::new()];
     let mut both = BTreeSet::new();
-    let paths: BTreeSet<&PathBuf> = [this, other].into_iter().flat_map(Files::keys).collect();
+    let paths: BTreeSet<&PathBuf> = [this, other].into_iter().flat_map(Tree::keys).collect();
     for path in [old, this, other]
         .into_iter()
-        .flat_map(Files::keys)
+        .flat_map(Tree::keys)
         .collect::<BTreeSet<_>>()
     {
         let versions = [old, this, other].map(|files| files.get(path));
@@ -131,7 +131,7 @@ pub(crate) fn join(old: &Files, this: &Files, other: &Files) -> Joined {
 }
 
 /// How many topics the owner asked to forget. A corrected topic is no new one.
-fn topics(files: &Files) -> usize {
+fn topics(files: &Tree) -> usize {
     let text = files
         .get(Path::new("erased.md"))
         .and_then(|file| file.text.as_ref());
@@ -143,12 +143,11 @@ fn topics(files: &Files) -> usize {
     blocks.filter(|block| block.starts_with("- ")).count()
 }
 
-fn kinds_in(files: &Files) -> Kinds {
-    let texts = files.iter().filter_map(|(path, file)| {
-        let text = file.text.as_ref()?;
-        Some((path.clone(), text.clone().into_bytes()))
-    });
-    kinds::load(&texts.collect::<Vec<_>>())
+fn kinds_in(files: &Tree) -> Kinds {
+    let read = files
+        .iter()
+        .filter_map(|(path, file)| Some((path.as_path(), Some(file.text.as_deref()?))));
+    kinds::load(read)
 }
 
 /// The versions of a page. `None` when the file is no page, or when one version cannot be read.
@@ -202,7 +201,7 @@ fn whole(
 }
 
 /// Adds a line for each note to `unsettled.md`.
-fn note_down(files: &mut Files, notes: &Notes) {
+fn note_down(files: &mut Tree, notes: &Notes) {
     if notes.is_empty() {
         return;
     }

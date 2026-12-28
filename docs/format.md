@@ -155,10 +155,10 @@ It rejects anything that two YAML readers could read differently, such as `title
 | Field | Meaning |
 |---|---|
 | `type` | The kind. It matches the folder. |
-| `title` | The only place for the title. The body has no level-1 heading. How other markdown programs show such an item is not checked ([#15](https://github.com/mmedum/kuma/issues/15)). |
+| `title` | The place for the title. The body has no level-1 heading: `rumdl` counts the title as one and refuses a second in a save. How other markdown programs show such an item is not checked ([#15](https://github.com/mmedum/kuma/issues/15)). |
 | `summary` | One line that names what is inside. |
 | `created` | The date of creation. |
-| `updated` | A date. `kuma new` sets it to the day of creation. It never lies before `created` or `verified`. The check compares no date with the clock, because a machine with a wrong clock would refuse every save. |
+| `updated` | A date. `kuma new` sets it to the day of creation. The check compares no date with the clock, because a machine with a wrong clock would refuse every save. |
 | `origin` | Who first supplied it: `owner`, `claude` or `external`. |
 | `status` | On kinds that carry it. See [Status and replacement](#status-and-replacement). |
 | `verified` | On kinds that carry it. The date on which the owner confirmed the item or Claude checked it against a live source. Required when `status` is `current`. |
@@ -188,7 +188,7 @@ A dated line has one form everywhere, with the date first:
 
 A dated section holds only dated lines, and the check rejects a paragraph there. Text below a list that is nested in a dated line is refused in a history item; on a page its words are guarded like those of free text.
 A section may be empty.
-The lines of a dated section are ordered newest first, unless the kind declares another order.
+The lines of a dated section are ordered newest first, unless the kind declares another order. `kuma save` puts them in that order, and lines of one day keep theirs (D-63). It leaves a section as it is when something else stands between the lines, such as a comment on its own line.
 Every list item of a history item and of `erased.md` is a dated line too.
 
 ### Commitments
@@ -256,7 +256,7 @@ Claude names what no change shows in options of `kuma save`, and `kuma save` wri
 - `kuma save` checks each answer against the diff of the item that it names, and refuses the save when they disagree. `--yes` needs every removed line with a mark to have its own added line without a mark in the same section, with the same source or with the same date and text, or `status` going to `current`, or a new fact that the owner did not state, or changed words of a fact. `--no` and `--withdraw` need removed lines with a mark that have no such added line, the deletion of an item that waits, or `status` going to `rejected` for `--no` and to `replaced` for `--withdraw`.
 - On a commitment that stays, `kuma save` tells the answers apart by the added line with the same opening date and text. `--yes` needs the proposed state. `--no` and `--withdraw` need the exact line, with its state and source, that the file last held without a mark. `kuma save` reads that line from the git history, because the proposal can stand in its place in the last commit.
 - `kuma save` refuses a change that needs an answer and has none; see [What needs the owner's answer](#what-needs-the-owners-answer).
-- `kuma check` refuses two identical proposed lines in one item, so `--withdraw` serves for a proposal that repeats another in other words, or with another date or source, and for one that Claude rewords or finds wrong. A withdrawal counts as neither a yes nor a no.
+- `--withdraw` serves for a proposal that repeats another, and for one that Claude rewords or finds wrong. A withdrawal counts as neither a yes nor a no.
 - An item named in more than one of `--yes`, `--no` and `--withdraw` in one save is refused, because in a diff a confirmed line that was edited looks like a rejected line that was replaced. Claude saves the two answers apart.
 - A save with only `--health-done` makes a commit without a change to a file.
 - No option of `kuma save` other than `--loosen` starts with `--loosen`, so that the ask rule `Bash(kuma *--loosen*)` matches no other option.

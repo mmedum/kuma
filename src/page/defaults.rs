@@ -1,6 +1,8 @@
 //! The default kinds that `kuma init` copies into a store (D-05).
 
-use crate::page::kinds::{self, Kind, KindFile};
+use std::path::PathBuf;
+
+use crate::page::kinds::{self, Kind};
 
 /// One default kind.
 #[derive(Debug, Clone, Copy)]
@@ -37,8 +39,27 @@ pub(crate) const KINDS: [DefaultKind; 7] = [
     default!("source", 3),
 ];
 
+/// The default kinds, as a store without changes holds them.
+#[cfg(test)]
+pub(crate) fn loaded() -> kinds::Kinds {
+    let files: Vec<(PathBuf, String)> = KINDS
+        .into_iter()
+        .flat_map(|kind| {
+            [
+                (
+                    kinds::definition_path(kind.name),
+                    kind.definition.to_owned(),
+                ),
+                (kinds::template_path(kind.name), kind.template.to_owned()),
+            ]
+        })
+        .collect();
+    let files = files.iter();
+    kinds::load(files.map(|(path, text)| (path.as_path(), Some(text.as_str()))))
+}
+
 /// The files of the default kinds, as `kuma init` writes them.
-pub fn files() -> Vec<KindFile> {
+pub fn files() -> Vec<(PathBuf, Vec<u8>)> {
     KINDS
         .into_iter()
         .flat_map(|kind| {
@@ -136,12 +157,11 @@ fn same_template(store: &str, default: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{State, files, state};
-    use crate::page::kinds;
+    use super::{State, state};
 
     #[test]
     fn the_defaults_load_without_findings_and_are_current() {
-        let loaded = kinds::load(&files());
+        let loaded = super::loaded();
         assert_eq!(loaded.findings, Vec::new());
         assert_eq!(loaded.kinds.len(), 7);
         for kind in &loaded.kinds {

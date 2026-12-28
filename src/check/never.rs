@@ -2,7 +2,6 @@
 //! sets (D-18, D-20).
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -11,6 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::check::betterleaks;
 use crate::page::files::{self, STORE_FILE};
 use crate::page::finding::{Finding, Rule, Severity};
+use crate::store::files::Files;
 use crate::text::hex;
 
 /// What a finding of one category does.
@@ -80,13 +80,12 @@ impl TryFrom<String> for Allowed {
     }
 }
 
-/// Reads the `[never]` table of the store's `.kuma.toml`.
+/// The `[never]` table of the store file in `files`.
 ///
 /// A missing or broken table is an error, never the defaults (D-31). The message names the line.
-pub(crate) fn read(store_dir: &Path) -> Result<Settings, String> {
-    let file = store_dir.join(STORE_FILE);
-    let text = fs::read_to_string(&file).map_err(|error| error.to_string())?;
-    parse(&text)
+pub(crate) fn of(files: &Files) -> Result<Settings, String> {
+    let text = files.text(Path::new(STORE_FILE));
+    parse(text.ok_or("the file is missing, or it is no UTF-8 text")?)
 }
 
 /// Reads the `[never]` table from the text of a `.kuma.toml`.

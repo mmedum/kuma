@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::{self, Write as _};
+use std::io::{self, BufRead, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
@@ -116,6 +116,28 @@ pub(crate) fn entries(store: &Path, tree: &str) -> Result<Vec<(PathBuf, String)>
     Ok(list.split(|byte| *byte == 0).filter_map(read).collect())
 }
 
+/// Every file of `index`, or of the index that git uses, with its mode, a space and its object.
+pub(crate) fn indexed(store: &Path, index: Option<&Path>) -> Result<Vec<(PathBuf, String)>, Error> {
+    let mut command = git_command(store);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let output = command
+        .args(["ls-files", "--stage", "-z"])
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    succeed("git ls-files", &output)?;
+    // Each entry is `<mode> <object> <stage>`, a tab and the name.
+    let read = |entry: &[u8]| {
+        let tab = entry.iter().position(|byte| *byte == b'\t')?;
+        let about = text(&entry[..tab]);
+        let (entry_of, _) = about.rsplit_once(' ')?;
+        Some((path_of(&entry[tab + 1..]), entry_of.to_owned()))
+    };
+    let entries = output.stdout.split(|byte| *byte == 0);
+    Ok(entries.filter_map(read).collect())
+}
+
 /// The files of a commit or a tree that `wanted` takes, with their paths from the store root. A
 /// symlink is left out.
 pub(crate) fn files_at(
@@ -152,42 +174,112 @@ pub(crate) fn files_at(
 /// The content of each object, named by its id or as `<commit>:<path>`, in the same order; `None`
 /// for one that git does not hold.
 pub(crate) fn blobs(store: &Path, objects: &[String]) -> Result<Vec<Option<Vec<u8>>>, Error> {
+    let mut found = Vec::new();
+    each_blob(
+        store,
+        objects,
+        |_, _| true,
+        |_, blob| {
+            found.push(match blob {
+                Blob::Read(content) => Some(content),
+                Blob::Missing | Blob::Unread(_) => None,
+            });
+            Ok(())
+        },
+    )?;
+    Ok(found)
+}
+
+/// An object that git was asked for.
+pub(crate) enum Blob {
+    /// Git does not hold it.
+    Missing,
+    /// Its size, when the caller did not want its content.
+    Unread(u64),
+    /// Its content.
+    Read(Vec<u8>),
+}
+
+/// Gives each object to `take`, one after the other, with its position in `objects`, so that large
+/// files do not fill the memory together. `wanted` gets its size and says whether it is read.
+pub(crate) fn each_blob(
+    store: &Path,
+    objects: &[String],
+    wanted: impl Fn(usize, u64) -> bool,
+    mut take: impl FnMut(usize, Blob) -> Result<(), Error>,
+) -> Result<(), Error> {
     if objects.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let mut names = objects.join("\n");
     names.push('\n');
-    let output = with_input(
-        git_command(store).args(["cat-file", "--batch"]),
-        names.as_bytes(),
-    )?;
-    if !output.status.success() {
-        return Err(Error::Git(format!(
-            "git cat-file failed: {}",
-            one_line(&output.stderr)
-        )));
+    let failed = |error: io::Error| Error::Git(format!("cannot run git: {error}"));
+    let mut child = git_command(store)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let read = thread::scope(|scope| {
+        // A thread of its own writes the names, because git stops reading them while its output
+        // waits. When git stops early, its output tells it.
+        scope.spawn(move || {
+            if let Some(mut stdin) = stdin {
+                let _ = stdin.write_all(names.as_bytes());
+            }
+        });
+        let mut output = BufReader::new(
+            stdout
+                .ok_or(io::ErrorKind::BrokenPipe)
+                .map_err(|kind| failed(kind.into()))?,
+        );
+        for at in 0..objects.len() {
+            take(at, next_blob(&mut output, |size| wanted(at, size))?)?;
+        }
+        Ok(())
+    });
+    let output = child.wait_with_output().map_err(failed)?;
+    match read {
+        // Git says why it stopped, and the reader knows only that it did.
+        Err(_) if !output.status.success() && !output.stderr.is_empty() => Err(Error::Git(
+            format!("git cat-file failed: {}", one_line(&output.stderr)),
+        )),
+        read => read,
     }
+}
 
-    // Each object is a line that ends with its size, then its bytes and a line break. For a missing
-    // one, the line ends with a word.
-    let mut rest = output.stdout.as_slice();
-    let mut found = Vec::new();
-    for _ in objects {
-        let Some(end) = rest.iter().position(|byte| *byte == b'\n') else {
-            return Err(Error::Git("git cat-file stopped early".to_owned()));
-        };
-        let size: Option<usize> = text(&rest[..end])
-            .rsplit(' ')
-            .next()
-            .and_then(|size| size.parse().ok());
-        rest = &rest[end + 1..];
-        found.push(size.and_then(|size| {
-            let bytes = rest.get(..size)?.to_vec();
-            rest = rest.get(size + 1..)?;
-            Some(bytes)
-        }));
+/// The next object in the output of `git cat-file --batch`: a line that ends with its size, then its
+/// bytes and a line break. For a missing one, the line ends with a word.
+fn next_blob(output: &mut impl BufRead, wanted: impl Fn(u64) -> bool) -> Result<Blob, Error> {
+    let stopped = || Error::Git("git cat-file stopped early".to_owned());
+    let failed = |error: io::Error| Error::Git(format!("cannot read from git: {error}"));
+    let mut line = Vec::new();
+    output.read_until(b'\n', &mut line).map_err(failed)?;
+    if line.pop() != Some(b'\n') {
+        return Err(stopped());
     }
-    Ok(found)
+    let line = text(&line);
+    let Some(size) = line.rsplit(' ').next().and_then(|size| size.parse().ok()) else {
+        return Ok(Blob::Missing);
+    };
+    // The line break after the content is read with it.
+    let mut rest = output.take(size + 1);
+    let (blob, read) = if wanted(size) {
+        let mut content = Vec::new();
+        let read = rest.read_to_end(&mut content).map_err(failed)?;
+        content.pop();
+        (Blob::Read(content), read as u64)
+    } else {
+        let read = io::copy(&mut rest, &mut io::sink()).map_err(failed)?;
+        (Blob::Unread(size), read)
+    };
+    if read == size + 1 {
+        Ok(blob)
+    } else {
+        Err(stopped())
+    }
 }
 
 /// Runs a git command with `input` on its stdin.

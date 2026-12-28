@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::{File, Files, join};
+use super::{File, Tree, join};
 use crate::page::defaults;
 
 const JANE: &str = "people/jane.md";
@@ -79,8 +79,8 @@ fn entries(lines: &[&str]) -> String {
 }
 
 /// A store with the kinds `person` and `source` and these files. An empty text leaves a file out.
-fn store(files: &[(&str, &str)]) -> Files {
-    let mut store = Files::new();
+fn store(files: &[(&str, &str)]) -> Tree {
+    let mut store = Tree::new();
     let is_needed = |path: &Path| {
         path.ends_with("person.toml")
             || path.ends_with("person.md")
@@ -113,7 +113,7 @@ fn erased(topics: &[&str]) -> String {
     )
 }
 
-fn text<'a>(files: &'a Files, path: &str) -> &'a str {
+fn text<'a>(files: &'a Tree, path: &str) -> &'a str {
     let file = files.get(Path::new(path));
     file.and_then(|file| file.text.as_deref())
         .unwrap_or_default()
@@ -1059,7 +1059,7 @@ impl Random {
     }
 }
 
-fn files_with(lines: &Lines, forgets: bool) -> Files {
+fn files_with(lines: &Lines, forgets: bool) -> Tree {
     let pages = [0, 1, 2].map(|page| {
         let of = |section| {
             let here = lines
@@ -1083,7 +1083,7 @@ fn files_with(lines: &Lines, forgets: bool) -> Files {
     ])
 }
 
-fn lines_in(files: &Files) -> Lines {
+fn lines_in(files: &Tree) -> Lines {
     let mut lines = Lines::new();
     for (page, path) in PATHS.iter().enumerate() {
         let (entries, earlier) = text(files, path).split_once("\n## Earlier\n").unwrap();

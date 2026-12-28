@@ -12,14 +12,12 @@ pub enum Severity {
     Warning,
 }
 
-/// The rules of Kuma's own check. Each has a code that never changes. K011 stays unused,
-/// because it stands for a personal number, which Kuma does not look for (D-35).
+/// The rules of Kuma's own check. Each has a code that never changes. K002, K008, K011, K022, K023,
+/// K024 and K031 stay unused, because they stand for rules that are gone (D-35, D-63).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rule {
     /// K001: the field block is missing or cannot be read.
     FieldBlock,
-    /// K002: the body has a level-1 heading; the title lives in the `title` field.
-    LevelOneHeading,
     /// K003: a required field is missing or empty.
     MissingField,
     /// K004: a field holds a value outside its fixed set, or a date that does not exist.
@@ -30,8 +28,6 @@ pub enum Rule {
     MissingPath,
     /// K007: a link in double-bracket form.
     DoubleBracketLink,
-    /// K008: more than three links under "Related".
-    TooManyRelated,
     /// K009: a list line in a dated section is not a valid dated line.
     InvalidDatedLine,
     /// K010: a key, a token or a password.
@@ -58,12 +54,6 @@ pub enum Rule {
     /// K021: a section of dated lines or a history item holds a block that is not a list, such as
     /// a paragraph.
     DatedSectionContent,
-    /// K022: the dated lines of a section are not in the order that its kind declares.
-    LineOrder,
-    /// K023: a path in `rests_on` has no link in the section that the kind declares for it.
-    UnlistedRestsOn,
-    /// K024: a proposed line repeats another proposed line of the same item word for word.
-    DuplicateProposal,
     /// K025: the source of a dated line is the path of a file that the store does not hold.
     MissingSource,
     /// K026: a text holds characters that a person does not see, which can hide an instruction.
@@ -77,8 +67,6 @@ pub enum Rule {
     UnknownSection,
     /// K030: `status`, `replaces` and `replaced_by` contradict each other.
     Replacement,
-    /// K031: `updated` lies before `created` or `verified`.
-    DateOrder,
     /// K032: a link on a page names a file that the store does not hold.
     MissingLink,
 }
@@ -88,13 +76,11 @@ impl Rule {
     pub fn code(self) -> &'static str {
         match self {
             Rule::FieldBlock => "K001",
-            Rule::LevelOneHeading => "K002",
             Rule::MissingField => "K003",
             Rule::UnknownValue => "K004",
             Rule::WrongFolder => "K005",
             Rule::MissingPath => "K006",
             Rule::DoubleBracketLink => "K007",
-            Rule::TooManyRelated => "K008",
             Rule::InvalidDatedLine => "K009",
             Rule::Secret => "K010",
             Rule::PageTooLong => "K012",
@@ -107,16 +93,12 @@ impl Rule {
             Rule::KindFile => "K019",
             Rule::Template => "K020",
             Rule::DatedSectionContent => "K021",
-            Rule::LineOrder => "K022",
-            Rule::UnlistedRestsOn => "K023",
-            Rule::DuplicateProposal => "K024",
             Rule::MissingSource => "K025",
             Rule::HiddenCharacters => "K026",
             Rule::MissingNoteLink => "K027",
             Rule::UnlinkedText => "K028",
             Rule::UnknownSection => "K029",
             Rule::Replacement => "K030",
-            Rule::DateOrder => "K031",
             Rule::MissingLink => "K032",
         }
     }

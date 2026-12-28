@@ -1,14 +1,13 @@
 //! One line per item, which `kuma list`, `kuma links`, `kuma start` and `kuma new` share.
 
 use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::check;
 use crate::page::files::{self, Place};
 use crate::page::front_matter;
 use crate::page::kinds::{Kind, Kinds};
+use crate::store::files::Files;
 
 /// One item in `kuma list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,39 +45,31 @@ impl fmt::Display for Listed {
 
 /// The items of `list`; an unknown kind or status has none.
 pub(crate) fn items_of(
-    store_dir: &Path,
+    files: &Files,
     kinds: &Kinds,
     kind: Option<&str>,
     status: Option<&str>,
-) -> Result<Vec<Listed>, check::Error> {
-    let all = files::files(store_dir)
-        .map_err(|error| check::Error::Io(store_dir.to_path_buf(), error))?;
+) -> Vec<Listed> {
     let mut items = Vec::new();
-    for path in all {
+    for (path, file) in files.visible() {
         // An item in a folder that no readable kind declares is listed, so the list stays whole.
-        let found = files::kind_of(&path, kinds);
-        if found.is_none() && files::place(&path, kinds) != Place::NoKind {
+        let found = files::kind_of(path, kinds);
+        if found.is_none() && files::place(path, kinds) != Place::NoKind {
             continue;
         }
         if kind.is_some_and(|kind| found.is_none_or(|found| kind != found.name)) {
             continue;
         }
-        let full = store_dir.join(&path);
-        if !fs::symlink_metadata(&full)
-            .map_err(|error| check::Error::Io(full.clone(), error))?
-            .is_file()
-        {
+        let Some(text) = file.and_then(|file| file.text.as_deref()) else {
             continue;
-        }
-        let bytes = fs::read(&full).map_err(|error| check::Error::Io(full.clone(), error))?;
-        let text = String::from_utf8_lossy(&bytes);
-        let item = listed(path, found.map(Rc::as_ref), &text);
+        };
+        let item = listed(path.clone(), found.map(Rc::as_ref), text);
         if status.is_some_and(|status| status != item.status) {
             continue;
         }
         items.push(item);
     }
-    Ok(items)
+    items
 }
 
 /// The columns of the item at `path`, of a kind that a readable kind file declares or of none.

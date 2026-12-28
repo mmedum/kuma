@@ -1,35 +1,10 @@
 //! The files of a store and where each one sits.
 
 use std::fs;
-use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use crate::page::kinds::{self, Kind, Kinds};
-
-/// Every file in the store except hidden files and folders, as paths from the store root, sorted.
-/// Hidden entries, such as `.git/`, `.kuma.toml` or an editor's swap file, are no part of the
-/// items.
-pub(crate) fn files(store: &Path) -> io::Result<Vec<PathBuf>> {
-    walk(store, false)
-}
-
-/// Every hidden file in the store and every file in a hidden folder, as paths from the store
-/// root, sorted. `.git` is left out, because git commits nothing under that name.
-pub(crate) fn hidden_files(store: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut files = walk(store, true)?;
-    files.retain(|file| is_hidden(file));
-    Ok(files)
-}
-
-/// Whether a hidden file or folder is gone or refuses to be read. Git can commit neither, and a
-/// save checks its own copy, so the check skips it.
-pub(crate) fn is_out_of_reach(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-    )
-}
 
 /// Whether a path from the store root names a hidden file or a file in a hidden folder.
 pub(crate) fn is_hidden(relative: &Path) -> bool {
@@ -48,35 +23,6 @@ pub(crate) fn portable(relative: &Path) -> PathBuf {
     } else {
         relative.to_path_buf()
     }
-}
-
-/// Every file in the folder, hidden ones only with `hidden`, as paths from there, sorted.
-pub(crate) fn walk(store: &Path, hidden: bool) -> io::Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    let mut folders = vec![store.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        let entries = match fs::read_dir(&folder) {
-            Err(error) if hidden && is_out_of_reach(&error) => continue,
-            entries => entries?,
-        };
-        for entry in entries {
-            let entry = entry?;
-            // The type of the entry itself: a symlink to a folder is not followed.
-            let is_dir = entry.file_type()?.is_dir();
-            let path = entry.path();
-            let relative = portable(path.strip_prefix(store).unwrap_or(&path));
-            if is_hidden(&relative) && (!hidden || relative.iter().any(|name| name == ".git")) {
-                continue;
-            }
-            if is_dir {
-                folders.push(path);
-            } else {
-                files.push(relative);
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
 }
 
 /// Whether a path names a markdown file, which ends in `.md` in lowercase.
@@ -212,7 +158,6 @@ mod tests {
 
     use super::{Place, place, portable};
     use crate::page::defaults;
-    use crate::page::kinds;
 
     #[test]
     fn a_backslash_is_a_separator_on_windows_only() {
@@ -223,7 +168,7 @@ mod tests {
 
     #[test]
     fn places_follow_the_folders() {
-        let kinds = kinds::load(&defaults::files());
+        let kinds = defaults::loaded();
         let index = |name: &str| {
             Place::Item(
                 kinds

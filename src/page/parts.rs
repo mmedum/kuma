@@ -1,11 +1,12 @@
-//! A page as the parts that a join takes or leaves: its fields, its sections and their blocks, each
-//! as written.
+//! A page as its parts: its fields, its sections and their blocks, each as written. A join takes or
+//! leaves them, and a save puts dated lines in their order.
 
 use std::ops::Range;
 
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 
-use crate::page::{body, front_matter};
+use crate::page::kinds::{Kind, Lines};
+use crate::page::{body, front_matter, line};
 
 /// A page, cut into parts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +60,30 @@ impl Page {
     pub(crate) fn section(&self, name: &Name) -> Option<&Section> {
         self.sections.iter().find(|section| section.name == *name)
     }
+}
+
+/// The text of an item with its dated lines in the order that its kind declares, or `None` when
+/// they stand so already. A section that holds anything else keeps its order.
+pub(crate) fn in_order(text: &str, kind: &Kind) -> Option<String> {
+    let page = Page::read(text)?;
+    let mut is_sorted = true;
+    let sections = page.sections.iter().map(|section| {
+        let mut blocks = section.blocks.clone();
+        let declared = kind.section(&section.name.0);
+        let declared =
+            declared.filter(|one| matches!(one.lines, Lines::Dated | Lines::Commitments));
+        if let Some(declared) = declared
+            && blocks.iter().all(|block| line::date_of(block).is_some())
+        {
+            declared
+                .order
+                .sort(&mut blocks, |block| line::date_of(block));
+        }
+        is_sorted &= blocks == section.blocks;
+        (section.name.clone(), section.heading.clone(), blocks)
+    });
+    let sections: Vec<(Name, String, Vec<String>)> = sections.collect();
+    (!is_sorted).then(|| write(&page.fields, &sections, &[&page]))
 }
 
 /// The value in the line of a field.
@@ -293,4 +318,70 @@ pub(crate) fn names(versions: &[&Page], present: usize) -> Vec<Name> {
     let of = |page: &&Page| page.sections.iter().map(|one| one.name.clone()).collect();
     let lists: Vec<Vec<Name>> = versions.iter().map(of).collect();
     merged(&lists, present)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page::defaults;
+
+    /// The text of an item with these sections.
+    fn page(sections: &str) -> String {
+        format!(
+            "---\ntitle: Jane\n---\n\nAn opening.\n\n{sections}\n## Topics\n\n- 2030-01-01 | a\n- 2030-01-09 | b\n"
+        )
+    }
+
+    #[test]
+    fn dated_lines_go_in_the_order_of_their_section() {
+        let kinds = defaults::loaded();
+        for (kind, written, expected) in [
+            (
+                "person",
+                "## Agreed\n\n- 2030-01-01 | One | owner\n- 2030-01-03 | Three | owner\n  - more of three\n- 2030-01-02 | Two | owner\n",
+                Some(
+                    "## Agreed\n\n- 2030-01-03 | Three | owner\n  - more of three\n- 2030-01-02 | Two | owner\n- 2030-01-01 | One | owner\n",
+                ),
+            ),
+            // Two lines of one day keep their order, so a second save changes nothing.
+            (
+                "person",
+                "## Agreed\n\n- 2030-01-02 | Two | owner\n- 2030-01-01 | b | owner\n- 2030-01-01 | a | owner\n",
+                None,
+            ),
+            (
+                "person",
+                "## Agreed\n\n- 2030-01-01 | One | owner\n- <!-- by phone -->2030-01-02 | Two | owner\n",
+                Some(
+                    "## Agreed\n\n- <!-- by phone -->2030-01-02 | Two | owner\n- 2030-01-01 | One | owner\n",
+                ),
+            ),
+            // A commitment goes by the day on which it was made.
+            (
+                "project",
+                "## Commitments\n\n- 2030-01-01 | done 2030-01-09 | One | owner\n- 2030-01-02 | open | Two | owner\n",
+                Some(
+                    "## Commitments\n\n- 2030-01-02 | open | Two | owner\n- 2030-01-01 | done 2030-01-09 | One | owner\n",
+                ),
+            ),
+            // The soonest check comes first.
+            (
+                "concept",
+                "## Check again\n\n- 2030-03-01 | The noise | owner\n- 2030-02-01 | The price | owner\n",
+                Some(
+                    "## Check again\n\n- 2030-02-01 | The price | owner\n- 2030-03-01 | The noise | owner\n",
+                ),
+            ),
+            // The check refuses this paragraph, and moving lines around it would hide its place.
+            (
+                "person",
+                "## Agreed\n\n- 2030-01-01 | One | owner\n\nA text.\n\n- 2030-01-02 | Two | owner\n",
+                None,
+            ),
+        ] {
+            let kind = kinds.kinds.iter().find(|found| found.name == kind).unwrap();
+            let sorted = in_order(&page(written), kind);
+            assert_eq!(sorted, expected.map(page), "{written}");
+        }
+    }
 }

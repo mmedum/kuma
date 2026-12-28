@@ -9,13 +9,13 @@ use crate::check::change::{self, Checked};
 use crate::page::files::{self, STORE_FILE};
 use crate::page::finding::{Finding, Rule, Severity};
 use crate::store::commit;
+use crate::store::files::Files;
 use crate::store::folder::{Begun, Stop, ancestor, move_to, refuse_clashes};
 use crate::store::git::{
     self, Error, Sides, branch, changed, commit_id, git, git_ok, has_upstream, upstream,
 };
-use crate::store::snapshot::Snapshot;
 use crate::store::unattended::over_network;
-use crate::sync::join::{self, File, Files, Joined};
+use crate::sync::join::{self, File, Joined, Tree};
 use crate::sync::lines::Notes;
 
 /// The message of the commit that joins two sides.
@@ -154,7 +154,7 @@ fn is_never(finding: &Finding) -> bool {
 }
 
 /// The files of a commit, as the join reads them.
-fn files_of(store: &Path, commit: &str) -> Result<Files, Error> {
+fn files_of(store: &Path, commit: &str) -> Result<Tree, Error> {
     let texts = git::files_at(store, commit, join::is_read)?;
     let mut texts: BTreeMap<PathBuf, Vec<u8>> = texts.into_iter().collect();
     let entries = git::entries(store, commit)?.into_iter();
@@ -171,7 +171,7 @@ fn files_of(store: &Path, commit: &str) -> Result<Files, Error> {
 
 /// Writes the joined files as a tree and returns its id. It changes neither a branch nor the store
 /// folder.
-fn write(store: &Path, other: &str, theirs: &Files, joined: &Joined) -> Result<String, Error> {
+fn write(store: &Path, other: &str, theirs: &Tree, joined: &Joined) -> Result<String, Error> {
     let mut entries: Vec<(&PathBuf, Option<String>)> = Vec::new();
     for (path, file) in &joined.files {
         let known = theirs.get(path);
@@ -202,8 +202,7 @@ fn checked(store: &Path, sides: &Sides, tree: &str) -> Result<Checked, Error> {
     files.extend(changed(store, &sides.other, tree)?);
     let whole = files.contains(Path::new(STORE_FILE));
     let files: Vec<PathBuf> = files.into_iter().collect();
-    let snapshot = Snapshot::of_tree(store, tree)?;
-    change::check_files(store, snapshot.tree(), &files, whole)
+    change::check_files(&Files::of_tree(store, tree, None)?, None, &files, whole)
 }
 
 /// Pushes `commit` to the branch that the store pulls from. Git refuses when the remote holds a
@@ -242,9 +241,8 @@ pub(crate) fn refuse_other_format(store: &Path, sides: &Sides) -> Result<(), Sto
 pub(crate) fn look_at_pulled(store: &Path, from: &str, to: &str, found: &mut Checked) -> String {
     let report = changed(store, from, to).and_then(|files| {
         let files: Vec<PathBuf> = files.into_iter().collect();
-        let snapshot = Snapshot::of_tree(store, to)?;
-        check::run(snapshot.tree(), Some(&files))
-            .map_err(|error| change::check_failed(store, snapshot.tree(), &error))
+        let pulled = Files::of_tree(store, to, None)?;
+        check::run_on(&pulled, Some(&files)).map_err(|error| change::check_failed(&error))
     });
     match report {
         Ok(report) => {

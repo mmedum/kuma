@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use toml::Spanned;
 
 use crate::page::body;
@@ -70,6 +71,16 @@ pub(crate) enum Order {
     NewestFirst,
     /// The oldest date on top.
     OldestFirst,
+}
+
+impl Order {
+    /// Sorts `lines` by their dates. Lines with one date keep their order.
+    pub(crate) fn sort<T>(self, lines: &mut [T], date: impl Fn(&T) -> Option<String>) {
+        lines.sort_by(|a, b| match self {
+            Order::NewestFirst => date(b).cmp(&date(a)),
+            Order::OldestFirst => date(a).cmp(&date(b)),
+        });
+    }
 }
 
 /// The rule for the file name of an item.
@@ -134,12 +145,8 @@ pub(crate) struct Section {
     pub lines: Lines,
     /// The order of its dated lines.
     pub order: Order,
-    /// The most links that it may hold.
-    pub links: Option<usize>,
     /// What goes in it, for Claude.
     pub about: String,
-    /// Whether it links to every path in `rests_on`, such as "Sources" on a concept page.
-    pub lists_rests_on: bool,
     /// The section that a line moves to when it stops being true.
     pub moves_to: Option<String>,
     /// Whether the date of a line is the day on which to look at something again.
@@ -324,10 +331,12 @@ struct RawSection {
     #[serde(default = "free")]
     lines: Lines,
     order: Option<Order>,
-    links: Option<usize>,
+    /// Kinds of older stores hold this key and the next one, and no rule reads them (D-63).
+    #[serde(default, rename = "links")]
+    _links: IgnoredAny,
+    #[serde(default, rename = "lists_rests_on")]
+    _lists_rests_on: IgnoredAny,
     about: String,
-    #[serde(default)]
-    lists_rests_on: bool,
     moves_to: Option<String>,
     #[serde(default)]
     due: bool,
@@ -343,20 +352,20 @@ fn line_at(text: &str, offset: usize) -> usize {
         .map_or(1, |head| head.bytes().filter(|&b| b == b'\n').count() + 1)
 }
 
-/// One file in `kinds/`: its path from the store root and its bytes.
-pub(crate) type KindFile = (PathBuf, Vec<u8>);
+/// One file in `kinds/`: its path from the store root and its text, or `None` when it is not UTF-8.
+pub(crate) type KindFile<'a> = (&'a Path, Option<&'a str>);
 
 const ONLY_KIND_FILES: &str = "the kinds folder holds only `<kind>.toml` and `<kind>.md` files";
 
 /// Reads the kinds from the files in `kinds/`.
 ///
 /// The caller supplies the files, so that the kinds can come from the disk or from git.
-pub(crate) fn load(files: &[KindFile]) -> Kinds {
+pub(crate) fn load<'a>(files: impl IntoIterator<Item = KindFile<'a>>) -> Kinds {
     let mut findings = Vec::new();
     let mut unreadable = Vec::new();
-    let mut pairs: BTreeMap<String, (Option<&KindFile>, Option<&KindFile>)> = BTreeMap::new();
+    let mut pairs: BTreeMap<String, (Option<KindFile<'a>>, Option<KindFile<'a>>)> = BTreeMap::new();
     for file in files {
-        let path = &file.0;
+        let path = file.0;
         let at = |message: &str| finding(path, 1, Rule::KindFile, message.to_owned());
         let parts: Vec<&str> = path.iter().filter_map(|part| part.to_str()).collect();
         let split = match parts.as_slice() {
@@ -396,7 +405,7 @@ pub(crate) fn load(files: &[KindFile]) -> Kinds {
             }
             (None, None) => continue,
         };
-        let (path, bytes) = definition;
+        let (path, text) = definition;
         if template.is_none() {
             findings.push(finding(
                 path,
@@ -405,12 +414,12 @@ pub(crate) fn load(files: &[KindFile]) -> Kinds {
                 format!("the kind has no template `kinds/{name}.md`"),
             ));
         }
-        match read_kind(name, bytes) {
+        match read_kind(name, text) {
             Ok(mut kind) => {
-                if let Some((template_path, bytes)) = template {
-                    match String::from_utf8(bytes.clone()) {
-                        Ok(text) => kind.template = Some(text),
-                        Err(_) => findings.push(finding(
+                if let Some((template_path, text)) = template {
+                    match text {
+                        Some(text) => kind.template = Some(text.to_owned()),
+                        None => findings.push(finding(
                             template_path,
                             1,
                             Rule::Template,
@@ -421,7 +430,7 @@ pub(crate) fn load(files: &[KindFile]) -> Kinds {
                 kinds.push(kind);
             }
             Err(problems) => {
-                unreadable.push(path.clone());
+                unreadable.push(path.to_path_buf());
                 findings.extend(
                     problems
                         .into_iter()
@@ -443,7 +452,7 @@ pub(crate) fn load(files: &[KindFile]) -> Kinds {
 /// The rules across kinds: one folder per kind, targets that exist, the fixed kinds, the
 /// templates, and the kinds that every store needs.
 fn check_across(
-    pairs: &BTreeMap<String, (Option<&KindFile>, Option<&KindFile>)>,
+    pairs: &BTreeMap<String, (Option<KindFile>, Option<KindFile>)>,
     kinds: &mut Vec<Kind>,
     findings: &mut Vec<Finding>,
     unreadable: &mut Vec<PathBuf>,
@@ -538,8 +547,8 @@ fn line_of_key(definition: &str, key: &str) -> usize {
 }
 
 /// Reads one definition, or returns each problem with its line.
-fn read_kind(name: &str, bytes: &[u8]) -> Result<Kind, Vec<(usize, String)>> {
-    let Ok(text) = std::str::from_utf8(bytes) else {
+fn read_kind(name: &str, text: Option<&str>) -> Result<Kind, Vec<(usize, String)>> {
+    let Some(text) = text else {
         return Err(vec![(1, "the file is not UTF-8 text".to_owned())]);
     };
     let raw: RawKind = toml::from_str(text).map_err(|error| {
@@ -596,8 +605,7 @@ fn read_kind(name: &str, bytes: &[u8]) -> Result<Kind, Vec<(usize, String)>> {
     if let Some(problem) = file_name_problem(name, file_name, date_field.as_deref(), &fields) {
         problems.push((file_line, problem));
     }
-    let has_rests_on = raw.fields.contains_key("rests_on");
-    let sections = read_sections(text, &raw.sections, has_rests_on, &mut problems);
+    let sections = read_sections(text, &raw.sections, &mut problems);
     if !problems.is_empty() {
         return Err(problems);
     }
@@ -624,13 +632,11 @@ fn read_kind(name: &str, bytes: &[u8]) -> Result<Kind, Vec<(usize, String)>> {
 fn read_sections(
     text: &str,
     raw: &[Spanned<RawSection>],
-    has_rests_on: bool,
     problems: &mut Vec<(usize, String)>,
 ) -> Vec<Section> {
     let line = |span: std::ops::Range<usize>| line_at(text, span.start);
     let mut sections = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut listed = false;
     for spanned in raw {
         let at = line(spanned.span());
         let section = spanned.get_ref();
@@ -654,43 +660,17 @@ fn read_sections(
             (_, Some(order)) => order,
             (_, None) => Order::NewestFirst,
         };
-        if section.lists_rests_on {
-            if section.lines != Lines::Free {
-                problems.push((
-                    at,
-                    "`lists_rests_on` applies to a section of links, not of dated lines".to_owned(),
-                ));
-            }
-            if !has_rests_on {
-                problems.push((
-                    at,
-                    "`lists_rests_on` needs a field `rests_on` in the kind".to_owned(),
-                ));
-            }
-            if listed {
-                problems.push((at, "only one section lists `rests_on`".to_owned()));
-            }
-            listed = true;
-        }
         if section.due && section.lines != Lines::Dated {
             problems.push((
                 at,
                 "`due` applies only to a section of dated lines".to_owned(),
             ));
         }
-        if section.links == Some(0) {
-            problems.push((
-                at,
-                "`links` is at least 1; leave it out for no limit".to_owned(),
-            ));
-        }
         sections.push(Section {
             name: section.name.clone(),
             lines: section.lines,
             order,
-            links: section.links,
             about: section.about.clone(),
-            lists_rests_on: section.lists_rests_on,
             moves_to: section.moves_to.clone(),
             due: section.due,
         });

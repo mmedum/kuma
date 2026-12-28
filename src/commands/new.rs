@@ -20,10 +20,11 @@ use crate::commands::today;
 use crate::page::document::{self, RAW_BYTES, RawFile, names};
 use crate::page::files;
 use crate::page::finding::{Finding, Severity};
-use crate::page::front_matter::{self, Value};
+use crate::page::front_matter::{self, FrontMatter, Value};
 use crate::page::kind::{Origin, is_date};
 use crate::page::kinds::{self, FileName, Kind, Kinds};
 use crate::page::web_page;
+use crate::store::files::{Files, Unreadable};
 use crate::store::git;
 use crate::store::location::{self, Env};
 use crate::text;
@@ -148,6 +149,12 @@ impl fmt::Display for NewError {
 
 impl std::error::Error for NewError {}
 
+impl From<Unreadable> for NewError {
+    fn from(error: Unreadable) -> NewError {
+        NewError::Check(error.into())
+    }
+}
+
 /// The fields that `kuma new` fills itself, which `--field` may not set.
 const SET_BY_NEW: [&str; 8] = [
     "type", "title", "summary", "created", "updated", "origin", "status", "verified",
@@ -159,7 +166,7 @@ const SET_BY_NEW: [&str; 8] = [
 /// otherwise; a topic page of Claude starts `current` too. The file name never replaces a file: a taken name gets `-2`, `-3` and so on.
 /// The new item and the copy are checked, and removed again when one breaks a rule.
 pub(crate) fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewError> {
-    let kinds = check::load_kinds(store_dir).map_err(NewError::Check)?;
+    let kinds = Files::pages(store_dir)?.kinds();
     let kind = find_kind(&kinds, request.kind)?;
     if kind.is_history() {
         return Err(NewError::History);
@@ -299,7 +306,7 @@ fn allow_in_git(store_dir: &Path, paths: &[PathBuf]) -> Result<(), NewError> {
     let failed = |error: git::Error| NewError::File(error.to_string());
     let is_ignored = |path: &PathBuf| {
         let ignored = git::ignored(store_dir, [path]).map_err(failed)?;
-        Ok(!ignored.is_empty())
+        Ok::<bool, NewError>(!ignored.is_empty())
     };
     let mut ignored = Vec::new();
     for path in paths {
@@ -455,11 +462,9 @@ fn refuse_held(store_dir: &Path, bytes: &[u8]) -> Result<(), NewError> {
 /// The raw file with exactly these bytes that a source item names. One that no item names is no
 /// part of the memory yet, so it does not count.
 fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError> {
-    let kinds = check::load_kinds(store_dir).map_err(NewError::Check)?;
-    for item in items_of(store_dir, &kinds, Some("source"), None).map_err(NewError::Check)? {
-        let full = store_dir.join(&item.path);
-        let text = fs::read(&full).map_err(|error| NewError::Io(full, error))?;
-        let Ok(fields) = front_matter::parse(&String::from_utf8_lossy(&text)) else {
+    let files = Files::pages(store_dir)?;
+    for item in items_of(&files, &files.kinds(), Some("source"), None) {
+        let Some(fields) = fields_of(&files, &item.path) else {
             continue;
         };
         let Some(raw) = fields.text("file") else {
@@ -468,13 +473,12 @@ fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError>
         if !files::is_raw_place(Path::new(raw)) {
             continue;
         }
+        let held = files.file(Path::new(raw));
+        if held.is_none_or(|held| held.bytes != bytes.len() as u64) {
+            continue;
+        }
         let full = store_dir.join(raw);
-        let held = match fs::symlink_metadata(&full) {
-            Ok(meta) if meta.is_file() && meta.len() == bytes.len() as u64 => fs::read(&full),
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => continue,
-        };
-        if held.map_err(|error| NewError::Io(full, error))? == bytes {
+        if fs::read(&full).map_err(|error| NewError::Io(full, error))? == bytes {
             return Ok(Some(raw.to_owned()));
         }
     }
@@ -483,27 +487,27 @@ fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError>
 
 /// The other pages of the same kind that share a title or an alias with the page at `path`, whatever
 /// their case. Two people can share a name, so this refuses nothing. An item that is no page has none.
-pub(crate) fn namesakes(store_dir: &Path, path: &Path) -> Result<Vec<PathBuf>, check::Error> {
-    let kinds = check::load_kinds(store_dir)?;
+pub(crate) fn namesakes(store_dir: &Path, path: &Path) -> Result<Vec<PathBuf>, Unreadable> {
+    let files = Files::pages(store_dir)?;
+    let kinds = files.kinds();
     let Some(kind) = files::kind_of(path, &kinds).filter(|kind| kind.page) else {
         return Ok(Vec::new());
     };
-    let names_at = |path: &Path| -> Result<BTreeSet<String>, check::Error> {
-        let full = store_dir.join(path);
-        let bytes = fs::read(&full).map_err(|error| check::Error::Io(full, error))?;
-        let Ok(fields) = front_matter::parse(&String::from_utf8_lossy(&bytes)) else {
-            return Ok(BTreeSet::new());
-        };
-        Ok(names(&fields))
+    let names_at = |path: &Path| {
+        let fields = fields_of(&files, path);
+        fields.map_or_else(BTreeSet::new, |fields| names(&fields))
     };
-    let own = names_at(path)?;
-    let mut found = Vec::new();
-    for item in items_of(store_dir, &kinds, Some(&kind.name), None)? {
-        if item.path != path && !own.is_disjoint(&names_at(&item.path)?) {
-            found.push(item.path);
-        }
-    }
-    Ok(found)
+    let own = names_at(path);
+    let items = items_of(&files, &kinds, Some(&kind.name), None).into_iter();
+    let others = items.map(|item| item.path).filter(|other| other != path);
+    Ok(others
+        .filter(|other| !own.is_disjoint(&names_at(other)))
+        .collect())
+}
+
+/// The fields of the item at `path`, when they can be read.
+fn fields_of(files: &Files, path: &Path) -> Option<FrontMatter> {
+    front_matter::parse(files.file(path)?.text.as_deref()?).ok()
 }
 
 fn remove(full: &Path) -> Result<(), NewError> {
@@ -842,8 +846,8 @@ pub(crate) fn run(
             for warning in created.warnings {
                 eprintln!("kuma new: {warning}");
             }
-            if let Ok(kinds) = check::load_kinds(&store)
-                && let Some(found) = kinds.by_name(kind)
+            if let Ok(files) = Files::pages(&store)
+                && let Some(found) = files.kinds().by_name(kind)
             {
                 println!();
                 print!("{}", describe(found));

@@ -480,13 +480,6 @@ fn k001_rejects_a_file_without_a_field_block() {
 }
 
 #[test]
-fn k002_rejects_a_level_one_heading() {
-    let store = Store::valid();
-    store.edit(PERSON, "---\n\n## Role", "---\n# Jane Doe\n## Role");
-    assert_findings(&store.check(), &[("people/jane-doe.md", 13, "K002")]);
-}
-
-#[test]
 fn k003_rejects_an_empty_required_field() {
     let store = Store::valid();
     store.edit(
@@ -600,27 +593,9 @@ fn k007_rejects_a_double_bracket_link() {
 
 #[test]
 fn the_valid_source_holds_a_heading_and_a_double_bracket_link() {
-    // So every test above also shows that K002 and K007 skip the body of a source.
+    // So every test above also shows that K007 skips the body of a source.
     let text = fs::read_to_string(Store::valid().file(SOURCE)).unwrap();
     assert!(text.contains("\n# Larch outdoors\n") && text.contains("[[odd links]]"));
-}
-
-#[test]
-fn k008_accepts_three_related_links_and_rejects_four() {
-    let three = "- [A](../people/jane-doe.md)\n- [B](../facts/workshop-hours.md)\n- [C](../hot.md)";
-    let store = Store::with_first_concept();
-    store.edit(
-        CONCEPT,
-        "- [Garden shed](../projects/garden-shed.md)",
-        three,
-    );
-    assert_findings(&store.check(), &[]);
-    store.edit(
-        CONCEPT,
-        "- [C](../hot.md)",
-        "- [C](../hot.md)\n- [D](../erased.md)",
-    );
-    assert_findings(&store.check(), &[("concepts/timber.md", 27, "K008")]);
 }
 
 #[test]
@@ -1291,7 +1266,7 @@ fn k009_reads_every_form_of_list_item_and_section_heading() {
 }
 
 #[test]
-fn k009_and_k002_skip_code_and_comments() {
+fn k009_skips_code_and_comments() {
     let blocks = [
         "```text\n- not dated\n# not a heading\n```\n",
         "~~~\n- not dated\n# not a heading\n~~~\n",
@@ -1321,19 +1296,6 @@ fn k009_sees_a_line_after_inline_code_that_looks_like_a_fence() {
 }
 
 // Headings and links.
-
-#[test]
-fn k002_rejects_a_level_one_heading_in_every_form() {
-    for heading in ["   # Jane Doe", "#\tJane Doe", "Jane Doe\n========"] {
-        let store = Store::valid();
-        store.edit(
-            PERSON,
-            "---\n\n## Role",
-            &format!("---\n\n{heading}\n\n## Role"),
-        );
-        assert_findings(&store.check(), &[("people/jane-doe.md", 14, "K002")]);
-    }
-}
 
 #[test]
 fn k007_takes_an_address_whose_text_stands_in_brackets() {
@@ -1370,20 +1332,6 @@ fn k007_skips_double_brackets_in_code() {
         "Write `[[name]]` in Obsidian.\n\n## Sources",
     );
     assert_findings(&store.check(), &[]);
-}
-
-#[test]
-fn k008_counts_reference_links_and_skips_images() {
-    let store = Store::with_first_concept();
-    store.edit(
-        CONCEPT,
-        "- [Garden shed](../projects/garden-shed.md)",
-        "- [A][1] ![Plan](../sources/2026-12-02-shed-plan.pdf)\n- [B][2]\n- [C][3]\n\n[1]: ../people/jane-doe.md\n[2]: ../facts/workshop-hours.md\n[3]: ../hot.md\n[4]: ../erased.md",
-    );
-    assert_findings(&store.check(), &[]);
-    store.edit(CONCEPT, "- [C][3]", "- [C][3]\n- [D][4]");
-    let line = store.line_of(CONCEPT, "- [D][4]");
-    assert_findings(&store.check(), &[("concepts/timber.md", line, "K008")]);
 }
 
 // Required fields and values.
@@ -2038,19 +1986,6 @@ fn a_comment_does_not_change_a_section_or_a_dated_line() {
 }
 
 #[test]
-fn k008_counts_html_links_and_reads_a_heading_with_a_comment() {
-    let store = Store::with_first_concept();
-    store.edit(CONCEPT, "## Related", "## Related <!-- three at most -->");
-    store.edit(
-        CONCEPT,
-        "- [Garden shed](../projects/garden-shed.md)",
-        "- [A](../people/jane-doe.md)\n- [B](../facts/workshop-hours.md)\n- [C](../hot.md)\n- <a href=\"../erased.md\">D</a>",
-    );
-    let line = store.line_of(CONCEPT, "- <a href=\"../erased.md\">D</a>");
-    assert_findings(&store.check(), &[("concepts/timber.md", line, "K008")]);
-}
-
-#[test]
 fn k001_rejects_a_key_that_yaml_reads_as_true() {
     let store = Store::valid();
     store.edit("hot.md", "title: Core", "title: Core\non: x");
@@ -2497,7 +2432,6 @@ fn k019_rejects_each_broken_key_of_a_kind() {
             "name = \"Steps\"",
             "name = \"Steps\"\norder = \"oldest-first\"",
         ),
-        ("name = \"Steps\"", "name = \"Steps\"\nlinks = 0"),
         (
             "about = \"How to make it.\"\n",
             "about = \"How to make it.\"\n\n[[sections]]\nname = \"Steps\"\nabout = \"Again.\"\n",
@@ -2965,6 +2899,7 @@ fn k021_rejects_a_block_in_a_dated_section_or_a_history_item() {
             "## Agreed\n\n```text\ncode\n```\n\n",
         ),
         (PERSON, "## Agreed\n\n", "## Agreed\n\n***\n\n"),
+        (PERSON, "## Agreed\n\n", "## Agreed\n\n# A title\n\n"),
         (
             PERSON,
             "## Agreed\n\n",
@@ -3039,133 +2974,7 @@ fn k021_rejects_text_below_the_nested_list_of_a_history_item() {
 }
 
 #[test]
-fn k022_asks_no_order_of_linked_text() {
-    let store = Store::valid();
-    let article = "[article](../sources/2026-12-01-larch-article.md)";
-    store.edit(
-        CONCEPT,
-        LINKED,
-        &format!("- 2026-12-01 | Oak, says the {article} | owner\n- 2026-12-09 | Larch, says the {article} | owner"),
-    );
-    assert_findings(&store.check(), &[]);
-}
-
-#[test]
-fn k022_keeps_the_declared_order() {
-    let store = Store::valid();
-    store.edit(
-        PERSON,
-        "- 2026-12-01 | She builds the shed in March. | owner",
-        "- 2026-12-02 | She sends a price. | owner\n- 2026-12-01 | She builds the shed in March. | owner",
-    );
-    assert_findings(&store.check(), &[]);
-    store.edit(PERSON, "- 2026-12-02 | She sends a price. | owner\n", "");
-    store.edit(
-        PERSON,
-        "- 2026-12-01 | She builds the shed in March. | owner",
-        "- 2026-12-01 | She builds the shed in March. | owner\n- 2026-12-02 | She sends a price. | owner",
-    );
-    let line = store.line_of(PERSON, "- 2026-12-02 | She sends a price. | owner");
-    assert_findings(&store.check(), &[(PERSON, line, "K022")]);
-    store.edit(
-        PERSON_KIND,
-        "name = \"Agreed\"",
-        "name = \"Agreed\"\norder = \"oldest-first\"",
-    );
-    assert_findings(&store.check(), &[]);
-}
-
-#[test]
-fn k022_takes_equal_dates_skips_free_sections_and_keeps_its_baseline() {
-    let store = Store::valid();
-    store.edit(
-        PERSON,
-        "- 2026-12-01 | She builds the shed in March. | owner",
-        "- 2026-12-01 | She builds the shed in March. | owner\n- 2026-12-01 | She sends a price. | owner",
-    );
-    store.edit(
-        PERSON,
-        "## Topics\n\n",
-        "## Topics\n\n- 2026-12-01 | a | owner\n- 2026-12-09 | b | owner\n\n",
-    );
-    assert_findings(&store.check(), &[]);
-    store.edit(
-        PERSON_KIND,
-        "name = \"Agreed\"",
-        "name = \"Agreed\"\norder = \"oldest-first\"",
-    );
-    assert_findings(&store.check(), &[]);
-    let store = Store::valid();
-    store.edit(
-        PERSON,
-        "- 2026-12-01 | She builds the shed in March. | owner",
-        "- 2026-12-01 | She builds the shed in March. | owner\n- 2026-12-05 | b | owner\n- 2026-12-03 | c | owner",
-    );
-    let b = store.line_of(PERSON, "- 2026-12-05 | b | owner");
-    let c = store.line_of(PERSON, "- 2026-12-03 | c | owner");
-    assert_findings(&store.check(), &[(PERSON, b, "K022"), (PERSON, c, "K022")]);
-}
-
-#[test]
-fn k022_reads_a_date_after_a_comment() {
-    let store = Store::valid();
-    let later = "- <!-- by phone -->2026-12-02 | She sends a price. | owner";
-    store.edit(
-        PERSON,
-        "- 2026-12-01 | She builds the shed in March. | owner",
-        &format!("- 2026-12-01 | She builds the shed in March. | owner\n{later}"),
-    );
-    let line = store.line_of(PERSON, later);
-    assert_findings(&store.check(), &[(PERSON, line, "K022")]);
-}
-
-#[test]
-fn k022_orders_commitments_by_their_opening_date() {
-    let store = Store::valid();
-    store.edit(
-        PROJECT,
-        "- 2026-12-01 | open | Order the larch boards | owner",
-        "- 2026-11-30 | done 2026-12-05 | Pour the base | owner\n- 2026-12-01 | open | Order the larch boards | owner",
-    );
-    let line = store.line_of(
-        PROJECT,
-        "- 2026-12-01 | open | Order the larch boards | owner",
-    );
-    assert_findings(&store.check(), &[(PROJECT, line, "K022")]);
-}
-
-#[test]
-fn k021_leaves_erased_to_its_lines() {
-    let store = Store::valid();
-    store.append("erased.md", "\nThe owner asked to forget two items.\n");
-    assert_findings(&store.check(), &[]);
-}
-
-#[test]
-fn k023_requires_a_link_under_sources_for_every_path_in_rests_on() {
-    let store = Store::with_first_concept();
-    store.edit(
-        CONCEPT,
-        "rests_on: [sources/2026-12-01-larch-article.md]",
-        "rests_on: [sources/2026-12-01-larch-article.md, sources/2026-12-02-shed-plan.md]",
-    );
-    assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
-    store.edit(
-        CONCEPT,
-        "- [Garden shed](../projects/garden-shed.md)",
-        "- [Garden shed](../projects/garden-shed.md)\n- [Shed plan](../sources/2026-12-02-shed-plan.md)",
-    );
-    assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
-    store.edit(
-        CONCEPT,
-        "- [Larch article](../sources/2026-12-01-larch-article.md)",
-        "- [Larch article](../sources/2026-12-01-larch-article.md)\n- [Shed plan](./../sources/2026-12-02-shed-plan.md#page-2)",
-    );
-    assert_findings(&store.check(), &[]);
-}
-
-#[test]
-fn k023_leaves_a_path_that_k006_rejects_to_k006() {
+fn k006_rejects_a_path_in_rests_on_that_is_not_written_plainly() {
     for path in [
         "concepts/none.md",
         "sources/./2026-12-02-shed-plan.md",
@@ -3182,125 +2991,10 @@ fn k023_leaves_a_path_that_k006_rejects_to_k006() {
 }
 
 #[test]
-fn k019_keeps_lists_rests_on_to_one_section_of_links_on_a_kind_with_rests_on() {
-    let cases = [
-        (
-            "lists_rests_on = true\n",
-            "",
-            "name = \"Entries\"",
-            "name = \"Entries\"\nlists_rests_on = true",
-        ),
-        (
-            "name = \"Related\"",
-            "name = \"Related\"\nlists_rests_on = true",
-            "",
-            "",
-        ),
-        (
-            "[fields.rests_on]\ntype = \"path\"\nlist = true\n",
-            "",
-            "",
-            "",
-        ),
-        (
-            "lists_rests_on = true\n",
-            "",
-            "lines = \"dated\"",
-            "lines = \"commitments\"\nlists_rests_on = true",
-        ),
-    ];
-    for (old, new, old2, new2) in cases {
-        let store = Store::with_first_concept();
-        store.edit("kinds/concept.toml", old, new);
-        if !old2.is_empty() {
-            store.edit("kinds/concept.toml", old2, new2);
-        }
-        let report = store.check();
-        assert!(
-            report
-                .findings
-                .iter()
-                .any(|f| f.path == Path::new("kinds/concept.toml") && f.rule.code() == "K019"),
-            "{new:?} {new2:?}: {:#?}",
-            report.findings
-        );
-    }
-}
-
-#[test]
-fn k023_counts_only_a_markdown_link_that_resolves_to_the_path() {
-    let plan = "sources/2026-12-02-shed-plan.md";
-    let cases: [(&str, &[&str]); 9] = [
-        ("[Plan](../sources/2026-12-02-shed-plan.md?v=1)", &[]),
-        (
-            "[Plan](../sources//../sources/2026-12-02-shed-plan.md)",
-            &[],
-        ),
-        ("![Plan](../sources/2026-12-02-shed-plan.md)", &["K023"]),
-        ("[[sources/2026-12-02-shed-plan.md]]", &["K023", "K007"]),
-        (
-            "[Plan](../../sources/2026-12-02-shed-plan.md)",
-            &["K023", "K032"],
-        ),
-        (
-            "[Plan](/../sources/2026-12-02-shed-plan.md)",
-            &["K023", "K032"],
-        ),
-        (
-            "[Plan](../sources/2026-12-02-shed-plan.md/extra)",
-            &["K023", "K032"],
-        ),
-        (
-            "[Plan](https://example.com/sources/2026-12-02-shed-plan.md)",
-            &["K023"],
-        ),
-        ("[Plan](#sources)", &["K023"]),
-    ];
-    for (link, expected) in cases {
-        let store = Store::with_first_concept();
-        store.edit(
-            CONCEPT,
-            "rests_on: [sources/2026-12-01-larch-article.md]",
-            &format!("rests_on: [sources/2026-12-01-larch-article.md, {plan}]"),
-        );
-        store.edit(
-            CONCEPT,
-            "- [Larch article](../sources/2026-12-01-larch-article.md)",
-            &format!("- [Larch article](../sources/2026-12-01-larch-article.md)\n- {link}"),
-        );
-        let codes: Vec<&str> = store
-            .check()
-            .findings
-            .iter()
-            .map(|f| f.rule.code())
-            .collect();
-        assert_eq!(codes, expected, "{link}");
-    }
-}
-
-#[test]
-fn k023_follows_the_kind_file() {
-    let store = Store::with_first_concept();
-    store.edit("kinds/concept.toml", "lists_rests_on = true\n", "");
-    store.edit(
-        "kinds/concept.toml",
-        "name = \"Related\"",
-        "name = \"Related\"\nlists_rests_on = true",
-    );
-    assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
-
-    let store = Store::with_first_concept();
-    store.edit(
-        "kinds/concept.toml",
-        "type = \"path\"\nlist = true",
-        "type = \"path\"",
-    );
-    store.edit(
-        CONCEPT,
-        "rests_on: [sources/2026-12-01-larch-article.md]",
-        "rests_on: sources/2026-12-02-shed-plan.md",
-    );
-    assert_findings(&store.check(), &[(CONCEPT, 9, "K023")]);
+fn k021_leaves_erased_to_its_lines() {
+    let store = Store::valid();
+    store.append("erased.md", "\nThe owner asked to forget two items.\n");
+    assert_findings(&store.check(), &[]);
 }
 
 // The never rules.
@@ -3606,89 +3300,6 @@ fn betterleaks_reads_no_variable_from_kuma() {
     }
 }
 
-#[test]
-fn k024_rejects_a_proposed_line_repeated_in_one_item() {
-    let agreed = "- 2026-12-01 | She builds the shed in March. | owner";
-    let line = "- 2026-12-01 | She builds the shed in March. | claude | proposed";
-    let spaced = "- 2026-12-01 |  She builds the shed <!-- c --> in March. | claude |  proposed";
-    // The text in place of the "Agreed" line, and the repeats, counted from that line.
-    let cases = [
-        (format!("{line}\n{line}"), vec![1]),
-        (format!("{line}\n{line}\n{line}"), vec![1, 2]),
-        (format!("{line}\n{spaced}"), vec![1]),
-    ];
-    for (new, repeats) in cases {
-        let store = Store::valid();
-        let first = store.line_of(PERSON, agreed);
-        store.edit(PERSON, agreed, &new);
-        let expected: Vec<(&str, usize, &str)> = repeats
-            .iter()
-            .map(|offset| (PERSON, first + offset, "K024"))
-            .collect();
-        assert_findings(&store.check(), &expected);
-    }
-}
-
-#[test]
-fn k024_rejects_a_proposed_line_repeated_in_another_section() {
-    let store = Store::valid();
-    let line = "- 2026-12-01 | Carpenter | claude | proposed";
-    store.edit(PERSON, "- 2026-12-01 | Carpenter | owner", line);
-    let agreed = "- 2026-12-01 | She builds the shed in March. | owner";
-    let at = store.line_of(PERSON, agreed);
-    store.edit(PERSON, agreed, line);
-    assert_findings(&store.check(), &[(PERSON, at, "K024")]);
-}
-
-#[test]
-fn k024_accepts_lines_that_are_not_a_repeated_proposal() {
-    let agreed = "- 2026-12-01 | She builds the shed in March. | owner";
-    let proposed = "- 2026-12-01 | Larch lasts outdoors. | claude | proposed";
-    let set_aside = "- 2026-12-01 | Larch lasts outdoors. | claude | set-aside";
-    let plain = "- 2026-12-01 | Larch lasts outdoors. | claude";
-    let other_date = "- 2026-12-02 | Larch lasts outdoors. | claude | proposed";
-    let other_source = "- 2026-12-01 | Larch lasts outdoors. | owner | proposed";
-    let topic = "- [Timber](../concepts/timber.md)";
-    let cases = [
-        (PERSON, agreed, format!("{set_aside}\n{set_aside}")),
-        (PERSON, agreed, format!("{plain}\n{plain}")),
-        (PERSON, agreed, format!("{other_date}\n{proposed}")),
-        (PERSON, agreed, format!("{proposed}\n{other_source}")),
-        (
-            PERSON,
-            topic,
-            format!("{topic}\n- note | proposed\n- note | proposed"),
-        ),
-        (
-            "erased.md",
-            "title: Erased\n---\n",
-            format!("title: Erased\n---\n\n{proposed}\n{proposed}\n"),
-        ),
-    ];
-    for (path, old, new) in cases {
-        let store = Store::valid();
-        store.edit(path, old, &new);
-        assert_findings(&store.check(), &[]);
-    }
-}
-
-#[test]
-fn k024_accepts_one_proposed_line_in_two_items() {
-    let store = Store::valid();
-    let line = "- 2026-12-01 | Larch lasts outdoors. | claude | proposed";
-    store.edit(
-        PERSON,
-        "- 2026-12-01 | She builds the shed in March. | owner",
-        line,
-    );
-    store.edit(
-        PROJECT,
-        "- 2026-12-01 | The foundation is done. | owner",
-        line,
-    );
-    assert_findings(&store.check(), &[]);
-}
-
 /// A valid store whose shed plan holds notes, with these lines at the end.
 fn with_notes(lines: &str) -> Store {
     let store = Store::valid();
@@ -3702,6 +3313,9 @@ fn k027_rejects_a_link_in_notes_to_a_file_that_the_store_does_not_hold() {
     let store = with_notes(
         "\n[Jane](../people/jane-doe.md) drew it, see [the plan](2026-12-02-shed-plan.pdf), [a page](https://example.com/x) and [above](#top).\n",
     );
+    assert_findings(&store.check(), &[]);
+    // A folder of the store is no dead end, as on a page.
+    store.append(PLAN, "[The facts](../facts/) say more.\n");
     assert_findings(&store.check(), &[]);
     store.append(PLAN, "[John](../people/john-doe.md) builds it.\n");
     let line = store.line_of(PLAN, "[John](../people/john-doe.md) builds it.");
@@ -3767,7 +3381,6 @@ fn k032_names_a_page_that_links_to_a_deleted_file_and_skips_other_dead_links() {
 #[test]
 fn notes_in_a_source_follow_the_rules_of_a_page() {
     for (text, code) in [
-        ("# A title", "K002"),
         ("[[Jane Doe]]", "K007"),
         ("A\u{200B}\u{200B}\u{200B}B", "K026"),
     ] {
@@ -4131,25 +3744,5 @@ fn a_field_that_the_kind_lacks_gives_only_k014() {
         store.edit(path, "origin: owner", &format!("origin: owner\n{field}"));
         let line = store.line_of(path, field);
         assert_findings(&store.check(), &[(path, line, "K014")]);
-    }
-}
-
-#[test]
-fn k031_rejects_an_update_before_the_creation_or_the_confirmation() {
-    for (path, old, new, found) in [
-        (PERSON, "updated: 2026-12-01", "updated: 2026-11-30", 1),
-        (SOURCE, "updated: 2026-12-01", "updated: 2026-11-30", 1),
-        (FACT, "verified: 2026-12-01", "verified: 2026-12-02", 1),
-        // The day lies before both.
-        (FACT, "updated: 2026-12-01", "updated: 2026-11-30", 2),
-        (FACT, "updated: 2026-12-01", "updated: 2026-12-02", 0),
-        (FACT, "verified: 2026-12-01", "verified: 2026-11-30", 0),
-    ] {
-        let store = Store::valid();
-        store.edit(path, old, new);
-        let text = fs::read_to_string(store.file(path)).unwrap();
-        let updated = text.lines().find(|line| line.starts_with("updated: "));
-        let line = store.line_of(path, updated.unwrap());
-        assert_findings(&store.check(), &vec![(path, line, "K031"); found]);
     }
 }

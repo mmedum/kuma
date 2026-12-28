@@ -13,7 +13,7 @@ use crate::page::files;
 use crate::page::kinds::{FieldType, Kinds};
 use crate::page::line;
 use crate::store::git;
-use crate::sync::join::{File, Files};
+use crate::sync::join::{File, Tree};
 use crate::sync::lines::Notes;
 
 /// The old name of each file, with the new one.
@@ -23,11 +23,11 @@ type Names = BTreeMap<PathBuf, PathBuf>;
 /// has the next free name. Its raw file and every link of this side follow.
 pub(crate) fn free(
     kinds: &Kinds,
-    old: &Files,
-    this: &Files,
-    other: &Files,
+    old: &Tree,
+    this: &Tree,
+    other: &Tree,
     notes: &mut Notes,
-) -> Files {
+) -> Tree {
     let is_source = |path: &Path| files::kind_of(path, kinds).is_some_and(|kind| kind.is_source());
     let is_raw = |path: &Path| !files::is_markdown(path) && files::is_raw_place(path);
     let is_taken = |(path, file): &(&PathBuf, &File)| {
@@ -89,7 +89,7 @@ fn raw_of(document: &Document) -> Option<PathBuf> {
 
 /// A free name for each file in `taken`. A source and its raw file get the same number, as `kuma new`
 /// gives them.
-fn names(documents: &[Document], taken: &BTreeSet<&PathBuf>, versions: [&Files; 3]) -> Names {
+fn names(documents: &[Document], taken: &BTreeSet<&PathBuf>, versions: [&Tree; 3]) -> Names {
     let is_known = |path: &PathBuf| versions.iter().any(|files| files.contains_key(path));
     let is_new = |path: &PathBuf| versions[1].contains_key(path) && !versions[0].contains_key(path);
     let items = documents

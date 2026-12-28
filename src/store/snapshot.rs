@@ -1,27 +1,19 @@
-//! A copy of the files that a commit holds or will hold, for the checks to read (D-57).
+//! The named files of a save as git stores them, for the checks and the commit to read (D-57).
 
 use std::collections::BTreeSet;
-use std::ffi::{OsStr, OsString};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use crate::page::files;
 use crate::store::git::{
-    self, Error, args, feed, git_command, git_ok, git_ok_with_index, git_with_lock, one_line,
-    path_of, text,
+    self, Error, args, feed, git_command, git_ok_with_index, git_with_lock, path_of,
 };
 use crate::store::lock::Lock;
 
-/// A copy of the files that a commit would store, in a temporary folder that is removed when
-/// the snapshot is dropped. Checks read it rather than the store, so that edits that the commit
-/// leaves out, such as another session's unsaved work, change no result.
-pub(crate) struct Snapshot {
-    // Held so that the folder lives as long as the snapshot.
-    dir: TempDir,
-    tree: PathBuf,
-}
+/// What a save commits: an index of its own, in a temporary folder that is removed when the snapshot
+/// is dropped. The checks read it rather than the store, so that edits that the commit leaves out,
+/// such as another session's unsaved work, change no result.
+pub(crate) struct Snapshot(TempDir);
 
 impl Snapshot {
     /// The files of the commit `head` with the named files as they are on disk.
@@ -36,102 +28,21 @@ impl Snapshot {
             let add = args(&["add", "--all", "--force", "--"], files);
             git_ok_with_index(store, &index, add)?;
         }
-        Snapshot::fill(store, dir, Some(&index))
+        Ok(Snapshot(dir))
     }
 
-    /// The files of a commit or a tree.
-    pub(crate) fn of_tree(store: &Path, tree: &str) -> Result<Snapshot, Error> {
-        let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
-        let index = dir.path().join("index");
-        git_ok_with_index(store, &index, ["read-tree", tree])?;
-        Snapshot::fill(store, dir, Some(&index))
+    /// The path of the index.
+    pub(crate) fn index(&self) -> PathBuf {
+        self.0.path().join("index")
     }
 
-    /// The files of the index that git uses, which in a hook is the index of the commit.
-    pub(crate) fn of_index(store: &Path, index: Option<&Path>) -> Result<Snapshot, Error> {
-        let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
-        Snapshot::fill(store, dir, index)
-    }
-
-    fn fill(store: &Path, dir: TempDir, index: Option<&Path>) -> Result<Snapshot, Error> {
-        let tree = dir.path().join("tree");
-        let mut prefix = tree.into_os_string();
-        prefix.push("/");
-        let mut prefix_arg = OsString::from("--prefix=");
-        prefix_arg.push(&prefix);
-        let checkout = [
-            OsStr::new("checkout-index"),
-            OsStr::new("--all"),
-            OsStr::new("--ignore-skip-worktree-bits"),
-            prefix_arg.as_os_str(),
-        ];
-        match index {
-            Some(index) => git_ok_with_index(store, index, checkout)?,
-            None => git_ok(store, checkout)?,
-        };
-        let tree = dir.path().join("tree");
-        // An index with no files writes no folder, and the checks need one.
-        fs::create_dir_all(&tree).map_err(|error| Error::Io(tree.clone(), error))?;
-        Snapshot::hidden_as_stored(store, &tree, index)?;
-        Ok(Snapshot { dir, tree })
-    }
-
-    /// Writes each hidden file with the bytes that git stores, because a git attribute can make
-    /// git check out other bytes, in which the never rules find nothing.
-    fn hidden_as_stored(store: &Path, tree: &Path, index: Option<&Path>) -> Result<(), Error> {
-        let run = |arguments: &[&str]| {
-            let mut command = git_command(store);
-            if let Some(index) = index {
-                command.env("GIT_INDEX_FILE", index);
-            }
-            let output = command
-                .args(arguments)
-                .output()
-                .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-            if output.status.success() {
-                Ok(output.stdout)
-            } else {
-                Err(Error::Git(format!(
-                    "git {} failed: {}",
-                    arguments[0],
-                    one_line(&output.stderr)
-                )))
-            }
-        };
-        // Each entry is `<mode> <object> <stage>`, a tab and the name.
-        for entry in run(&["ls-files", "--stage", "-z"])?.split(|byte| *byte == 0) {
-            let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
-                continue;
-            };
-            let name = path_of(&entry[tab + 1..]);
-            let about = text(&entry[..tab]);
-            let mut about = about.split(' ');
-            // A mode that starts with 100 is a file, not a symlink or a submodule.
-            let is_file = about.next().is_some_and(|mode| mode.starts_with("100"));
-            if let Some(object) = about.next()
-                && is_file
-                && files::is_hidden(&name)
-            {
-                let full = tree.join(&name);
-                fs::write(&full, run(&["cat-file", "blob", object])?)
-                    .map_err(|error| Error::Io(full, error))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The index of a snapshot of a save.
-    fn index(&self) -> PathBuf {
-        self.dir.path().join("index")
-    }
-
-    /// The id of the tree that a snapshot of a save holds.
+    /// The id of the tree that a snapshot holds.
     pub(crate) fn written(&self, store: &Path) -> Result<String, Error> {
         let tree = git_ok_with_index(store, &self.index(), ["write-tree"])?;
         Ok(tree.trim().to_owned())
     }
 
-    /// The ones of `files` that a snapshot of a save holds in another version than `commit`, under
+    /// The ones of `files` that a snapshot holds in another version than `commit`, under
     /// the names that git gives them: on macOS, it can write an accent in another form.
     pub(crate) fn named(
         &self,
@@ -152,7 +63,7 @@ impl Snapshot {
         Ok(differing)
     }
 
-    /// The files that a snapshot of a save holds in another version than `commit`: the ones that
+    /// The files that a snapshot holds in another version than `commit`: the ones that
     /// `files` names, or all of them without a name.
     pub(crate) fn differing(
         &self,
@@ -216,9 +127,5 @@ impl Snapshot {
         // Git exits 1 when a file differs from the index, as another unsaved edit does.
         run(&["update-index", "-q", "--refresh"], &[])?;
         Ok(())
-    }
-
-    pub(crate) fn tree(&self) -> &Path {
-        &self.tree
     }
 }

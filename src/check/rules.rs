@@ -4,7 +4,7 @@
 //! on a page and for the links between source items and raw files read the whole store, because a
 //! change to one file breaks rules in files that did not change.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -21,7 +21,7 @@ use crate::page::files::{self, Place};
 use crate::page::finding::{Finding, Rule, finding_at};
 use crate::page::front_matter::{FrontMatter, Value};
 use crate::page::kind::{CommitmentState, Origin, Status, is_date};
-use crate::page::kinds::{FieldType, FileName, Kind, Lines, Order, Target};
+use crate::page::kinds::{FieldType, FileName, Kind, Lines, Target};
 use crate::page::line::{self, Line};
 
 /// The most lines that a page may hold, the field block included.
@@ -344,24 +344,6 @@ pub(crate) fn no_kind(doc: &Document, unreadable: &[PathBuf]) -> Vec<Finding> {
     vec![doc.finding(1, Rule::NoKind, message)]
 }
 
-/// K002: the body has a level-1 heading, in any form.
-pub(crate) fn level_one_heading(doc: &Document) -> Vec<Finding> {
-    let Some(body) = doc.readable_body() else {
-        return Vec::new();
-    };
-    body.headings
-        .iter()
-        .filter(|heading| heading.level == HeadingLevel::H1)
-        .map(|heading| {
-            doc.finding(
-                heading.line,
-                Rule::LevelOneHeading,
-                "the title belongs in the `title` field; use `##` for a section".to_owned(),
-            )
-        })
-        .collect()
-}
-
 /// K007: a link in double-bracket form, outside code.
 pub(crate) fn double_bracket_links(doc: &Document) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
@@ -377,29 +359,6 @@ pub(crate) fn double_bracket_links(doc: &Document) -> Vec<Finding> {
                 "use a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`"
                     .to_owned(),
             )
-        })
-        .collect()
-}
-
-/// K008: more links in a section than its kind allows. Images do not count.
-pub(crate) fn too_many_related(doc: &Document) -> Vec<Finding> {
-    let (Some(body), Some(kind)) = (doc.readable_body(), doc.kind()) else {
-        return Vec::new();
-    };
-    kind.sections
-        .iter()
-        .filter_map(|section| {
-            let most = section.links?;
-            let link = body
-                .links
-                .iter()
-                .filter(|link| link.section == section.name && link.form != LinkForm::Image)
-                .nth(most)?;
-            Some(doc.finding(
-                link.line,
-                Rule::TooManyRelated,
-                format!("the section `{}` holds at most {most} links", section.name),
-            ))
         })
         .collect()
 }
@@ -479,51 +438,6 @@ pub(crate) fn dated_section_content(doc: &Document) -> Vec<Finding> {
     blocks.chain(below).collect()
 }
 
-/// K022: the dated lines of a section are not in the order that its kind declares.
-///
-/// Only the lines of a top-level list count, and a line without a valid date is K009's.
-pub(crate) fn line_order(doc: &Document) -> Vec<Finding> {
-    let (Some(body), Some(kind), Place::Item(_)) = (doc.readable_body(), doc.kind(), doc.place)
-    else {
-        return Vec::new();
-    };
-    if kind.is_history() {
-        return Vec::new();
-    }
-    let mut previous: BTreeMap<&str, String> = BTreeMap::new();
-    let mut findings = Vec::new();
-    for item in body.items.iter().filter(|item| item.depth == 0) {
-        let Some(section) = kind
-            .section(&item.section)
-            .filter(|section| matches!(section.lines, Lines::Dated | Lines::Commitments))
-        else {
-            continue;
-        };
-        let Some(date) = line::date_of(&item.text) else {
-            continue;
-        };
-        if let Some(before) = previous.get(item.section.as_str()) {
-            let (wrong, order) = match section.order {
-                Order::NewestFirst => (date > *before, "newest first"),
-                Order::OldestFirst => (date < *before, "oldest first"),
-            };
-            if wrong {
-                findings.push(doc.finding(
-                    item.line,
-                    Rule::LineOrder,
-                    format!(
-                        "the lines of \"{}\" go {order}, by their first date; move this line",
-                        item.section
-                    ),
-                ));
-                continue;
-            }
-        }
-        previous.insert(&item.section, date);
-    }
-    findings
-}
-
 /// K029: a `##` heading names no section that the kind declares.
 ///
 /// The rules for dated lines and linked text find their section by its name, so a misspelled
@@ -550,54 +464,6 @@ pub(crate) fn unknown_sections(doc: &Document) -> Vec<Finding> {
                     quoted(&names)
                 ),
             )
-        })
-        .collect()
-}
-
-/// K031: `updated` lies before `created` or `verified`. A date that does not exist is K004's.
-pub(crate) fn date_order(doc: &Document) -> Vec<Finding> {
-    let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
-        return Vec::new();
-    };
-    let date = |key: &str| fm.text(key).filter(|date| is_date(date));
-    let (Some(field), Some(updated)) = (fm.get("updated"), date("updated")) else {
-        return Vec::new();
-    };
-    ["created", "verified"]
-        .into_iter()
-        .filter(|key| kind.allows(key) && date(key).is_some_and(|date| date > updated))
-        .map(|key| {
-            doc.finding(
-                field.line,
-                Rule::DateOrder,
-                format!("`updated` lies before `{key}`; correct the date that is wrong"),
-            )
-        })
-        .collect()
-}
-
-/// K024: a proposed line repeats another proposed line of the same item word for word.
-///
-/// Claude withdraws a proposal that repeats another in other words with `kuma save --withdraw`
-/// (D-24); an exact repeat has no place in the item at all.
-pub(crate) fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
-    let (Some(body), Place::Item(_)) = (doc.readable_body(), doc.place) else {
-        return Vec::new();
-    };
-    let mut seen = BTreeSet::new();
-    body.items
-        .iter()
-        .filter(|item| line_form(doc, &item.section).is_some())
-        .filter_map(|item| {
-            let parts = Line::read(&item.section, &item.text)?.parts;
-            let proposed = parts.last().is_some_and(|mark| mark == "proposed");
-            (proposed && !seen.insert(parts)).then(|| {
-                doc.finding(
-                    item.line,
-                    Rule::DuplicateProposal,
-                    "this proposed line repeats one above word for word; delete it".to_owned(),
-                )
-            })
         })
         .collect()
 }
@@ -726,7 +592,7 @@ pub(crate) fn core_too_long(doc: &Document) -> Vec<Finding> {
 }
 
 /// Every rule that reads one markdown file.
-pub(crate) const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 19] = [
+pub(crate) const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 14] = [
     field_block,
     not_utf8,
     missing_fields,
@@ -734,15 +600,10 @@ pub(crate) const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 19] = [
     wrong_folder,
     unknown_fields,
     file_name,
-    level_one_heading,
     double_bracket_links,
-    too_many_related,
     invalid_dated_lines,
     dated_section_content,
-    line_order,
-    duplicate_proposals,
     unknown_sections,
-    date_order,
     half_replacement,
     page_too_long,
     core_too_long,
@@ -970,57 +831,6 @@ pub(crate) fn two_current(docs: &[Document]) -> Vec<Finding> {
     findings
 }
 
-/// K023: a path in `rests_on` has no link in the section that the kind declares for it, such as
-/// "Sources" on a concept page. A path that names no file is K006's.
-pub(crate) fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
-    let (Some(kind), Ok(fm), Some(body)) = (doc.kind(), &doc.front_matter, doc.readable_body())
-    else {
-        return Vec::new();
-    };
-    let (Some(section), Some(field), Some(declared)) = (
-        kind.sections.iter().find(|section| section.lists_rests_on),
-        fm.fields.iter().find(|field| field.key == "rests_on"),
-        kind.field("rests_on"),
-    ) else {
-        return Vec::new();
-    };
-    let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-    let linked: BTreeSet<PathBuf> = body
-        .links
-        .iter()
-        .filter(|link| link.section == section.name && link.form == LinkForm::Markdown)
-        .filter_map(|link| resolve_link(folder, &link.target))
-        .collect();
-    let paths: Vec<&String> = match &field.value {
-        Value::Empty => Vec::new(),
-        Value::Text(value) => vec![value],
-        Value::List(values) => values.iter().collect(),
-    };
-    paths
-        .into_iter()
-        .map(PathBuf::from)
-        // A path that K006 rejects gets no second finding here.
-        .filter(|path| is_plain_path(&path.to_string_lossy()))
-        .filter(|path| {
-            let found = index.kind_of(path);
-            // Only `file` on a source may name a raw file (K019), so `rests_on` never does.
-            accepts(&declared.target, kind, found, false)
-        })
-        .filter(|path| !linked.contains(path))
-        .map(|_| {
-            // A message names the field, not the value, because a value may hold a secret.
-            doc.finding(
-                field.line,
-                Rule::UnlistedRestsOn,
-                format!(
-                    "a path in `rests_on` has no link under \"{}\"; link it there with the passage that it supports",
-                    section.name
-                ),
-            )
-        })
-        .collect()
-}
-
 /// K006: a path in a field names no file, or a file of the wrong kind.
 pub(crate) fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
@@ -1090,25 +900,34 @@ pub(crate) fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
         .collect()
 }
 
-/// K032: a link on a page names a file that the store does not hold. K027 reads the notes of a
-/// source, and K028 reads linked text.
+/// K032 and K027: a link on a page, or in the notes of a source, names a file that the store does not
+/// hold. K028 reads linked text.
 ///
-/// With `selected`, a page outside it is reported only for a link to a selected file or its folder,
-/// because a deletion breaks links in files that did not change.
+/// With `links_of`, a page outside it is reported only for a link to one of its files or their
+/// folder, because a deletion breaks links in files that did not change. rumdl does not read
+/// `sources/`, so notes are always reported.
 pub(crate) fn missing_links(
     doc: &Document,
     index: &Index,
-    selected: Option<&[PathBuf]>,
+    links_of: Option<&[PathBuf]>,
 ) -> Vec<Finding> {
-    let Some(body) = doc
-        .body
-        .as_ref()
-        .filter(|_| !doc.holds_notes() && !document::holds_raw_text(doc))
-    else {
+    let Some(body) = doc.body.as_ref().filter(|_| !document::holds_raw_text(doc)) else {
         return Vec::new();
     };
+    let in_notes = doc.holds_notes();
+    let (rule, message) = if in_notes {
+        (
+            Rule::MissingNoteLink,
+            "a link in these notes names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, or delete it when the file was deleted",
+        )
+    } else {
+        (
+            Rule::MissingLink,
+            "a link on this page names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, write an address as `<https://example.com/page>`, or delete the link when the file was deleted",
+        )
+    };
     let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-    let selected = selected.filter(|paths| !paths.contains(&doc.path));
+    let others = links_of.filter(|paths| !in_notes && !paths.contains(&doc.path));
     let is_linked_text = |link: &Link| {
         doc.kind()
             .is_some_and(|kind| document::is_linked(kind, &link.section))
@@ -1117,55 +936,24 @@ pub(crate) fn missing_links(
         // A link can name a folder of the store, and its files come next in the order of paths.
         let next = index.files.range::<PathBuf, _>(target..).next();
         !next.is_some_and(|file| file.starts_with(target))
-            && selected.is_none_or(|paths| paths.iter().any(|path| path.starts_with(target)))
+            && others.is_none_or(|paths| paths.iter().any(|path| path.starts_with(target)))
     };
     body.links
         .iter()
         .filter(|link| link.form != LinkForm::DoubleBracket && !is_linked_text(link))
         .filter(|link| match resolve_link(folder, &link.target) {
             Some(path) => is_missing(&path),
-            // An HTML link has an empty target, and an address and a place on the page name no file.
+            // An address and a place on the page name no file. An HTML link has an empty target, and
+            // notes take none, because nothing else says that it leads nowhere.
             None => {
-                selected.is_none()
-                    && !link.target.is_empty()
+                others.is_none()
+                    && (in_notes || !link.target.is_empty())
                     && !link.target.contains(':')
                     && !link.target.starts_with('#')
             }
         })
-        .map(|link| {
-            // The path is left out, because it may hold a secret.
-            doc.finding(
-                link.line,
-                Rule::MissingLink,
-                "a link on this page names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, write an address as `<https://example.com/page>`, or delete the link when the file was deleted".to_owned(),
-            )
-        })
-        .collect()
-}
-
-/// K027: a link in the notes of a source names a file that the store does not hold. rumdl does not
-/// read `sources/`.
-pub(crate) fn missing_note_links(doc: &Document, index: &Index) -> Vec<Finding> {
-    let Some(body) = doc.body.as_ref().filter(|_| doc.holds_notes()) else {
-        return Vec::new();
-    };
-    let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-    body.links
-        .iter()
-        .filter(|link| link.form != LinkForm::DoubleBracket)
-        .filter(|link| match resolve_link(folder, &link.target) {
-            Some(target) => !index.files.contains(&target),
-            // An address and a place on the same page name no file, and an HTML link has no target.
-            None => !link.target.contains(':') && !link.target.starts_with('#'),
-        })
-        .map(|link| {
-            // The path is left out, because it may hold a secret.
-            doc.finding(
-                link.line,
-                Rule::MissingNoteLink,
-                "a link in these notes names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, or delete it when the file was deleted".to_owned(),
-            )
-        })
+        // The path is left out, because it may hold a secret.
+        .map(|link| doc.finding(link.line, rule, message.to_owned()))
         .collect()
 }
 

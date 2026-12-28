@@ -38,7 +38,7 @@ Kuma stays one package, because no other program uses its code.
 - **`Files`** holds an entry per path: the text of a page, the size and SHA-256 of a raw file with its text if it has one, or "no regular file". It never holds the bytes of a large file. Git, the disk and a test can each make one.
 - **`Page`** is a file that was read once. A dated line in it is a value with its date, state, text, source and mark.
 
-After step 4, the check, the answers and the join open no file and start no program. The two outside checkers run beside them:
+The rules, the answers and the join open no file and start no program. The two outside checkers run beside them:
 
 1. `check` and `answers` return their findings.
 2. `rumdl` gets a folder with the pages, and `betterleaks` gets the texts and the findings.
@@ -58,7 +58,7 @@ A rule stays when it protects a fact, keeps the store readable, or guards agains
 | Rule | What happens |
 |---|---|
 | The order of dated lines (K022) | `kuma save` puts them in order instead of refusing |
-| A path or a link that leads nowhere (K006, K025, K027, K032) | One function; the codes stay |
+| A path or a link that leads nowhere (K006, K025, K027, K032) | One function for the links of a page and of notes (K032, K027). A field (K006) and the source of a line (K025) are read differently and keep their own. The codes stay |
 | More than three related links (K008), `rests_on` without a link (K023), the same proposal twice (K024), `updated` before `created` (K031) | Go, because nothing is lost without them. A kind file may still hold their keys |
 | A title as heading (K002) | Goes. Such a heading in a dated section counts as text that does not belong there (K021) |
 | All others | Stay |
@@ -82,7 +82,7 @@ Each step is one pull request, and Kuma works after each. Claude's instructions 
 4. **The check and the answers work on `Files`.** The rules above go or change.
 5. **Claude's instructions become shorter.**
 
-Steps 1 to 3 are built.
+Steps 1 to 4 are built.
 
 The paths per function are measured again after steps 3 and 4. A function with more than 20 paths needs a reason.
 

@@ -69,13 +69,13 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 - Each rule has a test in `tests/check.rs` that breaks one valid store minimally and expects exactly one finding.
   The valid store itself must pass with no finding, so every rule has an accepted input and a rejected one.
 - Watch each test or case that you add fail once, on the unfixed code or on a scratch copy with one planted fault.
-- In each pull request's review, one reviewer plants about one fault per behavior that the change claims, at its guard or boundary, in the changed lines or the code they call.
-  For a deleted check, the fault puts the check back. A review of fixes plants no faults.
-- When a caller could observe a surviving fault, test the behavior that the fault broke, not the fault itself, and check that the test fails on that fault.
-  The fault gets no test only when it behaves the same (say why), is unreachable, or changes wording outside the contract, log text or speed that the change does not claim.
-  Add a case to an existing test when only the input and its expected value differ and the cases share no state.
-- The reviewer tags each surviving fault; the builder follows the tag and brings a disagreement to the owner.
-  The review report lists every surviving fault left without a test.
+- While you work, run the tests that match the change. Run `just check` once before each push.
+- Size the review by the risk of the change:
+  - A trivial change, such as a typo, a rename or one config value, gets the checks alone.
+  - Any other change gets one fresh reviewer, once, who reads only the change, for about 15 minutes.
+  - A change to saving, joining or the search for secrets is risky. It gets two fresh reviewers at the same time, for about 30 minutes: one tries the program on a made-up store, and the other reads the change against its goal and the design.
+- Ask the reviewer for gaps that somebody meets in normal use, and not for style. Reviewers plant no faults.
+- Fix what matters, with a test. A risky change gets another round only when the last one led to fixes: one reviewer reads only those fixes. After three rounds, fix what is left, but rethink the change with the owner when the third one finds a serious fault.
 - Set no coverage or mutation-score target.
 - CI runs every test on Linux and macOS. On Windows it runs the unit tests and `tests/platforms.rs`, because the other test files need Unix.
 - The macOS tests run after a merge and once a week, not on a pull request, because GitHub can take longer than 15 minutes to start a Mac. Look at the run on `main` after each merge. Run a macOS job that got no machine again with `gh run rerun <run> --failed`, and fix a failing test in a new pull request.
