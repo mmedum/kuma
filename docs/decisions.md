@@ -70,6 +70,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-58 | [No rule for ordinary passwords](#d-58-no-rule-for-ordinary-passwords) | accepted |
 | D-59 | [Parts that cost more than they give are deleted](#d-59-parts-that-cost-more-than-they-give-are-deleted) | accepted |
 | D-60 | [The program is one package with five folders](#d-60-the-program-is-one-package-with-five-folders) | accepted |
+| D-61 | [A save waits for a slow network, not for a silent one](#d-61-a-save-waits-for-a-slow-network-not-for-a-silent-one) | accepted |
 
 ## Entries
 
@@ -931,3 +932,20 @@ Rejected:
 - A test that reads the `use` lines: the reviewer of a change sees a wrong one, and nothing has broken the rule yet.
 
 Cost: it takes several pull requests, and the history of a moved function starts in another file. No tool guards the order of the folders.
+
+### D-61: A save waits for a slow network, not for a silent one
+
+Status: accepted
+
+The fetch and the push of a save had no limit, so a network that stopped halfway kept the save waiting without a message.
+So the fetch and the push give up on an open connection that brings nothing for a minute.
+Over HTTPS, git counts less than one byte per second. Over ssh, the connection must open within 30 seconds, and the client gives up after four questions without an answer.
+The commit stays on this machine, and the next save tries again (D-15).
+
+Rejected:
+
+- A limit on the whole transfer, as at the start of a session: a large first push over a slow network would never get through.
+- No question for a login, as at the start of a session: it also stops a program that returns a stored login without a window, and those saves would never reach the remote.
+- The setting `http.lowSpeedTime` of the owner first: one rule for every store is easier to explain.
+
+Cost: opening a connection over HTTPS can take up to five minutes, because git has no setting for it. A window that asks for a login keeps the save waiting. An ssh command of the owner, and a remote in a folder, have no such limit.

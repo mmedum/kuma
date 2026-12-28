@@ -307,7 +307,8 @@ impl Words {
         let (guard, kind) = match reader {
             Reader::Source => (Guard::Source, None),
             Reader::Kind(kind) if kind.page => (Guard::Page, Some(kind)),
-            Reader::Kind(kind) if kind.status => (Guard::Statement, Some(kind)),
+            // The lines of a history item have their own rules, because they move there and back.
+            Reader::Kind(kind) if !kind.is_history() => (Guard::Statement, Some(kind)),
             Reader::Kind(_) | Reader::Nothing => (Guard::Nothing, None),
             Reader::Unknown => (Guard::Statement, None),
         };

@@ -344,6 +344,22 @@ fn another_store_format_on_one_side_stops_the_merge() {
 }
 
 #[test]
+fn a_newer_store_format_of_the_remote_is_not_pulled() {
+    let m = Machines::with(&[]);
+    let store_file = m.read("two", ".kuma.toml");
+    let newer = store_file.replace("store_format = 1", "store_format = 2");
+    m.commit("two", &[(".kuma.toml", &newer)], "A newer format");
+    m.git("two", &["push", "-q"]);
+    let head = m.head("one");
+    m.kuma("one", &["sync"])
+        .is(3)
+        .says("`store_format` in .kuma.toml differs")
+        .says("needs a newer kuma");
+    assert_eq!(m.head("one"), head);
+    assert_eq!(m.read("one", ".kuma.toml"), store_file);
+}
+
+#[test]
 fn a_remote_with_another_history_is_not_joined() {
     let m = Machines::with(&[]);
     m.git("two", &["checkout", "-q", "--orphan", "new"]);
@@ -480,6 +496,19 @@ fn a_file_that_git_does_not_show_stops_the_move_and_stays() {
             assert!(!m.path("one/.git/kuma/aside").exists());
         }
     }
+}
+
+#[test]
+fn an_ignored_file_stays_when_the_remote_adds_a_folder_of_its_name() {
+    let m = Machines::with(&[]);
+    fs::write(m.path("one/.git/info/exclude"), ".draft\n").unwrap();
+    m.write("one", ".draft", "Only here.\n");
+    m.commit("two", &[(".draft/notes.txt", "From two.\n")], "Two");
+    m.git("two", &["push", "-q"]);
+    let head = m.head("one");
+    m.kuma("one", &["sync"]).is(3);
+    assert_eq!(m.read("one", ".draft"), "Only here.\n");
+    assert_eq!(m.head("one"), head);
 }
 
 #[test]
@@ -2097,7 +2126,7 @@ fn a_session_start_stays_before_a_store_format_that_it_cannot_read() {
     let before = m.head("one");
     let text = m.start("one");
     let line = format!(
-        "{MISSING}`store_format` in .kuma.toml differs between this machine and the remote.\n"
+        "{MISSING}`store_format` in .kuma.toml differs between this machine and the remote, which needs a newer kuma here.\n"
     );
     assert!(text.contains(&line), "{text}");
     assert_eq!(m.head("one"), before);
@@ -2178,7 +2207,7 @@ fn a_session_start_lets_ssh_ask_for_nothing() {
     m.write(
         ".",
         "tools/ssh",
-        "#!/bin/sh\necho \"$@\" \"askpass=$GIT_ASKPASS;\" > \"$HOME/ssh-args\"\n",
+        "#!/bin/sh\necho \"$@\" \"askpass=$GIT_ASKPASS;$SSH_ASKPASS_REQUIRE;$GCM_INTERACTIVE;\" > \"$HOME/ssh-args\"\n",
     );
     fs::set_permissions(tools.join("ssh"), fs::Permissions::from_mode(0o755)).unwrap();
     m.git("one", &["remote", "set-url", "origin", "host:store.git"]);
@@ -2188,7 +2217,59 @@ fn a_session_start_lets_ssh_ask_for_nothing() {
     m.kuma_with("one", &vars, &["start", "core"]).is(0);
     let args = m.read(".", "ssh-args");
     assert!(args.contains("-o BatchMode=yes"), "{args}");
-    assert!(args.contains(" askpass=;"), "{args}");
+    assert!(args.contains(" askpass=;never;never;"), "{args}");
+}
+
+#[test]
+fn a_save_leaves_a_silent_connection_and_keeps_the_login_of_the_owner() {
+    let m = Machines::with(&[]);
+    m.write(
+        ".",
+        "tools/ssh",
+        "#!/bin/sh\necho \"$@\" \"askpass=$GIT_ASKPASS; http=$GIT_HTTP_LOW_SPEED_LIMIT/$GIT_HTTP_LOW_SPEED_TIME;\" > \"$HOME/ssh-args\"\n",
+    );
+    let ssh = m.path("tools/ssh");
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{}:{path}", m.path("tools").display());
+    let vars = [("PATH", path.as_str()), ("GIT_ASKPASS", "ask")];
+    // First only the push goes through ssh, and then the fetch too.
+    for (option, service) in [("--push", "receive-pack"), ("--all", "upload-pack")] {
+        let mut args = vec!["remote", "set-url"];
+        args.extend((option == "--push").then_some(option));
+        args.extend(["origin", "host:store.git"]);
+        m.git("one", &args);
+        m.write("one", "hot.md", &m.core(service));
+        m.kuma_with("one", &vars, &["save", "hot.md"]).is(3);
+        let args = m.read(".", "ssh-args");
+        for part in [
+            service,
+            "-o ConnectTimeout=30",
+            "-o ServerAliveInterval=15",
+            "-o ServerAliveCountMax=4 ",
+            " askpass=ask;",
+            " http=1/60;",
+        ] {
+            assert!(args.contains(part), "{service}: no {part:?} in {args}");
+        }
+        assert!(!args.contains("BatchMode"), "{service}: {args}");
+    }
+}
+
+#[test]
+fn a_save_waits_longer_for_a_slow_remote_than_a_session_start() {
+    let m = Machines::with(&[]);
+    m.write(
+        ".",
+        "slow",
+        "#!/bin/sh\nsleep 4\nexec git-upload-pack \"$@\"\n",
+    );
+    fs::set_permissions(m.path("slow"), fs::Permissions::from_mode(0o755)).unwrap();
+    let slow = m.path("slow");
+    let setting = ["config", "remote.origin.uploadpack", slow.to_str().unwrap()];
+    m.git("one", &setting);
+    m.save("one", &[("hot.md", &m.core("One."))], &[]).is(0);
+    assert_eq!(m.head("one"), m.remote());
 }
 
 #[test]

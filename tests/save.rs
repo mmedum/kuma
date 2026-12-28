@@ -3675,6 +3675,48 @@ fn the_words_of_a_page_whose_kind_has_no_status_change_with_a_yes() {
 }
 
 #[test]
+fn the_summary_of_a_history_item_changes_without_a_yes() {
+    let fixture = with_jane(&[]);
+    let older = history(&["- 2026-12-01 | She called. | owner"]);
+    fixture.write(HISTORY, &older);
+    assert_eq!(fixture.save(&[HISTORY]).0, Some(0));
+    fixture.write(
+        HISTORY,
+        &older.replace("Older lines of the page.", "The calls."),
+    );
+    let (code, stdout, stderr) = fixture.save(&[HISTORY]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn an_item_of_a_kind_without_pages_and_status_changes_with_a_yes() {
+    let fixture = Fixture::without_remote();
+    let kind = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = false\nstatus = false\nverified = false\nfile_name = \"short-name\"\n\n[[sections]]\nname = \"Steps\"\nabout = \"How to make it.\"\n";
+    fixture.write("kinds/recipe.toml", kind);
+    let template =
+        "---\ntype: recipe\ntitle:\nsummary:\ncreated:\nupdated:\norigin:\n---\n\n## Steps\n";
+    fixture.write("kinds/recipe.md", template);
+    let (code, stdout, stderr) = fixture.save(&["kinds/recipe.toml", "kinds/recipe.md"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let path = fixture.new_item("recipe", "Bread", &[]);
+    let item = format!(
+        "{}\nKnead for 10 minutes.\n",
+        fixture.read(&path).trim_end()
+    );
+    fixture.write(&path, &item);
+    let (code, stdout, stderr) = fixture.save(&[&path]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write(&path, &item.replace("10", "20"));
+    assert_eq!(fixture.save(&[&path]).0, Some(1));
+    let (code, stdout, stderr) = fixture.save(&[&path, "--yes", &path]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fs::remove_file(fixture.store().join(&path)).unwrap();
+    assert_eq!(fixture.save(&[&path]).0, Some(1));
+    let (code, stdout, stderr) = fixture.save(&[&path, "--yes", &path]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
 fn a_save_prints_the_lines_beside_a_new_one() {
     let fixture = Fixture::without_remote();
     let sings = "- 2026-12-01 | Sings on Sundays | owner\n";
@@ -4103,6 +4145,24 @@ fn a_store_behind_a_symlink_takes_the_real_path_of_a_file() {
     let (code, stdout, stderr) = fixture.kuma(&args);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     assert_eq!(fixture.committed(), JANE);
+
+    // A path from the store root means the same file.
+    fixture.write(JANE, &jane(&[SHED], "current"));
+    let relative = [&args[..3], &[JANE]].concat();
+    let (code, stdout, stderr) = fixture.kuma(&relative);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write(JANE, &jane(&[], "current"));
+    let withdrawn = [&args[..], &["--withdraw", real.to_str().unwrap()]].concat();
+    let (code, stdout, stderr) = fixture.kuma(&withdrawn);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+
+    // The path of an answer is read in the same way.
+    fixture.write(JANE, &jane(&[SHED_OWNER], "current"));
+    assert_eq!(fixture.save(&[JANE]).0, Some(0));
+    fixture.write(JANE, &jane(&[], "current"));
+    let args = [&args[..], &["--yes", real.to_str().unwrap()]].concat();
+    let (code, stdout, stderr) = fixture.kuma(&args);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
 }
 
 #[test]

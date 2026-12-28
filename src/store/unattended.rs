@@ -39,6 +39,45 @@ pub(crate) fn write(path: &Path, text: &str) -> Result<(), Error> {
         .map_err(|error| Error::Io(path.to_path_buf(), error))
 }
 
+/// Gives the ssh of a git command these options, unless the owner has an ssh command of their own.
+fn set_ssh(folder: &Path, command: &mut Command, options: &str) -> Result<(), Error> {
+    let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+        || git::git(folder, ["config", "core.sshCommand"])?
+            .status
+            .success();
+    if !own_ssh {
+        command.env("GIT_SSH_COMMAND", format!("ssh {options}"));
+    }
+    Ok(())
+}
+
+/// Runs the git command `name` of the store, which needs the network. It takes as long as data
+/// flows, and gives up on an open connection that stays silent for a minute (D-61).
+pub(crate) fn over_network(store: &Path, name: &str, arguments: &[&str]) -> Result<(), Error> {
+    let mut command = git::git_command(store);
+    set_ssh(
+        store,
+        &mut command,
+        "-o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
+    )?;
+    let output = command
+        // Less than one byte per second for 60 seconds.
+        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
+        .env("GIT_HTTP_LOW_SPEED_TIME", "60")
+        .arg(name)
+        .args(arguments)
+        .output()
+        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let reason = git::one_line(&output.stderr);
+        Err(Error::Git(format!("git {name} failed: {reason}")))
+    }
+}
+
 /// Runs a git command of `folder` that needs the network until `end`, and returns why it failed.
 pub(crate) fn run_unattended(
     folder: &Path,
@@ -50,6 +89,7 @@ pub(crate) fn run_unattended(
     let output = errors
         .reopen()
         .map_err(|error| Error::Io(errors.path().to_path_buf(), error))?;
+    set_ssh(folder, &mut command, "-o BatchMode=yes")?;
     command
         // Nobody sits at a hook, so no window and no prompt may ask for a password.
         .env("GIT_ASKPASS", "")
@@ -58,15 +98,6 @@ pub(crate) fn run_unattended(
         .stdin(Stdio::null())
         // The ssh of a stopped git can live on, and kuma would wait for the end of a pipe.
         .stderr(output);
-    let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-        || git::git(folder, ["config", "core.sshCommand"])?
-            .status
-            .success();
-    if !own_ssh {
-        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-    }
     // Outside the group of the terminal, an ssh of the owner cannot read what the owner types, and
     // `stop` reaches it too.
     #[cfg(unix)]

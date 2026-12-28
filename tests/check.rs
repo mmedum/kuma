@@ -1336,6 +1336,32 @@ fn k002_rejects_a_level_one_heading_in_every_form() {
 }
 
 #[test]
+fn k007_takes_an_address_whose_text_stands_in_brackets() {
+    let store = Store::with_first_concept();
+    let text = "Larch and oak last outdoors without treatment.";
+    let cited = "Larch lasts outdoors [[1]](https://example.com/larch).";
+    store.edit(CONCEPT, text, cited);
+    assert_findings(&store.check(), &[]);
+    // Kuma does not follow the path of such a link, so the plain form is needed.
+    store.edit(CONCEPT, cited, "See [[Jane]](../people/jane-doe.md).");
+    assert_findings(&store.check(), &[(CONCEPT, 16, "K007")]);
+    store.edit(
+        CONCEPT,
+        "[[Jane]](../people/jane-doe.md)",
+        "[[Jane]] (https://example.com/larch)",
+    );
+    assert_eq!(
+        store
+            .check()
+            .findings
+            .iter()
+            .filter(|one| one.rule.code() == "K007")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn k007_skips_double_brackets_in_code() {
     let store = Store::with_first_concept();
     store.edit(
