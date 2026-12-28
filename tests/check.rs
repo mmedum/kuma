@@ -1348,7 +1348,7 @@ fn k007_takes_an_address_whose_text_stands_in_brackets() {
     store.edit(
         CONCEPT,
         "[[Jane]](../people/jane-doe.md)",
-        "[[Jane]] (at https://example.com/larch)",
+        "[[Jane]] (https://example.com/larch)",
     );
     assert_eq!(
         store

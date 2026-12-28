@@ -335,13 +335,18 @@ pub(crate) fn refuse_other_format(store: &Path, sides: &Sides) -> Result<(), Sto
         let text = files.first().map(|(_, bytes)| git::text(bytes));
         Ok(text.and_then(|text| files::format_of(&text)))
     };
-    if format(&sides.this)? == format(&sides.other)? {
-        Ok(())
-    } else {
-        Err(Stop::Retry(format!(
-            "`store_format` in {STORE_FILE} differs between this machine and the remote"
-        )))
+    let (this, other) = (format(&sides.this)?, format(&sides.other)?);
+    if this == other {
+        return Ok(());
     }
+    let newer = if other > this {
+        ", which needs a newer kuma here"
+    } else {
+        ""
+    };
+    Err(Stop::Retry(format!(
+        "`store_format` in {STORE_FILE} differs between this machine and the remote{newer}"
+    )))
 }
 
 /// Joins the two sides in memory and returns the id of the tree, and the files that git

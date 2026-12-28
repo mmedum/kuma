@@ -3675,6 +3675,20 @@ fn the_words_of_a_page_whose_kind_has_no_status_change_with_a_yes() {
 }
 
 #[test]
+fn the_summary_of_a_history_item_changes_without_a_yes() {
+    let fixture = with_jane(&[]);
+    let older = history(&["- 2026-12-01 | She called. | owner"]);
+    fixture.write(HISTORY, &older);
+    assert_eq!(fixture.save(&[HISTORY]).0, Some(0));
+    fixture.write(
+        HISTORY,
+        &older.replace("Older lines of the page.", "The calls."),
+    );
+    let (code, stdout, stderr) = fixture.save(&[HISTORY]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
 fn an_item_of_a_kind_without_pages_and_status_changes_with_a_yes() {
     let fixture = Fixture::without_remote();
     let kind = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = false\nstatus = false\nverified = false\nfile_name = \"short-name\"\n\n[[sections]]\nname = \"Steps\"\nabout = \"How to make it.\"\n";
@@ -4131,6 +4145,16 @@ fn a_store_behind_a_symlink_takes_the_real_path_of_a_file() {
     let (code, stdout, stderr) = fixture.kuma(&args);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     assert_eq!(fixture.committed(), JANE);
+
+    // A path from the store root means the same file.
+    fixture.write(JANE, &jane(&[SHED], "current"));
+    let relative = [&args[..3], &[JANE]].concat();
+    let (code, stdout, stderr) = fixture.kuma(&relative);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.write(JANE, &jane(&[], "current"));
+    let withdrawn = [&args[..], &["--withdraw", real.to_str().unwrap()]].concat();
+    let (code, stdout, stderr) = fixture.kuma(&withdrawn);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
 
     // The path of an answer is read in the same way.
     fixture.write(JANE, &jane(&[SHED_OWNER], "current"));

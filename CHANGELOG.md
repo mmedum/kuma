@@ -37,10 +37,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A refused save that misses a file names the new files that you did not save.
 - `kuma check <path>` reads the path from the store root, as `kuma save` and `kuma links` do.
 - `kuma save` takes only the files that you name: it refuses a deleted folder, and reads no pattern in a name.
-- `kuma save` gives up on a connection that stays silent for a minute, and asks for no password. The commit stays, and the next save tries again.
+- `kuma save` gives up on an open connection that stays silent for a minute. The commit stays, and the next save tries again.
 - `kuma save` asks for your yes to new words in an item of a kind without pages and without a status, such as your own kind for recipes.
 - `kuma new` refuses a field that is given twice. Write a list as one value, such as `aliases=[Al, Bo]`.
-- `kuma sync` and `kuma save` pull no newer store format. Update `kuma` first.
+- `kuma sync` and `kuma save` pull no newer store format, and say that this machine needs a newer `kuma`.
 - `kuma save` commits what it checked. It stops when another git command makes a commit meanwhile, or has a merge open.
 - Joining two saves loses no line in four rare cases, such as a page that was deleted and made again under its name.
 - `kuma check` finds text below a nested list in a history item (K021), and a link without a text in linked text (K028).

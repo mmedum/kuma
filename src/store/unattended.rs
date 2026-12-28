@@ -39,16 +39,8 @@ pub(crate) fn write(path: &Path, text: &str) -> Result<(), Error> {
         .map_err(|error| Error::Io(path.to_path_buf(), error))
 }
 
-/// Keeps a git command of `folder` from asking for a password, and makes it give up on a connection
-/// that stays silent for a minute. A slow transfer goes on.
-fn expect_nobody(folder: &Path, command: &mut Command) -> Result<(), Error> {
-    command
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never")
-        .env("GCM_INTERACTIVE", "never")
-        // Less than one byte per second for 60 seconds.
-        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
-        .env("GIT_HTTP_LOW_SPEED_TIME", "60");
+/// Gives the ssh of a git command these options, unless the owner has an ssh command of their own.
+fn set_ssh(folder: &Path, command: &mut Command, options: &str) -> Result<(), Error> {
     let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
         .iter()
         .any(|name| std::env::var_os(name).is_some())
@@ -56,20 +48,24 @@ fn expect_nobody(folder: &Path, command: &mut Command) -> Result<(), Error> {
             .status
             .success();
     if !own_ssh {
-        command.env(
-            "GIT_SSH_COMMAND",
-            "ssh -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
-        );
+        command.env("GIT_SSH_COMMAND", format!("ssh {options}"));
     }
     Ok(())
 }
 
-/// Runs the git command `name` of the store, which needs the network and takes as long as data
-/// flows.
+/// Runs the git command `name` of the store, which needs the network. It takes as long as data
+/// flows, and gives up on an open connection that stays silent for a minute (D-61).
 pub(crate) fn over_network(store: &Path, name: &str, arguments: &[&str]) -> Result<(), Error> {
     let mut command = git::git_command(store);
-    expect_nobody(store, &mut command)?;
+    set_ssh(
+        store,
+        &mut command,
+        "-o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
+    )?;
     let output = command
+        // Less than one byte per second for 60 seconds.
+        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
+        .env("GIT_HTTP_LOW_SPEED_TIME", "60")
         .arg(name)
         .args(arguments)
         .output()
@@ -93,8 +89,12 @@ pub(crate) fn run_unattended(
     let output = errors
         .reopen()
         .map_err(|error| Error::Io(errors.path().to_path_buf(), error))?;
-    expect_nobody(folder, &mut command)?;
+    set_ssh(folder, &mut command, "-o BatchMode=yes")?;
     command
+        // Nobody sits at a hook, so no window and no prompt may ask for a password.
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())
         // The ssh of a stopped git can live on, and kuma would wait for the end of a pipe.
         .stderr(output);

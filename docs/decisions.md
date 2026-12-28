@@ -938,14 +938,14 @@ Cost: it takes several pull requests, and the history of a moved function starts
 Status: accepted
 
 The fetch and the push of a save had no limit, so a network that stopped halfway kept the save waiting without a message.
-Git could also open a window that asks for a password, although nobody watches a save.
-So the fetch and the push ask for nothing, and they give up on a connection that brings nothing for a minute.
-Over HTTPS, git counts less than one byte per second. Over ssh, the connection must open within 30 seconds and answer four questions of the client in a row.
+So the fetch and the push give up on an open connection that brings nothing for a minute.
+Over HTTPS, git counts less than one byte per second. Over ssh, the connection must open within 30 seconds, and the client gives up after four questions without an answer.
 The commit stays on this machine, and the next save tries again (D-15).
 
 Rejected:
 
 - A limit on the whole transfer, as at the start of a session: a large first push over a slow network would never get through.
+- No question for a login, as at the start of a session: it also stops a program that returns a stored login without a window, and those saves would never reach the remote.
 - The setting `http.lowSpeedTime` of the owner first: one rule for every store is easier to explain.
 
-Cost: a key with a passphrase works only when an ssh agent holds it, and a login in the browser must happen before the first save. An ssh command of the owner, and a remote in a folder, have no such limit.
+Cost: opening a connection over HTTPS can take up to five minutes, because git has no setting for it. A window that asks for a login keeps the save waiting. An ssh command of the owner, and a remote in a folder, have no such limit.
