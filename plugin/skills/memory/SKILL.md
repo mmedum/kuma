@@ -17,7 +17,7 @@ Read the file before you start on its task. All of them are in `references/` bes
 | Task | Read |
 |---|---|
 | The owner hands over a file, a text or a link | [sources.md](references/sources.md) |
-| Something is to be looked at again on a day, or `kuma start` says that checks are due | [check-again.md](references/check-again.md) |
+| Something is to be looked at again or watched, the owner names a deadline, or `kuma start` says that checks are due | [check-again.md](references/check-again.md) |
 | The owner says "forget this" | [forget.md](references/forget.md) |
 | `kuma` names `unsettled.md`, says that both sides changed a page, or finds a fault in joined files | [settle.md](references/settle.md) |
 | Two pages are about the same thing, or `kuma save` calls a page too long (K012) | [pages.md](references/pages.md) |
@@ -57,8 +57,8 @@ Save an answer of yours too, without asking, when it brings together two or more
 | A guess: you inferred it, did it or checked it yourself | `claude`, or what it rests on | `\| proposed` |
 | A claim: an article, a mail or a page says it | a file in `sources/`, a topic page, or an address such as `<https://example.com/page>` | `\| claimed` |
 
-"The ladder is in my garage again" states where a ladder is. That Ann gave it back is a guess.
-A guess never changes what is on the page. Add it as a line under "Entries", also when it is about a field or a commitment, and make the change itself after the yes. A guess about a decision or a fact is a new item.
+"The ladder is in my garage again" states where a ladder is. That Ann gave it back is a guess, and so is a general rule that you draw from single remarks.
+A guess or a claim about a person or a project never changes what is on the page. Add it as a line under "Entries", also when it is about a field, and make the change itself after the yes. A guess about a decision or a fact is a new item.
 When the owner already said yes to such a text, leave the mark out and save with `--yes <path>`.
 
 ## Keep the details
@@ -80,11 +80,11 @@ A later session has only the page, not this conversation.
 5. Run `kuma save <path> <path>…` with exactly the files that you changed, after the edits succeeded. It sorts dated lines, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.
 
 - A dated line has the form `- YYYY-MM-DD | text | source`.
-- A commitment stands under "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date. It never ends in `| claimed`, so a promise in a mail is a proposal. A promise that belongs to no project is a line without a state under "Agreed" of the person.
-- "Role", "Context", "How to work with them" and "Current state" hold only what is true, one line per subject. When a new line replaces an old one, move the old one word for word to "Earlier" in the same save, which needs no option, and correct the summary. When `kuma save` prints a line that the new one replaces, move it then, with `--yes <path>`. Something that is over and gets no new line moves with `--yes <path>` too. Add the heading "Earlier" at the end of a page that lacks it.
+- A commitment stands under "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date. It never ends in `| claimed`, so a promise in a mail is a proposal in the same section: `- YYYY-MM-DD | open | what | <address> | proposed`. A promise that belongs to no project is a line without a state under "Agreed" of the person.
+- "Role", "Context", "How to work with them" and "Current state" hold only what is true, one line per subject. When a new line replaces an old one, move the old one word for word to "Earlier" in the same save, which needs no option, and correct the summary from the lines without a mark. This holds only for a new line that the owner stated. When `kuma save` prints a line that the new one replaces, move it then, with `--yes <path>`. Something that is over and gets no new line moves with `--yes <path>` too. Add the heading "Earlier" at the end of a page that lacks it.
 - Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. A path in a field or as a source starts at the store, such as `projects/shed.md`.
-- Save no password, key or token. Save where it is kept instead, such as "in the password manager under X". When `kuma save` finds one, take it out. When the owner calls it a false alarm or wants it kept, say first that the git history keeps it for good. Then add the SHA-256 that the finding names to `allowed` in `.kuma.toml`, and save with `--loosen`. When the owner refuses that command, undo both edits.
-- Ask the owner before you change `hot.md` or a file in `kinds/`. Never rename or move an item, never edit a raw file in `sources/`, and do not save files that another session left unsaved.
+- Save no password, key or token. Save where it is kept instead, such as "in the password manager under X". When `kuma save` finds one, take it out. When the owner calls it a false alarm or wants it kept, say first that the git history keeps it for good. Then add the SHA-256 that the finding names to `allowed` in `.kuma.toml`, and save with `--loosen`. When the owner refuses that command, undo every edit that holds it.
+- Ask the owner before you change `hot.md` or a file in `kinds/`. Never rename or move an item, except the history items of joined pages, never edit a raw file in `sources/`, and do not save files that another session left unsaved.
 - A rule for how Claude should work belongs in the owner's `CLAUDE.md`. Suggest it there.
 
 ## Change what the owner stated
@@ -105,7 +105,7 @@ Each new thing changes what the store already says. Do this without asking first
 - **A topic page** (kind `concept`, made with `--origin claude`): change the sentences that it touches. Every paragraph, list item and table row of its linked text links to the item that it rests on, such as `says [the article](../sources/2026-12-01-larch.md)`, or starts with `No source:` when it is your general knowledge or a gap. What the owner thinks about the topic, and your own conclusions, are dated lines under "What follows from it". The title and the summary make no claim. When `kuma save` says that a page no longer links to a source, check that you dropped its point on purpose.
 - **A person or a project:** add a dated line.
 - **A decision or a fact:** add only a link, under "Topics" or "People".
-- **A contradiction:** write it down with a link to both sides, under "Open questions" of the topic, or as a proposed line under "Entries" of a person or a project, and ask. What the owner stated stays until the answer. Then correct every page that holds it.
+- **A contradiction:** write it down with a link to both sides, under "Open questions" of the topic, or as a proposed line under "Entries" of a person or a project, and ask. The same holds when two statements of the owner disagree and neither is a change, such as two years for one house: the later one waits as a proposed line. What the owner stated stays until the answer. Then correct every page that holds it, and look again at the other lines from a source that was wrong.
 - **Two things that belong together and that no page explains:** make a topic page.
 
 A small remark, such as a shoe size, usually touches nothing else.
@@ -117,7 +117,7 @@ Ask about a proposal at most once in a session: when the work is about its page,
 | Answer | Item with `status: proposed` | Line that ends in `\| proposed` | Save with |
 |---|---|---|---|
 | Yes | Set `status: current`, and `verified` to today where the kind has it. | Remove the mark, and make the change that the line proposes. | `--yes <path>` |
-| Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, and remove the mark. | `--yes <path>` |
+| Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, remove the mark, and make the change. | `--yes <path>` |
 | No | Set `status: rejected`. | Delete the line. | `--no <path>` |
 
 - An answer goes in the same command as the file: `kuma save facts/shoe-size.md --yes facts/shoe-size.md`. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
