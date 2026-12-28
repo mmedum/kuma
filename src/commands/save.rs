@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::check;
 use crate::check::answers::{self, Notes};
 use crate::check::change::{Checked, DEAD_LINK, check_tree, edits, look_again, rumdl_failed};
 use crate::check::health;
@@ -14,6 +15,7 @@ use crate::commands::from_store_root;
 use crate::commands::output::{fail, name_undone, print_checked, print_pull, sync_code, sync_note};
 use crate::page::files::{self, normalize};
 use crate::page::finding::{Finding, Rule};
+use crate::page::parts;
 use crate::store::commit::{make_commit, move_with_index, tidy};
 use crate::store::folder::{self, begin};
 use crate::store::git::{
@@ -117,6 +119,7 @@ pub(crate) fn save(
         if !output.status.success() {
             return Err(rumdl_failed(store, "fmt", &text(&output.stderr)));
         }
+        sort_lines(store, &markdown)?;
     }
     let head = git_ok(store, ["rev-parse", "HEAD"])?.trim().to_owned();
     let snapshot = Snapshot::of_save(store, &head, &files)?;
@@ -165,6 +168,24 @@ pub(crate) fn save(
         checked,
         pull: pull::sync(store, &begun),
     })
+}
+
+/// Puts the dated lines of the files in the order that their kinds declare.
+fn sort_lines(store: &Path, files: &[PathBuf]) -> Result<(), Error> {
+    let kinds = check::load_kinds(store).map_err(|error| Error::Check(error.to_string()))?;
+    for file in files {
+        let full = store.join(file);
+        let error = |error| Error::Io(file.clone(), error);
+        // The check names a file that is no UTF-8 text.
+        let Ok(text) = String::from_utf8(fs::read(&full).map_err(error)?) else {
+            continue;
+        };
+        let kind = files::kind_of(file, &kinds);
+        if let Some(sorted) = kind.and_then(|kind| parts::in_order(&text, kind)) {
+            fs::write(&full, sorted).map_err(error)?;
+        }
+    }
+    Ok(())
 }
 
 /// A refused save. When a finding misses a file, the new files that the save does not name are listed,

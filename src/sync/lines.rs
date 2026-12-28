@@ -514,12 +514,11 @@ impl Join<'_> {
             }
             // A section that is as in one version keeps the order that it has there.
             let is_new = !lists.contains(&here);
-            if is_new && here.iter().all(|part| part.says.date.is_some()) {
-                match (self.facts.order)(path, &name.0) {
-                    Some(Order::NewestFirst) => here.sort_by(|a, b| b.says.date.cmp(&a.says.date)),
-                    Some(Order::OldestFirst) => here.sort_by(|a, b| a.says.date.cmp(&b.says.date)),
-                    None => {}
-                }
+            if is_new
+                && here.iter().all(|part| part.says.date.is_some())
+                && let Some(order) = (self.facts.order)(path, &name.0)
+            {
+                order.sort(&mut here, |part| part.says.date.clone());
             }
             let heading = versions.iter().find_map(|page| page.section(&name));
             let heading =

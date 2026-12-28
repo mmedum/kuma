@@ -1928,34 +1928,6 @@ fn start_names_the_pages_with_a_check_whose_day_has_come() {
 }
 
 #[test]
-fn the_soonest_check_comes_first() {
-    let store = Store::new();
-    let soon = "- 2026-12-28 | The price | owner\n";
-    let late = "- 2027-03-01 | The noise | owner\n";
-    for kind in ["person", "project", "concept"] {
-        let path = store.new_item(&[
-            kind,
-            "--title",
-            "Larch",
-            "--summary",
-            "S.",
-            "--origin",
-            "owner",
-        ]);
-        let heading = "## Check again\n";
-        let ordered = format!("{heading}\n{soon}{late}");
-        store.edit(&path, heading, &ordered);
-        let (code, stdout, stderr) = store.kuma(&["check"]);
-        assert_eq!(code, Some(0), "{kind}: {stdout}{stderr}");
-        store.edit(&path, &ordered, &format!("{heading}\n{late}{soon}"));
-        let (code, stdout, _) = store.kuma(&["check"]);
-        assert_eq!(code, Some(1), "{kind}: {stdout}");
-        assert!(stdout.contains("[K022]"), "{kind}: {stdout}");
-        fs::remove_file(store.root().join(&path)).unwrap();
-    }
-}
-
-#[test]
 fn start_names_the_kinds_and_the_pages() {
     let store = Store::new();
     let new = |kind: &str, title: &str, origin: &str| {

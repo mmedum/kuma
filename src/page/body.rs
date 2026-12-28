@@ -94,7 +94,7 @@ pub(crate) struct Body {
     pub links: Vec<Link>,
     /// Every list item, in file order.
     pub items: Vec<Item>,
-    /// Every block outside the lists, except headings of level 1 and 2 and HTML comments.
+    /// Every block outside the lists, except `##` headings and HTML comments.
     pub blocks: Vec<Block>,
 }
 
@@ -150,7 +150,7 @@ pub(crate) fn read(text: &str, start: usize) -> Body {
         let line = line_of(start + range.start);
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
-                if containers == 0 && level > HeadingLevel::H2 {
+                if containers == 0 && level != HeadingLevel::H2 {
                     result.blocks.push(Block::new(line, &section, "a heading"));
                 }
                 heading = Some((level, line, String::new()));

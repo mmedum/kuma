@@ -305,6 +305,30 @@ fn save_fixes_spacing_before_it_commits() {
 }
 
 #[test]
+fn a_save_puts_dated_lines_in_order() {
+    let fixture = Fixture::new();
+    let jane = fixture.new_item("person", "Jane Doe", &[]);
+    let (one, two) = (
+        "- 2026-12-01 | Sends a price. | owner",
+        "- 2026-12-02 | Builds the shed. | owner",
+    );
+    let new = fixture.read(&jane);
+    let written = new.replace("## Agreed\n", &format!("## Agreed\n\n{one}\n{two}\n"));
+    let sorted = new.replace("## Agreed\n", &format!("## Agreed\n\n{two}\n{one}\n"));
+    fixture.write(&jane, &written);
+    let (code, stdout, stderr) = fixture.save(&[&jane]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(fixture.read(&jane), sorted);
+    assert_eq!(fixture.status(), "");
+    // The other order alone is no change.
+    let head = fixture.head();
+    fixture.write(&jane, &written);
+    let (code, stdout, stderr) = fixture.save(&[&jane]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!((fixture.read(&jane), fixture.head()), (sorted, head));
+}
+
+#[test]
 fn a_change_that_the_formatting_undoes_is_no_change() {
     let fixture = with_jane(&[]);
     let head = fixture.head();

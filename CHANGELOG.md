@@ -32,7 +32,6 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A dated line takes an address such as `<https://example.com/page>` as its source.
 - `kuma check` refuses a `##` heading that the kind does not declare (K029). Correct the heading, or add the section to the kind.
 - `kuma check` refuses a replaced item that does not name its replacement, and two current versions of one item (K030).
-- `kuma check` refuses an item whose `updated` lies before `created` or `verified` (K031).
 - `kuma check` finds a link on a page that names no file (K032). Correct such links in an existing store; the next save of the page needs it.
 - `kuma save` refuses to delete a file while a page links to it. Update `kuma` on every machine, because an older one can still push such a page.
 - A refused save that misses a file names the new files that you did not save.
@@ -46,7 +45,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - Joining two saves loses no line in four rare cases, such as a page that was deleted and made again under its name.
 - `kuma check` finds text below a nested list in a history item (K021), and a link without a text in linked text (K028).
 - A claim can name any topic page as its source, also one of a kind that you made.
-- `kuma check` reads a date that stands beside an HTML comment, so its line counts for the order of the section.
+- `kuma save` puts the dated lines of a page in order, by the date of each line. Lines of one day keep their order.
 - `kuma new` writes every accented Latin letter plainly in a file name, such as `lukasz-skoda`.
 - `kuma use` refuses a folder without a git repository of its own, and one that `git worktree add` made.
 - `kuma list` refuses a kind or a status that does not exist, and names the ones that do.

@@ -72,6 +72,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-60 | [The program is one package with five folders](#d-60-the-program-is-one-package-with-five-folders) | accepted |
 | D-61 | [A save waits for a slow network, not for a silent one](#d-61-a-save-waits-for-a-slow-network-not-for-a-silent-one) | accepted |
 | D-62 | [A join keeps both versions and pushes at once](#d-62-a-join-keeps-both-versions-and-pushes-at-once) | accepted |
+| D-63 | [A rule stays when something is lost without it](#d-63-a-rule-stays-when-something-is-lost-without-it) | accepted |
 
 ## Entries
 
@@ -981,3 +982,27 @@ Rejected:
 - The next free name for every file: two pages about one person stay apart until somebody joins them. A source keeps that rule, because its text may not change.
 
 Cost: a session can read two versions that disagree before they are settled. The join does not say which side said yes and which no, so Claude asks the owner again. Two people with one name can end up on one page, which Claude then takes apart. `unsettled.md` is a file that an older `kuma` does not know, so every clone needs this one before the first join.
+
+### D-63: A rule stays when something is lost without it
+
+Status: accepted
+
+Each rule of `kuma check` can refuse a save, and Claude then spends a round on it. Six rules refused what harms nobody.
+So a rule stays only when it protects a fact, keeps the store readable, or guards against text from outside.
+These go, and their codes stay unused:
+
+- K002, a level-1 heading in the body. In a dated section it counts as text that does not belong there (K021).
+- K008, more links in a section than its kind allows.
+- K022, the order of dated lines. `kuma save` puts them in order.
+- K023, a path in `rests_on` without a link in the text.
+- K024, the same proposal twice on one page.
+- K031, `updated` before `created` or `verified`.
+
+A kind file may still hold `links` and `lists_rests_on`, which two of these rules read, because the kinds in a store are the owner's.
+
+Rejected:
+
+- Warnings for the six: nobody acts on a warning that harms nothing, and it hides the ones that matter.
+- A new revision of the kind `concept` without the two keys: each owner would have to update the store for no gain.
+
+Cost: a proposal that stands twice needs two answers, or a `--withdraw`. Lines that come in by a plain `git commit` stay unsorted until the next save of their page.

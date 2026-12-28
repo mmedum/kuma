@@ -150,7 +150,6 @@ fn run_with(
             }
             texts.push((&doc.path, &doc.text));
             findings.extend(rules::no_kind(doc, &kinds.unreadable));
-            findings.extend(rules::unlisted_rests_on(doc, &index));
         }
         findings.extend(rules::missing_paths(doc, &index));
         findings.extend(rules::missing_sources(doc, &index));

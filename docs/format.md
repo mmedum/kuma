@@ -155,7 +155,7 @@ It rejects anything that two YAML readers could read differently, such as `title
 | Field | Meaning |
 |---|---|
 | `type` | The kind. It matches the folder. |
-| `title` | The only place for the title. The body has no level-1 heading. How other markdown programs show such an item is not checked ([#15](https://github.com/mmedum/kuma/issues/15)). |
+| `title` | The place for the title. The body needs no level-1 heading, and a dated section takes none. How other markdown programs show such an item is not checked ([#15](https://github.com/mmedum/kuma/issues/15)). |
 | `summary` | One line that names what is inside. |
 | `created` | The date of creation. |
 | `updated` | A date. `kuma new` sets it to the day of creation. It never lies before `created` or `verified`. The check compares no date with the clock, because a machine with a wrong clock would refuse every save. |
@@ -188,7 +188,7 @@ A dated line has one form everywhere, with the date first:
 
 A dated section holds only dated lines, and the check rejects a paragraph there. Text below a list that is nested in a dated line is refused in a history item; on a page its words are guarded like those of free text.
 A section may be empty.
-The lines of a dated section are ordered newest first, unless the kind declares another order.
+The lines of a dated section are ordered newest first, unless the kind declares another order. `kuma save` puts them in that order, and lines of one day keep theirs (D-63).
 Every list item of a history item and of `erased.md` is a dated line too.
 
 ### Commitments
