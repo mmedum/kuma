@@ -109,12 +109,15 @@ impl Line {
         self.parts[0].strip_prefix("- ").unwrap_or("")
     }
 
+    /// Whether the line has the mark `claimed` and a source that makes no claim.
+    pub(crate) fn claims_nothing(&self) -> bool {
+        self.claimed && matches!(self.source(), "owner" | "claude")
+    }
+
     /// Whether the line is a dated one: a section of free text can hold others that look alike.
     pub(crate) fn is_dated(&self) -> bool {
         let source = self.source();
-        is_date(self.date())
-            && is_source(source)
-            && !(self.claimed && matches!(source, "owner" | "claude"))
+        is_date(self.date()) && is_source(source) && !self.claims_nothing()
     }
 
     /// Whether the line states a fact: a dated line without a mark.

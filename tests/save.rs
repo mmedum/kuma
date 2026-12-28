@@ -2698,6 +2698,28 @@ fn a_kind_that_goes_away_takes_no_fact_with_it() {
 }
 
 #[test]
+fn an_item_in_a_folder_of_no_kind_goes_away_only_with_a_yes() {
+    let fixture = Fixture::without_remote();
+    let item = "recipes/bread.md";
+    fixture.write(
+        item,
+        "---\ntitle: Bread\n---\n\nThe dough rests for two hours.\n",
+    );
+    git(&fixture.store(), &["add", item]);
+    git(
+        &fixture.store(),
+        &["commit", "--quiet", "--no-verify", "-m", "By hand"],
+    );
+    let head = fixture.head();
+    fs::remove_file(fixture.store().join(item)).unwrap();
+    let (code, stdout, stderr) = fixture.save(&[item]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert_eq!(fixture.head(), head);
+    let (code, stdout, stderr) = fixture.save(&[item, "--yes", item]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
 fn a_guess_that_was_taken_back_needs_a_yes_to_come_back_as_a_fact() {
     let fixture = with_jane(&[SHED]);
     fixture.write(JANE, &jane(&[], "current"));

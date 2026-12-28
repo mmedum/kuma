@@ -191,6 +191,16 @@ pub(crate) struct Index {
     pub kinds: Vec<Rc<Kind>>,
 }
 
+impl Index {
+    /// The kind of the item at a path from the store root; `None` for any other file.
+    pub(crate) fn kind_of(&self, path: &Path) -> Option<&Kind> {
+        match self.places.get(path)? {
+            Place::Item(position) => self.kinds.get(*position).map(Rc::as_ref),
+            _ => None,
+        }
+    }
+}
+
 /// The path from the store root that a relative link in a file of `folder` names, if it names
 /// one; a URL, an absolute path, a link above the store root or one with a `\` names none.
 pub(crate) fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {

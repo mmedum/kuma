@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::LazyLock;
 
 use pulldown_cmark::HeadingLevel;
@@ -632,7 +631,7 @@ fn dated_line_error(text: &str, form: LineForm) -> Option<String> {
             "the source is `owner`, `claude`, the path of a file in the store, or an address such as `<https://example.com/page>`: {expected}"
         ));
     }
-    if line.claimed && matches!(source, "owner" | "claude") {
+    if line.claims_nothing() {
         return Some(CLAIM.to_owned());
     }
     let state = line.state();
@@ -672,13 +671,10 @@ pub(crate) fn claims_without_source(doc: &Document, index: &Index) -> Vec<Findin
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
-    let is_topic = |source: &str| match index.places.get(Path::new(source)) {
+    let is_topic = |source: &str| {
         // The owner can give the default kind free text, and its pages still claim.
-        Some(Place::Item(kind)) => {
-            let kind = &index.kinds[*kind];
-            kind.name == "concept" || kind.is_topic()
-        }
-        _ => false,
+        let kind = index.kind_of(Path::new(source));
+        kind.is_some_and(|kind| kind.name == "concept" || kind.is_topic())
     };
     body.items
         .iter()
@@ -1006,10 +1002,7 @@ pub(crate) fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
         // A path that K006 rejects gets no second finding here.
         .filter(|path| is_plain_path(&path.to_string_lossy()))
         .filter(|path| {
-            let found = match index.places.get(path) {
-                Some(Place::Item(position)) => index.kinds.get(*position).map(Rc::as_ref),
-                _ => None,
-            };
+            let found = index.kind_of(path);
             // Only `file` on a source may name a raw file (K019), so `rests_on` never does.
             accepts(&declared.target, kind, found, false)
         })
@@ -1049,11 +1042,7 @@ pub(crate) fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
         };
         for value in values {
             let path = Path::new(value.as_str());
-            let place = index.places.get(path).copied();
-            let found = match place {
-                Some(Place::Item(position)) => index.kinds.get(position).map(Rc::as_ref),
-                _ => None,
-            };
+            let found = index.kind_of(path);
             let raw = index.raws.contains(path);
             let plain = is_plain_path(value);
             // A message names the field, not the value, because a value may hold a secret.
@@ -1062,7 +1051,7 @@ pub(crate) fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
                 Some(format!(
                     "write the path in `{key}` plainly, without `.`, `..`, `\\` or a `/` at either end"
                 ))
-            } else if place.is_none() && !raw {
+            } else if !index.places.contains_key(path) && !raw {
                 Some(format!("a path in `{key}` names no file in the store"))
             } else if !accepts(target, kind, found, raw) {
                 Some(format!("`{key}` names {}", describe(target, kind)))
