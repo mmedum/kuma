@@ -9,10 +9,9 @@ use regex::Regex;
 
 use crate::check::words::{self, Reader, Words};
 use crate::page::body;
-use crate::page::document;
 use crate::page::front_matter;
-use crate::page::kind::is_date;
 use crate::page::kinds::{Kind, Kinds};
+use crate::page::line::{Fact, Line, WAITING};
 
 /// An answer that Claude names for an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,12 +93,6 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:> ?|[-*+] |[0-9]{1,9}[.)] |\[[ xX]\] )+").expect("a valid pattern")
 });
 
-/// The mark of a line that only says what its source says, and waits for no answer.
-const CLAIMED: &str = "claimed";
-
-/// The marks of a line and the values of `status` that wait for an answer.
-pub(crate) const WAITING: [&str; 2] = ["proposed", "set-aside"];
-
 /// What stands for the `status` of an item in [`Version::waiting`]. A line has more parts.
 pub(crate) const STATUS: &str = "status";
 
@@ -109,16 +102,11 @@ pub(crate) fn waiting_lines(text: &str) -> Vec<usize> {
     let Ok(fields) = front_matter::parse(text) else {
         return Vec::new();
     };
-    let start = text
-        .split_inclusive('\n')
-        .take(fields.body_line - 1)
-        .map(str::len)
-        .sum();
     let status = fields
         .text("status")
         .is_some_and(|status| WAITING.contains(&status));
     let status = fields.get("status").filter(|_| status);
-    let body = body::read(text, start);
+    let body = body::below(text, &fields);
     let marked = body
         .items
         .iter()
@@ -129,118 +117,6 @@ pub(crate) fn waiting_lines(text: &str) -> Vec<usize> {
         .chain(marked.map(|item| item.line))
         .collect()
 }
-
-/// A list item that reads as a dated line, as the answers compare it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Line {
-    section: String,
-    /// The parts between the `|` separators with comments removed and runs of whitespace read
-    /// as one, the mark included. An address as the source has no `<` and `>` around it.
-    parts: Vec<String>,
-    /// Whether the line has a mark that waits for an answer.
-    mark: bool,
-    /// Whether the line has the mark `claimed`.
-    claimed: bool,
-}
-
-impl Line {
-    fn read(section: &str, text: &str) -> Option<Line> {
-        let mut parts: Vec<String> = words::without_comments(text)
-            .split('|')
-            .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
-            .collect();
-        if parts.len() < 3 {
-            return None;
-        }
-        let last = parts.last().map_or("", String::as_str);
-        let (mark, claimed) = (WAITING.contains(&last), last == CLAIMED);
-        if (mark || claimed) && parts.len() < 4 {
-            return None;
-        }
-        let source = parts.len() - 1 - usize::from(mark || claimed);
-        let address = document::address(&parts[source]).map(str::to_owned);
-        if let Some(address) = address {
-            parts[source] = address;
-        }
-        Some(Line {
-            section: section.to_owned(),
-            parts,
-            mark,
-            claimed,
-        })
-    }
-
-    fn is_unmarked(&self) -> bool {
-        !self.mark && !self.claimed
-    }
-
-    /// The parts without the mark.
-    fn unmarked(&self) -> &[String] {
-        let end = self.parts.len() - usize::from(!self.is_unmarked());
-        &self.parts[..end]
-    }
-
-    fn source(&self) -> &str {
-        self.unmarked().last().map_or("", String::as_str)
-    }
-
-    /// What the line says: its text without the date and the source, and with the state of a
-    /// commitment.
-    fn says(&self) -> &[String] {
-        let parts = self.unmarked();
-        &parts[1..parts.len() - 1]
-    }
-
-    /// What the line is about: its text, without the state of a commitment, which changes while the
-    /// commitment stays the same.
-    fn about(&self) -> &[String] {
-        self.commitment()
-            .map_or_else(|| self.says(), |(_, _, what)| what)
-    }
-
-    fn fact(&self) -> Fact {
-        (self.words(), self.date().to_owned())
-    }
-
-    /// The words of [`Line::about`] as a reader sees them.
-    fn words(&self) -> Vec<String> {
-        let about = self.about().iter();
-        about.map(|part| words::visible(part)).collect()
-    }
-
-    fn date(&self) -> &str {
-        self.parts[0].strip_prefix("- ").unwrap_or("")
-    }
-
-    /// Whether the line is a dated one: a section of free text can hold others that look alike.
-    fn is_dated(&self) -> bool {
-        let source = self.source();
-        is_date(self.date())
-            && document::is_source(source)
-            && !(self.claimed && matches!(source, "owner" | "claude"))
-    }
-
-    /// Whether the line states a fact: a dated line without a mark.
-    fn is_fact(&self) -> bool {
-        self.is_unmarked() && self.is_dated()
-    }
-
-    /// The opening date, the state and the text of a commitment.
-    fn commitment(&self) -> Option<(&str, &str, &[String])> {
-        let parts = self.unmarked();
-        if parts.len() < 4 {
-            return None;
-        }
-        let state = parts[1].as_str();
-        // Another text can start with the word of a state, such as "open house".
-        document::read_state(state)?.ok()?;
-        Some((parts[0].as_str(), state, &parts[2..parts.len() - 1]))
-    }
-}
-
-/// The words of a dated line and its first date. The same words on another date are another fact,
-/// such as a rent that is paid each month.
-pub(crate) type Fact = (Vec<String>, String);
 
 /// The words of `facts`.
 pub(crate) fn words_of(facts: &BTreeSet<Fact>) -> BTreeSet<Vec<String>> {
@@ -278,12 +154,7 @@ impl Version {
         let Ok(front_matter) = front_matter::parse(text) else {
             return Version::default();
         };
-        let start = text
-            .split_inclusive('\n')
-            .take(front_matter.body_line - 1)
-            .map(str::len)
-            .sum();
-        let body = body::read(text, start);
+        let body = body::below(text, &front_matter);
         let mut lines = Vec::new();
         let mut dated = Vec::new();
         let mut read: BTreeSet<usize> = body.headings.iter().map(|found| found.line).collect();

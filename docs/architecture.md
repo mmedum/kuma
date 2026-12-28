@@ -86,9 +86,9 @@ Each folder uses only the ones below it in this table (D-60).
 | Job | Files |
 |---|---|
 | Find, open and create a store | `store/location.rs`; `store/setup.rs` prepares its git repository, `page/files.rs` finds its files, and `page/defaults.rs` holds the default kinds |
-| Read an item | `page/document.rs` reads a file once; `page/front_matter.rs` reads the fields, `page/body.rs` the markdown and `page/kinds.rs` the kinds, and `page/kind.rs` holds the values that every kind shares |
+| Read an item | `page/document.rs` reads a file once; `page/front_matter.rs` reads the fields, `page/body.rs` the items, links and headings that the rules count, `page/blocks.rs` the text as a reader sees it, `page/line.rs` the dated lines and `page/kinds.rs` the kinds, and `page/kind.rs` holds the values that every kind shares |
 | Check a store | `check.rs` and `check/rules.rs`; `page/finding.rs` holds the code of each rule, `check/linked.rs` checks the links of a topic page, `page/hidden.rs` finds hidden characters, and `check/never.rs` finds secrets with `check/betterleaks.rs` |
-| Save | `commands/save.rs`, also for the pre-commit hook of the store; `check/change.rs` holds what the checks say about a change, `check/answers.rs` checks the answers that a save names, and `check/words.rs` reads the text outside the dated lines and finds the words of the facts in it |
+| Save | `commands/save.rs`, also for the pre-commit hook of the store; `check/change.rs` holds what the checks say about a change, `check/answers.rs` checks the answers that a save names, and `check/words.rs` finds the words of the facts in the text outside the dated lines |
 | Join saves | `sync/pull.rs` holds the pull and the push; `sync/join.rs` joins a page line by line, `sync/settle.rs` holds the questions and their answers, `sync/rename.rs` gives a new file another name, `sync/marks.rs` holds the rules for proposals, and `sync/record.rs` reads the answers in the commits |
 | Look for what is worth a look | `check/health.rs` |
 | Create an item | `commands/new.rs`; `page/web_page.rs` reads the text of a web page |

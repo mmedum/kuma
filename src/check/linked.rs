@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::check::words::{self, Block, Part};
+use crate::page::blocks::{self, Block, Part};
 use crate::page::body::LinkForm;
 use crate::page::document::{self, Document, Index, is_linked};
 use crate::page::files::Place;
@@ -22,7 +22,7 @@ pub(crate) fn unlinked_text(doc: &Document, index: &Index) -> Vec<Finding> {
     let mut findings = Vec::new();
     // The block of code after a text belongs to it.
     let mut above = false;
-    for (section, block) in words::sections(&doc.text, fields.body_line) {
+    for (section, block) in blocks::sections(&doc.text, fields.body_line) {
         if !is_linked(kind, &section) {
             above = false;
             continue;
@@ -98,7 +98,7 @@ fn has_no_source(text: &str) -> bool {
 pub(crate) fn sources_left(path: &Path, old: &str, new: &str) -> BTreeSet<PathBuf> {
     let sources = |text: &str| -> BTreeSet<PathBuf> {
         let line = front_matter::parse(text).map_or(1, |fields| fields.body_line);
-        words::sections(text, line)
+        blocks::sections(text, line)
             .iter()
             .flat_map(|(_, block)| targets(path, block))
             .filter(|target| target.starts_with("sources"))

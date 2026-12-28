@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::check::answers::{Answer, Fact, STATUS, Version, words_of};
+use crate::check::answers::{Answer, STATUS, Version, words_of};
 use crate::page::body;
 use crate::page::files;
 use crate::page::front_matter;
+use crate::page::line::Fact;
 use crate::store::git::{self, Error, Sides};
 use crate::sync::record::{self, Commit};
 use crate::sync::rename;

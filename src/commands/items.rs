@@ -56,11 +56,10 @@ pub(crate) fn items_of(
     let mut items = Vec::new();
     for path in all {
         // An item in a folder that no readable kind declares is listed, so the list stays whole.
-        let found = match files::place(&path, kinds) {
-            Place::Item(position) => kinds.kinds.get(position),
-            Place::NoKind => None,
-            _ => continue,
-        };
+        let found = files::kind_of(&path, kinds);
+        if found.is_none() && files::place(&path, kinds) != Place::NoKind {
+            continue;
+        }
         if kind.is_some_and(|kind| found.is_none_or(|found| kind != found.name)) {
             continue;
         }

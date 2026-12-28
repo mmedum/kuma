@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 
+use crate::page::front_matter::FrontMatter;
+
 /// A heading and the line that it starts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Heading {
@@ -114,6 +116,18 @@ pub(crate) static COMMENTS: LazyLock<Regex> =
 /// The markdown that a store holds beyond `CommonMark`.
 pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_WIKILINKS
+}
+
+/// Reads the body of `text` below its field block.
+pub(crate) fn below(text: &str, fields: &FrontMatter) -> Body {
+    let body = after_fields(text, fields.body_line);
+    read(text, text.len() - body.len())
+}
+
+/// The text below the field block, when the body starts on `body_line`.
+pub(crate) fn after_fields(text: &str, body_line: usize) -> &str {
+    let fields = text.split_inclusive('\n').take(body_line - 1);
+    &text[fields.map(str::len).sum()..]
 }
 
 /// Reads the body of `text`, which starts at byte `start`.

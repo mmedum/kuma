@@ -3,11 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use crate::check::answers::WAITING;
 use crate::page::body;
 use crate::page::front_matter;
 use crate::page::kind::is_date;
 use crate::page::kinds::Order;
+use crate::page::line::WAITING;
 
 /// A file as the parts that are joined one by one.
 struct Page {

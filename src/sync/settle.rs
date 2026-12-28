@@ -487,11 +487,10 @@ fn join_page(
     versions: [Content; 3],
     ask: &mut dyn FnMut(&str, [&str; 3]) -> Side,
 ) -> Option<String> {
-    let kind = match files::place(path, kinds) {
-        Place::Item(index) => Some(&kinds.kinds[index]),
-        Place::Core | Place::Erased => None,
-        _ => return None,
-    };
+    let kind = files::kind_of(path, kinds);
+    if kind.is_none() && !matches!(files::place(path, kinds), Place::Core | Place::Erased) {
+        return None;
+    }
     let [Some(ancestor), Some(this), Some(other)] = versions.map(Content::text) else {
         return None;
     };

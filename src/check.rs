@@ -113,9 +113,7 @@ fn run_with(
         not_files,
     } = sort_files(store_dir)?;
     let kinds = kinds::load(&kind_files);
-    let kind_names: Rc<Vec<String>> =
-        Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
-    let (documents, raws) = read_files(store_dir, files, &kinds, &kind_names)?;
+    let (documents, raws) = read_files(store_dir, files, &kinds)?;
     let mut index = index(&documents, &raws, &kinds);
     for list in [files::files, files::hidden_files] {
         let files = list(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
@@ -231,7 +229,6 @@ fn read_files(
     store_dir: &Path,
     files: Vec<PathBuf>,
     kinds: &Kinds,
-    kind_names: &Rc<Vec<String>>,
 ) -> Result<(Vec<Document>, Vec<RawFile>), Error> {
     let mut documents = Vec::new();
     let mut raws = Vec::new();
@@ -246,19 +243,7 @@ fn read_files(
                     false,
                 ),
             };
-            let place = files::place(&path, kinds);
-            let kind = match place {
-                files::Place::Item(position) => kinds.kinds.get(position).cloned(),
-                _ => None,
-            };
-            documents.push(Document::new(
-                path,
-                place,
-                text,
-                utf8,
-                kind,
-                Rc::clone(kind_names),
-            ));
+            documents.push(Document::new(path, text, utf8, kinds));
         } else {
             let bytes = fs::metadata(&full).map_err(io_error)?.len();
             // A file over the limit is reported by its size and not read.

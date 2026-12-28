@@ -13,16 +13,17 @@ use std::sync::LazyLock;
 use pulldown_cmark::HeadingLevel;
 use regex::Regex;
 
-use crate::page::body::{COMMENTS, Link, LinkForm};
+use crate::page::body::{Item, Link, LinkForm};
 use crate::page::document::{
-    self, Document, EXTENSION_CHARS, Index, MARKS, RAW_BYTES, RawFile, address, history_stem,
-    is_plain_path, is_raw_extension, is_source, read_state, resolve_link,
+    self, Document, EXTENSION_CHARS, Index, RAW_BYTES, RawFile, history_stem, is_plain_path,
+    is_raw_extension, resolve_link,
 };
 use crate::page::files::{self, Place};
 use crate::page::finding::{Finding, Rule, finding_at};
 use crate::page::front_matter::{FrontMatter, Value};
 use crate::page::kind::{CommitmentState, Origin, Status, is_date};
 use crate::page::kinds::{FieldType, FileName, Kind, Lines, Order, Target};
+use crate::page::line::{self, Line};
 
 /// The most lines that a page may hold, the field block included.
 pub(crate) const PAGE_LINES: usize = 500;
@@ -441,7 +442,7 @@ pub(crate) fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
         .iter()
         .filter_map(|item| {
             let form = line_form(doc, &item.section)?;
-            dated_line_error(&COMMENTS.replace_all(&item.text, ""), form)
+            dated_line_error(&item.text, form)
                 .map(|message| doc.finding(item.line, Rule::InvalidDatedLine, message))
         })
         .collect()
@@ -490,7 +491,7 @@ pub(crate) fn line_order(doc: &Document) -> Vec<Finding> {
     if kind.is_history() {
         return Vec::new();
     }
-    let mut previous: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut previous: BTreeMap<&str, String> = BTreeMap::new();
     let mut findings = Vec::new();
     for item in body.items.iter().filter(|item| item.depth == 0) {
         let Some(section) = kind
@@ -499,19 +500,13 @@ pub(crate) fn line_order(doc: &Document) -> Vec<Finding> {
         else {
             continue;
         };
-        let Some(date) = item
-            .text
-            .strip_prefix("- ")
-            .and_then(|rest| rest.split('|').next())
-            .map(str::trim)
-            .filter(|date| is_date(date))
-        else {
+        let Some(date) = line::date_of(&item.text) else {
             continue;
         };
-        if let Some(&before) = previous.get(item.section.as_str()) {
+        if let Some(before) = previous.get(item.section.as_str()) {
             let (wrong, order) = match section.order {
-                Order::NewestFirst => (date > before, "newest first"),
-                Order::OldestFirst => (date < before, "oldest first"),
+                Order::NewestFirst => (date > *before, "newest first"),
+                Order::OldestFirst => (date < *before, "oldest first"),
             };
             if wrong {
                 findings.push(doc.finding(
@@ -595,12 +590,7 @@ pub(crate) fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
         .iter()
         .filter(|item| line_form(doc, &item.section).is_some())
         .filter_map(|item| {
-            // Each part with comments removed and runs of whitespace read as one.
-            let parts: Vec<String> = COMMENTS
-                .replace_all(&item.text, "")
-                .split('|')
-                .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
-                .collect();
+            let parts = Line::read(&item.section, &item.text)?.parts;
             let proposed = parts.last().is_some_and(|mark| mark == "proposed");
             (proposed && !seen.insert(parts)).then(|| {
                 doc.finding(
@@ -613,11 +603,8 @@ pub(crate) fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
         .collect()
 }
 
-/// Why `line` is not a valid dated line of this form, if it is not.
-///
-/// The line is read from both ends: the date on the left, the mark and the source on the right,
-/// so the text between them may hold a `|` (D-22).
-fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
+/// Why `text`, a list item, is not a valid dated line of this form, if it is not.
+fn dated_line_error(text: &str, form: LineForm) -> Option<String> {
     let expected = match form {
         LineForm::Plain => "`- YYYY-MM-DD | text | source`",
         LineForm::Commitment => {
@@ -627,40 +614,32 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
             "`- YYYY-MM-DD | text | source` or `- YYYY-MM-DD | done YYYY-MM-DD | what | source`"
         }
     };
-    let Some(rest) = line.strip_prefix("- ") else {
+    if !text.starts_with("- ") {
         return Some(format!("a dated line starts with `- `: {expected}"));
-    };
-    let mut parts: Vec<&str> = rest.split('|').map(str::trim).collect();
-    if !is_date(parts[0]) {
+    }
+    if line::date_of(text).is_none() {
         return Some(format!(
             "a dated line starts with a date that exists, as YYYY-MM-DD: {expected}"
         ));
     }
     let write = Some(format!("write the line as {expected}"));
-    let claimed = parts.last() == Some(&"claimed");
-    if parts.len() > 3 && parts.last().is_some_and(|last| MARKS.contains(last)) {
-        parts.pop();
-    }
-    if parts.len() < 3 {
+    let Some(line) = Line::read("", text) else {
         return write;
-    }
-    if !parts.last().is_some_and(|source| is_source(source)) {
+    };
+    let source = line.source();
+    if !line::is_source(source) {
         return Some(format!(
             "the source is `owner`, `claude`, the path of a file in the store, or an address such as `<https://example.com/page>`: {expected}"
         ));
     }
-    if claimed && matches!(parts.last(), Some(&("owner" | "claude"))) {
+    if line.claimed && matches!(source, "owner" | "claude") {
         return Some(CLAIM.to_owned());
     }
-    let middle = &parts[1..parts.len() - 1];
-    let state = if middle.len() > 1 {
-        read_state(middle[0])
-    } else {
-        None
-    };
+    let state = line.state();
     // Only inside the text can two `|` stand together, as in `a || b`.
-    let text = &middle[usize::from(state.is_some())..];
-    if [text.first(), text.last()].contains(&Some(&"")) {
+    let what = &line.says()[usize::from(state.is_some())..];
+    let ends = [what.first(), what.last()];
+    if ends.into_iter().flatten().any(String::is_empty) {
         return write;
     }
     let valid = match (form, state) {
@@ -668,12 +647,21 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
         (LineForm::Either, Some(Ok(state))) => state != CommitmentState::Open,
         _ => false,
     };
-    if claimed && valid && matches!(state, Some(Ok(_))) {
+    if line.claimed && valid && matches!(state, Some(Ok(_))) {
         return Some(
             "a commitment cannot carry the mark `claimed`; write what the source says as a line without a state in another section".to_owned(),
         );
     }
     if valid { None } else { write }
+}
+
+/// The item as a dated line, when its place asks for one and K009 finds nothing wrong with it.
+fn valid_line(doc: &Document, item: &Item) -> Option<Line> {
+    let form = line_form(doc, &item.section)?;
+    if dated_line_error(&item.text, form).is_some() {
+        return None;
+    }
+    Line::read(&item.section, &item.text)
 }
 
 /// The message for a claim whose source is nothing that claims.
@@ -695,19 +683,13 @@ pub(crate) fn claims_without_source(doc: &Document, index: &Index) -> Vec<Findin
     body.items
         .iter()
         .filter_map(|item| {
-            let form = line_form(doc, &item.section)?;
-            let line = COMMENTS.replace_all(&item.text, "");
-            if dated_line_error(&line, form).is_some() {
-                return None;
-            }
-            let mut parts = line.rsplit('|').map(str::trim);
-            let claimed = parts.next() == Some("claimed");
-            let source = parts.next()?;
+            let line = valid_line(doc, item)?;
+            let source = line.source();
             // A path that names no file is K025's.
             let wrong = index.files.contains(Path::new(source))
                 && !source.starts_with("sources/")
                 && !is_topic(source);
-            (claimed && wrong)
+            (line.claimed && wrong)
                 .then(|| doc.finding(item.line, Rule::InvalidDatedLine, CLAIM.to_owned()))
         })
         .collect()
@@ -1103,18 +1085,10 @@ pub(crate) fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
     body.items
         .iter()
         .filter_map(|item| {
-            let form = line_form(doc, &item.section)?;
-            let line = COMMENTS.replace_all(&item.text, "");
             // A line that K009 rejects gets no second finding here.
-            if dated_line_error(&line, form).is_some() {
-                return None;
-            }
-            let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
-            if parts.len() > 3 && parts.last().is_some_and(|last| MARKS.contains(last)) {
-                parts.pop();
-            }
-            let source = *parts.last()?;
-            let is_path = !matches!(source, "owner" | "claude") && address(source).is_none();
+            let line = valid_line(doc, item)?;
+            let source = line.source();
+            let is_path = !matches!(source, "owner" | "claude") && line::address(source).is_none();
             (is_path && !index.files.contains(Path::new(source))).then(|| {
                 // The path is left out, because it may hold a secret.
                 doc.finding(

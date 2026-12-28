@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use pulldown_cmark::{Event, LinkType, Parser, Tag};
 
 use crate::page::body;
 use crate::page::document::{self, Document};
-use crate::page::files::{self, Place};
+use crate::page::files;
 use crate::page::kinds::{self, FieldType, FileName, Kinds};
+use crate::page::line;
 use crate::store::commit;
 use crate::store::folder::Stop;
 use crate::store::git::{self, Error, Sides};
@@ -174,27 +174,17 @@ fn clashes(store: &Path, sides: &Sides) -> Result<BTreeSet<PathBuf>, Error> {
 
 /// The items, the core and the erased list of a commit.
 fn documents(store: &Path, commit: &str, kinds: &Kinds) -> Result<Vec<Document>, Error> {
-    let kind_names = Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
     let files = git::files_at(store, commit, is_document)?;
     // A file that is no text has no link that kuma reads, and no save takes it.
     let read = |(path, bytes)| {
         let text = String::from_utf8(bytes).ok()?;
-        Some(document(path, text, kinds, &kind_names))
+        Some(Document::new(path, text, true, kinds))
     };
     Ok(files.into_iter().filter_map(read).collect())
 }
 
 fn is_document(path: &Path) -> bool {
     files::is_markdown(path) && !files::is_hidden(path) && !files::is_kind_file(path)
-}
-
-fn document(path: PathBuf, text: String, kinds: &Kinds, names: &Rc<Vec<String>>) -> Document {
-    let place = files::place(&path, kinds);
-    let kind = match place {
-        Place::Item(position) => kinds.kinds.get(position).cloned(),
-        _ => None,
-    };
-    Document::new(path, place, text, true, kind, Rc::clone(names))
 }
 
 /// The raw file that a source item names.
@@ -318,7 +308,7 @@ fn refuse_unsaved(
         };
         // A link can write the name with coded letters.
         let is_linking = || {
-            let document = document(path.clone(), text.clone(), kinds, &Rc::default());
+            let document = Document::new(path.clone(), text.clone(), true, kinds);
             is_document(&path) && !renamed_targets(&document, names).is_empty()
         };
         if names.contains_key(&path)
@@ -357,18 +347,13 @@ fn relinked<'a>(
         if renamed_targets(document, names).is_empty() {
             continue;
         }
-        let read = |text: String| {
-            let (path, kind) = (document.path.clone(), document.kind.clone());
-            let kind_names = Rc::clone(&document.kind_names);
-            Document::new(path, document.place, text, true, kind, kind_names)
-        };
-        let paths = read(with_new_paths(document, names));
+        let paths = document.with_text(with_new_paths(document, names));
         let text = if document::holds_raw_text(&paths) {
             paths.text
         } else {
             with_new_links(&paths, names)
         };
-        let result = read(text);
+        let result = document.with_text(text);
         // A link in a rare form, such as one with a coded letter, does not follow.
         let left = renamed_targets(&result, names);
         if !left.is_empty() {
@@ -412,7 +397,7 @@ fn with_new_paths(document: &Document, names: &Names) -> String {
         .filter(|_| !document::holds_raw_text(document))
         .map_or(&[][..], |body| &body.items)
     {
-        let source = document::source_of(item);
+        let source = line::source_of(item);
         if let Some((old, new)) = source.and_then(|path| names.get_key_value(&path)) {
             // The source is the last path of the item.
             for line in lines[item.line - 1..item.last_line].iter_mut().rev() {
