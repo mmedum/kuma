@@ -48,7 +48,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 - A stop in step 4 or 7 changes nothing in the store folder and pushes nothing. The saves stay on this machine, and the next save tries again. Take a secret out on the side that holds it, and save there.
 - A save is not refused for what the last commit already breaks in a file that the save leaves alone, so a page that a join broke stops no other save. A secret, hidden characters and a kind file that `kuma` cannot read still do (D-31).
 - A rejected push stops the pull, and `kuma` does not try again by itself.
-- After the push, this machine can stay behind: when a file is edited during the push, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
+- After the push, this machine can stay behind: when a file is edited during the push, when a page with an edit that no save took links to a source that gets a new name, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
 - Edits outside the files that change stay as they are, staged or not. Nothing is stashed.
 - The store and its remote must share exactly one last commit, because the join compares both sides with it.
 - Git merges no text. It gives `kuma` the three versions, so no setting and no attributes file of the owner changes the result.
@@ -62,7 +62,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 2. A line that a side moved, dated anew or answered is still the same line. The change of one side counts when the other side left the line alone.
 3. When both sides changed or replaced the same thing, both results stay, and `kuma` says so.
 4. What one side forgot stays gone, also when the other side moved it or gave it a new date. `kuma` names each page that both sides changed and where something was forgotten.
-5. A yes counts only for what the owner saw. When the other side said no, or changed the words, the proposal waits again. This holds for a line and for a whole item, whose `status` belongs to its text.
+5. A yes counts only for what the owner saw. When the other side said no, or changed the words, the proposal waits again. This holds for a line and for a whole item, whose `status` belongs to its text. A yes to corrected words counts for those words.
 6. When each side took another fact out of one section, or another copy of one fact, both stay, because otherwise nothing would be left. `kuma` says so.
 
 - A line is the same only when a side took it away in one place and wrote its text in another place or with another date. Equal words on two pages are otherwise two lines, so words that one side forgot on one page stay on another where the other side wrote them.
@@ -70,6 +70,8 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 - When both sides changed a field, a date takes the later value. Any other field takes the value of the side that forgot something on the page, or else the value on the remote. `kuma` names the value that lost, but not on a page where something was forgotten.
 - A page that one side deleted and the other changed stays, unless the first side forgot something in that save.
 - Two new pages under one name become one page with the text of both. It waits when one of them did.
+- The fields, the sections and the blocks stand in the order of the side that gave them another one. When both did, this side's order stays, and `kuma` names the page only as one that both sides changed.
+- When both sides add text at one place, a new heading or list of one side comes after what the other side added, because it would take that text over.
 - `erased.md` and `unsettled.md` follow only rule 1.
 
 ### Joining other files
@@ -110,6 +112,8 @@ When git itself is killed, it can leave a lock of its own, such as `index.lock`.
 - The lock orders the saves but cannot separate two sessions' edits to one file, so the first save carries both edits. A join compares commits, not two edits in one working folder. This is accepted for the first version.
 - Two versions can stand on one page until somebody settles them, and a session can read them before that.
 - The join does not say which side said yes and which no. The proposal waits, and Claude asks.
+- When a proposal waits again, a change that the yes made elsewhere on the page stays, such as a new line under "Role". The skill tells Claude to take it back after a no.
+- When a page clashes a second time for the same reason before the first clash is settled, `unsettled.md` holds one line for both. When one side deletes that line at that moment, the second clash is no longer named. Both texts stay on the page.
 - When both sides write the same thing in other words, it stands twice, and `kuma` does not notice. This includes two items that both replace one.
 - Everything that one side took away between two joins with a "forget this" counts as forgotten, also what it only deleted. The page is named.
 - `kuma` cannot tell that a line says something forgotten in other words, or that a longer line holds it.

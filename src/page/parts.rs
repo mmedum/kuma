@@ -136,9 +136,31 @@ fn marker(block: &str) -> Option<char> {
     block.trim_start().chars().find(|c| !c.is_ascii_digit())
 }
 
-/// Every name in the `lists`, once. One that an earlier list lacks comes after the name that it
-/// follows in its own.
-pub(crate) fn merged<T: PartialEq + Clone>(lists: &[Vec<T>]) -> Vec<T> {
+/// How much of a page new blocks can take over: 0 when all are list items, 2 when one is a heading,
+/// because what follows a heading or a new list belongs to it.
+pub(crate) fn reach<'a>(blocks: impl Iterator<Item = &'a str>) -> u8 {
+    let reach = |block: &str| match Parser::new_ext(block, body::options()).next() {
+        Some(Event::Start(Tag::Heading { .. })) => 2,
+        _ => u8::from(marker(block).is_none()),
+    };
+    blocks.map(reach).max().unwrap_or(0)
+}
+
+/// Every name in the `lists`, once. The first `present` of them are the sides, and an older version
+/// can follow. The names stand in the order of the side that gave them another one, or that alone
+/// changed them. One that this side lacks comes after the name that it follows in its own list.
+pub(crate) fn merged<T: PartialEq + Clone>(lists: &[Vec<T>], present: usize) -> Vec<T> {
+    let mut lists: Vec<&Vec<T>> = lists.iter().collect();
+    if let ([this, other], [old]) = lists.split_at_mut(present) {
+        let change = |side: &Vec<T>| {
+            let kept = side.iter().filter(|name| old.contains(name));
+            let is_kept = |name: &&T| side.contains(name);
+            (!kept.eq(old.iter().filter(is_kept)), side != *old)
+        };
+        if change(other) > change(this) {
+            std::mem::swap(this, other);
+        }
+    }
     let mut names: Vec<T> = Vec::new();
     for list in lists {
         let mut next = 0;
@@ -253,16 +275,16 @@ fn add_rest(body: &str, rest: Range<usize>, blocks: &mut Vec<(Range<usize>, Opti
     }
 }
 
-/// The keys of the fields of all versions.
-pub(crate) fn keys(versions: &[&Page]) -> Vec<String> {
+/// The keys of the fields of all versions, of which the first `present` are the sides.
+pub(crate) fn keys(versions: &[&Page], present: usize) -> Vec<String> {
     let of = |page: &&Page| page.fields.iter().map(|field| field.0.clone()).collect();
     let lists: Vec<Vec<String>> = versions.iter().map(of).collect();
-    merged(&lists)
+    merged(&lists, present)
 }
 
-/// The names of the sections of all versions.
-pub(crate) fn names(versions: &[&Page]) -> Vec<Name> {
+/// The names of the sections of all versions, of which the first `present` are the sides.
+pub(crate) fn names(versions: &[&Page], present: usize) -> Vec<Name> {
     let of = |page: &&Page| page.sections.iter().map(|one| one.name.clone()).collect();
     let lists: Vec<Vec<Name>> = versions.iter().map(of).collect();
-    merged(&lists)
+    merged(&lists, present)
 }

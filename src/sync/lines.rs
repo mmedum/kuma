@@ -234,7 +234,12 @@ impl Join<'_> {
             let moved = [0, 1].map(|side| self.changes[side].moved.get(&part).cloned());
             let is_gone = [0, 1].map(|side| self.changes[side].gone.contains(&part));
             match moved {
-                [Some(one), Some(two)] if one != two => self.note(&part.path, BOTH_CHANGED),
+                [Some(one), Some(two)] if one != two => {
+                    // The pages that hold the lines are the ones to read.
+                    for to in &one | &two {
+                        self.note(&to.path, BOTH_CHANGED);
+                    }
+                }
                 [Some(to), None] if is_gone[1] => self.settle_move(&part, &to, 1),
                 [None, Some(to)] if is_gone[0] => self.settle_move(&part, &to, 0),
                 _ => {}
@@ -246,7 +251,9 @@ impl Join<'_> {
     fn settle_move(&mut self, part: &Part, to: &BTreeSet<Part>, taker: usize) {
         if self.facts.forgot[taker] {
             self.result = &self.result - to;
-            self.note(&part.path, FORGOTTEN);
+            for part in to.iter().chain([part]) {
+                self.note(&part.path, FORGOTTEN);
+            }
         } else if part.says.waits && to.iter().any(|to| !to.says.waits) {
             self.result = &self.result - to;
             let has_page = self.sides.iter().any(|side| side.contains_key(&part.path));
@@ -278,7 +285,8 @@ impl Join<'_> {
         }
     }
 
-    /// Rule 6: each side took away another fact of one section, or another copy of one fact.
+    /// Rule 6: each side took away another fact of one section, or another copy of one fact, and
+    /// nothing would be left.
     fn keep_last(&mut self) {
         let gone = [0, 1].map(|side| {
             let (own, other) = (&self.changes[side], &self.changes[1 - side]);
@@ -303,8 +311,10 @@ impl Join<'_> {
                 let is_emptied = || {
                     let is_here =
                         |part: &Part| part.path == one.path && part.section == one.section;
-                    let mut new = self.changes.iter().flat_map(|change| &change.new);
-                    self.facts.forgot == [false; 2] && is_here(two) && !new.any(is_here)
+                    let mut left = self.result.iter();
+                    self.facts.forgot == [false; 2]
+                        && is_here(two)
+                        && !left.any(|part| is_here(part) && part.says.is_fact())
                 };
                 if is_last() || is_emptied() {
                     // The copy that a side forgot stays gone, and the one that it left alone stays.
@@ -394,7 +404,8 @@ impl Join<'_> {
             self.note(path, TWO_NEW);
         }
         let mut fields = Vec::new();
-        for key in parts::keys(&sides) {
+        let versions: Vec<&Page> = sides.into_iter().chain(old).collect();
+        for key in parts::keys(&versions, 2) {
             let before = old.and_then(|old| old.field(&key));
             let lines = sides.map(|side| side.field(&key));
             let line = if lines[0] == lines[1] || lines[1] == before {
@@ -405,6 +416,9 @@ impl Join<'_> {
                 Some(date)
             } else if let Some(side) = forgetting {
                 lines[side]
+            } else if key == "status" && old.is_some_and(is_waiting) {
+                // The status waits again, with a reason of its own.
+                lines[1]
             } else {
                 let lost = quoted(lines[0].map_or("", |line| parts::value(line)));
                 let reason = format!(
@@ -470,7 +484,7 @@ impl Join<'_> {
             .iter()
             .filter(|part| part.path == path)
             .collect();
-        let mut names = parts::names(versions);
+        let mut names = parts::names(versions, present);
         for part in &result {
             if !names.contains(&part.section) {
                 names.push(part.section.clone());
@@ -484,7 +498,7 @@ impl Join<'_> {
                 .iter()
                 .map(|parts| parts.iter().filter(is_here).collect());
             let lists: Vec<Vec<&Part>> = lists.collect();
-            let mut here: Vec<&Part> = parts::merged(&lists);
+            let mut here: Vec<&Part> = parts::merged(&in_order(&lists, present), present);
             here.retain(|part| self.result.contains(*part));
             let missing: Vec<&Part> = result.iter().copied().filter(is_here).collect();
             here.extend(
@@ -515,6 +529,25 @@ impl Join<'_> {
         }
         parts::write(fields, &sections, versions)
     }
+}
+
+/// The blocks of one section in each version, the sides first, so that a new heading or list of one
+/// side does not take over what the other side added at the same place.
+fn in_order<'a>(lists: &[Vec<&'a Part>], present: usize) -> Vec<Vec<&'a Part>> {
+    let mut lists = lists.to_vec();
+    if let ([this, other], old) = lists.split_at_mut(present) {
+        let reach = |side: &[&Part], base: &[&Part]| {
+            let is_new =
+                |part: &&&Part| !base.contains(*part) && !old.iter().any(|old| old.contains(*part));
+            let new = side.iter().filter(is_new);
+            parts::reach(new.map(|part| part.text.as_str()))
+        };
+        // Of two additions at one place, the merge puts the one of the second list first.
+        if reach(other, this) > reach(this, other) {
+            std::mem::swap(this, other);
+        }
+    }
+    lists
 }
 
 fn status(page: &Page) -> &str {

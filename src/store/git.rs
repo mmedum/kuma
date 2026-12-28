@@ -261,7 +261,7 @@ pub(crate) fn args(first: &[&str], files: &[PathBuf]) -> Vec<OsString> {
 }
 
 /// A git command without any `GIT_` variable.
-pub(crate) fn bare_git() -> Command {
+fn bare_git() -> Command {
     let mut command = Command::new("git");
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().to_uppercase().starts_with("GIT_") {

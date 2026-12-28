@@ -604,6 +604,13 @@ fn an_error_in_the_joined_files_is_pushed_and_corrected_later() {
         // The broken rule stops no save of another file, and a save corrects it.
         m.save("one", &[("hot.md", &m.core("One."))], &[]).is(0);
         m.kuma("one", &["check"]).is(1);
+        let still = jane.replace(
+            "## Entries\n",
+            "## Entries\n\n- 2030-01-09 | Called. | owner\n",
+        );
+        m.save("one", &[(JANE, &still)], &[])
+            .is(1)
+            .prints("people/jane-doe.md");
         m.save("one", &[(JANE, &plain)], options).is(0);
         m.kuma("one", &["check"]).is(0);
         m.joined(&[]);
@@ -915,13 +922,13 @@ fn a_forgotten_line_does_not_come_back() {
             "a move",
             [gone.clone(), john(&[ill])],
             [gone.clone(), john(&[])],
-            &[JANE],
+            &[JANE, JOHN],
         ),
         (
             "a move to a new date",
             [gone.clone(), john(&[renewed])],
             [gone.clone(), john(&[])],
-            &[JANE],
+            &[JANE, JOHN],
         ),
         (
             "the same words on a page of their own",
@@ -993,7 +1000,9 @@ fn a_topic_of_erased_that_is_corrected_or_removed_forgets_nothing() {
         let longer = ["- 2030-01-09 | One. | owner", facts[0], facts[1]];
         m.save("one", &[(JANE, &page("Jane Doe", &longer, &[]))], &[])
             .is(0);
-        assert_eq!(m.head("one"), m.remote(), "{from}");
+        let both = page("Jane Doe", &longer, &["- 2030-01-08 | Two. | owner"]);
+        assert_eq!(m.read("one", JANE), both, "{from}");
+        m.joined(&[]);
     }
 }
 
@@ -1015,7 +1024,11 @@ fn a_line_that_the_forgetting_machine_kept_elsewhere_stops_nothing() {
         &[],
     )
     .is(0);
-    assert_eq!(m.head("one"), m.remote());
+    assert_eq!(
+        m.read("one", JOHN),
+        john(&["- 2030-01-08 | Called. | owner"])
+    );
+    m.joined(&[]);
 }
 
 #[test]
@@ -1034,6 +1047,8 @@ fn a_line_that_nobody_forgot_stops_nothing() {
         .is(0);
     let john = page("John Roe", &[], &[]).replace("A carpenter.", kept);
     m.save("two", &[(JOHN, &john)], &[]).is(0);
+    assert_eq!(m.read("two", JOHN), john);
+    assert_eq!(m.unsettled("two"), Vec::<String>::new());
 
     // Two dated lines that differ only before the line break.
     let ill = "- 2030-01-03 | Is ill\n  since May. | owner";
@@ -1049,6 +1064,7 @@ fn a_line_that_nobody_forgot_stops_nothing() {
     m.save("two", &[(JOHN, &page("John Roe", &[home], &[]))], &[])
         .is(0);
     assert_eq!(m.read("two", JOHN), page("John Roe", &[home], &[]));
+    assert_eq!(m.unsettled("two"), Vec::<String>::new());
     assert_eq!(m.head("two"), m.remote());
 }
 
@@ -1116,6 +1132,23 @@ fn an_edit_or_a_commit_during_the_push_stops_the_move() {
         assert_eq!(m.head("one"), m.remote());
         assert_eq!(m.read("one", "hot.md"), m.core("Two."));
     }
+}
+
+#[test]
+fn a_clash_is_named_also_when_the_move_stops() {
+    let start = page("Jane Doe", &[], &[]);
+    let m = Machines::with(&[(JANE, &start)]);
+    let theirs = start.replace("A carpenter.", "A painter.");
+    m.save("two", &[("hot.md", &m.core("Two.")), (JANE, &theirs)], &[])
+        .is(0);
+    m.on_push(&format!(
+        "cd {} && echo Edited. >>hot.md",
+        m.path("one").display()
+    ));
+    let mine = start.replace("A carpenter.", "A teacher.");
+    let run = m.save("one", &[(JANE, &mine)], &[]).is(3);
+    let clash = "both sides changed the field `summary`";
+    assert!(run.out.contains(clash), "{}", run.out);
 }
 
 // A crash.

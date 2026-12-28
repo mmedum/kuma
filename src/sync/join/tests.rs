@@ -10,6 +10,7 @@ const JANE: &str = "people/jane.md";
 const JOHN: &str = "people/john.md";
 const OAK: &str = "- 2030-01-01 | Carpenter | owner";
 const OAK_LATER: &str = "- 2030-01-09 | Carpenter | owner";
+const SAME_DAY: &str = "- 2030-01-01 | Lives in Oslo | owner";
 const FOREMAN: &str = "- 2030-01-05 | Foreman | owner";
 const TEACHER: &str = "- 2030-01-06 | Teacher | owner";
 const GUESS: &str = "- 2030-01-02 | Likes larch | claude | proposed";
@@ -222,6 +223,44 @@ fn what_each_side_did_to_the_lines_of_a_page_counts() {
 }
 
 #[test]
+fn two_deletions_and_a_new_order_need_no_answer() {
+    check_lines(&[
+        (
+            "each takes another line away, and one stays",
+            entries(&[TEACHER, FOREMAN, OAK]),
+            entries(&[TEACHER, FOREMAN]),
+            entries(&[FOREMAN, OAK]),
+            &|jane, waits| {
+                jane.contains(&format!("## Entries\n\n{FOREMAN}\n\n")) && waits.is_empty()
+            },
+        ),
+        (
+            "each takes another line away, and one adds a line",
+            entries(&[TEACHER, OAK]),
+            entries(&[TEACHER, FOREMAN]),
+            entries(&[OAK]),
+            &|jane, waits| {
+                jane.contains(&format!("## Entries\n\n{FOREMAN}\n\n")) && waits.is_empty()
+            },
+        ),
+        (
+            "one gives the lines another order, the other changes nothing",
+            entries(&[OAK, SAME_DAY]),
+            entries(&[SAME_DAY, OAK]),
+            entries(&[OAK, SAME_DAY]),
+            &|jane, waits| jane.contains(&[SAME_DAY, OAK].join("\n")) && waits.is_empty(),
+        ),
+        (
+            "one gives the lines another order, the other adds one",
+            entries(&[OAK, SAME_DAY]),
+            entries(&[SAME_DAY, OAK]),
+            entries(&[FOREMAN, OAK, SAME_DAY]),
+            &|jane, waits| jane.contains(&[FOREMAN, SAME_DAY, OAK].join("\n")) && waits.is_empty(),
+        ),
+    ]);
+}
+
+#[test]
 fn a_yes_counts_only_for_what_the_owner_saw() {
     let yes_later = YES.replace("01-02", "01-09");
     let set_aside = GUESS.replace("proposed", "set-aside");
@@ -337,7 +376,7 @@ fn a_line_that_one_side_forgot_stays_gone() {
             [&without, &without],
             [&without, &with],
             &|jane, john, waits| {
-                !jane.contains("Carpenter") && !john.contains("Carpenter") && waits.contains(JANE)
+                !jane.contains("Carpenter") && !john.contains("Carpenter") && waits.contains(JOHN)
             },
         ),
         (
@@ -362,6 +401,13 @@ fn a_line_that_one_side_forgot_stays_gone() {
             &|jane, _, waits| {
                 !jane.contains(OAK) && jane.contains(OAK_LATER) && waits.contains(JANE)
             },
+        ),
+        (
+            "one line, while the other side took another one",
+            [&entries(&[TEACHER, OAK]), ""],
+            [&entries(&[TEACHER]), ""],
+            [&entries(&[OAK]), ""],
+            &|jane, _, _| !jane.contains(TEACHER) && !jane.contains(OAK),
         ),
         (
             "one of two copies, while the other side took the other one",
@@ -427,7 +473,7 @@ fn a_page_with_something_forgotten_is_named() {
             ["", &without],
             [&without, &with],
             &|jane, john, waits| {
-                jane.is_empty() && !john.contains("Carpenter") && waits.contains(JANE)
+                jane.is_empty() && !john.contains("Carpenter") && waits.contains(JOHN)
             },
         ),
     ]);
@@ -535,6 +581,39 @@ fn a_page_or_a_last_copy_does_not_go_without_a_word() {
 }
 
 #[test]
+fn new_text_goes_above_a_new_heading_or_list_of_the_other_side() {
+    let page = |context| {
+        Text {
+            context,
+            ..Text::default()
+        }
+        .to_string()
+    };
+    for (old, one, two, expected) in [
+        (
+            "### Care\n\nOil it.",
+            "### Care\n\nOil it.\n\nWash it.",
+            "### Care\n\nOil it.\n\n### Price\n\nA lot.",
+            "### Care\n\nOil it.\n\nWash it.\n\n### Price\n\nA lot.",
+        ),
+        (
+            "- Bills",
+            "- Bills\n- Letters",
+            "- Bills\n\nIn the shop:\n\n- Paint",
+            "- Bills\n- Letters\n\nIn the shop:\n\n- Paint",
+        ),
+    ] {
+        check(
+            old,
+            &[(JANE, &page(old))],
+            &[(JANE, &page(one))],
+            &[(JANE, &page(two))],
+            &|jane, _, waits| jane == page(expected) && waits.is_empty(),
+        );
+    }
+}
+
+#[test]
 fn a_status_belongs_to_the_text_of_its_item() {
     let item = |status, verified, context, summary| Text {
         summary,
@@ -550,7 +629,7 @@ fn a_status_belongs_to_the_text_of_its_item() {
         ..item("proposed", "", "Use larch.", "Larch")
     };
     let waits_again = |jane: &str, _: &str, waits: &str| {
-        jane.contains("status: proposed\nverified: \n") && waits.contains(JANE)
+        jane.contains("status: proposed\nverified: \n") && waits.matches(JANE).count() == 1
     };
     for (what, other) in [
         (
@@ -566,6 +645,10 @@ fn a_status_belongs_to_the_text_of_its_item() {
             item("rejected", "", "Use larch.", "Larch").to_string(),
         ),
         ("deleted", String::new()),
+        (
+            "a yes to other text",
+            item("current", "2030-01-05", "Use oak.", "Larch").to_string(),
+        ),
     ] {
         check(
             what,
@@ -661,6 +744,17 @@ fn every_form_of_text_stays_as_written() {
             "---\ntitle: Jane\n---\n\nAn opening.\n\n### Small\n\n    code\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```sh\n- no line\n## no heading\n```\n\n<!-- a comment -->\n\n1. One\n2. Two\n\n   More of two.\n\n[link]\n\n[link]: https://example.com\n\n## Same\n\nFirst\n\n## Same\n\n{tail}"
         )
     };
+    let turned = page("Second\n").replace(
+        "1. One\n2. Two\n\n   More of two.\n\n[link]",
+        "[link]\n\n1. One\n2. Two\n\n   More of two.",
+    );
+    check(
+        "another order of the blocks",
+        &[(JANE, &page("Second\n"))],
+        &[(JANE, &page("Second\n"))],
+        &[(JANE, &turned)],
+        &|jane, _, waits| jane == turned && waits.is_empty(),
+    );
     let (old, one) = (page("Second\n"), page("Second\n\n- Mine\n"));
     let two = page("Second\n").replace("An opening.", "Another opening.");
     let expected = one.replace("An opening.", "Another opening.");
@@ -783,6 +877,18 @@ fn a_list_of_topics_or_of_open_points_is_only_added_to_and_taken_from() {
             &[(path, &list(&[OAK, FOREMAN, FORGET]))],
             &|_, _, _| true,
         );
+        let [old, one, two] =
+            [&[OAK, TEACHER][..], &[OAK], &[TEACHER]].map(|lines| store(&[(path, &list(lines))]));
+        let joined = join(&old, &one, &two);
+        let left = text(&joined.files, path);
+        assert!(!left.contains(OAK) && !left.contains(TEACHER), "{left}");
+        assert!(joined.notes.is_empty(), "{:?}", joined.notes);
+        // Both settle the same line, and each has a new one.
+        let [old, one, two] = [OAK, GUESS, FORGET].map(|line| store(&[(path, &list(&[line]))]));
+        let joined = join(&old, &one, &two);
+        let left = text(&joined.files, path);
+        assert!(left.contains(GUESS) && left.contains(FORGET) && !left.contains(OAK));
+        assert!(joined.notes.is_empty(), "{:?}", joined.notes);
         let [old, one, two] = [
             list(&[OAK, TEACHER, FOREMAN]),
             list(&[FOREMAN, TEACHER, GUESS]),

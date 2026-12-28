@@ -188,13 +188,15 @@ When `kuma kinds` calls the kind made in this store, propose to add only the sec
 A save also joins what the owner's other machines saved. When both sides changed one thing, both versions stay on the page, `kuma` says so, and `unsettled.md` in the store gets a line with the page and the reason. `kuma start` says how many lines wait.
 Settle a line when it comes up, or at a pause:
 
-1. Read the page. When two lines say the same in other words, or one only adds to the other, write them as one line yourself.
-2. When two facts exclude each other, or a proposal waits again, show both to the owner and ask.
+1. Read the page. When both versions are true beside each other, leave both. When they say the same in other words, or one only adds to the other, show the owner the one line that you would write in their place, and write it after the yes. Linked text of a topic page needs no yes.
+2. When two facts exclude each other, show both to the owner and ask. When a proposal waits again, ask about it once more, and look first whether the page already holds the change that a yes made, such as a new line under "Role" or another `state`. After a no, take that change back too, and move the older line back from "Earlier".
 3. When the reason says that something was forgotten, look whether the rest of the page still holds it in other words, and take that out too. Tell the owner.
 4. When two pages became one, read whether it is about one person or subject. When it is not, move the lines of the second one to a page of its own.
 5. When two sources had one name, read both. When they are the same, keep one and change the links.
 6. Delete the line from `unsettled.md`, and save that file together with the page, with `--yes <path>` when the owner answered.
 
+- When the reason names a value or a file that lost, ask the owner which one holds, unless it is plain from the page. A file that lost, such as one of a kind, is in the git history.
+- When the reason says that a page or a file stays although one side deleted it, ask the owner whether it goes.
 - When `kuma` says that both sides changed a page and names no clash, read it. Ask the owner only when two lines contradict each other.
 - When `kuma` prints a broken rule in joined files, correct those files and save them.
 - When it says that joined files hold a secret or hidden characters, nothing was pushed. Take it out here when this machine saved it. Otherwise tell the owner to do so on the other machine.

@@ -96,7 +96,7 @@ pub(crate) fn waiting_lines(text: &str) -> Vec<usize> {
 }
 
 /// The words of `facts`.
-pub(crate) fn words_of(facts: &BTreeSet<Fact>) -> BTreeSet<Vec<String>> {
+fn words_of(facts: &BTreeSet<Fact>) -> BTreeSet<Vec<String>> {
     facts.iter().map(|(words, _)| words.clone()).collect()
 }
 
