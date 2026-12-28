@@ -1,7 +1,7 @@
 //! `kuma save` and the pre-commit hook of a store: format, check, commit, then pull and push
 //! (D-15), with the guard on the never rules (D-32).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,12 +15,12 @@ use crate::commands::from_store_root;
 use crate::commands::output::{fail, name_undone, print_checked, print_pull, sync_code, sync_note};
 use crate::page::files::{self, normalize};
 use crate::page::finding::{Finding, Rule};
-use crate::page::parts;
+use crate::page::{kinds, parts};
 use crate::store::commit::{make_commit, move_with_index, tidy};
 use crate::store::files::Files;
 use crate::store::folder::{self, begin};
 use crate::store::git::{
-    Error, args, git, git_command, git_ok, ignored, one_line, path_of, text, unsaved,
+    Error, args, files_at, git, git_command, git_ok, ignored, one_line, path_of, text, unsaved,
 };
 use crate::store::location::{self, Env};
 use crate::store::snapshot::Snapshot;
@@ -121,7 +121,7 @@ pub(crate) fn save(
             let message = text(&output.stderr);
             return Err(rumdl_failed("fmt", &message, check::run(store, None)));
         }
-        sort_lines(store, &markdown)?;
+        sort_lines(store, &files, &markdown)?;
     }
     let head = git_ok(store, ["rev-parse", "HEAD"])?.trim().to_owned();
     let snapshot = Snapshot::of_save(store, &head, &files)?;
@@ -174,15 +174,30 @@ pub(crate) fn save(
     })
 }
 
-/// Puts the dated lines of the files in the order that their kinds declare.
-fn sort_lines(store: &Path, files: &[PathBuf]) -> Result<(), Error> {
-    let read = Files::pages(store).map_err(|error| Error::Check(error.to_string()))?;
-    let kinds = read.kinds();
-    for file in files {
-        // The check names a file that is no UTF-8 text.
-        let page = files::kind_of(file, &kinds).zip(read.text(file));
-        if let Some(sorted) = page.and_then(|(kind, text)| parts::in_order(text, kind)) {
-            fs::write(store.join(file), sorted).map_err(|error| Error::Io(file.clone(), error))?;
+/// Puts the dated lines of `pages` in the order that their kinds declare. The kinds are those that the
+/// commit will hold: the last ones, with the kind files among the named `files`. Another session can
+/// have an unsaved edit in any other file.
+fn sort_lines(store: &Path, files: &[PathBuf], pages: &[PathBuf]) -> Result<(), Error> {
+    let mut held: BTreeMap<PathBuf, Vec<u8>> = files_at(store, "HEAD", files::is_kind_file)?
+        .into_iter()
+        .collect();
+    for file in files.iter().filter(|file| files::is_kind_file(file)) {
+        // The save deletes a named file that is gone.
+        match fs::read(store.join(file)) {
+            Ok(content) => held.insert(file.clone(), content),
+            Err(_) => held.remove(file),
+        };
+    }
+    let texts = held.iter();
+    let kinds = kinds::load(texts.map(|(path, text)| (path.as_path(), str::from_utf8(text).ok())));
+    for page in pages {
+        let full = store.join(page);
+        let error = |error| Error::Io(page.clone(), error);
+        // The check names a page that is no UTF-8 text.
+        let text = String::from_utf8(fs::read(&full).map_err(error)?).ok();
+        let read = files::kind_of(page, &kinds).zip(text);
+        if let Some(sorted) = read.and_then(|(kind, text)| parts::in_order(&text, kind)) {
+            fs::write(&full, sorted).map_err(error)?;
         }
     }
     Ok(())

@@ -991,7 +991,7 @@ Each rule of `kuma check` can refuse a save, and Claude then spends a round on i
 So a rule stays only when it protects a fact, keeps the store readable, or guards against text from outside.
 These go, and their codes stay unused:
 
-- K002, a level-1 heading in the body. In a dated section it counts as text that does not belong there (K021).
+- K002, a level-1 heading in the body. `rumdl` already refuses one beside the field `title`, and in a dated section it is text that does not belong there (K021).
 - K008, more links in a section than its kind allows.
 - K022, the order of dated lines. `kuma save` puts them in order.
 - K023, a path in `rests_on` without a link in the text.

@@ -46,7 +46,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 9. It repeats step 4 for the files that change, and moves the store folder and the branch to the merge.
 
 - A stop in step 4 or 7 changes nothing in the store folder and pushes nothing. The saves stay on this machine, and the next save tries again. Take a secret out on the side that holds it, and save there.
-- A save is not refused for what the last commit already breaks in a file that the save leaves alone, so a page that a join broke stops no other save. A secret, hidden characters and a kind file that `kuma` cannot read still do (D-31).
+- A save is not refused for what the last commit already breaks in a file that the save leaves alone, so a page that a join broke stops no other save. A kind file that `kuma` cannot read still does (D-31). A secret and hidden characters in such a file count only when the save changes the rules for secrets.
 - A rejected push stops the pull, and `kuma` does not try again by itself.
 - After the push, this machine can stay behind: when a file is edited during the push, when a page with an edit that no save took links to a source that gets a new name, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
 - Edits outside the files that change stay as they are, staged or not. Nothing is stashed.

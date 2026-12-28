@@ -267,6 +267,8 @@ fn rumdl_findings(
     let hinted = |line: String| {
         if line.contains(": [MD034] ") {
             format!("{line}; write an address as `<https://…>`, also as the source of a dated line")
+        } else if line.contains(": [MD025] ") {
+            format!("{line}; the field `title` counts as one, so write `##` for a heading")
         } else {
             line
         }

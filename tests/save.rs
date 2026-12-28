@@ -309,7 +309,7 @@ fn a_page_that_is_not_utf_8_gets_one_reason() {
     let fixture = Fixture::new();
     let jane = fixture.new_item("person", "Jane Doe", &[]);
     let mut page = fixture.read(&jane).into_bytes();
-    page.extend(b"- 2026-12-01 | A caf\xE9. | owner\n");
+    page.extend(b"- 2026-12-01 | The \xE9. | owner\n");
     fs::write(fixture.store().join(&jane), page).unwrap();
     let (code, stdout, stderr) = fixture.save(&[&jane]);
     assert_eq!(code, Some(1), "{stdout}{stderr}");
@@ -340,6 +340,35 @@ fn a_save_puts_dated_lines_in_order() {
     let (code, stdout, stderr) = fixture.save(&[&jane]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     assert_eq!((fixture.read(&jane), fixture.head()), (sorted, head));
+}
+
+#[test]
+fn the_order_of_dated_lines_comes_from_the_kind_that_the_commit_holds() {
+    let fixture = Fixture::new();
+    let jane = fixture.new_item("person", "Jane Doe", &[]);
+    let (old, new) = (
+        "- 2026-12-01 | Sends a price. | owner\n",
+        "- 2026-12-02 | Builds the shed. | owner\n",
+    );
+    let page = fixture.read(&jane);
+    let with = |lines: String| page.replace("## Agreed\n", &format!("## Agreed\n\n{lines}"));
+    fixture.write(&jane, &with(format!("{old}{new}")));
+    // Another session changes the kind, and nobody saved that.
+    let kind = "kinds/person.toml";
+    let agreed = "name = \"Agreed\"\n";
+    let text = fixture.read(kind);
+    assert!(text.contains(agreed), "{text}");
+    let oldest_first = text.replace(agreed, &format!("{agreed}order = \"oldest-first\"\n"));
+    fixture.write(kind, &oldest_first);
+    let (code, stdout, stderr) = fixture.save(&[&jane]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(fixture.read(&jane), with(format!("{new}{old}")));
+    // A save that names the kind sorts by it.
+    let more = "- 2026-12-03 | Pays. | owner\n";
+    fixture.write(&jane, &with(format!("{more}{new}{old}")));
+    let (code, stdout, stderr) = fixture.save(&[&jane, kind]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(fixture.read(&jane), with(format!("{old}{new}{more}")));
 }
 
 #[test]

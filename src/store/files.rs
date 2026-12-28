@@ -294,7 +294,7 @@ mod tests {
             store,
             &[
                 ("page.md", b"A page.\n"),
-                ("broken.md", b"caf\xE9\n"),
+                ("broken.md", b"The \xE9\n"),
                 ("raw.txt", b"abc"),
                 ("raw.bin", b"a\0b"),
                 ("large.bin", &large),
@@ -320,7 +320,7 @@ mod tests {
             let file = |path: &str| files.file(Path::new(path)).unwrap();
             assert_eq!(files.text(Path::new("page.md")), Some("A page.\n"));
             assert_eq!(files.text(Path::new("broken.md")), None);
-            assert_eq!(file("broken.md").text.as_deref(), Some("caf\u{FFFD}\n"));
+            assert_eq!(file("broken.md").text.as_deref(), Some("The \u{FFFD}\n"));
             assert_eq!(file("raw.txt").text.as_deref(), Some("abc"));
             assert_eq!(file("raw.txt").sha256.as_deref(), Some(hash));
             assert_eq!((file("raw.bin").bytes, &file("raw.bin").text), (3, &None));
