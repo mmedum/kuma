@@ -65,7 +65,7 @@ pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
         return Vec::new();
     };
     let required: Vec<&str> = match (doc.place, doc.kind()) {
-        (Place::Core | Place::Erased, _) => vec!["title"],
+        (Place::Core | Place::Erased | Place::Unsettled, _) => vec!["title"],
         (Place::Item(_), Some(kind)) => {
             let mut fields = vec!["type", "title", "summary", "created", "updated", "origin"];
             if kind.status {

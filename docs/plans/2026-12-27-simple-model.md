@@ -49,66 +49,7 @@ It refuses an error in a file that it changes, and an error elsewhere that it ca
 
 ## The join
 
-Two copies of a store are joined when both have saves that the other lacks. The join gets three `Files`: the last shared version and both new ones. It reads no history.
-
-1. **What one side added stays, and what one side took away goes.**
-2. **A line that a side moved, dated anew or answered is still the same line.** The change of one side counts when the other left the line alone.
-3. **When both sides changed or replaced the same thing, both results stay**, and Kuma says so.
-4. **What one side forgot stays gone**, also when the other side moved it or gave it a new date. Kuma names each page that both sides changed and where something was forgotten.
-5. **A yes counts only for what the owner saw.** When the other side said no, or changed the words, the proposal waits again. This holds for a line and for a whole item, whose status belongs to its text.
-6. **When each side took another fact out of one section, or another copy of one fact, both stay**, because otherwise nothing would be left. Kuma says so.
-
-Three definitions go with them:
-
-- A line is "the same" only when a side took it away in one place and wrote its text in another place or with another date. Equal words on two pages are otherwise two lines.
-- "Forgot" means that a side took it away and that its `erased.md` names a new topic.
-- Fields follow the same rules. When both sides changed one, a date takes the later value. Any other takes the value of the side that forgot something on the page, or else the value on the remote.
-
-**Where Kuma says so:** in its output, and as a line in `unsettled.md` of the store. The line names the page, the reason, and a field value that lost. It never repeats a value from a page where something was forgotten.
-`kuma start` says how many lines wait. Claude reads the page, settles it with the owner, and deletes the line.
-
-**Other files:**
-
-- Two new pages under one name become one page with both texts. The page waits when one of them did.
-- Two new sources under one name both stay, and the one that is not on the remote gets the next free name.
-- When both sides changed a kind, the version on the remote stays, and the other is in the history. `.kuma.toml` follows rule 1 for each allowed hash and keeps the stricter level.
-- A secret or hidden characters in the joined files stop the join, as today.
-- Any other broken rule is printed and corrected by a later save. It stops neither the push nor another save.
-
-### What this replaces
-
-The questions with keys, `--this`, `--other` and `--correct`, the stored answers, the reading of trailers, most renaming, and the state in which joined files are not pushed.
-
-### The choice for the owner
-
-Today nothing is pushed while a question waits (D-36), which the owner chose as the stricter way.
-This design pushes at once, with both versions on the page.
-
-| | Push at once (recommended) | Hold the push until it is settled |
-|---|---|---|
-| While it waits | Every copy has both versions and the note | Only one copy knows, and its later saves stay there |
-| What it needs | A line in `unsettled.md` | Keys, stored answers and a held state, as today |
-| The risk | A session can read two lines that disagree before they are settled | A copy that is lost takes its unpushed saves with it |
-
-### What was tried
-
-A prototype of the rules ran on 35 made-up cases, each in both directions, and on random joins that repeat words on several pages.
-It checked that nothing new is lost, that nothing forgotten comes back, that no refused guess becomes a fact, that every clash is named, and that both directions give the same lines.
-
-| Case | Result |
-|---|---|
-| Both add a line | Both stay, in the order of their dates |
-| Yes against no, for a line or an item | It waits again |
-| Yes against other words for the same item | It waits again, with both texts |
-| Yes with other words against no, for a line | The new words stay, and Kuma says so |
-| Both replace the same role | Both new lines stay, and Kuma says so |
-| One settles for the first role, the other for the second | Both stay, and Kuma says so |
-| One side forgets a line, the other moves it or dates it anew | It stays gone, and Kuma says so |
-| One side forgets a line on one page, the other writes the same words on another | The forgotten one is gone, and the new one stays |
-| One side forgets something, the other writes more about it | The new line stays, and Kuma names the page |
-| Both rewrite one paragraph | Both paragraphs stay, and Kuma says so |
-
-The prototype reads simple pages only. It has no nested lists, code blocks, kinds or raw files.
+Built. [Joining saves](../sync.md#joining-saves) states the rules, and D-62 the reasons and the cost.
 
 ## The rules about pages
 
@@ -137,17 +78,14 @@ Each step is one pull request, and Kuma works after each. Claude's instructions 
 
 1. **Git, the disk and the shared helpers get their own parts, and the program gets its folders.** Nothing changes for a user. No part depends on itself through another part after it.
 2. **One reader for a page and its dated lines**, used by the check and the answers. The kind of a file is found in one place, a dated line is taken apart in one place, and the part of `check/words.rs` that reads markdown moves to `page`.
-3. **The join and the publishing are replaced.** Two reviewers look at this step.
+3. **The join and the publishing are replaced.**
 4. **The check and the answers work on `Files`.** The rules above go or change.
 5. **Claude's instructions become shorter.**
+
+Steps 1 to 3 are built.
 
 The paths per function are measured again after steps 3 and 4. A function with more than 20 paths needs a reason.
 
 ## What it costs
 
-- The join does not say which side said yes and which no. The proposal waits, and Claude asks.
-- Two versions can stand on one page until somebody settles them.
-- When both sides write the same thing in other words, it stands twice, and Kuma does not notice.
-- What one side takes away in the same save period as a "forget this" counts as forgotten. The page is named.
-- `unsettled.md` is a new file in the store, so each machine needs the `kuma` of step 3 before the first join.
 - The move takes five pull requests before the viewer and the release.

@@ -21,16 +21,17 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` formats, checks and commits the named files, then pulls and pushes.
 - `kuma save --loosen` saves a change that loosens the rules for secrets; without it, `kuma save` and the hook refuse one. Write `--loosen` for `--confirm` in the `ask` line of your Claude Code settings.
 - `kuma --help` shows the commands in groups, and the help of each command holds an example. `docs/commands.md` holds all of it.
-- `kuma save` joins your saves with those on the remote, line by line where both changed one page, and checks the result. A conflict changes and pushes nothing.
-- `kuma sync` prints both versions of what two saves changed differently and what each machine did, and `--this <key>` or `--other <key>` keeps one. Allow `Bash(kuma sync *)` in Claude Code.
-- A new item that has the name of another machine's item gets the next free name. Its raw file and the links to it follow.
-- `kuma sync --correct` brings joined files that break a rule into the store, where Claude corrects them. The save that corrects them pushes.
+- `kuma save` joins your saves with those on the remote, line by line where both changed one page, checks the result and pushes. `kuma sync` does the same without a save. Allow `Bash(kuma sync *)` in Claude Code.
+- When two saves changed one thing, both versions stay on the page, and `unsettled.md` in the store names it. `kuma start` says how many lines wait. Update `kuma` on every machine first.
+- Two new pages with one name become one page. A new source that has the name of another machine's source gets the next free name, and the links to it follow.
+- Joined files that break a rule are pushed and printed, and a later save corrects them. A secret or hidden characters stop the join.
+- `kuma save` is not refused for an old fault in a file that the save leaves alone.
 - `kuma save` records your answers to proposals. It refuses to turn a proposal into a fact, or to delete one, without an answer; "forget this" needs none.
 - `kuma save` asks for your yes to a new fact that Claude inferred or took from outside.
 - `kuma save` asks for your yes before a rejected or replaced item is current again.
 - A dated line takes an address such as `<https://example.com/page>` as its source.
 - `kuma check` refuses a `##` heading that the kind does not declare (K029). Correct the heading, or add the section to the kind.
-- `kuma check` refuses a replaced item that does not name its replacement, and two current versions of one item (K030). Until you correct two current versions, every save is refused.
+- `kuma check` refuses a replaced item that does not name its replacement, and two current versions of one item (K030).
 - `kuma check` refuses an item whose `updated` lies before `created` or `verified` (K031).
 - `kuma check` finds a link on a page that names no file (K032). Correct such links in an existing store; the next save of the page needs it.
 - `kuma save` refuses to delete a file while a page links to it. Update `kuma` on every machine, because an older one can still push such a page.
@@ -49,7 +50,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma new` writes every accented Latin letter plainly in a file name, such as `lukasz-skoda`.
 - `kuma use` refuses a folder without a git repository of its own, and one that `git worktree add` made.
 - `kuma list` refuses a kind or a status that does not exist, and names the ones that do.
-- `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines; until then every save is refused.
+- `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines.
 - A topic page explains its topic in text that links to its sources (K028), and Claude writes it without your answer. A store made earlier needs revision 2 of the kind `concept`, and every machine needs this `kuma` first.
 - A line that is no longer true moves to "Earlier" on the page of a person or a project. A store made earlier needs revision 2 of both kinds.
 - `kuma save` prints the lines beside a new one, and each source that left a topic page.

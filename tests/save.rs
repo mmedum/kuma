@@ -576,27 +576,19 @@ fn save_joins_the_remote_and_keeps_unsaved_edits() {
 }
 
 #[test]
-fn a_conflict_stops_the_pull_and_the_commit_stays_local() {
+fn a_change_on_both_sides_is_joined_and_pushed() {
     let fixture = Fixture::new();
     let clone = fixture.clone("laptop");
     fs::write(clone.join("hot.md"), format!("{CORE}\nFrom the laptop.\n")).unwrap();
     push_from(&clone, "Laptop");
     fixture.write("hot.md", &format!("{CORE}\nFrom the desktop.\n"));
     let (code, _, stderr) = fixture.save(&["hot.md"]);
-    assert_eq!(code, Some(3), "stderr: {stderr}");
-    assert!(
-        stderr.contains("; the changes of both machines to hot.md do not fit together; "),
-        "{stderr}"
-    );
-    assert!(!fixture.store().join(".git/MERGE_HEAD").exists());
-    assert_eq!(
-        git(&fixture.store(), &["log", "-1", "--format=%s"]),
-        "Save hot.md"
-    );
-    assert_eq!(
-        fixture.read("hot.md"),
-        format!("{CORE}\nFrom the desktop.\n")
-    );
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert!(stderr.ends_with(", and pushed\n"), "{stderr}");
+    let text = fixture.read("hot.md");
+    for line in ["From the desktop.", "From the laptop."] {
+        assert_eq!(text.matches(line).count(), 1, "{text}");
+    }
     assert_eq!(fixture.status(), "");
 }
 

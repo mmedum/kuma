@@ -1,15 +1,14 @@
 //! What several commands print: a failure, the result of a check and the state of a sync.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use crate::check::change::Checked;
-use crate::page::files::STORE_FILE;
+use crate::page::files::{STORE_FILE, UNSETTLED};
 use crate::store::folder;
-use crate::sync::pull::Sync;
+use crate::sync::pull::{Pull, Sync};
 
 pub(crate) fn to_stdout(text: fmt::Arguments<'_>) {
     check_write(io::stdout().write_fmt(text), "stdout");
@@ -47,12 +46,6 @@ pub(crate) fn print_checked(checked: &Checked) {
     for line in &checked.look_again {
         println!("{line}");
     }
-    for path in &checked.joined {
-        println!(
-            "{}: the changes of both machines were joined line by line; read the page, and ask the owner when two lines contradict each other",
-            path.display()
-        );
-    }
     for change in &checked.loosened {
         println!(
             "{STORE_FILE}: the change loosens the never rules: {change}; it needs the owner's yes and kuma save --loosen"
@@ -60,28 +53,29 @@ pub(crate) fn print_checked(checked: &Checked) {
     }
 }
 
-pub(crate) fn print_pull(found: &Checked, renamed: &BTreeMap<PathBuf, PathBuf>, sync: &Sync) {
-    print_checked(found);
-    // Until then, the store folder holds the file under its old name.
-    let next = if matches!(sync, Sync::Pushed | Sync::Held) {
-        "read both, and when they are about the same, write everything on one page"
-    } else {
-        "it has that name once the changes of both machines are joined"
-    };
-    for (old, new) in renamed {
+/// Prints what a pull found and what a join leaves for Claude.
+pub(crate) fn print_pull(pull: &Pull) {
+    print_checked(&pull.found);
+    if pull.sync == Sync::Pushed && pull.found.refuses() {
         println!(
-            "{}: another machine saved another file under this name, so the one of this machine gets the name {}; {next}",
-            old.display(),
-            new.display()
+            "the joined files break the rules that the lines above name; correct them with a save"
+        );
+    }
+    for (path, reason) in &pull.notes {
+        println!("{}: {reason}", path.display());
+    }
+    if !pull.notes.is_empty() {
+        println!(
+            "{UNSETTLED} holds these lines; read each page, settle it with the owner, and delete its line"
+        );
+    }
+    for path in &pull.both {
+        println!(
+            "{}: both sides changed this page, and it holds both changes; read it, and ask the owner when two lines contradict each other",
+            path.display()
         );
     }
 }
-
-/// What becomes of changes that need a decision.
-const UNSETTLED: &str = "nothing was pushed, the commits stay local and the store folder did not change; run kuma sync to see and settle it";
-
-/// What becomes of joined files that break a rule, once they are in the store.
-pub(crate) const HELD: &str = "the store holds the joined files of two machines, which need the changes that the lines above name, so nothing was pushed; correct and save them";
 
 pub(crate) fn sync_note(sync: &Sync) -> String {
     match sync {
@@ -96,14 +90,12 @@ pub(crate) fn sync_note(sync: &Sync) -> String {
         Sync::Behind(message) => format!(
             "; every commit is pushed, but this machine lacks the newest changes, because {message}; the next save tries again"
         ),
-        Sync::Unsettled(message) => format!("; {message}; {UNSETTLED}"),
-        Sync::Held => format!("; {HELD}"),
     }
 }
 
 pub(crate) fn sync_code(sync: &Sync) -> ExitCode {
     match sync {
-        Sync::Failed(_) | Sync::Behind(_) | Sync::Unsettled(_) | Sync::Held => ExitCode::from(3),
+        Sync::Failed(_) | Sync::Behind(_) => ExitCode::from(3),
         Sync::Pushed | Sync::Pulled(_) | Sync::UpToDate | Sync::NoRemote => ExitCode::SUCCESS,
     }
 }

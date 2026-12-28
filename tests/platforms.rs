@@ -194,13 +194,18 @@ fn the_saves_of_two_machines_are_joined() {
 
     // The second machine does not have the merge, and changes the same place.
     let saved = save_line(home, &two, "hot.md", "From two.");
-    assert_eq!(saved.status.code(), Some(3), "{saved:?}");
-    assert!(
-        String::from_utf8_lossy(&saved.stderr).contains("both machines to hot.md do not fit"),
-        "{saved:?}"
-    );
+    assert!(saved.status.success(), "{saved:?}");
+    let text = |file: &str| fs::read_to_string(two.join(file)).unwrap();
+    for line in ["From one.", "From two."] {
+        assert_eq!(
+            text("hot.md").matches(line).count(),
+            1,
+            "{}",
+            text("hot.md")
+        );
+    }
     assert_eq!(
-        head(&one),
+        head(&two),
         git(home, home, &["-C", "remote.git", "rev-parse", "main"])
     );
 }

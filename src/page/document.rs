@@ -150,7 +150,7 @@ impl RawFile {
 /// Whether `text`, read from a file, is one that a person can read, and not a coded or packed file.
 /// Old texts, manuals and logs of a terminal hold some control characters, such as the end mark of
 /// DOS, and no text holds the others.
-pub(crate) fn is_plain(text: &str) -> bool {
+fn is_plain(text: &str) -> bool {
     !text
         .chars()
         .any(|c| matches!(c, '\0'..='\u{06}' | '\u{10}'..='\u{19}' | '\u{1C}'..='\u{1F}'))
