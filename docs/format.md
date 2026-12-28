@@ -278,7 +278,7 @@ Claude names what no change shows in options of `kuma save`, and `kuma save` wri
 | A dated line without a mark goes away, gets other words or gets a mark | `--yes` |
 | A dated line without a mark moves to the section for what is no longer true, and the section that it leaves gets no new fact | `--yes` |
 | A `current` item gets another status | `--yes` |
-| A `current` item that is no page, such as a decision or a fact, gets another title, summary or body, or is deleted. An item of a kind without a status counts as `current`, except a history item | `--yes` |
+| A `current` item that is no page, such as a decision or a fact, gets another title, summary or body, or is deleted. An item of a kind without a status counts as `current`, except a history item and a source | `--yes` |
 | The text of a page outside its dated sections and its linked text changes, or a value such as `state` | `--yes` |
 | The raw text or the raw file of a source changes, but not when the source is deleted | `--yes` |
 
