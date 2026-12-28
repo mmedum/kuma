@@ -151,7 +151,8 @@ The command and the check follow these rules:
 
 - Two `SessionStart` hooks run `kuma start core` and `kuma start index`. They have no matcher, so they also run when a session resumes and after a compaction.
 - A hook names the command and its arguments apart, so no shell takes part and the same file works on every system. It stops after 10 seconds, because the first message of the owner waits for it.
-- The skill `memory` holds the rules for looking up, saving, answering proposals, forgetting and wrapping up. Its description is in every session and the rest loads when Claude uses it, so the description names the occasions.
+- The skill `memory` holds the rules for looking up, saving, changing a fact, answering proposals and wrapping up. Its description is in every session and the rest loads when Claude uses it, so the description names the occasions.
+- The folder `references/` of the skill holds one file for each rarer task, such as taking in a file or forgetting something. The skill names the task of each, and Claude reads the file when that task starts (D-64).
 - Claude saves during the session, because a session can end at any time and Claude cannot act after its end. No hook saves anything; the start of a session only brings in saves of other machines (D-48).
 - The plugin sets no permission, because Claude Code gives a plugin no way to set one for a whole session; the README lists the lines that the owner adds.
 - `plugin.json` has no `version`, so that Claude Code takes each commit as an update ([Claude Code, versions and updates](https://code.claude.com/docs/en/plugins/loading#versions-and-updates)).

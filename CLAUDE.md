@@ -54,7 +54,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 - The folders `commands`, `sync`, `check`, `store` and `page` each use only the ones after them in this list (D-60), and only `commands` prints, apart from the help. Check both when you add a `use` line.
 - Keep an item `pub(crate)` or private, unless `src/main.rs` or a file in `tests/` calls it, because the compiler finds unused code only then.
 - [The architecture](docs/architecture.md#the-code) says which file holds which job. Change that table when you add or move a file.
-- `plugin/` is the Claude Code plugin, listed in `.claude-plugin/marketplace.json`. Keep its skill in step with the commands. Check a change with `claude plugin validate plugin` and a real session on a throwaway store.
+- `plugin/` is the Claude Code plugin, listed in `.claude-plugin/marketplace.json`. Keep its skill in step with the commands. Keep `SKILL.md` under 16,000 characters, because Claude Code keeps only the first 5,000 tokens of a skill after a compaction, and put the rules for one rarer task in a file under `references/`. Check a change with `claude plugin validate plugin` and a real session on a throwaway store.
 - Lints live in `Cargo.toml`: `unsafe` is forbidden, `clippy::pedantic` warns, and `unwrap`, `expect`, `dbg!` and `todo!` are denied.
   `clippy.toml` allows `unwrap` and `expect` in test code: `#[test]` functions, `#[cfg(test)]` modules and the files in `tests/`.
 - `rust-toolchain.toml` names the latest stable Rust, on this machine and in CI. A new release can bring a lint that fails code which nobody changed: run `rustup update stable`, and fix the code.

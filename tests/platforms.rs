@@ -451,7 +451,10 @@ fn the_plugin_runs_commands_that_exist() {
     assert_eq!(title("core"), "# Kuma, the owner's memory");
     assert_eq!(title("index"), "# What Kuma holds");
 
-    let skill = read("plugin/skills/memory/SKILL.md");
+    let mut skill = read("plugin/skills/memory/SKILL.md");
+    for file in fs::read_dir(root.join("plugin/skills/memory/references")).unwrap() {
+        skill.push_str(&fs::read_to_string(file.unwrap().path()).unwrap());
+    }
     let found = |pattern: &str| {
         let pattern = regex::Regex::new(pattern).unwrap();
         let found = pattern.captures_iter(&skill);
@@ -461,7 +464,9 @@ fn the_plugin_runs_commands_that_exist() {
     };
     let mut help = String::new();
     let commands = found("`kuma ([a-z]+)");
-    assert!(commands.contains("save"), "{commands:?}");
+    // One command that only the skill itself names, and one that only a file beside it names.
+    assert!(commands.contains("list"), "{commands:?}");
+    assert!(commands.contains("health"), "{commands:?}");
     for command in commands {
         help.push_str(&kuma(home, &[&command, "--help"]).0);
     }

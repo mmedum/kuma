@@ -73,6 +73,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-61 | [A save waits for a slow network, not for a silent one](#d-61-a-save-waits-for-a-slow-network-not-for-a-silent-one) | accepted |
 | D-62 | [A join keeps both versions and pushes at once](#d-62-a-join-keeps-both-versions-and-pushes-at-once) | accepted |
 | D-63 | [A rule stays when something is lost without it](#d-63-a-rule-stays-when-something-is-lost-without-it) | accepted |
+| D-64 | [The skill holds what most sessions need, and a file beside it each rarer task](#d-64-the-skill-holds-what-most-sessions-need-and-a-file-beside-it-each-rarer-task) | accepted |
 
 ## Entries
 
@@ -1006,3 +1007,19 @@ Rejected:
 - A new revision of the kind `concept` without the two keys: each owner would have to update the store for no gain.
 
 Cost: a proposal that stands twice needs two answers, or a `--withdraw`. Lines that come in by a plain `git commit` stay unsorted until the next save of their page.
+
+### D-64: The skill holds what most sessions need, and a file beside it each rarer task
+
+Status: accepted
+
+The skill of the plugin had grown to about 7,000 words, and every session that used Kuma read all of them.
+After a compaction, Claude Code keeps only the first 5,000 tokens of a skill ([Claude Code, skills](https://code.claude.com/docs/en/skills)), so the later rules were gone until Claude loaded it again.
+So `SKILL.md` holds looking up, saving, changing a fact and answering proposals, and stays under that limit.
+Each rarer task, such as taking in a file, a check that is due or "forget this", has its own file in `references/`, and a table at the top of the skill names the task of each.
+
+Rejected:
+
+- One skill per task: the description of each is in every session, and Claude has to choose the right one among them.
+- Shorter wording in one file: the rules for rarer tasks still fill every session.
+
+Cost: Claude reads one more file for a rarer task, and does it wrong when it skips that file.
