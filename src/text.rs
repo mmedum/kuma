@@ -1,0 +1,63 @@
+//! Small helpers for text.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+/// The text of a raw file: UTF-16 when it starts with a byte order mark for it, else UTF-8 with
+/// U+FFFD for bytes that are not.
+pub(crate) fn decode_text(content: &[u8]) -> String {
+    let utf16 = |big_endian: bool| {
+        let units = content[2..].as_chunks::<2>().0.iter().map(|&pair| {
+            if big_endian {
+                u16::from_be_bytes(pair)
+            } else {
+                u16::from_le_bytes(pair)
+            }
+        });
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
+    };
+    match content {
+        [0xFF, 0xFE, ..] => utf16(false),
+        [0xFE, 0xFF, ..] => utf16(true),
+        _ => String::from_utf8_lossy(content).into_owned(),
+    }
+}
+
+/// The bytes as lowercase hex, such as a SHA-256.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        // Writing to a String cannot fail.
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
+}
+
+/// Whether the bytes of a file of an unknown type are text: none is zero, or a byte order mark
+/// says that they are UTF-16.
+pub(crate) fn is_text(content: &[u8]) -> bool {
+    !content.contains(&0) || matches!(content, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..])
+}
+
+pub(crate) fn count(number: usize, one: &str, more: &str) -> String {
+    format!("{number} {}", if number == 1 { one } else { more })
+}
+
+pub(crate) fn named(paths: &[&PathBuf]) -> String {
+    let names: Vec<String> = paths.iter().take(NAMED).map(|path| shown(path)).collect();
+    let names = names.join(", ");
+    if paths.len() > NAMED {
+        format!("{names} and {} more", paths.len() - NAMED)
+    } else {
+        names
+    }
+}
+
+/// The most paths that one line names.
+pub(crate) const NAMED: usize = 10;
+
+/// A path on one line, because a file name can hold a line break.
+pub(crate) fn shown(path: &Path) -> String {
+    path.display().to_string().replace(char::is_control, " ")
+}

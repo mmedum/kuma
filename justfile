@@ -38,7 +38,7 @@ test:
 
 # Write docs/commands.md from the help of the program.
 commands:
-    KUMA_WRITE_DOCS=1 cargo test --bin kuma the_command_page --locked
+    KUMA_WRITE_DOCS=1 cargo test --lib the_command_page --locked
 
 # Build the documentation.
 doc:

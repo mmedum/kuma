@@ -69,18 +69,36 @@ D-55 says why the commands are flat and what an option is called.
 
 ## The code
 
-`src/lib.rs` holds the logic, and `src/main.rs` reads the command line, so the tests call the library directly.
+Kuma is one Rust package.
+`src/main.rs` reads the command line and starts the command, both with the library behind `src/lib.rs`, and `src/cli.rs` holds the commands, their options and their help.
+
+| Folder | Its job |
+|---|---|
+| `src/commands/` | Holds one file per command, and is the only part that prints, apart from the help; `init`, `use` and `path` share `init.rs` |
+| `src/sync/` | Fetches the saves of other machines, joins them and pushes |
+| `src/check/` | Says whether the files are valid, whether a change needs the owner's yes, and what is worth a look |
+| `src/store/` | Finds the store, runs git, locks, commits, and moves the folder to other commits |
+| `src/page/` | Reads a file of the store: its place, fields, text, dated lines and kind. It also holds the default kinds, and reads the text of a web page |
+
+Each folder uses only the ones below it in this table (D-60).
+`src/release.rs` looks for a newer release with the help of `store`, and `src/text.rs` holds small helpers for text.
 
 | Job | Files |
 |---|---|
-| Find, open and create a store | `src/location.rs`; `src/store.rs` finds its files, and `src/defaults.rs` holds the default kinds |
-| Read an item | `src/front_matter.rs` reads the fields, `src/body.rs` the markdown and `src/kinds.rs` the kinds; `src/kind.rs` holds the values that every kind shares |
-| Check a store | `src/check.rs` and `src/rules.rs`; `src/finding.rs` holds the code of each rule, `src/linked.rs` checks the links of a topic page, `src/hidden.rs` finds hidden characters, and `src/never.rs` finds secrets with `src/betterleaks.rs` |
-| Save | `src/save.rs`, with the pre-commit hook of the store; `src/answers.rs` checks the answers that a save names, and `src/words.rs` finds the words of the facts outside the dated lines |
-| Join saves | `src/pull.rs` holds the pull, the push and the undo of a move; `src/join.rs` joins a page line by line, `src/settle.rs` holds the questions and their answers, `src/rename.rs` gives a new file another name, `src/marks.rs` holds the rules for proposals, and `src/record.rs` reads the answers in the commits |
-| Create and list items | `src/items.rs`; `src/web_page.rs` reads the text of a web page |
-| Show what the store holds | `src/links.rs` computes `kuma links`, and `src/health.rs` finds what `kuma health` prints |
-| Start a session | `src/start.rs` writes the text, `src/refresh.rs` looks for new saves before it, and `src/release.rs` looks for a newer release |
+| Find, open and create a store | `store/location.rs`; `store/setup.rs` prepares its git repository, `page/files.rs` finds its files, and `page/defaults.rs` holds the default kinds |
+| Read an item | `page/document.rs` reads a file once; `page/front_matter.rs` reads the fields, `page/body.rs` the markdown and `page/kinds.rs` the kinds, and `page/kind.rs` holds the values that every kind shares |
+| Check a store | `check.rs` and `check/rules.rs`; `page/finding.rs` holds the code of each rule, `check/linked.rs` checks the links of a topic page, `page/hidden.rs` finds hidden characters, and `check/never.rs` finds secrets with `check/betterleaks.rs` |
+| Save | `commands/save.rs`, also for the pre-commit hook of the store; `check/change.rs` holds what the checks say about a change, `check/answers.rs` checks the answers that a save names, and `check/words.rs` reads the text outside the dated lines and finds the words of the facts in it |
+| Join saves | `sync/pull.rs` holds the pull and the push; `sync/join.rs` joins a page line by line, `sync/settle.rs` holds the questions and their answers, `sync/rename.rs` gives a new file another name, `sync/marks.rs` holds the rules for proposals, and `sync/record.rs` reads the answers in the commits |
+| Look for what is worth a look | `check/health.rs` |
+| Create an item | `commands/new.rs`; `page/web_page.rs` reads the text of a web page |
+| Print the lines of items | `commands/items.rs`, which `list`, `links`, `start` and `new` share |
+| Print what several commands say | `commands/output.rs` |
+| Start a session | `commands/start.rs` writes the text, and `sync/refresh.rs` looks for new saves before it |
+| Work with git and the folder | `store/git.rs` runs git and reads commits, `store/lock.rs` holds the locks, `store/snapshot.rs` copies the files of a commit for the checks, `store/commit.rs` makes a commit, and `store/folder.rs` moves the folder to other commits and undoes a move that stopped |
+| Run other programs | `check/rumdl.rs` and `check/betterleaks.rs`; `store/unattended.rs` runs a command with a time limit |
+
+The paths in this table start at `src/`.
 
 `build.rs` puts the commit into the version.
 
@@ -154,7 +172,7 @@ Two checks guard a save (D-16).
 - `rumdl check` is the gate, because `rumdl fmt` exits 0 with findings left.
 - `kuma` calls the `rumdl` command and not its Rust library, because rumdl's stability policy covers the command only. It passes `--no-code-block-tools`, because the `.rumdl.toml` of a store can name commands for rumdl to run, and it sets the output format, because `kuma` reads the findings from the output.
 - `rumdl` reads no symlink, and no file in a folder that is a symlink, because `rumdl fmt` would rewrite a file outside the store.
-- Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/finding.rs`.
+- Each rule of `kuma check` has a code, such as `K003`. A code never changes meaning. The codes are defined in `src/page/finding.rs`.
 - Paths in fields, two current versions of one item, the sources of dated lines, the links of linked text and the links between source items and raw files are checked in the whole store, because a change to one file breaks them in files that did not change. A save also checks the links on every page to a file that it deletes, and a pull those to a file that either machine deleted. Any other dead link on a page that did not change stops no save, except in linked text and in the notes of a source, and `kuma check` reports it. The other rules run on the changed files, with two exceptions. A save that changes a kind file checks every item of that kind. A save that changes the never rules checks the whole store.
 - A page holds at most 500 lines and 40,000 characters, and the core at most 200 lines (D-17).
 - A page past the limit gets a K012 finding, which asks for its oldest lines to move to a history item. Claude makes that item and moves the lines, and `kuma save` checks that no line is lost (D-28).

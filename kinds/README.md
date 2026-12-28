@@ -1,6 +1,6 @@
 # Default kinds
 
-`kuma init` copies these kinds into `kinds/` of a new store, and `src/defaults.rs` embeds them.
+`kuma init` copies these kinds into `kinds/` of a new store, and `src/page/defaults.rs` embeds them.
 A kind is two files: `<kind>.toml`, the definition, and `<kind>.md`, the template of a new item.
 The name of the files is the name of the kind and the value of `type` in its items.
 
@@ -9,7 +9,7 @@ A copy in a store is the owner's file. kuma never changes it.
 
 ## Revisions
 
-A change to a default raises its revision in the `.toml` file and in `src/defaults.rs`, so that `kuma kinds` can name an older copy.
+A change to a default raises its revision in the `.toml` file and in `src/page/defaults.rs`, so that `kuma kinds` can name an older copy.
 
 ## The definition
 

@@ -1,32 +1,13 @@
 //! The library behind the `kuma` command.
+//!
+//! The folders `commands`, `sync`, `check`, `store` and `page` each use only the ones that stand
+//! after them in this list (D-60).
 
-pub mod answers;
-pub mod betterleaks;
-pub mod body;
 pub mod check;
-pub mod defaults;
-pub mod finding;
-pub mod front_matter;
-pub mod health;
-mod hidden;
-pub mod items;
-pub mod join;
-pub mod kind;
-pub mod kinds;
-mod linked;
-pub mod links;
-pub mod location;
-pub mod marks;
-pub mod never;
-pub mod pull;
-mod record;
-pub mod refresh;
-pub mod release;
-mod rename;
-pub mod rules;
-pub mod save;
-pub mod settle;
-pub mod start;
+pub mod cli;
+pub mod commands;
+pub mod page;
+mod release;
 pub mod store;
-mod web_page;
-mod words;
+mod sync;
+mod text;
