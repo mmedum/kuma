@@ -179,7 +179,7 @@ A dated line has one form everywhere, with the date first:
 - YYYY-MM-DD | text | source | claimed
 ```
 
-- `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|` (D-22).
+- `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|`, also two together as in `a || b`, but neither starts nor ends with one (D-22).
 - The source is one of four things: `owner`, `claude`, the path of a file that the store holds, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line names the path of that item.
 - The mark is `proposed`, `set-aside` or `claimed`. A save that removes one of the first two marks needs the owner's answer, unless the line keeps its words and gets another mark, named with `--yes`, `--no` or `--withdraw`; see [What a commit records](#what-a-commit-records).
 - `claimed` means that the source says so (D-42). That source is a file in `sources/`, an address or a topic page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
@@ -278,7 +278,7 @@ Claude names what no change shows in options of `kuma save`, and `kuma save` wri
 | A dated line without a mark goes away, gets other words or gets a mark | `--yes` |
 | A dated line without a mark moves to the section for what is no longer true, and the section that it leaves gets no new fact | `--yes` |
 | A `current` item gets another status | `--yes` |
-| A `current` item that is no page, such as a decision or a fact, gets another title, summary or body, or is deleted | `--yes` |
+| A `current` item that is no page, such as a decision or a fact, gets another title, summary or body, or is deleted. An item of a kind without a status counts as `current`, except a history item | `--yes` |
 | The text of a page outside its dated sections and its linked text changes, or a value such as `state` | `--yes` |
 | The raw text or the raw file of a source changes, but not when the source is deleted | `--yes` |
 

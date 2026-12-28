@@ -191,7 +191,13 @@ pub(crate) fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Create
     if kind.verified && origin == Origin::Owner {
         values.push(("verified".to_owned(), request.today.to_owned()));
     }
+    let mut given = BTreeSet::new();
     for (key, value) in request.fields {
+        if !given.insert(key) {
+            return Err(NewError::Field(format!(
+                "`{key}` is given twice; write a list as one value, such as `--field '{key}=[a, b]'`"
+            )));
+        }
         if SET_BY_NEW.contains(&key.as_str()) {
             return Err(NewError::Field(format!(
                 "`kuma new` sets `{key}` itself; give the title, summary and origin as options"

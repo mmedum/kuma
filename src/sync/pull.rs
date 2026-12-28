@@ -18,6 +18,7 @@ use crate::store::git::{
     upstream,
 };
 use crate::store::snapshot::Snapshot;
+use crate::store::unattended::over_network;
 use crate::sync::join::Side;
 use crate::sync::marks;
 use crate::sync::rename;
@@ -130,7 +131,7 @@ fn join(
     pull: &mut Pull,
 ) -> Result<Sync, Stop> {
     let (found, questions) = (&mut pull.found, &mut pull.questions);
-    git_ok(store, ["fetch", "--quiet"])
+    over_network(store, "fetch", &["--quiet"])
         .map_err(|error| Stop::Retry(format!("the pull failed: {error}")))?;
     let branch = branch(store)?;
     let this = commit_id(store, "HEAD")?;
@@ -154,17 +155,18 @@ fn join(
         push(store, &branch, &this)?;
         return Ok(Sync::Pushed);
     }
-    if ancestor == this {
-        move_to(store, begun, &branch, &this, &other)?;
-        return Ok(Sync::Pulled(look_at_pulled(store, &this, &other, found)));
-    }
     let mut sides = Sides {
         ancestor,
         this: this.clone(),
         other,
     };
-    refuse_clashes(store, &changed(store, &sides.ancestor, &sides.other)?)?;
     refuse_other_format(store, &sides)?;
+    if sides.ancestor == this {
+        move_to(store, begun, &branch, &this, &sides.other)?;
+        let remark = look_at_pulled(store, &this, &sides.other, found);
+        return Ok(Sync::Pulled(remark));
+    }
+    refuse_clashes(store, &changed(store, &sides.ancestor, &sides.other)?)?;
     pull.renamed = rename::free(store, &mut sides)?;
     let (tree, files) = merge(store, &sides)?;
     let merged = (tree.as_str(), &files);
@@ -320,16 +322,13 @@ pub(crate) fn held(store: &Path, other: &str, this: &str) -> Result<BTreeSet<Pat
 /// commit that this one does not.
 fn push(store: &Path, branch: &str, commit: &str) -> Result<(), Stop> {
     let (remote, name) = upstream(store, branch)?;
-    git_ok(
-        store,
-        ["push", "--quiet", &remote, &format!("{commit}:{name}")],
-    )
-    .map(|_| ())
-    .map_err(|error| Stop::Retry(format!("the push failed: {error}")))
+    let target = format!("{commit}:{name}");
+    over_network(store, "push", &["--quiet", &remote, &target])
+        .map_err(|error| Stop::Retry(format!("the push failed: {error}")))
 }
 
-/// Stops when another version of the store format is on one side, because one program cannot check
-/// the joined files of both.
+/// Stops when another version of the store format is on one side, because one program cannot read
+/// both.
 pub(crate) fn refuse_other_format(store: &Path, sides: &Sides) -> Result<(), Stop> {
     let format = |commit: &str| -> Result<Option<i64>, Error> {
         let files = git::files_at(store, commit, |path| path == Path::new(STORE_FILE))?;

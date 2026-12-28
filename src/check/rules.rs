@@ -638,9 +638,6 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
     }
     let write = Some(format!("write the line as {expected}"));
     let claimed = parts.last() == Some(&"claimed");
-    if parts.iter().any(|part| part.is_empty()) {
-        return write;
-    }
     if parts.len() > 3 && parts.last().is_some_and(|last| MARKS.contains(last)) {
         parts.pop();
     }
@@ -661,6 +658,11 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
     } else {
         None
     };
+    // Only inside the text can two `|` stand together, as in `a || b`.
+    let text = &middle[usize::from(state.is_some())..];
+    if [text.first(), text.last()].contains(&Some(&"")) {
+        return write;
+    }
     let valid = match (form, state) {
         (LineForm::Commitment, Some(Ok(_))) | (LineForm::Plain | LineForm::Either, None) => true,
         (LineForm::Either, Some(Ok(state))) => state != CommitmentState::Open,
@@ -1149,8 +1151,9 @@ pub(crate) fn missing_links(
             .is_some_and(|kind| document::is_linked(kind, &link.section))
     };
     let is_missing = |target: &PathBuf| {
-        // A link can name a folder of the store.
-        !index.files.iter().any(|file| file.starts_with(target))
+        // A link can name a folder of the store, and its files come next in the order of paths.
+        let next = index.files.range::<PathBuf, _>(target..).next();
+        !next.is_some_and(|file| file.starts_with(target))
             && selected.is_none_or(|paths| paths.iter().any(|path| path.starts_with(target)))
     };
     body.links
@@ -1231,7 +1234,20 @@ mod tests {
     use super::{LineForm, dated_line_error};
 
     /// Lines with their form and whether they are valid, from "Dated lines" in docs/format.md.
-    const DATED_LINES: [(&str, LineForm, bool); 53] = [
+    const DATED_LINES: [(&str, LineForm, bool); 58] = [
+        ("- 2026-12-01 | a || b | owner", LineForm::Plain, true),
+        (
+            "- 2026-12-01 | open | run a || b | owner | proposed",
+            LineForm::Commitment,
+            true,
+        ),
+        ("- 2026-12-01 | | a | owner", LineForm::Plain, false),
+        ("- 2026-12-01 | a | | owner", LineForm::Plain, false),
+        (
+            "- 2026-12-01 | open | | a | owner",
+            LineForm::Commitment,
+            false,
+        ),
         (
             "- 2026-12-01 | x | <https://a.example/b>",
             LineForm::Plain,

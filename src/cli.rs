@@ -117,7 +117,7 @@ Examples:
         /// Who supplied it: owner, claude or external.
         #[arg(long)]
         origin: String,
-        /// A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat.
+        /// A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`.
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
         /// The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.

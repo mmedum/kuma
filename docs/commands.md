@@ -183,7 +183,7 @@ kuma new [OPTIONS] --title <TITLE> --summary <SUMMARY> --origin <ORIGIN> <KIND>
 - `--title <TITLE>`: The title.
 - `--summary <SUMMARY>`: One line that names what is inside.
 - `--origin <ORIGIN>`: Who supplied it: owner, claude or external.
-- `--field <KEY=VALUE>`: A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat.
+- `--field <KEY=VALUE>`: A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`.
 - `--name <NAME>`: The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
 - `--file <PATH>`: A file that a source keeps unchanged. kuma copies it beside the item and fills `file` and `sha256`. A markdown file is kept as `.txt`.
 - `--web-page <PATH>`: An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`, and does not go together with `--file`.

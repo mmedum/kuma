@@ -12,7 +12,7 @@ use crate::check::health;
 use crate::check::rumdl::{linted, rumdl};
 use crate::commands::from_store_root;
 use crate::commands::output::{fail, name_undone, print_checked, print_pull, sync_code, sync_note};
-use crate::page::files::{self, normalize, real_path};
+use crate::page::files::{self, normalize};
 use crate::page::finding::{Finding, Rule};
 use crate::store::commit::{make_commit, move_with_index, tidy};
 use crate::store::folder::{self, begin};
@@ -230,16 +230,9 @@ pub(crate) fn pre_commit(store: &Path, loosen: bool) -> Result<Checked, Error> {
 
 /// The path given to a save as a path from `root`, the store root.
 fn relative(root: &Path, path: &Path) -> Result<PathBuf, Error> {
-    let full = normalize(&root.join(path));
-    // The store can be named by a symlink, and the file by its real path.
-    let real = real_path(root);
-    let Ok(relative) = full
-        .strip_prefix(root)
-        .or_else(|_| full.strip_prefix(&real))
-    else {
+    let Some(relative) = files::from_root(root, path) else {
         return Err(Error::BadPath(path.to_path_buf(), "is outside the store"));
     };
-    let relative = files::portable(relative);
     // A line break in a name would write a line of its own into the commit message.
     if relative.to_string_lossy().contains(char::is_control) {
         let shown = relative.to_string_lossy().replace(char::is_control, " ");

@@ -19,6 +19,7 @@ Claude commits and pushes in the store by itself.
 | The joined files break a rule | `kuma sync --correct`: move the store folder to them without a push, and the save that corrects them pushes (D-51) |
 
 - When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
+- The fetch and the push of a save ask for no password, as at the start of a session. They have no time limit, so a large save gets through a slow network. They give up on a connection that brings nothing for a minute (D-61). An ssh command of the owner keeps its own options.
 - A save with nothing to do pulls only when the last fetch or push left the store and its remote apart, so it needs no network otherwise.
 - Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs.
 - A session saves only the files that it changed itself, and a lock lets one save or pull run at a time.
@@ -37,13 +38,14 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 1. `kuma` undoes a move that stopped halfway; see [A crash](#a-crash). A save does this before it commits.
 2. It fetches. When only this side has new commits, it pushes them.
 3. It stops when the other side changed a file that holds an edit that no save took, or added a file where one lies that git ignores, and names the file.
-4. When only the other side has new commits, it moves the store folder and the branch there. Then it runs the never rules on the files that changed and prints what they find.
-5. When both sides have new commits, it stops when their `store_format` differs. Otherwise it gives [a new file whose name is taken](#two-new-files-with-one-name) another one, merges both sides in memory, and joins the files in which git finds a conflict; see [Joining a page](#joining-a-page).
-6. It checks every file that differs from either side with the checks of a save, and [the proposals and answers](#proposals-in-a-merge). It formats nothing.
-7. It makes a merge commit with this side as the first parent, and pushes it.
-8. It repeats step 3 for the files that change, and moves the store folder and the branch to the merge.
+4. It stops when the `store_format` of the two sides differs, because this `kuma` cannot read another one.
+5. When only the other side has new commits, it moves the store folder and the branch there. Then it runs the never rules on the files that changed and prints what they find.
+6. When both sides have new commits, it gives [a new file whose name is taken](#two-new-files-with-one-name) another one, merges both sides in memory, and joins the files in which git finds a conflict; see [Joining a page](#joining-a-page).
+7. It checks every file that differs from either side with the checks of a save, and [the proposals and answers](#proposals-in-a-merge). It formats nothing.
+8. It makes a merge commit with this side as the first parent, and pushes it.
+9. It repeats step 3 for the files that change, and moves the store folder and the branch to the merge.
 
-- A question in step 5 or an error in step 6 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until `kuma sync` has an answer to each question, or until a save corrects the error; see [Correcting joined files](#correcting-joined-files). What `kuma` cannot settle is in [the plan](plans/2026-12-22-merge-two-machines.md).
+- A question in step 6 or an error in step 7 changes nothing in the store folder and pushes nothing. The message names the files. The saves stay on this machine until `kuma sync` has an answer to each question, or until a save corrects the error; see [Correcting joined files](#correcting-joined-files). What `kuma` cannot settle is in [the plan](plans/2026-12-22-merge-two-machines.md).
 - A rejected push stops the pull, and `kuma` does not try again by itself.
 - After the push, this machine can stay behind: when a file is edited during the push, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
 - Edits outside the files that change stay as they are, staged or not. Nothing is stashed.

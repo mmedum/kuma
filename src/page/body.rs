@@ -162,7 +162,12 @@ pub(crate) fn read(text: &str, start: usize) -> Body {
                 }
             }
             Event::Start(ref tag @ (Tag::Link { .. } | Tag::Image { .. })) => {
-                let (form, target) = link_of(tag);
+                let (mut form, mut target) = link_of(tag);
+                if form == LinkForm::DoubleBracket
+                    && let Some(address) = address_after(&body[range.end..])
+                {
+                    (form, target) = (LinkForm::Markdown, address.to_owned());
+                }
                 result.links.push(Link {
                     line,
                     section: section.clone(),
@@ -291,6 +296,13 @@ pub(crate) fn link_of(tag: &Tag<'_>) -> (LinkForm, String) {
         Tag::Link { dest_url, .. } => (LinkForm::Markdown, dest_url.to_string()),
         _ => (LinkForm::Markdown, String::new()),
     }
+}
+
+/// The web address in round brackets at the start of `rest`, as after `[[1]]` in a text with
+/// numbered sources.
+fn address_after(rest: &str) -> Option<&str> {
+    let address = rest.strip_prefix('(')?.split([')', ' ', '\n']).next()?;
+    address.contains("://").then_some(address)
 }
 
 /// What a block that starts with `tag` is, for a message, if the rules count it.

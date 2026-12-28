@@ -34,7 +34,7 @@ use std::process::ExitCode;
 use crate::check::answers::{Answer, Notes};
 use crate::cli::{Cli, Command};
 use crate::commands::new::Handed;
-use crate::page::files::{self, normalize};
+use crate::page::files;
 use crate::page::kind::is_date;
 use crate::store::location::Env;
 
@@ -126,10 +126,7 @@ fn today() -> Result<String, String> {
 
 /// `path`, read from the store root, as a plain path from there.
 fn from_store_root(store: &Path, path: &Path) -> Result<PathBuf, String> {
-    let root = normalize(store);
-    let full = normalize(&root.join(path));
-    match full.strip_prefix(&root) {
-        Ok(relative) if !relative.as_os_str().is_empty() => Ok(files::portable(relative)),
-        _ => Err(format!("{} names no item of the store", path.display())),
-    }
+    files::from_root(store, path)
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .ok_or_else(|| format!("{} names no item of the store", path.display()))
 }

@@ -751,7 +751,12 @@ fn new_refuses_an_item_that_breaks_a_rule_and_keeps_no_file() {
 #[test]
 fn new_refuses_a_kind_or_a_field_that_it_cannot_use() {
     let store = Store::new();
-    let cases: [(&str, &[&str], &str); 4] = [
+    let cases: [(&str, &[&str], &str); 5] = [
+        (
+            "person",
+            &["--field", "aliases=[Al]", "--field", "aliases=[Bo]"],
+            "`aliases` is given twice",
+        ),
         ("recipe", &[], "the store has no kind `recipe`"),
         ("history", &[], "`kuma new` makes no history item"),
         (
@@ -1556,6 +1561,26 @@ fn links_prints_the_relations_of_an_item_in_both_directions() {
         let (code, stdout, stderr) = store.kuma(&["links", path]);
         assert_eq!((code, stdout.as_str()), (Some(2), ""), "{path}: {stderr}");
     }
+}
+
+#[test]
+fn links_takes_the_real_path_in_a_store_behind_a_symlink() {
+    let store = linked_store();
+    let link = store.root().with_file_name("link");
+    std::os::unix::fs::symlink(store.root(), &link).unwrap();
+    let real = fs::canonicalize(store.root()).unwrap();
+    let path = real.join("people/jane-doe.md");
+    let (code, stdout, stderr) = store.kuma(&[
+        "--store",
+        link.to_str().unwrap(),
+        "links",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "in\t## People\tprojects/shed.md\tproject\tcurrent\tShed\n"
+    );
 }
 
 #[test]

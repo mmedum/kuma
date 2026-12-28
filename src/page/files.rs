@@ -161,6 +161,18 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// `path`, read from the store root, as a plain path from there, which is empty for the root itself.
+/// `None` when it lies outside the store.
+pub(crate) fn from_root(store: &Path, path: &Path) -> Option<PathBuf> {
+    let root = normalize(store);
+    let full = normalize(&root.join(path));
+    // The store can be named by a symlink, and the file by its real path.
+    let relative = full
+        .strip_prefix(&root)
+        .or_else(|_| full.strip_prefix(real_path(&root)));
+    relative.ok().map(portable)
+}
+
 /// The `store_format` that the text of a `.kuma.toml` names, if it can be read.
 pub(crate) fn format_of(text: &str) -> Option<i64> {
     text.parse::<toml::Table>()
