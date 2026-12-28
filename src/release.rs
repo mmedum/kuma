@@ -6,11 +6,11 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use crate::git::{self, Error};
-use crate::unattended;
+use crate::store::git::{self, Error};
+use crate::store::unattended;
 
 /// The version with the commit that the program is built from, when the build knew it.
-pub const VERSION: &str = env!("KUMA_VERSION");
+pub(crate) const VERSION: &str = env!("KUMA_VERSION");
 
 /// Where the releases are. Each one is a tag such as `v0.2.0`.
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -27,7 +27,7 @@ const NOTE: &str = "kuma/release";
 
 /// The number of a release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Release(u64, u64, u64);
+pub(crate) struct Release(u64, u64, u64);
 
 impl fmt::Display for Release {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -49,7 +49,7 @@ impl Release {
     }
 
     /// What brings this release to a machine.
-    pub fn update(self) -> String {
+    pub(crate) fn update(self) -> String {
         format!(
             "`cargo install --git {REPOSITORY} --tag v{self} --locked`, or put the program from {REPOSITORY}/releases/tag/v{self} in the place of the old one when it came as a download, then `claude plugin marketplace update kuma` and `claude plugin update kuma@kuma`"
         )
@@ -57,13 +57,13 @@ impl Release {
 }
 
 /// The newest release, when it is newer than this program.
-pub fn newer() -> Result<Option<Release>, Error> {
+pub(crate) fn newer() -> Result<Option<Release>, Error> {
     Ok(look(ASKED_LIMIT)?.filter(|release| is_newer(*release)))
 }
 
 /// One line for the start of a session when a newer release exists. It looks at most once a day, and
 /// a look that fails says nothing, because the session loses nothing by it.
-pub fn note(store: &Path, today: &str) -> Option<String> {
+pub(crate) fn note(store: &Path, today: &str) -> Option<String> {
     let path = git::git_dir(store).ok()?.join(NOTE);
     let text = fs::read_to_string(&path).unwrap_or_default();
     let (day, known) = text.split_once('\n').unwrap_or_default();

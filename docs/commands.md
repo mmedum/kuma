@@ -1,7 +1,7 @@
 # Commands
 
 This page holds the help of every `kuma` command.
-`just commands` writes it from `src/main.rs`, so change the text there.
+`just commands` writes it from `src/cli.rs`, so change the text there.
 
 Stores information as markdown files in git, and finds it again.
 You talk to Claude, and Claude runs most of the commands.

@@ -23,22 +23,22 @@ The number of lines is no goal, and this work brings no new feature.
 
 ## The model
 
-| Layer | What it holds |
+| Folder | What it holds when the steps are done |
 |---|---|
-| 5. Commands | One file per command, such as `save`, `sync`, `new`, `list`, `health` and `start`, and the hook of the store. Each reads, decides and writes, in that order. |
-| 4. Publish | The one way in which a store changes: fetch, join, commit, push, and move the folder. `save`, `sync` and `start` use it. |
-| 3. Decisions | `check`: is this store valid? `answers`: which changes need the owner's yes? `join`: what do two versions make together? `hints`: what is worth a look? |
-| 2. Pages | `page`: a file as its fields, sections, paragraphs and dated lines. `kinds`: what a page of a kind holds. `web_page`: the text of a web page. |
-| 2. Outside | `git`, `disk`, `rumdl`, `betterleaks` and the network, with the locks and the undo of a stopped move. It knows nothing about pages. |
-| 1. Files | A store in memory, and the names of its paths. |
+| `commands` | One file per command, such as `save`, `sync`, `new`, `list`, `health` and `start`, and the hook of the store. Each reads, decides and writes, in that order, and only these files print. |
+| `sync` | How saves reach the remote and come from there: fetch, join and push. The join makes one text from two versions and touches no git. |
+| `check` | Is this store valid, and which changes need the owner's yes? |
+| `store` | Finds the store, runs git, locks, commits, and moves the folder, with the undo of a stopped move. |
+| `page` | A file as its fields, sections, paragraphs and dated lines, and what a page of a kind holds. |
 
-A part uses only lower layers. Pages and Outside do not use each other, and Decisions do not use Outside.
-One test reads the `use` lines of the program and fails when a part breaks this.
+A folder uses only the ones below it in this table. The reviewer of a change checks that.
+`src/main.rs` makes one call into the library, and `src/cli.rs` holds the commands, their options and their help.
+Kuma stays one package, because no other program uses its code.
 
 - **`Files`** holds an entry per path: the text of a page, the size and SHA-256 of a raw file with its text if it has one, or "no regular file". It never holds the bytes of a large file. Git, the disk and a test can each make one.
 - **`Page`** is a file that was read once. A dated line in it is a value with its date, state, text, source and mark.
 
-Decisions open no file and start no program. The two outside checkers run beside them:
+After step 4, the check, the answers and the join open no file and start no program. The two outside checkers run beside them:
 
 1. `check` and `answers` return their findings.
 2. `rumdl` gets a folder with the pages, and `betterleaks` gets the texts and the findings.
@@ -124,9 +124,9 @@ A rule stays when it protects a fact, keeps the store readable, or guards agains
 
 ## How it is tested
 
-- **Pages and decisions:** a table of small texts per rule, each with its expected result. No git, no folder.
+- **Pages, checks and answers:** a table of small texts per rule, each with its expected result. No git, no folder.
 - **Join:** the cases above, and random joins with a fixed seed.
-- **Outside:** one test per call that Kuma depends on, against the real program.
+- **Git and the other programs:** one test per call that Kuma depends on, against the real program.
 - **Commands:** a few whole stories with git: save, proposal, yes, no, forget, move, a join, and a save that is killed.
 
 A test that goes through git stays until a small one checks the same behavior. Each is named in its pull request.
@@ -135,9 +135,9 @@ A test that goes through git stays until a small one checks the same behavior. E
 
 Each step is one pull request, and Kuma works after each. Claude's instructions and the docs change together with the behavior.
 
-1. **Git, the disk and the shared helpers get their own parts.** Nothing changes for a user. No part depends on itself through another part after it.
+1. **Git, the disk and the shared helpers get their own parts, and the program gets its folders.** Nothing changes for a user. No part depends on itself through another part after it.
 2. **One reader for a page and its dated lines**, used by the check and the answers.
-3. **The join and the publishing are replaced.** The test for the layers comes in. Two reviewers look at this step.
+3. **The join and the publishing are replaced.** Two reviewers look at this step.
 4. **The check and the answers work on `Files`.** The rules above go or change.
 5. **Claude's instructions become shorter.**
 

@@ -1,5 +1,14 @@
 //! `kuma check`: runs every rule on the store.
 
+pub(crate) mod answers;
+pub(crate) mod betterleaks;
+pub(crate) mod change;
+pub(crate) mod linked;
+pub(crate) mod never;
+pub mod rules;
+pub(crate) mod rumdl;
+pub(crate) mod words;
+
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
@@ -9,15 +18,11 @@ use std::rc::Rc;
 
 use sha2::{Digest, Sha256};
 
-use crate::betterleaks;
-use crate::document::{self, Document, Index, RawFile};
-use crate::finding::{Finding, Severity};
-use crate::hidden;
-use crate::kinds::{self, KindFile, Kinds};
-use crate::linked;
-use crate::never;
-use crate::rules;
-use crate::store::{self, STORE_FILE, normalize};
+use crate::page::document::{self, Document, Index, RawFile};
+use crate::page::files::{self, STORE_FILE, normalize};
+use crate::page::finding::{Finding, Severity};
+use crate::page::hidden;
+use crate::page::kinds::{self, KindFile, Kinds};
 use crate::text::{self, decode_text, hex};
 
 /// The result of a check.
@@ -111,7 +116,7 @@ fn run_with(
         Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
     let (documents, raws) = read_files(store_dir, files, &kinds, &kind_names)?;
     let mut index = index(&documents, &raws, &kinds);
-    for list in [store::files, store::hidden_files] {
+    for list in [files::files, files::hidden_files] {
         let files = list(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
         index.files.extend(files);
     }
@@ -201,7 +206,7 @@ fn hidden_texts(
     is_selected: impl Fn(&PathBuf) -> bool,
 ) -> Result<Vec<(PathBuf, String)>, Error> {
     let mut texts = Vec::new();
-    let all = store::hidden_files(store_dir)
+    let all = files::hidden_files(store_dir)
         .map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
     for path in all.into_iter().filter(is_selected) {
         let full = store_dir.join(&path);
@@ -210,7 +215,7 @@ fn hidden_texts(
         let content = match read {
             Ok(Some(content)) => content,
             Ok(None) => continue,
-            Err(error) if store::is_out_of_reach(&error) => continue,
+            Err(error) if files::is_out_of_reach(&error) => continue,
             Err(error) => return Err(Error::Io(full, error)),
         };
         if text::is_text(&content) {
@@ -232,7 +237,7 @@ fn read_files(
     for path in files {
         let full = store_dir.join(&path);
         let io_error = |error| Error::Io(full.clone(), error);
-        if store::is_markdown(&path) {
+        if files::is_markdown(&path) {
             let (text, utf8) = match String::from_utf8(fs::read(&full).map_err(io_error)?) {
                 Ok(text) => (text, true),
                 Err(error) => (
@@ -240,9 +245,9 @@ fn read_files(
                     false,
                 ),
             };
-            let place = store::place(&path, kinds);
+            let place = files::place(&path, kinds);
             let kind = match place {
-                store::Place::Item(position) => kinds.kinds.get(position).cloned(),
+                files::Place::Item(position) => kinds.kinds.get(position).cloned(),
                 _ => None,
             };
             documents.push(Document::new(
@@ -266,7 +271,7 @@ fn read_files(
                 (None, None)
             };
             raws.push(RawFile {
-                in_sources: store::is_raw_place(&path),
+                in_sources: files::is_raw_place(&path),
                 path,
                 bytes,
                 sha256,
@@ -280,7 +285,7 @@ fn read_files(
 /// The files of the store in three groups: the files to check, the kind files with their
 /// bytes, and the symlinks and special files, which are reported and never read.
 fn sort_files(store_dir: &Path) -> Result<Sorted, Error> {
-    let all = store::files(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
+    let all = files::files(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
     let mut files = Vec::new();
     let mut kind_files = Vec::new();
     let mut not_files = Vec::new();
@@ -291,7 +296,7 @@ fn sort_files(store_dir: &Path) -> Result<Sorted, Error> {
         // could follow a link out of the store or wait forever.
         if !fs::symlink_metadata(&full).map_err(io_error)?.is_file() {
             not_files.push(path);
-        } else if store::is_kind_file(&path) {
+        } else if files::is_kind_file(&path) {
             let bytes = fs::read(&full).map_err(io_error)?;
             kind_files.push((path, bytes));
         } else {
@@ -369,9 +374,9 @@ pub fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
 
 /// Reads the kinds of the store at `store_dir` from the disk.
 pub fn load_kinds(store_dir: &Path) -> Result<Kinds, Error> {
-    let all = store::files(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
+    let all = files::files(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
     let mut kind_files = Vec::new();
-    for path in all.into_iter().filter(|path| store::is_kind_file(path)) {
+    for path in all.into_iter().filter(|path| files::is_kind_file(path)) {
         let full = store_dir.join(&path);
         let io_error = |error| Error::Io(full.clone(), error);
         if fs::symlink_metadata(&full).map_err(io_error)?.is_file() {
@@ -391,11 +396,11 @@ fn with_items_of_kinds(
 ) -> Vec<PathBuf> {
     let mut paths = selected.to_vec();
     // A changed kind file can also leave items in a folder that no kind declares any more.
-    if selected.iter().any(|path| store::is_kind_file(path)) {
+    if selected.iter().any(|path| files::is_kind_file(path)) {
         paths.extend(
             documents
                 .iter()
-                .filter(|doc| doc.place == store::Place::NoKind)
+                .filter(|doc| doc.place == files::Place::NoKind)
                 .map(|doc| doc.path.clone()),
         );
     }
@@ -449,7 +454,7 @@ pub fn resolve(store_dir: &Path, paths: &[PathBuf]) -> Result<Option<Vec<PathBuf
                             .any(|name| name.as_encoded_bytes().starts_with(b".")) =>
                 {
                     if fs::symlink_metadata(&full).is_ok_and(|meta| !meta.is_dir()) {
-                        Ok(store::portable(relative))
+                        Ok(files::portable(relative))
                     } else {
                         Err(Error::NotFound(path.clone()))
                     }

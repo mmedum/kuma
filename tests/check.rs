@@ -5,10 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use kuma::check::rules::PAGE_CHARS;
 use kuma::check::{self, Report};
-use kuma::document::RAW_BYTES;
-use kuma::finding::Severity;
-use kuma::rules::PAGE_CHARS;
+use kuma::page::document::RAW_BYTES;
+use kuma::page::finding::Severity;
 use sha2::{Digest, Sha256};
 
 /// A valid store: one item of each kind, a second source with its raw file, the core and the
@@ -296,7 +296,7 @@ Larch and oak last outdoors without treatment.
 
 /// The files of the valid store: `FILES` and the default kinds.
 fn valid_files() -> usize {
-    FILES.len() + kuma::defaults::files().len()
+    FILES.len() + kuma::page::defaults::files().len()
 }
 
 struct Store {
@@ -308,7 +308,7 @@ impl Store {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(".kuma.toml"), STORE_FILE).unwrap();
         let store = Store { dir };
-        for (path, bytes) in kuma::defaults::files() {
+        for (path, bytes) in kuma::page::defaults::files() {
             store.write_bytes(path.to_str().unwrap(), &bytes);
         }
         for (path, text) in FILES {

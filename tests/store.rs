@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use kuma::location::{self, Env, Error, Source};
+use kuma::store::location::{self, Env, Error, Source};
 
 /// A git identity for the commits that kuma makes, because the cleared environment has none.
 const GIT_IDENTITY: [(&str, &str); 4] = [
