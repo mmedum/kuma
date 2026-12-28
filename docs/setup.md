@@ -50,6 +50,7 @@ When macOS blocks a file that you downloaded with a browser, allow it under Priv
 ## The permission block
 
 The block lets Claude read and edit the files of the store, and run the listed `kuma` commands, without a question.
+The `Read` line lets Claude open the guides of the plugin, such as the one for "forget this". Without it, Claude asks you before it reads one.
 The `ask` line opens a dialog before Claude loosens the rules for passwords and keys.
 Do not allow `curl` there, because it can send your store to any address.
 On Windows, add each `Bash` line a second time with `PowerShell`, such as `"PowerShell(kuma check *)"`.

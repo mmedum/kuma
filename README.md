@@ -74,6 +74,7 @@ You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tel
        "additionalDirectories": ["~/.local/share/kuma"],
        "allow": [
          "Edit(~/.local/share/kuma/**)",
+         "Read(~/.claude/plugins/cache/kuma/**)",
          "Bash(kuma check *)",
          "Bash(kuma health *)",
          "Bash(kuma kinds *)",
