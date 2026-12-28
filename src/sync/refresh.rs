@@ -110,7 +110,7 @@ fn look(store: &Path, tells: bool) -> Result<Refreshed, Error> {
             Some(problem) => missing(&problem),
             None => match forward(store, &begun) {
                 Ok(()) => String::new(),
-                Err(Stop::Retry(message) | Stop::Unsettled(message)) => missing(
+                Err(Stop(message)) => missing(
                     // Another session may be at work on the file, as the text of the start says.
                     &message
                         .replace("; save it first", "")
@@ -180,7 +180,7 @@ fn forward(store: &Path, begun: &folder::Begun) -> Result<(), Stop> {
         other,
     };
     if sides.ancestor != sides.this {
-        return Err(Stop::Retry(
+        return Err(Stop(
             "this machine has commits that the remote lacks, and the next save tries to join both sides"
                 .to_owned(),
         ));

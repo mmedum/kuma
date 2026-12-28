@@ -45,7 +45,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-33 | [The browser view is a static copy](#d-33-the-browser-view-is-a-static-copy) | accepted |
 | D-34 | [One review a week, and no warnings at a save](#d-34-one-review-a-week-and-no-warnings-at-a-save) | superseded by D-45 |
 | D-35 | [Kuma does not look for personal numbers](#d-35-kuma-does-not-look-for-personal-numbers) | accepted |
-| D-36 | [Two machines are joined by a merge in memory, and Claude settles each conflict](#d-36-two-machines-are-joined-by-a-merge-in-memory-and-claude-settles-each-conflict) | accepted |
+| D-36 | [Two machines are joined by a merge in memory, and Claude settles each conflict](#d-36-two-machines-are-joined-by-a-merge-in-memory-and-claude-settles-each-conflict) | superseded by D-62 |
 | D-37 | [An exemption from the owner's answer covers one line or file](#d-37-an-exemption-from-the-owners-answer-covers-one-line-or-file) | accepted |
 | D-38 | [What the owner hands over is saved](#d-38-what-the-owner-hands-over-is-saved) | accepted |
 | D-39 | [Hidden characters stop a page and only mark a source](#d-39-hidden-characters-stop-a-page-and-only-mark-a-source) | accepted |
@@ -58,9 +58,9 @@ A new entry also names the options that it rejects, and its cost.
 | D-46 | [A check is a dated line on the page that it belongs to](#d-46-a-check-is-a-dated-line-on-the-page-that-it-belongs-to) | accepted |
 | D-47 | [A joined duplicate is deleted](#d-47-a-joined-duplicate-is-deleted) | accepted |
 | D-48 | [A session starts with the newest saves and joins nothing](#d-48-a-session-starts-with-the-newest-saves-and-joins-nothing) | accepted |
-| D-49 | [A page is joined line by line, and a line is known by its text](#d-49-a-page-is-joined-line-by-line-and-a-line-is-known-by-its-text) | accepted |
-| D-50 | [The file that is not pushed gets the next free name](#d-50-the-file-that-is-not-pushed-gets-the-next-free-name) | accepted |
-| D-51 | [Joined files that break a rule are corrected in the store](#d-51-joined-files-that-break-a-rule-are-corrected-in-the-store) | accepted |
+| D-49 | [A page is joined line by line, and a line is known by its text](#d-49-a-page-is-joined-line-by-line-and-a-line-is-known-by-its-text) | superseded by D-62 |
+| D-50 | [The file that is not pushed gets the next free name](#d-50-the-file-that-is-not-pushed-gets-the-next-free-name) | superseded by D-62 |
+| D-51 | [Joined files that break a rule are corrected in the store](#d-51-joined-files-that-break-a-rule-are-corrected-in-the-store) | superseded by D-62 |
 | D-52 | [A session start names a newer release](#d-52-a-session-start-names-a-newer-release) | accepted |
 | D-53 | [The tag of a release is made last](#d-53-the-tag-of-a-release-is-made-last) | accepted |
 | D-54 | [A heading that the kind does not declare is an error](#d-54-a-heading-that-the-kind-does-not-declare-is-an-error) | accepted |
@@ -71,6 +71,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-59 | [Parts that cost more than they give are deleted](#d-59-parts-that-cost-more-than-they-give-are-deleted) | accepted |
 | D-60 | [The program is one package with five folders](#d-60-the-program-is-one-package-with-five-folders) | accepted |
 | D-61 | [A save waits for a slow network, not for a silent one](#d-61-a-save-waits-for-a-slow-network-not-for-a-silent-one) | accepted |
+| D-62 | [A join keeps both versions and pushes at once](#d-62-a-join-keeps-both-versions-and-pushes-at-once) | accepted |
 
 ## Entries
 
@@ -409,7 +410,9 @@ Rejected: a check of the number alone; a check that also needs a word near the n
 
 ### D-36: Two machines are joined by a merge in memory, and Claude settles each conflict
 
-Status: accepted
+Status: superseded by D-62
+
+The join in memory and the push before the move stay. Nothing waits for an answer, because the held state needed keys, stored answers and a second way to correct files.
 
 Supersedes D-25.
 
@@ -702,7 +705,9 @@ Cost: a session starts up to a few seconds later when the remote is slow, and th
 
 ### D-49: A page is joined line by line, and a line is known by its text
 
-Status: accepted
+Status: superseded by D-62
+
+A page is still joined line by line. Both versions stay on the page, in place of a question.
 
 Changes D-36: `kuma` joins the lines of a page itself, and the command that settles a conflict is `kuma sync`.
 
@@ -723,7 +728,9 @@ Cost: a question that covers several lines keeps all of one side, so Claude has 
 
 ### D-50: The file that is not pushed gets the next free name
 
-Status: accepted
+Status: superseded by D-62
+
+Only a source still gets the next free name. Two new pages under one name become one page, which `kuma` names.
 
 The path of an item is its identity, and two machines can each make a file under one path before they meet.
 A question about it kept one file and lost the other, so Claude had to save the lost one again by hand, and two raw files needed git.
@@ -740,7 +747,9 @@ Cost: two pages about one person stay until Claude joins them. A trailer of an u
 
 ### D-51: Joined files that break a rule are corrected in the store
 
-Status: accepted
+Status: superseded by D-62
+
+Joined files that break a rule are pushed, and a later save corrects them, so no state holds the push back.
 
 Changes D-36: with `kuma sync --join`, the store folder moves to a merge that is not pushed.
 
@@ -949,3 +958,26 @@ Rejected:
 - The setting `http.lowSpeedTime` of the owner first: one rule for every store is easier to explain.
 
 Cost: opening a connection over HTTPS can take up to five minutes, because git has no setting for it. A window that asks for a login keeps the save waiting. An ssh command of the owner, and a remote in a folder, have no such limit.
+
+### D-62: A join keeps both versions and pushes at once
+
+Status: accepted
+
+Supersedes D-36, D-49, D-50 and D-51.
+
+When a clash held the push back, one clone knew of it and its later saves stayed there. The way out needed questions with keys, stored answers, answers read from the git history and a state for joined files that break a rule. That was the largest and the hardest part of the program.
+So `kuma` joins three versions of the files with six rules, and reads no history; see [Joining a page](sync.md#joining-a-page).
+When both sides changed one thing, both versions stay on the page, and a line in `unsettled.md` names it. Claude settles it with the owner in an ordinary save.
+As before, the join happens in memory, the push comes before the store folder changes, and a merge commit keeps the commits of both sides.
+Only a secret or hidden characters stop a join, because a push cannot be taken back.
+What one side forgot stays gone (D-14), and a yes counts only for the text that the owner saw (D-37).
+
+Rejected:
+
+- Holding the push until everything is settled, as D-36 did: a clone that is lost takes its unpushed saves with it, and the other clones know nothing of the clash.
+- The newest version wins: it drops what the other side saved without a word.
+- Conflict markers of git in the page: every reader and every check would have to understand a page that is broken.
+- The merge of git for the lines: it knows no line again that moved or got a new date, and it can join a yes and a no without a word.
+- The next free name for every file: two pages about one person stay apart until somebody joins them. A source keeps that rule, because its text may not change.
+
+Cost: a session can read two versions that disagree before they are settled. The join does not say which side said yes and which no, so Claude asks the owner again. Two people with one name can end up on one page, which Claude then takes apart. `unsettled.md` is a file that an older `kuma` does not know, so every clone needs this one before the first join.

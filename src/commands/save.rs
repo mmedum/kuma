@@ -373,37 +373,29 @@ pub(crate) fn run(
             }
             ExitCode::from(1)
         }
-        Ok(Outcome::Nothing(Pull {
-            sync,
-            found,
-            renamed,
-            ..
-        })) => {
-            print_pull(&found, &renamed, &sync);
-            eprintln!("kuma save: nothing to do{}", sync_note(&sync));
-            sync_code(&sync)
+        Ok(Outcome::Nothing(pull)) => {
+            print_pull(&pull);
+            eprintln!("kuma save: nothing to do{}", sync_note(&pull.sync));
+            sync_code(&pull.sync)
         }
         Ok(Outcome::Saved {
             commit,
             files,
             checked,
-            pull:
-                Pull {
-                    sync,
-                    found,
-                    renamed,
-                    ..
-                },
+            pull,
         }) => {
             print_checked(&checked);
-            print_pull(&found, &renamed, &sync);
+            print_pull(&pull);
             let what = match files.len() {
                 0 => "the record".to_owned(),
                 1 => "1 file".to_owned(),
                 count => format!("{count} files"),
             };
-            eprintln!("kuma save: saved {what} in {commit}{}", sync_note(&sync));
-            sync_code(&sync)
+            eprintln!(
+                "kuma save: saved {what} in {commit}{}",
+                sync_note(&pull.sync)
+            );
+            sync_code(&pull.sync)
         }
         Err(error) => fail("kuma save", &error.to_string()),
     };

@@ -276,6 +276,16 @@ impl Start<'_> {
                 proposals.places()
             ));
         }
+        let unsettled = self.body(files::UNSETTLED).unwrap_or_default();
+        let unsettled = unsettled.lines().filter(|line| line.starts_with("- "));
+        let unsettled = unsettled.count();
+        if unsettled > 0 {
+            notes.push(format!(
+                "{} in `{}`, from joins of saves that changed the same thing. Read that file and the pages that it names. Settle each at a pause, ask the owner where two versions exclude each other, and delete its line in the same save.",
+                count(unsettled, "line waits", "lines wait"),
+                files::UNSETTLED
+            ));
+        }
         match git::unsaved(self.store) {
             Ok(files) if files.is_empty() => {}
             Ok(files) => notes.push(format!(

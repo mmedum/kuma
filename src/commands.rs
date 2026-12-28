@@ -56,11 +56,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Init { path } => init::init(flag, &env, path.as_deref()),
         Command::Use { path } => init::use_store(&env, &path),
         Command::Path => init::path(flag, &env),
-        Command::Sync {
-            this,
-            other,
-            correct,
-        } => sync::run(flag, &env, this, other, correct),
+        Command::Sync => sync::run(flag, &env),
         Command::Kinds => kinds::run(flag, &env),
         Command::New {
             kind,

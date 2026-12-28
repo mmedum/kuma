@@ -102,6 +102,20 @@ pub(crate) fn committed(store: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> 
     })
 }
 
+/// Every file of a commit or a tree, with its mode, a space and its object.
+pub(crate) fn entries(store: &Path, tree: &str) -> Result<Vec<(PathBuf, String)>, Error> {
+    let list = git_bytes(store, ["ls-tree", "-r", "-z", tree])?;
+    // Each entry is `<mode> <type> <object>`, a tab and the name.
+    let read = |entry: &[u8]| {
+        let tab = entry.iter().position(|byte| *byte == b'\t')?;
+        let about = text(&entry[..tab]);
+        let mut about = about.split(' ');
+        let (mode, object) = (about.next()?, about.nth(1)?);
+        Some((path_of(&entry[tab + 1..]), format!("{mode} {object}")))
+    };
+    Ok(list.split(|byte| *byte == 0).filter_map(read).collect())
+}
+
 /// The files of a commit or a tree that `wanted` takes, with their paths from the store root. A
 /// symlink is left out.
 pub(crate) fn files_at(
@@ -111,17 +125,11 @@ pub(crate) fn files_at(
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
     let mut paths = Vec::new();
     let mut objects = Vec::new();
-    // Each entry is `<mode> <type> <object>`, a tab and the name.
-    for entry in git_bytes(store, ["ls-tree", "-r", "-z", tree])?.split(|byte| *byte == 0) {
-        let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
-            continue;
-        };
-        let path = path_of(&entry[tab + 1..]);
-        let about = text(&entry[..tab]);
+    for (path, entry) in entries(store, tree)? {
         // A mode that starts with 100 is a file, not a symlink or a submodule.
-        if about.starts_with("100")
+        if entry.starts_with("100")
             && wanted(&path)
-            && let Some(object) = about.split(' ').nth(2)
+            && let Some((_, object)) = entry.split_once(' ')
         {
             paths.push(path);
             objects.push(object.to_owned());
@@ -448,21 +456,6 @@ pub(crate) fn changed(store: &Path, from: &str, to: &str) -> Result<BTreeSet<Pat
             to,
         ],
     )?;
-    Ok(paths_of(&names).collect())
-}
-
-/// The files of the last commit that both commits share; none without one.
-pub(crate) fn shared_files(store: &Path, one: &str, two: &str) -> Result<BTreeSet<PathBuf>, Error> {
-    let output = git(store, ["merge-base", one, two])?;
-    match output.status.code() {
-        Some(0) => listing(store, text(&output.stdout).trim()),
-        _ => Ok(BTreeSet::new()),
-    }
-}
-
-/// Every file of a commit.
-pub(crate) fn listing(store: &Path, commit: &str) -> Result<BTreeSet<PathBuf>, Error> {
-    let names = git_bytes(store, ["ls-tree", "-r", "-z", "--name-only", commit])?;
     Ok(paths_of(&names).collect())
 }
 

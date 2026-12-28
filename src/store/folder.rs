@@ -82,16 +82,11 @@ pub(crate) const ASIDE: &str = "kuma/aside";
 pub(crate) const MISSING: &str = "kuma/missing";
 
 /// Why a pull stopped.
-pub(crate) enum Stop {
-    /// Something that a later try can get past.
-    Retry(String),
-    /// A conflict, or an error in the joined files.
-    Unsettled(String),
-}
+pub(crate) struct Stop(pub(crate) String);
 
 impl From<Error> for Stop {
     fn from(error: Error) -> Stop {
-        Stop::Retry(error.to_string())
+        Stop(error.to_string())
     }
 }
 
@@ -100,7 +95,7 @@ pub(crate) fn ancestor(store: &Path, this: &str, other: &str) -> Result<String, 
     let output = git(store, ["merge-base", "--all", this, other])?;
     // Exit 1 means that the two share none.
     if !matches!(output.status.code(), Some(0 | 1)) {
-        return Err(Stop::Retry(format!(
+        return Err(Stop(format!(
             "git merge-base failed: {}",
             one_line(&output.stderr)
         )));
@@ -109,7 +104,7 @@ pub(crate) fn ancestor(store: &Path, this: &str, other: &str) -> Result<String, 
     match shared.lines().collect::<Vec<_>>()[..] {
         [ancestor] => Ok(ancestor.to_owned()),
         // The checks of a merge compare both sides with one ancestor.
-        _ => Err(Stop::Retry(
+        _ => Err(Stop(
             "the store and its remote do not share exactly one last commit, so they must be joined by hand with git".to_owned(),
         )),
     }
@@ -197,7 +192,7 @@ pub(crate) fn refuse_clashes(store: &Path, incoming: &BTreeSet<PathBuf>) -> Resu
     if reasons.is_empty() {
         Ok(())
     } else {
-        Err(Stop::Retry(reasons.join("; ")))
+        Err(Stop(reasons.join("; ")))
     }
 }
 
@@ -212,12 +207,12 @@ pub(crate) fn move_to(
     let git_dir = &begun.git_dir;
     refuse_clashes(store, &changed(store, this, target)?)?;
     if branch(store)? != on || commit_id(store, "HEAD")? != this {
-        return Err(Stop::Retry(
+        return Err(Stop(
             "another git command changed the branch meanwhile".to_owned(),
         ));
     }
     // The undo deletes this file, so one of another command must stop the move before it starts.
-    free_index(git_dir).map_err(Stop::Retry)?;
+    free_index(git_dir).map_err(Stop)?;
     let note = git_dir.join(MOVE);
     let draft = git_dir.join(format!("{MOVE}.tmp"));
     // The rename makes sure that a crash leaves no half-written note.
@@ -251,7 +246,7 @@ pub(crate) fn move_to(
     if let Err(error) = undo(store, git_dir, &begun.lock) {
         message = format!("{message}; {error}");
     }
-    Err(Stop::Retry(message))
+    Err(Stop(message))
 }
 
 /// Refuses while a lock of git itself exists, which a killed git command leaves too.

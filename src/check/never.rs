@@ -140,6 +140,28 @@ pub(crate) fn loosened(old: &Settings, new: &Settings) -> Vec<String> {
     changes
 }
 
+/// The `.kuma.toml` of a store that two sides changed: the stricter level, each allowed hash that a side
+/// added, and none that a side took away. The rest stands as in `other`. `None` when a version cannot
+/// be read.
+pub(crate) fn joined(old: Option<&str>, this: &str, other: &str) -> Option<String> {
+    let old = old.map_or(Ok(Settings::strictest()), parse).ok()?;
+    let (one, two) = (parse(this).ok()?, parse(other).ok()?);
+    let secrets = if one.secrets.strength() > two.secrets.strength() {
+        one.secrets
+    } else {
+        two.secrets
+    };
+    let taken = |hash: &&String| {
+        old.allowed.contains(*hash) && !(one.allowed.contains(*hash) && two.allowed.contains(*hash))
+    };
+    let allowed = one.allowed.union(&two.allowed);
+    let allowed: toml_edit::Array = allowed.filter(|hash| !taken(hash)).collect();
+    let mut document: toml_edit::DocumentMut = other.parse().ok()?;
+    document["never"]["secrets"] = toml_edit::value(secrets.name());
+    document["never"]["allowed"] = toml_edit::value(allowed);
+    Some(document.to_string())
+}
+
 /// The text that takes the place of a message with a value that the never rules found.
 pub(crate) const LEFT_OUT: &str = "the text is left out, because it can repeat a secret";
 

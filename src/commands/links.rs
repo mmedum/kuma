@@ -83,7 +83,7 @@ pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, chec
         let bytes = fs::read(&full).map_err(|error| check::Error::Io(full.clone(), error))?;
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let listed = match place {
-            Place::Core | Place::Erased => items::no_item(file.clone()),
+            Place::Core | Place::Erased | Place::Unsettled => items::no_item(file.clone()),
             _ => items::listed(file.clone(), kind.map(Rc::as_ref), &text),
         };
         files.insert(file.clone(), listed);

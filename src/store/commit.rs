@@ -7,7 +7,7 @@ use std::process::{Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::store::folder::{self, Begun, Stop};
+use crate::store::folder::{self, Begun};
 use crate::store::git::{
     Error, git, git_command, git_ok_with_index, git_with_lock, last_commit, listed, one_line,
     succeed, text, with_input,
@@ -219,30 +219,33 @@ pub(crate) fn tidy(store: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// The tree with the given files in place of its own; `None` deletes one.
+/// Adds a file to the objects of the store, and returns its mode and its object.
+pub(crate) fn add_file(store: &Path, content: &[u8]) -> Result<String, Error> {
+    let object = with_input(
+        git_command(store).args(["hash-object", "-w", "--stdin"]),
+        content,
+    )?;
+    succeed("git hash-object", &object)?;
+    Ok(format!("100644 {}", one_line(&object.stdout)))
+}
+
+/// The tree of a commit with the given files in place of its own, each as its mode and its object;
+/// `None` deletes one.
 pub(crate) fn write_tree(
     store: &Path,
-    tree: &str,
-    files: &[(&PathBuf, Option<Vec<u8>>)],
-) -> Result<String, Stop> {
+    commit: &str,
+    files: &[(&PathBuf, Option<String>)],
+) -> Result<String, Error> {
     let mut entries = Vec::new();
-    for (path, content) in files {
-        let (mode, object) = if let Some(content) = content {
-            let object = with_input(
-                git_command(store).args(["hash-object", "-w", "--stdin"]),
-                content,
-            )?;
-            succeed("git hash-object", &object)?;
-            ("100644", one_line(&object.stdout))
-        } else {
-            ("0", "0".repeat(tree.len()))
-        };
-        entries.extend_from_slice(format!("{mode} {object}\t").as_bytes());
+    for (path, entry) in files {
+        let none = || format!("0 {}", "0".repeat(commit.len()));
+        let entry = entry.clone().unwrap_or_else(none);
+        entries.extend_from_slice(format!("{entry}\t").as_bytes());
         entries.extend(listed([*path]));
     }
     let dir = tempfile::TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
     let index = dir.path().join("index");
-    git_ok_with_index(store, &index, ["read-tree", tree])?;
+    git_ok_with_index(store, &index, ["read-tree", commit])?;
     let added = with_input(
         git_command(store).env("GIT_INDEX_FILE", &index).args([
             "update-index",

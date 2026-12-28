@@ -106,6 +106,8 @@ pub(crate) enum Place {
     Core,
     /// `erased.md`, the topics that the owner asked Claude to forget.
     Erased,
+    /// `unsettled.md`, what Claude has to settle after a join.
+    Unsettled,
     /// An item directly in the folder of a kind: the index of the kind in [`Kinds::kinds`].
     Item(usize),
     /// A file in `kinds/`.
@@ -132,6 +134,7 @@ pub(crate) fn place(relative: &Path, kinds: &Kinds) -> Place {
     match names(relative).as_slice() {
         ["hot.md"] => Place::Core,
         ["erased.md"] => Place::Erased,
+        [UNSETTLED] => Place::Unsettled,
         [folder, _] => kinds
             .kinds
             .iter()
@@ -151,6 +154,9 @@ pub(crate) fn kind_of<'a>(relative: &Path, kinds: &'a Kinds) -> Option<&'a Rc<Ki
 
 /// The file at the root of a store that marks the folder as a store.
 pub(crate) const STORE_FILE: &str = ".kuma.toml";
+
+/// The list of what Claude has to settle after a join of two sides.
+pub(crate) const UNSETTLED: &str = "unsettled.md";
 
 /// The store format that this kuma reads and writes.
 pub(crate) const STORE_FORMAT: i64 = 1;
@@ -230,6 +236,7 @@ mod tests {
         let cases = [
             ("hot.md", Place::Core),
             ("erased.md", Place::Erased),
+            ("unsettled.md", Place::Unsettled),
             ("log/laptop/2026-12-20-a.md", Place::Misplaced),
             ("people/jane-doe.md", index("person")),
             ("history/people-jane-doe-1.md", index("history")),

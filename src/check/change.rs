@@ -1,6 +1,5 @@
 //! What the checks say about a change to the store, before it is committed.
 
-use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -33,8 +32,6 @@ pub(crate) struct Checked {
     /// What Claude looks at again, such as a source that a topic page no longer links to; this
     /// refuses nothing.
     pub look_again: Vec<String>,
-    /// The pages that were joined line by line, for Claude to read; this refuses nothing.
-    pub joined: BTreeSet<PathBuf>,
 }
 
 impl Checked {
@@ -70,6 +67,7 @@ pub(crate) fn check_tree(
         .flatten();
     let whole = new_never != old_never;
     let mut checked = check_files(store, tree, changed, whole)?;
+    leave_known(store, changed, whole, &mut checked)?;
     checked.loosened = match &new_never {
         Some(new) if !loosen && whole => {
             let new = never::parse(new).map_err(Error::Never)?;
@@ -87,6 +85,37 @@ pub(crate) fn check_tree(
         _ => Vec::new(),
     };
     Ok(checked)
+}
+
+/// Takes out the findings that the last commit already has in files that the change leaves alone,
+/// such as a dead path after a join, because this change did not cause them.
+fn leave_known(
+    store: &Path,
+    changed: &[PathBuf],
+    whole: bool,
+    checked: &mut Checked,
+) -> Result<(), Error> {
+    // A kind file that cannot be read stops every save (D-31), and so does a secret.
+    let can_be_known = |finding: &Finding| {
+        !changed.contains(&finding.path)
+            && !matches!(
+                finding.rule,
+                Rule::KindFile | Rule::Secret | Rule::HiddenCharacters
+            )
+    };
+    let has_commit = git(store, ["rev-parse", "--verify", "--quiet", "HEAD"])?
+        .status
+        .success();
+    if !has_commit || !checked.findings.iter().any(can_be_known) {
+        return Ok(());
+    }
+    let last = Snapshot::of_tree(store, "HEAD")?;
+    let known = check::run_change(last.tree(), changed, whole)
+        .map_err(|error| check_failed(store, last.tree(), &error))?;
+    checked
+        .findings
+        .retain(|finding| !can_be_known(finding) || !known.findings.contains(finding));
+    Ok(())
 }
 
 /// Runs `kuma check` and `rumdl check` on the changed files in `tree`, a copy of what a commit

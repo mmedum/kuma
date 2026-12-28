@@ -1,0 +1,1078 @@
+//! The rules of the join, each case in both directions.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use super::{File, Files, join};
+use crate::page::defaults;
+
+const JANE: &str = "people/jane.md";
+const JOHN: &str = "people/john.md";
+const OAK: &str = "- 2030-01-01 | Carpenter | owner";
+const OAK_LATER: &str = "- 2030-01-09 | Carpenter | owner";
+const FOREMAN: &str = "- 2030-01-05 | Foreman | owner";
+const TEACHER: &str = "- 2030-01-06 | Teacher | owner";
+const GUESS: &str = "- 2030-01-02 | Likes larch | claude | proposed";
+const YES: &str = "- 2030-01-02 | Likes larch | claude";
+const FORGET: &str = "- 2030-01-09 | A topic | owner";
+
+/// Whether the page of Jane and `unsettled.md` are right.
+type Right<'a> = &'a dyn Fn(&str, &str) -> bool;
+
+/// What happens, the pages of Jane and John in the last shared version and on both sides, and
+/// whether both pages and `unsettled.md` are right.
+type Case<'a> = (
+    &'a str,
+    [&'a str; 2],
+    [&'a str; 2],
+    [&'a str; 2],
+    &'a dyn Fn(&str, &str, &str) -> bool,
+);
+
+/// The parts of a person page that the cases change.
+#[derive(Clone, Default)]
+struct Text {
+    summary: &'static str,
+    status: &'static str,
+    verified: &'static str,
+    context: &'static str,
+    role: Vec<String>,
+    entries: Vec<String>,
+    earlier: Vec<String>,
+}
+
+impl std::fmt::Display for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let or = |value: &'static str, default| if value.is_empty() { default } else { value };
+        write!(
+            f,
+            "---\ntype: person\ntitle: Jane\nsummary: {}\nstatus: {}\nverified: {}\n---\n",
+            or(self.summary, "A person"),
+            or(self.status, "current"),
+            self.verified
+        )?;
+        write!(f, "\n## Context\n")?;
+        if !self.context.is_empty() {
+            write!(f, "\n{}\n", self.context)?;
+        }
+        for (name, lines) in [
+            ("Role", &self.role),
+            ("Entries", &self.entries),
+            ("Earlier", &self.earlier),
+        ] {
+            write!(f, "\n## {name}\n")?;
+            if !lines.is_empty() {
+                write!(f, "\n{}\n", lines.join("\n"))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn entries(lines: &[&str]) -> String {
+    Text {
+        entries: lines.iter().map(ToString::to_string).collect(),
+        ..Text::default()
+    }
+    .to_string()
+}
+
+/// A store with the kinds `person` and `source` and these files. An empty text leaves a file out.
+fn store(files: &[(&str, &str)]) -> Files {
+    let mut store = Files::new();
+    let is_needed = |path: &Path| {
+        path.ends_with("person.toml")
+            || path.ends_with("person.md")
+            || path.ends_with("source.toml")
+            || path.ends_with("source.md")
+    };
+    for (path, text) in defaults::files()
+        .into_iter()
+        .filter(|file| is_needed(&file.0))
+    {
+        store.insert(path, File::written(String::from_utf8(text).unwrap()));
+    }
+    store.insert("erased.md".into(), File::written(erased(&[])));
+    for (path, text) in files.iter().filter(|file| !file.1.is_empty()) {
+        store.insert(path.into(), File::written((*text).to_owned()));
+    }
+    store
+}
+
+fn erased(topics: &[&str]) -> String {
+    let topics = topics.iter().map(|topic| format!("\n{topic}"));
+    let topics: String = topics.collect();
+    format!(
+        "---\ntitle: Erased\n---\n{}",
+        if topics.is_empty() {
+            topics
+        } else {
+            topics + "\n"
+        }
+    )
+}
+
+fn text<'a>(files: &'a Files, path: &str) -> &'a str {
+    let file = files.get(Path::new(path));
+    file.and_then(|file| file.text.as_deref())
+        .unwrap_or_default()
+}
+
+/// Joins the versions in both directions, and checks each result with `is_right`, which gets the
+/// page of Jane, that of John and `unsettled.md`.
+fn check(
+    what: &str,
+    old: &[(&str, &str)],
+    one: &[(&str, &str)],
+    two: &[(&str, &str)],
+    is_right: &dyn Fn(&str, &str, &str) -> bool,
+) {
+    let [old, one, two] = [old, one, two].map(store);
+    for (this, other) in [(&one, &two), (&two, &one)] {
+        let files = join(&old, this, other).files;
+        let [jane, john, waits] = [JANE, JOHN, "unsettled.md"].map(|path| text(&files, path));
+        assert!(
+            is_right(jane, john, waits),
+            "{what}\n{jane}\n{john}\n{waits}"
+        );
+    }
+}
+
+/// Checks cases about the page of Jane alone.
+fn check_lines(cases: &[(&str, String, String, String, Right)]) {
+    for (what, old, one, two, is_right) in cases {
+        let [old, one, two] = [old, one, two].map(|text| [(JANE, text.as_str())]);
+        check(what, &old, &one, &two, &|jane, _, waits| {
+            is_right(jane, waits)
+        });
+    }
+}
+
+#[test]
+fn what_each_side_did_to_the_lines_of_a_page_counts() {
+    let role = |role: &str, earlier: &[&str]| {
+        let role = vec![role.to_owned()];
+        let earlier = earlier.iter().map(ToString::to_string).collect();
+        Text {
+            role,
+            earlier,
+            ..Text::default()
+        }
+        .to_string()
+    };
+    check_lines(&[
+        (
+            "both add a line",
+            entries(&[OAK]),
+            entries(&[FOREMAN, OAK]),
+            entries(&[TEACHER, OAK]),
+            &|jane, waits| jane.contains(&[TEACHER, FOREMAN, OAK].join("\n")) && waits.is_empty(),
+        ),
+        (
+            "one takes a line away, the other adds one",
+            entries(&[OAK]),
+            entries(&[]),
+            entries(&[GUESS, OAK]),
+            &|jane, waits| !jane.contains(OAK) && jane.contains(GUESS) && waits.is_empty(),
+        ),
+        (
+            "both replace the role",
+            role(OAK, &[]),
+            role(FOREMAN, &[OAK]),
+            role(TEACHER, &[OAK]),
+            &|jane, waits| {
+                jane.contains(&format!("## Role\n\n{TEACHER}\n{FOREMAN}\n"))
+                    && jane.matches(OAK).count() == 1
+                    && waits.contains(JANE)
+            },
+        ),
+        (
+            "each takes another line away",
+            entries(&[TEACHER, OAK]),
+            entries(&[TEACHER]),
+            entries(&[OAK]),
+            &|jane, waits| jane.contains(TEACHER) && jane.contains(OAK) && waits.contains(JANE),
+        ),
+        (
+            "one says that a line is over, the other gives it a date",
+            entries(&[OAK]),
+            entries(&[]),
+            entries(&[OAK_LATER]),
+            &|jane, waits| jane.contains(OAK_LATER) && waits.contains(JANE),
+        ),
+        (
+            "each moves a line to another section",
+            entries(&[OAK]),
+            role(OAK, &[]),
+            entries(&[]).replace("## Earlier\n", &format!("## Earlier\n\n{OAK}\n")),
+            &|jane, waits| jane.matches(OAK).count() == 2 && waits.contains(JANE),
+        ),
+        (
+            "each changes a list inside one line",
+            entries(&["- Tools\n  - Saw"]),
+            entries(&["- Tools\n  - Axe"]),
+            entries(&["- Tools\n  - Plane"]),
+            &|jane, waits| {
+                jane.contains("- Tools\n  - Axe")
+                    && jane.contains("- Tools\n  - Plane")
+                    && waits.contains(JANE)
+            },
+        ),
+    ]);
+}
+
+#[test]
+fn a_yes_counts_only_for_what_the_owner_saw() {
+    let yes_later = YES.replace("01-02", "01-09");
+    let set_aside = GUESS.replace("proposed", "set-aside");
+    let moved = GUESS.replace("01-02", "01-09");
+    let other_guess = GUESS.replace("larch", "oak");
+    let other_words = YES.replace("larch", "oak");
+    check_lines(&[
+        (
+            "yes against no",
+            entries(&[GUESS]),
+            entries(&[YES]),
+            entries(&[]),
+            &|jane, waits| {
+                jane.matches("larch").count() == 1 && jane.contains(GUESS) && waits.contains(JANE)
+            },
+        ),
+        (
+            "yes with a new date against no",
+            entries(&[GUESS]),
+            entries(&[&yes_later]),
+            entries(&[]),
+            &|jane, waits| {
+                jane.matches("larch").count() == 1 && jane.contains(GUESS) && waits.contains(JANE)
+            },
+        ),
+        (
+            "yes against no to a line that was set aside",
+            entries(&[&set_aside]),
+            entries(&[YES]),
+            entries(&[]),
+            &|jane, waits| jane.contains("larch | claude | set-aside") && waits.contains(JANE),
+        ),
+        (
+            "yes on both sides",
+            entries(&[GUESS]),
+            entries(&[YES]),
+            entries(&[YES]),
+            &|jane, waits| {
+                jane.matches(YES).count() == 1 && !jane.contains("proposed") && waits.is_empty()
+            },
+        ),
+        (
+            "yes against other words",
+            entries(&[GUESS]),
+            entries(&[YES]),
+            entries(&[&other_guess]),
+            &|jane, waits| {
+                jane.contains(GUESS) && jane.contains(&other_guess) && waits.contains(JANE)
+            },
+        ),
+        (
+            "no to two guesses",
+            entries(&[GUESS, &other_guess]),
+            entries(&[GUESS]),
+            entries(&[&other_guess]),
+            &|jane, waits| !jane.contains("Likes") && waits.is_empty(),
+        ),
+        (
+            "yes with other words against no",
+            entries(&[GUESS]),
+            entries(&[&other_words]),
+            entries(&[]),
+            &|jane, waits| jane.contains(&other_words) && waits.contains(JANE),
+        ),
+        (
+            "a new date against no",
+            entries(&[GUESS]),
+            entries(&[&moved]),
+            entries(&[]),
+            &|jane, waits| {
+                jane.matches("larch").count() == 1 && jane.contains(&moved) && waits.contains(JANE)
+            },
+        ),
+    ]);
+}
+
+/// Checks cases in which the first side forgot something.
+fn check_forgotten(cases: &[Case]) {
+    let forget = erased(&[FORGET]);
+    for (what, old, one, two, is_right) in cases {
+        check(
+            what,
+            &[(JANE, old[0]), (JOHN, old[1])],
+            &[(JANE, one[0]), (JOHN, one[1]), ("erased.md", &forget)],
+            &[(JANE, two[0]), (JOHN, two[1])],
+            is_right,
+        );
+    }
+}
+
+#[test]
+fn a_line_that_one_side_forgot_stays_gone() {
+    let (with, without) = (entries(&[OAK]), entries(&[]));
+    let (later, both) = (entries(&[OAK_LATER]), entries(&[OAK_LATER, OAK]));
+    let [free, no_free] = ["Is ill.", ""].map(|context| {
+        Text {
+            context,
+            ..Text::default()
+        }
+        .to_string()
+    });
+    check_forgotten(&[
+        (
+            "a new date",
+            [&with, ""],
+            [&without, ""],
+            [&later, ""],
+            &|jane, _, waits| !jane.contains("Carpenter") && waits.contains(JANE),
+        ),
+        (
+            "moved to another page",
+            [&with, &without],
+            [&without, &without],
+            [&without, &with],
+            &|jane, john, waits| {
+                !jane.contains("Carpenter") && !john.contains("Carpenter") && waits.contains(JANE)
+            },
+        ),
+        (
+            "free text moved to another page",
+            [&free, &without],
+            [&no_free, &without],
+            [&no_free, &free],
+            &|jane, john, _| !jane.contains("ill") && !john.contains("ill"),
+        ),
+        (
+            "the same words, new on another page",
+            [&with, &without],
+            [&without, &without],
+            [&with, &later],
+            &|jane, john, _| !jane.contains("Carpenter") && john.contains(OAK_LATER),
+        ),
+        (
+            "the same words on another date",
+            [&with, ""],
+            [&without, ""],
+            [&both, ""],
+            &|jane, _, waits| {
+                !jane.contains(OAK) && jane.contains(OAK_LATER) && waits.contains(JANE)
+            },
+        ),
+        (
+            "one of two copies, while the other side took the other one",
+            [&with, &with],
+            [&without, &with],
+            [&with, &without],
+            &|jane, john, waits| {
+                !jane.contains("Carpenter") && john.contains(OAK) && waits.contains(JOHN)
+            },
+        ),
+    ]);
+}
+
+#[test]
+fn a_page_with_something_forgotten_is_named() {
+    let (with, without) = (entries(&[OAK]), entries(&[]));
+    let reworded = entries(&["- 2030-01-01 | Joiner | owner"]);
+    let more = entries(&[FOREMAN, OAK]);
+    let [ill_old, ill_new, ill_more] = ["Tired, ill", "Tired", "In Oslo, ill"].map(|summary| {
+        Text {
+            summary,
+            ..Text::default()
+        }
+        .to_string()
+    });
+    check_forgotten(&[
+        (
+            "other words",
+            [&with, ""],
+            [&without, ""],
+            [&reworded, ""],
+            &|jane, _, waits| jane.contains("Joiner") && waits.contains(JANE),
+        ),
+        (
+            "more about it",
+            [&with, ""],
+            [&without, ""],
+            [&more, ""],
+            &|jane, _, waits| !jane.contains(OAK) && jane.contains(FOREMAN) && waits.contains(JANE),
+        ),
+        (
+            "the summary",
+            [&ill_old, ""],
+            [&ill_new, ""],
+            [&ill_more, ""],
+            &|jane, _, waits| {
+                jane.contains("summary: Tired\n")
+                    && waits.contains(JANE)
+                    && !waits.contains("ill")
+                    && !waits.contains("Oslo")
+            },
+        ),
+        (
+            "the page, which the other side changed",
+            [&with, ""],
+            ["", ""],
+            [&more, ""],
+            &|jane, _, waits| jane.is_empty() && waits.contains(JANE),
+        ),
+        (
+            "the page, from which the other side moved a line",
+            [&with, &without],
+            ["", &without],
+            [&without, &with],
+            &|jane, john, waits| {
+                jane.is_empty() && !john.contains("Carpenter") && waits.contains(JANE)
+            },
+        ),
+    ]);
+}
+
+#[test]
+fn a_page_or_a_last_copy_does_not_go_without_a_word() {
+    let (with, without) = (entries(&[OAK]), entries(&[]));
+    let more = entries(&[FOREMAN, OAK]);
+    let (guess, yes) = (entries(&[GUESS]), entries(&[YES]));
+    let doubt = "- 2030-01-01 | Carpenter | claude | proposed";
+    let (with_guess, only_guess) = (entries(&[OAK, doubt]), entries(&[doubt]));
+    let cases: [Case; 9] = [
+        (
+            "deleted here, changed there",
+            [&with, ""],
+            ["", ""],
+            [&more, ""],
+            &|jane, _, waits| jane.contains(&[FOREMAN, OAK].join("\n")) && waits.contains(JANE),
+        ),
+        (
+            "deleted here, left alone there",
+            [&with, ""],
+            ["", ""],
+            [&with, ""],
+            &|jane, _, waits| jane.is_empty() && waits.is_empty(),
+        ),
+        (
+            "joined into another page here, changed there",
+            [&with, &without],
+            ["", &with],
+            [&more, &without],
+            &|jane, john, waits| {
+                jane.contains(FOREMAN)
+                    && !jane.contains(OAK)
+                    && john.contains(OAK)
+                    && waits.contains(JANE)
+            },
+        ),
+        (
+            "deleted here, a yes there",
+            [&guess, ""],
+            ["", ""],
+            [&yes, ""],
+            &|jane, _, waits| {
+                jane.contains(GUESS) && jane.matches("larch").count() == 1 && waits.contains(JANE)
+            },
+        ),
+        (
+            "deleted on both sides, with a yes on another page",
+            [&guess, &without],
+            ["", &without],
+            ["", &yes],
+            &|jane, john, waits| {
+                jane.is_empty()
+                    && john.contains(GUESS)
+                    && john.matches("larch").count() == 1
+                    && waits.contains(JOHN)
+            },
+        ),
+        (
+            "each takes another copy of a fact",
+            [&with, &with],
+            [&without, &with],
+            [&with, &without],
+            &|jane, john, waits| jane.contains(OAK) && john.contains(OAK) && waits.contains(JANE),
+        ),
+        (
+            "each takes another copy of a fact, and a guess says the same",
+            [&with_guess, &with],
+            [&only_guess, &with],
+            [&with_guess, &without],
+            &|jane, john, waits| jane.contains(OAK) && john.contains(OAK) && waits.contains(JANE),
+        ),
+        (
+            "one deletes the page with a copy, the other takes the other copy",
+            [&with, &with],
+            ["", &with],
+            [&with, &without],
+            &|jane, john, waits| jane.contains(OAK) && john.contains(OAK) && waits.contains(JOHN),
+        ),
+        (
+            "a line that moves, and a new one",
+            [&with, &without],
+            [&without, &with],
+            [&more, &without],
+            &|jane, john, waits| {
+                jane.contains(FOREMAN)
+                    && !jane.contains(OAK)
+                    && john.contains(OAK)
+                    && waits.is_empty()
+            },
+        ),
+    ];
+    for (what, old, one, two, is_right) in cases {
+        let [old, one, two] = [old, one, two].map(|text| [(JANE, text[0]), (JOHN, text[1])]);
+        check(what, &old, &one, &two, is_right);
+    }
+    // A third copy on a page that nobody changed is enough.
+    let versions = [(&with, &with), (&without, &with), (&with, &without)];
+    let [old, one, two] =
+        versions.map(|(jane, john)| store(&[(JANE, jane), (JOHN, john), ("people/ann.md", &with)]));
+    let files = join(&old, &one, &two).files;
+    assert!(!text(&files, JANE).contains(OAK) && !text(&files, JOHN).contains(OAK));
+}
+
+#[test]
+fn a_status_belongs_to_the_text_of_its_item() {
+    let item = |status, verified, context, summary| Text {
+        summary,
+        status,
+        verified,
+        context,
+        ..Text::default()
+    };
+    let old = item("proposed", "", "Use larch.", "Larch").to_string();
+    let yes = item("current", "2030-01-05", "Use larch.", "Larch").to_string();
+    let with_line = Text {
+        entries: vec![OAK.to_owned()],
+        ..item("proposed", "", "Use larch.", "Larch")
+    };
+    let waits_again = |jane: &str, _: &str, waits: &str| {
+        jane.contains("status: proposed\nverified: \n") && waits.contains(JANE)
+    };
+    for (what, other) in [
+        (
+            "other text",
+            item("proposed", "", "Use oak.", "Larch").to_string(),
+        ),
+        (
+            "another summary",
+            item("proposed", "", "Use larch.", "Oak").to_string(),
+        ),
+        (
+            "no",
+            item("rejected", "", "Use larch.", "Larch").to_string(),
+        ),
+        ("deleted", String::new()),
+    ] {
+        check(
+            what,
+            &[(JANE, &old)],
+            &[(JANE, &yes)],
+            &[(JANE, &other)],
+            &waits_again,
+        );
+    }
+    check(
+        "a dated line changes no statement",
+        &[(JANE, &old)],
+        &[(JANE, &yes)],
+        &[(JANE, &with_line.to_string())],
+        &|jane, _, waits| {
+            jane.contains("status: current\nverified: 2030-01-05\n")
+                && jane.contains(OAK)
+                && waits.is_empty()
+        },
+    );
+
+    let [now, over, oak] = [
+        ("current", "Use larch."),
+        ("replaced", "Use larch."),
+        ("current", "Use oak."),
+    ]
+    .map(|(status, context)| item(status, "", context, "Larch").to_string());
+    check(
+        "replaced and corrected",
+        &[(JANE, &now)],
+        &[(JANE, &over)],
+        &[(JANE, &oak)],
+        &|jane, _, waits| {
+            jane.contains("status: replaced") && jane.contains("Use oak.") && waits.contains(JANE)
+        },
+    );
+    check(
+        "two items under one name, one of which waits",
+        &[],
+        &[(JANE, &now)],
+        &[(JANE, &item("proposed", "", "Use oak.", "Larch").to_string())],
+        &|jane, _, waits| {
+            jane.contains("status: proposed")
+                && jane.contains("Use larch.")
+                && jane.contains("Use oak.")
+                && waits.contains(JANE)
+        },
+    );
+}
+
+#[test]
+fn a_field_that_both_sides_changed_holds_the_version_of_the_remote() {
+    let versions = ["A person", "A builder", "A `roofer`"];
+    let [old, one, two] = versions.map(|summary| {
+        store(&[(
+            JANE,
+            &Text {
+                summary,
+                ..Text::default()
+            }
+            .to_string(),
+        )])
+    });
+    let files = join(&old, &one, &two).files;
+    assert!(text(&files, JANE).contains("summary: A `roofer`\n"));
+    assert!(text(&files, "unsettled.md").contains("the other one was `A builder`."));
+    let files = join(&old, &two, &one).files;
+    assert!(text(&files, JANE).contains("summary: A builder\n"));
+    assert!(text(&files, "unsettled.md").contains("the other one was `` A `roofer` ``."));
+
+    // Of two dates, the later one stands on its own.
+    let days = ["2030-01-01", "2030-01-08", "2030-01-09"];
+    let [old, one, two] = days.map(|verified| {
+        Text {
+            verified,
+            ..Text::default()
+        }
+        .to_string()
+    });
+    check(
+        "dates",
+        &[(JANE, &old)],
+        &[(JANE, &one)],
+        &[(JANE, &two)],
+        &|jane, _, waits| jane.contains("verified: 2030-01-09\n") && waits.is_empty(),
+    );
+}
+
+#[test]
+fn every_form_of_text_stays_as_written() {
+    let page = |tail: &str| {
+        format!(
+            "---\ntitle: Jane\n---\n\nAn opening.\n\n### Small\n\n    code\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```sh\n- no line\n## no heading\n```\n\n<!-- a comment -->\n\n1. One\n2. Two\n\n   More of two.\n\n[link]\n\n[link]: https://example.com\n\n## Same\n\nFirst\n\n## Same\n\n{tail}"
+        )
+    };
+    let (old, one) = (page("Second\n"), page("Second\n\n- Mine\n"));
+    let two = page("Second\n").replace("An opening.", "Another opening.");
+    let expected = one.replace("An opening.", "Another opening.");
+    check(
+        "a rich page",
+        &[(JANE, &old)],
+        &[(JANE, &one)],
+        &[(JANE, &two)],
+        &|jane, _, waits| jane == expected && waits.is_empty(),
+    );
+    // A section that both sides changed is put together again, block by block.
+    let two = two.replace("[link]\n\n", "[link]\n\nA new one.\n\n");
+    let one = one.replace("    code\n", "    code\n\n- A list\n");
+    let expected = one
+        .replace("An opening.", "Another opening.")
+        .replace("[link]\n\n", "[link]\n\nA new one.\n\n");
+    check(
+        "a rich section",
+        &[(JANE, &old)],
+        &[(JANE, &one)],
+        &[(JANE, &two)],
+        &|jane, _, waits| jane == expected && waits.is_empty(),
+    );
+}
+
+#[test]
+fn a_file_that_is_no_page_is_joined_as_a_whole() {
+    let kind = "kinds/person.toml";
+    let base = store(&[("notes.csv", "a"), (kind, "a"), (JANE, "no fields")]);
+    let with = |path: &str, text: Option<&str>| {
+        let mut files = base.clone();
+        files.remove(Path::new(path));
+        files.extend(text.map(|text| (path.into(), File::written(text.to_owned()))));
+        files
+    };
+    for path in ["notes.csv", kind, JANE] {
+        for (what, this, other, expected, is_named) in [
+            ("one side", Some("b"), Some(text(&base, path)), "b", false),
+            (
+                "the other side",
+                Some(text(&base, path)),
+                Some("c"),
+                "c",
+                false,
+            ),
+            ("both alike", Some("b"), Some("b"), "b", false),
+            ("both", Some("b"), Some("c"), "c", true),
+            ("deleted here", None, Some("c"), "c", true),
+            ("deleted there", Some("b"), None, "b", true),
+        ] {
+            let files = join(&base, &with(path, this), &with(path, other)).files;
+            assert_eq!(text(&files, path), expected, "{path}: {what}");
+            let waits = text(&files, "unsettled.md");
+            assert_eq!(waits.contains(path), is_named, "{path}: {what}: {waits}");
+        }
+        let mut forgetting = with(path, None);
+        forgetting.insert("erased.md".into(), File::written(erased(&[FORGET])));
+        for (this, other) in [
+            (&forgetting, &with(path, Some("c"))),
+            (&with(path, Some("c")), &forgetting),
+        ] {
+            let files = join(&base, this, other).files;
+            assert!(!files.contains_key(Path::new(path)), "{path}");
+            assert!(text(&files, "unsettled.md").contains(path));
+        }
+    }
+}
+
+#[test]
+fn the_never_rules_of_both_sides_count() {
+    let hashes = ["a", "b", "c", "d"].map(|digit| digit.repeat(64));
+    let rules = |level: &str, allowed: &[usize]| {
+        let allowed: Vec<String> = allowed
+            .iter()
+            .map(|&n| format!("\"{}\"", hashes[n]))
+            .collect();
+        format!(
+            "store_format = 1\n\n# Mine.\n[never]\nsecrets = \"{level}\"\nallowed = [{}]\n",
+            allowed.join(", ")
+        )
+    };
+    for (old, one, two, result) in [
+        (
+            rules("block", &[0, 1]),
+            rules("block", &[1, 2]),
+            rules("block", &[0, 1, 3]),
+            rules("block", &[1, 2, 3]),
+        ),
+        (
+            rules("block", &[]),
+            rules("warn", &[]),
+            rules("block", &[0]),
+            rules("block", &[0]),
+        ),
+        (
+            rules("off", &[]),
+            rules("warn", &[0]),
+            rules("off", &[1]),
+            rules("warn", &[0, 1]),
+        ),
+    ] {
+        let [old, one, two] = [&old, &one, &two].map(|text| store(&[(".kuma.toml", text)]));
+        for (this, other) in [(&one, &two), (&two, &one)] {
+            let files = join(&old, this, other).files;
+            assert_eq!(text(&files, ".kuma.toml"), result);
+            assert_eq!(text(&files, "unsettled.md"), "");
+        }
+    }
+}
+
+#[test]
+fn a_list_of_topics_or_of_open_points_is_only_added_to_and_taken_from() {
+    let list = |lines: &[&str]| format!("---\ntitle: List\n---\n\n{}\n", lines.join("\n"));
+    for path in ["erased.md", "unsettled.md"] {
+        // Each side takes another line away and adds one.
+        check(
+            path,
+            &[(path, &list(&[OAK, TEACHER, FOREMAN]))],
+            &[(path, &list(&[FOREMAN, TEACHER, GUESS]))],
+            &[(path, &list(&[OAK, FOREMAN, FORGET]))],
+            &|_, _, _| true,
+        );
+        let [old, one, two] = [
+            list(&[OAK, TEACHER, FOREMAN]),
+            list(&[FOREMAN, TEACHER, GUESS]),
+            list(&[OAK, FOREMAN, FORGET]),
+        ]
+        .map(|text| store(&[(path, &text)]));
+        let joined = join(&old, &one, &two);
+        let lines: BTreeSet<&str> = text(&joined.files, path).lines().skip(4).collect();
+        assert_eq!(lines, BTreeSet::from([FOREMAN, GUESS, FORGET]), "{path}");
+        assert!(joined.notes.is_empty(), "{:?}", joined.notes);
+    }
+    // A line that is there already does not come twice.
+    let page = |summary| {
+        Text {
+            summary,
+            ..Text::default()
+        }
+        .to_string()
+    };
+    let [old, one, two] = ["A", "B", "C"].map(|summary| store(&[(JANE, &page(summary))]));
+    let waits = text(&join(&old, &one, &two).files, "unsettled.md").to_owned();
+    let [old, one, two] = [old, one, two].map(|mut files| {
+        files.insert("unsettled.md".into(), File::written(waits.clone()));
+        files
+    });
+    assert_eq!(text(&join(&old, &one, &two).files, "unsettled.md"), waits);
+}
+
+#[test]
+fn two_new_sources_under_one_name_both_stay() {
+    let source = |what: &str, file: &str| {
+        format!(
+            "---\ntype: source\ntitle: {what}\nsummary: {what}\nfile: {file}\nbody: notes\n---\n"
+        )
+    };
+    let (item, raw) = ("sources/2030-01-01-plan.md", "sources/2030-01-01-plan.pdf");
+    let (item2, raw2) = (
+        "sources/2030-01-01-plan-2.md",
+        "sources/2030-01-01-plan-2.pdf",
+    );
+    let (item3, raw3) = (item2.replace("-2.", "-3."), raw2.replace("-2.", "-3."));
+    let link = "- 2030-01-05 | Read [the plan](../sources/2030-01-01-plan.md) | sources/2030-01-01-plan.md";
+    let (mine, theirs) = (source("Mine", raw), source("Theirs", raw));
+    let old = store(&[(raw2, "taken")]);
+    let one = store(&[
+        (raw2, "taken"),
+        (item, &mine),
+        (raw, "mine"),
+        (JANE, &entries(&[link])),
+    ]);
+    let two = store(&[
+        (raw2, "taken"),
+        (item, &theirs),
+        (raw, "theirs"),
+        (JOHN, &entries(&[link])),
+    ]);
+    let joined = join(&old, &one, &two);
+    let files = &joined.files;
+    assert_eq!(
+        (text(files, item), text(files, raw)),
+        (theirs.as_str(), "theirs")
+    );
+    assert_eq!(text(files, &item3), mine.replace(raw, &raw3));
+    assert_eq!(text(files, &raw3), "mine");
+    assert_eq!(
+        text(files, JANE),
+        entries(&[&link.replace("plan.md", "plan-3.md")])
+    );
+    assert_eq!(text(files, JOHN), entries(&[link]));
+    let named: Vec<&Path> = joined.notes.iter().map(|note| note.0.as_path()).collect();
+    assert_eq!(named, [Path::new(&item3)]);
+
+    // A raw file whose item has a name of its own gets a name alone.
+    let own = "sources/2030-01-02-own.md";
+    let one = store(&[(own, &mine), (raw, "mine")]);
+    let two = store(&[(item, &theirs), (raw, "theirs")]);
+    let files = join(&store(&[]), &one, &two).files;
+    assert_eq!(text(&files, own), mine.replace(raw, raw2));
+    assert_eq!((text(&files, raw), text(&files, raw2)), ("theirs", "mine"));
+
+    // A link with a coded letter does not follow, so somebody has to look at it.
+    let coded = entries(&["- 2030-01-05 | [It](../sources/2030-01-01-pl%61n.md) | owner"]);
+    let one = store(&[(item, &mine), (raw, "mine"), (JANE, &coded)]);
+    let files = join(&store(&[]), &one, &two).files;
+    assert_eq!(text(&files, JANE), coded);
+    assert!(text(&files, "unsettled.md").contains(JANE));
+}
+
+/// The lines of three pages: the index of the page, the one of the section, and the line.
+type Lines = BTreeSet<(usize, usize, String)>;
+
+const PATHS: [&str; 3] = [JANE, JOHN, "people/ann.md"];
+const WORDS: [&str; 5] = [
+    "Carpenter",
+    "Is ill",
+    "Paid the rent",
+    "Likes larch",
+    "Builds a shed",
+];
+
+/// Random numbers from a seed, which makes a failure repeat.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(self.0 >> 33).unwrap() % limit
+    }
+
+    fn place(&mut self) -> (usize, usize) {
+        (self.below(3), self.below(2))
+    }
+
+    fn line(&mut self) -> (usize, usize, String) {
+        let (page, section) = self.place();
+        let end = ["owner", "claude", "claude | proposed"][self.below(3)];
+        let line = format!(
+            "- 2030-01-0{} | {} | {end}",
+            1 + self.below(9),
+            WORDS[self.below(5)]
+        );
+        (page, section, line)
+    }
+
+    /// One to three changes: a line added, taken away, moved, dated anew or confirmed.
+    fn edit(&mut self, lines: &Lines) -> Lines {
+        let mut lines = lines.clone();
+        for _ in 0..=self.below(3) {
+            let any = lines.iter().nth(self.below(lines.len().max(1))).cloned();
+            let change = self.below(6);
+            let Some(old) = any.filter(|_| change > 0) else {
+                lines.insert(self.line());
+                continue;
+            };
+            lines.remove(&old);
+            let (page, section, line) = old;
+            let new = match change {
+                1 | 2 => continue,
+                3 => {
+                    let (page, section) = self.place();
+                    (page, section, line)
+                }
+                4 => {
+                    let day = 1 + self.below(9);
+                    (page, section, format!("- 2030-01-0{day}{}", &line[12..]))
+                }
+                _ => (page, section, line.replace(" | proposed", "")),
+            };
+            lines.insert(new);
+        }
+        lines
+    }
+}
+
+fn files_with(lines: &Lines, forgets: bool) -> Files {
+    let pages = [0, 1, 2].map(|page| {
+        let of = |section| {
+            let here = lines
+                .iter()
+                .filter(|line| (line.0, line.1) == (page, section));
+            here.map(|line| line.2.clone()).collect()
+        };
+        Text {
+            entries: of(0),
+            earlier: of(1),
+            ..Text::default()
+        }
+        .to_string()
+    });
+    let topics = erased(if forgets { &[FORGET] } else { &[] });
+    store(&[
+        (PATHS[0], &pages[0]),
+        (PATHS[1], &pages[1]),
+        (PATHS[2], &pages[2]),
+        ("erased.md", &topics),
+    ])
+}
+
+fn lines_in(files: &Files) -> Lines {
+    let mut lines = Lines::new();
+    for (page, path) in PATHS.iter().enumerate() {
+        let (entries, earlier) = text(files, path).split_once("\n## Earlier\n").unwrap();
+        for (section, part) in [entries, earlier].into_iter().enumerate() {
+            for line in part.lines().filter(|line| line.starts_with("- ")) {
+                let is_new = lines.insert((page, section, line.to_owned()));
+                assert!(is_new, "a line stands twice in: {part}");
+            }
+        }
+    }
+    lines
+}
+
+fn words(line: &str) -> &str {
+    line.split(" | ").nth(1).unwrap()
+}
+
+fn is_guess(line: &str) -> bool {
+    line.ends_with("proposed")
+}
+
+/// The words of the lines, and only of the facts with `facts`.
+fn all_words<'a>(
+    lines: impl IntoIterator<Item = &'a (usize, usize, String)>,
+    facts: bool,
+) -> BTreeSet<&'a str> {
+    let lines = lines
+        .into_iter()
+        .filter(|line| !facts || !is_guess(&line.2));
+    lines.map(|line| words(&line.2)).collect()
+}
+
+/// Asserts what every join has to keep. The first of the `sides` forgot something with `forgets`.
+fn assert_kept(base: &Lines, sides: [&Lines; 2], forgets: bool, result: &Lines, is_named: bool) {
+    let what = format!("{base:?}\n{sides:?}\nforgets: {forgets}\n{result:?}");
+    let [one, two] = sides;
+    let kept = &(base & one) & two;
+    assert!(
+        result.is_superset(&kept),
+        "a line that both keep is lost, {what}"
+    );
+    for (side, other) in [(one, two), (two, one)] {
+        let taken = all_words(base.difference(other), false);
+        for new in side.difference(base).filter(|new| !result.contains(*new)) {
+            assert!(
+                is_named && taken.contains(words(&new.2)),
+                "{new:?} is lost, {what}"
+            );
+        }
+        // One side answered the guess and the other took it away. Equal words elsewhere would hide
+        // which line that was.
+        for guess in base
+            .difference(other)
+            .filter(|line| is_guess(&line.2) && !side.contains(*line))
+        {
+            let is_same = |line: &&(usize, usize, String)| words(&line.2) == words(&guess.2);
+            let is_only = base.iter().filter(is_same).count() == 1
+                && !other.iter().any(|line| is_same(&line));
+            let facts = all_words(result, true);
+            assert!(
+                !is_only || !facts.contains(words(&guess.2)),
+                "{guess:?} is a fact, {what}"
+            );
+        }
+    }
+    if forgets {
+        // A line that the side wrote again elsewhere or in another form was not forgotten.
+        let written = all_words(one.difference(base), false);
+        let gone = base.difference(one);
+        let mut gone = gone.filter(|line| !written.contains(words(&line.2)));
+        let back = gone.find(|line| result.contains(*line));
+        assert_eq!(back, None, "a forgotten line is back, {what}");
+    }
+    let [before, one, two, after] = [base, one, two, result].map(|lines| all_words(lines, true));
+    let lost = &(&(&before & &one) & &two) - &after;
+    assert!(lost.is_empty() || is_named, "a fact is gone, {what}");
+}
+
+#[test]
+fn no_random_join_breaks_a_rule_without_a_word() {
+    let mut random = Random(11);
+    let mut named = 0;
+    for _ in 0..300 {
+        let base: Lines = (0..random.below(12)).map(|_| random.line()).collect();
+        let (one, two) = (random.edit(&base), random.edit(&base));
+        let forgets = random.below(5) < 2;
+        let old = files_with(&base, false);
+        let sides = [files_with(&one, forgets), files_with(&two, false)];
+        let joined = join(&old, &sides[0], &sides[1]);
+        let result = lines_in(&joined.files);
+        let is_named = !joined.notes.is_empty();
+        named += usize::from(is_named);
+        assert_kept(&base, [&one, &two], forgets, &result, is_named);
+
+        let back = join(&old, &sides[1], &sides[0]);
+        assert_eq!(
+            lines_in(&back.files),
+            result,
+            "the direction matters: {base:?}\n{one:?}\n{two:?}"
+        );
+        assert_eq!(back.notes, joined.notes);
+        for (this, other) in [(&sides[0], &old), (&old, &sides[0]), (&sides[0], &sides[0])] {
+            let joined = join(&old, this, other);
+            assert!(
+                joined.notes.is_empty() && joined.files == sides[0],
+                "{base:?}\n{one:?}"
+            );
+        }
+    }
+    assert!((30..270).contains(&named), "{named} joins named something");
+}

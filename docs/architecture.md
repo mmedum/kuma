@@ -7,7 +7,7 @@ The `kuma` program creates, checks and saves the items in the store.
 This page shows the parts of Kuma and how they work together. Two pages hold the details:
 
 - [The format of a store](format.md): the kinds, the fields, the dated lines and the links.
-- [Saving and joining](sync.md): git, the pull, the push and the questions of a join.
+- [Saving and joining](sync.md): git, the pull, the push and the rules of a join.
 
 Each decision has an entry `D-NN` with its reason in [Decisions](decisions.md).
 Open questions are GitHub issues of this repository.
@@ -60,7 +60,7 @@ These points give a reason, or lead to the part that describes a command:
 - `kuma use` refuses a folder without a git repository of its own, because the hook would land in the repository around it. It also refuses a folder that `git worktree add` made, because that folder shares its git settings with the store.
 - `kuma list` refuses a kind or a status that does not exist, because an empty list would say that Kuma holds nothing.
 - `kuma new` creates an item also when a page has the same title or alias, because two people can share a name.
-- These commands have a section of their own: [`kuma sync`](sync.md#settling-a-question), with its option [`--correct`](sync.md#correcting-joined-files), [`kuma links`](format.md#links), [`kuma new` with a file or a web page](format.md#raw-files), [`kuma health`](#the-health-check) and [`kuma start`](#the-start-of-a-session).
+- These commands have a section of their own: [`kuma sync`](sync.md#joining-saves), [`kuma links`](format.md#links), [`kuma new` with a file or a web page](format.md#raw-files), [`kuma health`](#the-health-check) and [`kuma start`](#the-start-of-a-session).
 
 `kuma --help` shows the commands in groups.
 The first group is for a person who sets Kuma up or looks into it: `init`, `use`, `path` and `version`.
@@ -89,7 +89,7 @@ Each folder uses only the ones below it in this table (D-60).
 | Read an item | `page/document.rs` reads a file once; `page/front_matter.rs` reads the fields, `page/body.rs` the items, links and headings that the rules count, `page/blocks.rs` the text as a reader sees it, `page/line.rs` the dated lines and `page/kinds.rs` the kinds, and `page/kind.rs` holds the values that every kind shares |
 | Check a store | `check.rs` and `check/rules.rs`; `page/finding.rs` holds the code of each rule, `check/linked.rs` checks the links of a topic page, `page/hidden.rs` finds hidden characters, and `check/never.rs` finds secrets with `check/betterleaks.rs` |
 | Save | `commands/save.rs`, also for the pre-commit hook of the store; `check/change.rs` holds what the checks say about a change, `check/answers.rs` checks the answers that a save names, and `check/words.rs` finds the words of the facts in the text outside the dated lines |
-| Join saves | `sync/pull.rs` holds the pull and the push; `sync/join.rs` joins a page line by line, `sync/settle.rs` holds the questions and their answers, `sync/rename.rs` gives a new file another name, `sync/marks.rs` holds the rules for proposals, and `sync/record.rs` reads the answers in the commits |
+| Join saves | `sync/pull.rs` holds the pull and the push, and hands the versions of the files to `sync/join.rs`, which joins the files of a store; `sync/lines.rs` holds the six rules for the lines of a page, `sync/rename.rs` gives a new source another name, and `page/parts.rs` takes a page apart and writes it |
 | Look for what is worth a look | `check/health.rs` |
 | Create an item | `commands/new.rs`; `page/web_page.rs` reads the text of a web page |
 | Print the lines of items | `commands/items.rs`, which `list`, `links`, `start` and `new` share |

@@ -257,20 +257,14 @@ kuma health
 
 ### `kuma sync`
 
-Join the saves of other machines, and settle what both sides changed.
+Join the saves of other machines with those of this one.
 
-It pulls, joins and pushes. It prints each question with a key and both versions. When every question has an answer, the result is checked and pushed. Exit 0 when that is done or nothing was to do, 1 when a question is open or the joined files break a rule, 2 when it cannot run, and 3 when the pull or the push failed.
+It pulls, joins and pushes, as each save does. When both sides changed one thing, both versions stay, and `unsettled.md` says where. Exit 0 when that is done or nothing was to do, 2 when it cannot run, and 3 when the pull or the push failed.
 
 ```text
 kuma sync [OPTIONS]
 ```
 
-- `--this <KEY>`: Keep the version of this machine for the question with this key. May repeat.
-- `--other <KEY>`: Keep the version of the other machine for the question with this key. May repeat.
-- `--correct`: Bring joined files that break a rule into the store, without a push, to correct them there. Claude corrects them, and the save of the corrected files pushes. Without such files, the sync runs as it does without this option.
-
 ```sh
 kuma sync
-kuma sync --this 1a2b3c4d5e
-kuma sync --correct
 ```
