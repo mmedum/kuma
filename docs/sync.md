@@ -71,7 +71,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 - A page that one side deleted and the other changed stays, unless the first side forgot something in that save.
 - Two new pages under one name become one page with the text of both. It waits when one of them did.
 - The fields, the sections and the blocks stand in the order of the side that gave them another one. When both did, this side's order stays, and `kuma` names the page only as one that both sides changed.
-- When both sides add text at one place, a new heading or list of one side comes after what the other side added, because it would take that text over.
+- When both sides add text at one place, a new heading or list of one side comes after what the other side added, because it would take that text over. When both sides add a heading or a list there, text of one can land under that of the other. A new block stays below the one that it was written under, also when the other side corrected that one.
 - `erased.md` and `unsettled.md` follow only rule 1.
 
 ### Joining other files

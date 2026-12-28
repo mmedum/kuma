@@ -581,7 +581,7 @@ fn a_page_or_a_last_copy_does_not_go_without_a_word() {
 }
 
 #[test]
-fn new_text_goes_above_a_new_heading_or_list_of_the_other_side() {
+fn new_text_goes_where_it_belongs_beside_that_of_the_other_side() {
     let page = |context| {
         Text {
             context,
@@ -601,6 +601,19 @@ fn new_text_goes_above_a_new_heading_or_list_of_the_other_side() {
             "- Bills\n- Letters",
             "- Bills\n\nIn the shop:\n\n- Paint",
             "- Bills\n- Letters\n\nIn the shop:\n\n- Paint",
+        ),
+        // A new step stays below the one that the other side corrected.
+        (
+            "1. Sand\n2. Oil",
+            "1. Sand\n2. Oil twice",
+            "1. Sand\n2. Oil\n3. Dry",
+            "1. Sand\n2. Oil twice\n3. Dry",
+        ),
+        (
+            "Saw it.\n\nSand it.\n\nOil it.",
+            "Saw it.\n\nSand it well.\n\nOil it twice.",
+            "Saw it.\n\nSand it.\n\nOil it.\n\nDry it.",
+            "Saw it.\n\nSand it well.\n\nOil it twice.\n\nDry it.",
         ),
     ] {
         check(

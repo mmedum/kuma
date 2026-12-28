@@ -151,6 +151,8 @@ pub(crate) fn reach<'a>(blocks: impl Iterator<Item = &'a str>) -> u8 {
 /// changed them. One that this side lacks comes after the name that it follows in its own list.
 pub(crate) fn merged<T: PartialEq + Clone>(lists: &[Vec<T>], present: usize) -> Vec<T> {
     let mut lists: Vec<&Vec<T>> = lists.iter().collect();
+    let old = lists.get(present).copied();
+    let is_old = |name: &T| old.is_some_and(|old| old.contains(name));
     if let ([this, other], [old]) = lists.split_at_mut(present) {
         let change = |side: &Vec<T>| {
             let kept = side.iter().filter(|name| old.contains(name));
@@ -168,6 +170,10 @@ pub(crate) fn merged<T: PartialEq + Clone>(lists: &[Vec<T>], present: usize) -> 
             next = 1 + if let Some(index) = names.iter().position(|known| known == name) {
                 index
             } else {
+                // What replaced this one stands here, and what follows this one follows that too.
+                if is_old(name) && names.get(next).is_some_and(|new| !is_old(new)) {
+                    next += 1;
+                }
                 names.insert(next, name.clone());
                 next
             };
