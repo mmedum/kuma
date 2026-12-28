@@ -1639,7 +1639,13 @@ fn links_reads_every_form_in_which_a_file_points_to_another() {
             fact("* 2026-13-01 | A bad date | people/jane-doe.md | proposed"),
             "in\tsource\tfacts/f.md\tfact\tcurrent\tF\n",
         ),
+        (
+            "facts/f.md",
+            fact("- 2026-12-01 | Two marks | people/jane-doe.md | claimed | proposed"),
+            "in\tsource\tfacts/f.md\tfact\tcurrent\tF\n",
+        ),
         ("facts/f.md", fact("- one | two | people/jane-doe.md"), ""),
+        ("facts/f.md", fact("- 2026-12-01 | people/jane-doe.md"), ""),
         (
             "facts/f.md",
             fact("[J](../people/jane%2Ddoe.md)"),

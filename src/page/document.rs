@@ -4,27 +4,14 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::LazyLock;
 
-use regex::Regex;
-
-use crate::page::body::{self, Body, COMMENTS, Item, LinkForm};
+use crate::page::body::{self, Body, LinkForm};
 use crate::page::files::{self, Place, normalize};
 use crate::page::finding::{Finding, Rule, finding_at};
 use crate::page::front_matter::{self, FrontMatter, ParseError, Value};
-use crate::page::kind::{CommitmentState, is_date};
-use crate::page::kinds::{FieldType, Kind, Lines};
+use crate::page::kinds::{FieldType, Kind, Kinds, Lines};
+use crate::page::line;
 use crate::text::{self, is_text};
-
-/// The marks that may end a dated line.
-pub(crate) const MARKS: [&str; 3] = ["proposed", "set-aside", "claimed"];
-
-#[expect(
-    clippy::expect_used,
-    reason = "the pattern is a literal, and the tests run it"
-)]
-pub(crate) static DATE_SHAPE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").expect("a valid pattern"));
 
 /// The largest raw file, in bytes: 50 MiB, above which GitHub warns.
 /// <https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github>
@@ -56,37 +43,37 @@ pub(crate) struct Document {
     /// The kind of an item.
     pub kind: Option<Rc<Kind>>,
     /// The names of every kind of the store.
-    pub kind_names: Rc<Vec<String>>,
+    pub kind_names: Vec<String>,
 }
 
 impl Document {
-    /// Reads the field block and the body of `text`.
-    pub(crate) fn new(
-        path: PathBuf,
-        place: Place,
-        text: String,
-        utf8: bool,
-        kind: Option<Rc<Kind>>,
-        kind_names: Rc<Vec<String>>,
-    ) -> Document {
-        let front_matter = front_matter::parse(&text);
-        let body = front_matter.as_ref().ok().map(|fm| {
-            let start = text
-                .split_inclusive('\n')
-                .take(fm.body_line - 1)
-                .map(str::len)
-                .sum();
-            body::read(&text, start)
-        });
+    /// Reads the field block and the body of `text`, the file at `path` in a store with these kinds.
+    pub(crate) fn new(path: PathBuf, text: String, utf8: bool, kinds: &Kinds) -> Document {
+        let (front_matter, body) = parts(&text);
         Document {
+            place: files::place(&path, kinds),
+            kind: files::kind_of(&path, kinds).cloned(),
+            kind_names: kinds.kinds.iter().map(|kind| kind.name.clone()).collect(),
             path,
-            place,
             text,
             utf8,
             front_matter,
             body,
-            kind,
-            kind_names,
+        }
+    }
+
+    /// The same file with another text.
+    pub(crate) fn with_text(&self, text: String) -> Document {
+        let (front_matter, body) = parts(&text);
+        Document {
+            path: self.path.clone(),
+            place: self.place,
+            text,
+            utf8: true,
+            front_matter,
+            body,
+            kind: self.kind.clone(),
+            kind_names: self.kind_names.clone(),
         }
     }
 
@@ -115,6 +102,14 @@ impl Document {
             _ => None,
         }
     }
+}
+
+/// The field block of a text and the body below it.
+fn parts(text: &str) -> (Result<FrontMatter, ParseError>, Option<Body>) {
+    let front_matter = front_matter::parse(text);
+    let body = front_matter.as_ref().ok();
+    let body = body.map(|fields| body::below(text, fields));
+    (front_matter, body)
 }
 
 /// One file of the store that is not markdown.
@@ -179,94 +174,6 @@ pub(crate) fn history_stem(page: &str) -> String {
     page.strip_suffix(".md").unwrap_or(page).replace('/', "-")
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "the pattern is a literal, and the tests run it"
-)]
-pub(crate) static URL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([a-z][a-z0-9+.-]*://|mailto:)[^\s|]+$").expect("a valid pattern")
-});
-
-/// Whether `value` is a plain path from the store root to a file, such as `people/jane-doe.md`.
-pub(crate) fn is_store_path(value: &str) -> bool {
-    let parts: Vec<&str> = value.split('/').collect();
-    parts.iter().all(|part| {
-        !part.is_empty() && *part != "." && *part != ".." && !part.contains(char::is_whitespace)
-    }) && parts
-        .last()
-        .and_then(|name| name.rsplit_once('.'))
-        .is_some_and(|(stem, extension)| {
-            !stem.is_empty()
-                && !extension.is_empty()
-                && extension
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        })
-}
-
-/// The address that the source of a dated line gives, without the `<` and `>` that markdown needs
-/// around it.
-///
-/// One without them is valid here, because rumdl refuses it (MD034) and takes a bare `mailto:`.
-pub(crate) fn address(source: &str) -> Option<&str> {
-    let inner = source
-        .strip_prefix('<')
-        .and_then(|rest| rest.strip_suffix('>'));
-    match inner {
-        Some(inner) => (URL.is_match(inner) && !inner.contains(['<', '>'])).then_some(inner),
-        None => URL.is_match(source).then_some(source),
-    }
-}
-
-/// Whether `value` is a source of a dated line: `owner`, `claude`, a path in the store, or an
-/// address (D-22).
-pub(crate) fn is_source(value: &str) -> bool {
-    value == "owner" || value == "claude" || address(value).is_some() || is_store_path(value)
-}
-
-/// The state of a commitment, or why the text is not a state; `None` for text that is not
-/// written as a state, such as "open house", which a plain line may hold.
-pub(crate) fn read_state(text: &str) -> Option<Result<CommitmentState, ()>> {
-    let (word, date) = text
-        .split_once(' ')
-        .map_or((text, None), |(word, date)| (word, Some(date.trim())));
-    let state = CommitmentState::parse(word)?;
-    if date.is_some_and(|date| !DATE_SHAPE.is_match(date)) {
-        return None;
-    }
-    Some(match (state, date) {
-        (CommitmentState::Open, None) => Ok(state),
-        (CommitmentState::Done | CommitmentState::Dropped, Some(date)) if is_date(date) => {
-            Ok(state)
-        }
-        _ => Err(()),
-    })
-}
-
-/// The files of the store that the dated lines of `body` name as their source.
-///
-/// A line counts in every section and also when K009 rejects it, because a relation that is left
-/// out looks like none.
-pub(crate) fn sources(body: &Body) -> Vec<PathBuf> {
-    body.items.iter().filter_map(source_of).collect()
-}
-
-/// The path in the store that a dated line names as its source.
-pub(crate) fn source_of(item: &Item) -> Option<PathBuf> {
-    let line = COMMENTS.replace_all(&item.text, "");
-    let (_, line) = line.split_once(' ')?;
-    let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
-    while parts.last().is_some_and(|last| MARKS.contains(last)) {
-        parts.pop();
-    }
-    let source = *parts.last()?;
-    (parts.len() >= 3
-        && DATE_SHAPE.is_match(parts[0])
-        && !source.contains(':')
-        && is_store_path(source))
-    .then(|| PathBuf::from(source))
-}
-
 /// The files of the store that a path in a field may name.
 #[derive(Debug, Default)]
 pub(crate) struct Index {
@@ -282,6 +189,16 @@ pub(crate) struct Index {
     pub files: BTreeSet<PathBuf>,
     /// The kinds, which `Place::Item` indexes.
     pub kinds: Vec<Rc<Kind>>,
+}
+
+impl Index {
+    /// The kind of the item at a path from the store root; `None` for any other file.
+    pub(crate) fn kind_of(&self, path: &Path) -> Option<&Kind> {
+        match self.places.get(path)? {
+            Place::Item(position) => self.kinds.get(*position).map(Rc::as_ref),
+            _ => None,
+        }
+    }
 }
 
 /// The path from the store root that a relative link in a file of `folder` names, if it names
@@ -388,7 +305,7 @@ pub(crate) fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
             }
         }
         targets.extend(
-            sources(body)
+            line::sources(body)
                 .into_iter()
                 .map(|path| ("source".to_owned(), path)),
         );

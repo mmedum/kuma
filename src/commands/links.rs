@@ -61,7 +61,6 @@ pub(crate) struct Links {
 /// The relations of `path`, a path from the store root; `None` when the store holds no such file.
 pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, check::Error> {
     let kinds = check::load_kinds(store_dir)?;
-    let kind_names = Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
     let mut files = BTreeMap::new();
     let mut found = BTreeSet::new();
     let mut unread = Vec::new();
@@ -80,18 +79,15 @@ pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, chec
             files.insert(file.clone(), items::no_item(file));
             continue;
         }
-        let kind = match place {
-            Place::Item(position) => kinds.kinds.get(position).cloned(),
-            _ => None,
-        };
+        let kind = files::kind_of(&file, &kinds);
         let bytes = fs::read(&full).map_err(|error| check::Error::Io(full.clone(), error))?;
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let listed = match place {
             Place::Core | Place::Erased => items::no_item(file.clone()),
-            _ => items::listed(file.clone(), kind.as_deref(), &text),
+            _ => items::listed(file.clone(), kind.map(Rc::as_ref), &text),
         };
         files.insert(file.clone(), listed);
-        let doc = Document::new(file, place, text, true, kind, Rc::clone(&kind_names));
+        let doc = Document::new(file, text, true, &kinds);
         if doc.front_matter.is_err() {
             unread.push(format!(
                 "the field block of {} cannot be read, so its links are left out",

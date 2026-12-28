@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -15,9 +14,9 @@ use jiff::{Span, Timestamp};
 use crate::check;
 use crate::check::answers;
 use crate::check::linked;
-use crate::check::words;
+use crate::page::blocks;
 use crate::page::document::{self, Document};
-use crate::page::files::{self, Place, normalize};
+use crate::page::files::{self, normalize};
 use crate::page::front_matter::FrontMatter;
 use crate::page::kinds::{Kind, Kinds};
 use crate::store::git::{self, Error};
@@ -245,28 +244,17 @@ fn is_full_id(text: &str) -> bool {
 
 /// Every item in `tree`, a copy of a commit, sorted by path.
 fn documents(tree: &Path, kinds: &Kinds) -> Result<Vec<Document>, Error> {
-    let names = Rc::new(kinds.kinds.iter().map(|kind| kind.name.clone()).collect());
     let mut docs = Vec::new();
     for path in files::files(tree).map_err(|error| Error::Io(tree.to_path_buf(), error))? {
-        let place = files::place(&path, kinds);
-        let (Place::Item(position), true) = (place, files::is_markdown(&path)) else {
+        if !files::is_markdown(&path) || files::kind_of(&path, kinds).is_none() {
             continue;
-        };
+        }
         let full = tree.join(&path);
         if !std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file()) {
             continue;
         }
         let bytes = std::fs::read(&full).map_err(|error| Error::Io(path.clone(), error))?;
-        let kind = kinds.kinds.get(position).cloned();
-        let text = git::text(&bytes);
-        docs.push(Document::new(
-            path,
-            place,
-            text,
-            true,
-            kind,
-            Rc::clone(&names),
-        ));
+        docs.push(Document::new(path, git::text(&bytes), true, kinds));
     }
     Ok(docs)
 }
@@ -311,7 +299,7 @@ fn outdated_links(docs: &[Document]) -> Vec<String> {
         let Some((kind, fields)) = in_use(doc) else {
             continue;
         };
-        for (section, block) in words::sections(&doc.text, fields.body_line) {
+        for (section, block) in blocks::sections(&doc.text, fields.body_line) {
             if !document::is_linked(kind, &section) {
                 continue;
             }

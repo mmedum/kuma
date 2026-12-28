@@ -144,10 +144,7 @@ impl Start<'_> {
         let mut pages = Vec::new();
         let mut outside = 0;
         for (path, bytes) in &self.files {
-            let Place::Item(position) = files::place(path, &self.kinds) else {
-                continue;
-            };
-            let Some(kind) = self.kinds.kinds.get(position) else {
+            let Some(kind) = files::kind_of(path, &self.kinds) else {
                 continue;
             };
             if !kind.page {
@@ -249,10 +246,7 @@ impl Start<'_> {
                 continue;
             };
             // The text of a source item is raw material, so a line in it proposes nothing.
-            let kind = match place {
-                Place::Item(position) => self.kinds.kinds.get(position),
-                _ => None,
-            };
+            let kind = files::kind_of(path, &self.kinds);
             let is_source = kind.is_some_and(|kind| kind.is_source());
             // An answer about a page that is out of use changes nothing.
             if is_source || matches!(fields.text("status"), Some("replaced" | "rejected")) {
@@ -313,7 +307,7 @@ impl Start<'_> {
             ));
         }
         let is_item = |path: &Path| {
-            matches!(files::place(path, &self.kinds), Place::Item(_))
+            files::kind_of(path, &self.kinds).is_some()
                 && self.files.iter().any(|(file, _)| file == path)
         };
         match today.map(|today| health::due(self.store, today, is_item)) {

@@ -12,7 +12,7 @@ use crate::check::answers::{self, Edit, Version};
 use crate::check::linked;
 use crate::check::never;
 use crate::check::rumdl::{linted, rumdl};
-use crate::page::files::{self, Place, STORE_FILE};
+use crate::page::files::{self, STORE_FILE};
 use crate::page::finding::{Finding, Rule, Severity};
 use crate::page::kinds::{self, Kind, Kinds};
 use crate::store::git::{Error, blobs, files_at, git, git_ok, text};
@@ -193,8 +193,8 @@ pub(crate) fn look_again(
     let mut notes = Vec::new();
     if let Ok(kinds) = check::load_kinds(snapshot.tree()) {
         for file in files {
-            let is_topic = matches!(files::place(file, &kinds), Place::Item(index)
-                if kinds.kinds[index].has_linked_text());
+            let kind = files::kind_of(file, &kinds);
+            let is_topic = kind.is_some_and(|kind| kind.has_linked_text());
             let texts = (
                 last_version(store, file),
                 fs::read(snapshot.tree().join(file)),

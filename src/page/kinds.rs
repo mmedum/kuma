@@ -910,12 +910,7 @@ fn template_findings(kind: &Kind) -> Vec<Finding> {
             ));
         }
     }
-    let start = template
-        .split_inclusive('\n')
-        .take(fm.body_line - 1)
-        .map(str::len)
-        .sum();
-    for heading in body::read(template, start).headings {
+    for heading in body::below(template, &fm).headings {
         if heading.level == pulldown_cmark::HeadingLevel::H1 {
             findings.push(at(
                 heading.line,

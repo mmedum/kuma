@@ -6,7 +6,6 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::rc::Rc;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -19,7 +18,7 @@ use crate::commands::kinds::describe;
 use crate::commands::output::fail;
 use crate::commands::today;
 use crate::page::document::{self, RAW_BYTES, RawFile, names};
-use crate::page::files::{self, Place};
+use crate::page::files;
 use crate::page::finding::{Finding, Severity};
 use crate::page::front_matter::{self, Value};
 use crate::page::kind::{Origin, is_date};
@@ -486,7 +485,7 @@ fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError>
 /// their case. Two people can share a name, so this refuses nothing. An item that is no page has none.
 pub(crate) fn namesakes(store_dir: &Path, path: &Path) -> Result<Vec<PathBuf>, check::Error> {
     let kinds = check::load_kinds(store_dir)?;
-    let Some(kind) = kind_of(path, &kinds).filter(|kind| kind.page) else {
+    let Some(kind) = files::kind_of(path, &kinds).filter(|kind| kind.page) else {
         return Ok(Vec::new());
     };
     let names_at = |path: &Path| -> Result<BTreeSet<String>, check::Error> {
@@ -505,13 +504,6 @@ pub(crate) fn namesakes(store_dir: &Path, path: &Path) -> Result<Vec<PathBuf>, c
         }
     }
     Ok(found)
-}
-
-fn kind_of<'a>(path: &Path, kinds: &'a Kinds) -> Option<&'a Kind> {
-    match files::place(path, kinds) {
-        Place::Item(position) => kinds.kinds.get(position).map(Rc::as_ref),
-        _ => None,
-    }
 }
 
 fn remove(full: &Path) -> Result<(), NewError> {

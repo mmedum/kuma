@@ -3107,6 +3107,19 @@ fn k022_takes_equal_dates_skips_free_sections_and_keeps_its_baseline() {
 }
 
 #[test]
+fn k022_reads_a_date_after_a_comment() {
+    let store = Store::valid();
+    let later = "- <!-- by phone -->2026-12-02 | She sends a price. | owner";
+    store.edit(
+        PERSON,
+        "- 2026-12-01 | She builds the shed in March. | owner",
+        &format!("- 2026-12-01 | She builds the shed in March. | owner\n{later}"),
+    );
+    let line = store.line_of(PERSON, later);
+    assert_findings(&store.check(), &[(PERSON, line, "K022")]);
+}
+
+#[test]
 fn k022_orders_commitments_by_their_opening_date() {
     let store = Store::valid();
     store.edit(

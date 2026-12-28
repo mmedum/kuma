@@ -3,8 +3,9 @@
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
-use crate::page::kinds::{self, Kinds};
+use crate::page::kinds::{self, Kind, Kinds};
 
 /// Every file in the store except hidden files and folders, as paths from the store root, sorted.
 /// Hidden entries, such as `.git/`, `.kuma.toml` or an editor's swap file, are no part of the
@@ -137,6 +138,14 @@ pub(crate) fn place(relative: &Path, kinds: &Kinds) -> Place {
             .position(|kind| kind.folder == *folder)
             .map_or(Place::NoKind, Place::Item),
         _ => Place::Misplaced,
+    }
+}
+
+/// The kind of the item at a path from the store root; `None` for any other file.
+pub(crate) fn kind_of<'a>(relative: &Path, kinds: &'a Kinds) -> Option<&'a Rc<Kind>> {
+    match place(relative, kinds) {
+        Place::Item(index) => kinds.kinds.get(index),
+        _ => None,
     }
 }
 

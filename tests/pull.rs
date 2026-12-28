@@ -4189,6 +4189,24 @@ fn an_edit_meets_a_deletion_also_when_git_joins_them() {
 }
 
 #[test]
+fn a_file_in_a_folder_of_no_kind_is_asked_about_as_a_whole() {
+    let file = "recipes/bread.md";
+    let text = |title: &str, summary: &str| {
+        format!("---\ntitle: {title}\nsummary: {summary}\n---\n\nThe dough rests.\n")
+    };
+    let (one, two) = (text("Rye bread", "Bread."), text("Bread", "With rye."));
+    let m = Machines::with(&[]);
+    m.commit("one", &[(file, &text("Bread", "Bread."))], "By hand");
+    m.git("one", &["push", "-q"]);
+    m.git("two", &["pull", "-q"]);
+    m.commit("two", &[(file, &two)], "By hand");
+    m.git("two", &["push", "-q"]);
+    m.commit("one", &[(file, &one)], "By hand");
+    let run = m.kuma("one", &["sync"]).is(1);
+    assert_eq!(run.keys().len(), 1, "{}", run.out);
+}
+
+#[test]
 fn an_answer_to_a_file_of_another_type_holds_only_for_its_bytes() {
     let m = Machines::with(&[(".gitattributes", "# old\n")]);
     let push = |text: &str| {
