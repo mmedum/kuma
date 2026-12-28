@@ -188,7 +188,7 @@ A dated line has one form everywhere, with the date first:
 
 A dated section holds only dated lines, and the check rejects a paragraph there. Text below a list that is nested in a dated line is refused in a history item; on a page its words are guarded like those of free text.
 A section may be empty.
-The lines of a dated section are ordered newest first, unless the kind declares another order. `kuma save` puts them in that order, and lines of one day keep theirs (D-63).
+The lines of a dated section are ordered newest first, unless the kind declares another order. `kuma save` puts them in that order, and lines of one day keep theirs (D-63). It leaves a section as it is when something else stands between the lines, such as a comment on its own line.
 Every list item of a history item and of `erased.md` is a dated line too.
 
 ### Commitments
