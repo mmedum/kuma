@@ -123,8 +123,6 @@ pub(crate) struct RawFile {
     pub bytes: u64,
     /// The SHA-256 as lowercase hexadecimal digits, unless the file is over [`RAW_BYTES`].
     pub sha256: Option<String>,
-    /// The text of a file that holds text, with bytes that are not UTF-8 as U+FFFD.
-    pub text: Option<String>,
 }
 
 impl RawFile {

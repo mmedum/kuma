@@ -4,18 +4,18 @@ use std::fmt;
 use std::path::Path;
 use std::process::ExitCode;
 
-use crate::check;
 use crate::commands::items::{Listed, items_of};
 use crate::commands::new::{NewError, find_kind};
 use crate::commands::output::fail;
 use crate::page::kind::Status;
+use crate::store::files::{Files, Unreadable};
 use crate::store::location::{self, Env};
 
 /// Why `kuma list` printed nothing.
 #[derive(Debug)]
 pub(crate) enum ListError {
     /// The store could not be read.
-    Check(check::Error),
+    Check(Unreadable),
     /// The store has no readable kind of the given name.
     Kind(NewError),
     /// The given status does not exist, and no item has it.
@@ -35,8 +35,8 @@ impl fmt::Display for ListError {
     }
 }
 
-impl From<check::Error> for ListError {
-    fn from(error: check::Error) -> Self {
+impl From<Unreadable> for ListError {
+    fn from(error: Unreadable) -> Self {
         ListError::Check(error)
     }
 }
@@ -47,17 +47,18 @@ pub(crate) fn list(
     kind: Option<&str>,
     status: Option<&str>,
 ) -> Result<Vec<Listed>, ListError> {
-    let kinds = check::load_kinds(store_dir)?;
+    let files = Files::pages(store_dir)?;
+    let kinds = files.kinds();
     if let Some(kind) = kind {
         find_kind(&kinds, kind).map_err(ListError::Kind)?;
     }
-    let items = items_of(store_dir, &kinds, kind, status)?;
+    let items = items_of(&files, &kinds, kind, status);
     // The column prints the field as it stands, so an item can have a status that does not exist.
     match status {
         Some(status)
             if items.is_empty()
                 && Status::parse(status).is_none()
-                && items_of(store_dir, &kinds, None, Some(status))?.is_empty() =>
+                && items_of(&files, &kinds, None, Some(status)).is_empty() =>
         {
             Err(ListError::Status(status.to_owned()))
         }

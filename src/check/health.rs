@@ -11,7 +11,6 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 
-use crate::check;
 use crate::check::answers;
 use crate::check::linked;
 use crate::page::blocks;
@@ -19,8 +18,8 @@ use crate::page::document::{self, Document};
 use crate::page::files::{self, normalize};
 use crate::page::front_matter::FrontMatter;
 use crate::page::kinds::{Kind, Kinds};
+use crate::store::files::Files;
 use crate::store::git::{self, Error};
-use crate::store::snapshot::Snapshot;
 
 /// How long a proposal waits before the check names it, in days.
 const WAIT_DAYS: i64 = 30;
@@ -53,9 +52,9 @@ pub(crate) struct Health {
 pub(crate) fn health(store: &Path, today: &str) -> Result<Health, Error> {
     // Another session can save while this reads, so everything reads one commit.
     let commit = commit(store, "HEAD")?;
-    let snapshot = Snapshot::of_tree(store, &commit)?;
-    let kinds = check::load_kinds(snapshot.tree()).map_err(|e| Error::Check(e.to_string()))?;
-    let docs = documents(snapshot.tree(), &kinds)?;
+    let held = Files::of_tree(store, &commit, None)?;
+    let kinds = held.kinds();
+    let docs = documents(&held, &kinds);
     let unreadable = kinds.unreadable.iter();
     let mut found: Vec<String> = unreadable
         .map(|path| {
@@ -77,7 +76,7 @@ pub(crate) fn health(store: &Path, today: &str) -> Result<Health, Error> {
     found.extend(old_proposals(store, &commit, &docs, today)?);
     found.extend(shared_names(&docs));
     let core = PathBuf::from("hot.md");
-    let core = snapshot.tree().join(&core).is_file().then_some(core);
+    let core = held.file(&core).is_some().then_some(core);
     let items = docs.iter().map(|doc| doc.path.clone());
     let files: Vec<PathBuf> = core.into_iter().chain(items).collect();
     let since = Since::read(store, &commit, today)?;
@@ -242,21 +241,15 @@ fn is_full_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Every item in `tree`, a copy of a commit, sorted by path.
-fn documents(tree: &Path, kinds: &Kinds) -> Result<Vec<Document>, Error> {
-    let mut docs = Vec::new();
-    for path in files::files(tree).map_err(|error| Error::Io(tree.to_path_buf(), error))? {
-        if !files::is_markdown(&path) || files::kind_of(&path, kinds).is_none() {
-            continue;
-        }
-        let full = tree.join(&path);
-        if !std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file()) {
-            continue;
-        }
-        let bytes = std::fs::read(&full).map_err(|error| Error::Io(path.clone(), error))?;
-        docs.push(Document::new(path, git::text(&bytes), true, kinds));
-    }
-    Ok(docs)
+/// Every item in `files`, sorted by path.
+fn documents(files: &Files, kinds: &Kinds) -> Vec<Document> {
+    let items = files
+        .visible()
+        .filter(|(path, _)| files::is_markdown(path) && files::kind_of(path, kinds).is_some());
+    let texts = items.filter_map(|(path, file)| Some((path, file?.text.clone()?)));
+    texts
+        .map(|(path, text)| Document::new(path.clone(), text, true, kinds))
+        .collect()
 }
 
 /// The kind and the fields of an item that is in use.

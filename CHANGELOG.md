@@ -45,6 +45,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - Joining two saves loses no line in four rare cases, such as a page that was deleted and made again under its name.
 - `kuma check` finds text below a nested list in a history item (K021), and a link without a text in linked text (K028).
 - A claim can name any topic page as its source, also one of a kind that you made.
+- `kuma check` accepts a link to a folder in the notes of a source, as on a page.
 - `kuma save` puts the dated lines of a page in order, by the date of each line. Lines of one day keep their order.
 - `kuma new` writes every accented Latin letter plainly in a file name, such as `lukasz-skoda`.
 - `kuma use` refuses a folder without a git repository of its own, and one that `git worktree add` made.

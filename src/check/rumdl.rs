@@ -1,30 +1,59 @@
 //! Runs the rumdl command.
 
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use tempfile::TempDir;
+
 use crate::page::files;
+use crate::store::files::Files;
 use crate::store::git::Error;
 
-/// The files that rumdl reads: markdown files that exist, outside `sources/`, which holds raw
-/// material byte for byte, and outside hidden folders. A symlink, or a file in a folder that is
-/// one, is left out, because `rumdl fmt` would rewrite a file outside the store.
+/// Whether rumdl reads a file: a markdown file outside `sources/`, which holds raw material byte for
+/// byte, and outside hidden folders.
+fn is_linted(file: &Path) -> bool {
+    files::is_markdown(file) && !file.starts_with("sources") && !files::is_hidden(file)
+}
+
+/// The ones of `files` that rumdl formats in the store. A symlink, or a file in a folder that is one,
+/// is left out, because `rumdl fmt` would rewrite a file outside the store.
 pub(crate) fn linted(store: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+    let is_linked = |file: &Path| {
+        let parts = file.ancestors().filter(|part| !part.as_os_str().is_empty());
+        parts.into_iter().any(|part| store.join(part).is_symlink())
+    };
     files
         .iter()
-        .filter(|file| {
-            file.extension().is_some_and(|ext| ext == "md")
-                && !file.starts_with("sources")
-                && !files::is_hidden(file)
-                && store.join(file).is_file()
-                && !file
-                    .ancestors()
-                    .filter(|part| !part.as_os_str().is_empty())
-                    .any(|part| store.join(part).is_symlink())
-        })
+        .filter(|file| is_linted(file) && store.join(file).is_file() && !is_linked(file))
         .cloned()
         .collect()
+}
+
+/// What `rumdl check` says about the ones of `changed` that it reads, or `None` when it reads none. It
+/// gets no file that is not UTF-8 text, because the rules name that one.
+pub(crate) fn check(files: &Files, changed: &[PathBuf]) -> Result<Option<Output>, Error> {
+    let is_read = |file: &&PathBuf| is_linted(file) && files.text(file).is_some();
+    let read: Vec<PathBuf> = changed.iter().filter(is_read).cloned().collect();
+    if read.is_empty() {
+        return Ok(None);
+    }
+    let folder = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+    for (path, file) in files
+        .paths()
+        .filter_map(|path| Some((path, files.file(path)?)))
+    {
+        // A link only needs its file to be there, and the content of a raw file can be large.
+        let text = file.text.as_deref().unwrap_or_default();
+        let text = if files::is_raw_place(path) { "" } else { text };
+        let full = folder.path().join(path);
+        let parent = full.parent().unwrap_or(folder.path());
+        fs::create_dir_all(parent)
+            .and_then(|()| fs::write(&full, text))
+            .map_err(|error| Error::Io(path.clone(), error))?;
+    }
+    rumdl(folder.path(), "check", &read).map(Some)
 }
 
 pub(crate) fn rumdl(store: &Path, command: &str, files: &[PathBuf]) -> Result<Output, Error> {

@@ -8,6 +8,7 @@ use crate::check;
 use crate::commands::output::fail;
 use crate::page::defaults::{self, State};
 use crate::page::kinds::{FieldType, Kind, Lines, Target};
+use crate::store::files::Files;
 use crate::store::location::{self, Env};
 
 /// The texts, fields and sections of a kind, and how it relates to the defaults, for Claude.
@@ -99,19 +100,18 @@ pub(crate) fn describe(kind: &Kind) -> String {
 
 /// Prints each kind.
 pub(crate) fn run(flag: Option<&Path>, env: &Env) -> ExitCode {
-    let (store, kinds) = match location::open(flag, env)
+    let files = match location::open(flag, env)
         .map_err(|error| error.to_string())
-        .and_then(|store| match check::load_kinds(&store) {
-            Ok(kinds) => Ok((store, kinds)),
-            Err(error) => Err(error.to_string()),
-        }) {
-        Ok(opened) => opened,
+        .and_then(|store| Files::in_folder(&store, |_| true).map_err(|error| error.to_string()))
+    {
+        Ok(files) => files,
         Err(message) => return fail("kuma kinds", &message),
     };
+    let kinds = files.kinds();
     for kind in &kinds.kinds {
         println!("{}", describe(kind));
     }
-    for finding in check::kind_findings(&store, &kinds) {
+    for finding in check::kind_findings(&files) {
         eprintln!("{finding}");
     }
     if kinds.findings.is_empty() {

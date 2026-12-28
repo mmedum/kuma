@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
-use crate::page::files;
+use crate::store::files::walk;
 use crate::store::git::{
     self, Error, branch, changed, commit_id, feed, git, git_bytes, git_command, git_dir, git_ok,
     git_ok_with_index, git_with_lock, listed, names, one_line, path_of, paths_of, succeed,
@@ -490,6 +490,9 @@ pub(crate) fn remove(file: &Path) -> Result<(), Error> {
 /// The files that undone moves set aside and nobody removed, as full paths.
 pub(crate) fn aside(store: &Path) -> Result<Vec<PathBuf>, Error> {
     let folder = git_dir(store)?.join(ASIDE);
-    let files = files::walk(&folder, true).map_err(|error| Error::Io(folder.clone(), error))?;
+    let files = match walk(&folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        files => files.map_err(|error| Error::Io(folder.clone(), error))?,
+    };
     Ok(files.iter().map(|file| folder.join(file)).collect())
 }

@@ -17,14 +17,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use sha2::{Digest, Sha256};
-
-use crate::page::document::{self, Document, Index, RawFile};
+use crate::page::document::{Document, Index, RawFile};
 use crate::page::files::{self, STORE_FILE, normalize};
 use crate::page::finding::{Finding, Severity};
 use crate::page::hidden;
-use crate::page::kinds::{self, KindFile, Kinds};
-use crate::text::{self, decode_text, hex};
+use crate::page::kinds::{self, Kinds};
+use crate::store::files::{Files, Unreadable};
 
 /// The result of a check.
 #[derive(Debug)]
@@ -56,7 +54,7 @@ pub enum Error {
     /// A path given to the check names no file.
     NotFound(PathBuf),
     /// The `[never]` table of `.kuma.toml` cannot be read (D-31).
-    Never(PathBuf, String),
+    Never(String),
     /// Betterleaks could not scan.
     Scan(betterleaks::Error),
 }
@@ -67,10 +65,9 @@ impl fmt::Display for Error {
             Error::Io(path, error) => write!(f, "cannot read {}: {error}", path.display()),
             Error::OutsideStore(path) => write!(f, "{} is not a file in the store", path.display()),
             Error::NotFound(path) => write!(f, "{} names no file", path.display()),
-            Error::Never(path, message) => write!(
+            Error::Never(message) => write!(
                 f,
-                "cannot use the never rules in {}, so nothing can be saved until it is fixed: {message}",
-                path.display()
+                "cannot use the never rules in {STORE_FILE}, so nothing can be saved until it is fixed: {message}"
             ),
             Error::Scan(error) => write!(f, "{error}"),
         }
@@ -78,6 +75,12 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<Unreadable> for Error {
+    fn from(Unreadable(path, error): Unreadable) -> Error {
+        Error::Io(path, error)
+    }
+}
 
 /// Checks the store at `store_dir`.
 ///
@@ -87,222 +90,157 @@ impl std::error::Error for Error {}
 /// and two current versions of one item are always checked in the whole store. So are links to a
 /// selected file.
 pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
-    run_with(store_dir, selected, selected)
+    run_on(&Files::in_folder(store_dir, |_| true)?, selected)
 }
 
-/// Checks a change of the files `changed` in the store at `store_dir`; `whole` says that the rules
-/// for one file read every file. A dead link on a page that did not change is no fault of the change.
-pub(crate) fn run_change(
-    store_dir: &Path,
-    changed: &[PathBuf],
-    whole: bool,
-) -> Result<Report, Error> {
-    run_with(store_dir, (!whole).then_some(changed), Some(changed))
+/// Checks these files as [`run`] does.
+pub(crate) fn run_on(files: &Files, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
+    let settings = never::of(files).map_err(Error::Never)?;
+    Found::by_rules(files, selected, selected).report(&settings)
 }
 
-fn run_with(
-    store_dir: &Path,
-    selected: Option<&[PathBuf]>,
-    links_of: Option<&[PathBuf]>,
-) -> Result<Report, Error> {
-    let never_settings = never::read(store_dir)
-        .map_err(|message| Error::Never(store_dir.join(STORE_FILE), message))?;
-    let Sorted {
-        files,
-        kind_files,
-        not_files,
-    } = sort_files(store_dir)?;
-    let kinds = kinds::load(&kind_files);
-    let (documents, raws) = read_files(store_dir, files, &kinds)?;
-    let mut index = index(&documents, &raws, &kinds);
-    for list in [files::files, files::hidden_files] {
-        let files = list(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
-        index.files.extend(files);
-    }
-    let selected = selected.map(|paths| with_items_of_kinds(paths, &kinds, &documents));
-    let is_selected = |path: &PathBuf| selected.as_ref().is_none_or(|paths| paths.contains(path));
-    // A kind file that cannot be read stops every save, so its findings always show (D-31).
-    let mut findings = kinds.findings.clone();
-    let mut files_checked = 0;
-    // Every selected file is read for the never rules, kind files and raw files included. Every
-    // kind file is read too, because the findings of a kind and of its items quote it.
-    let kind_texts: Vec<(&PathBuf, String)> = kind_files
-        .iter()
-        .map(|(path, bytes)| (path, String::from_utf8_lossy(bytes).into_owned()))
-        .collect();
-    files_checked += kind_files
-        .iter()
-        .filter(|(path, _)| is_selected(path))
-        .count();
-    let mut texts: Vec<(&Path, &str)> = kind_texts
-        .iter()
-        .map(|(p, t)| (p.as_path(), t.as_str()))
-        .collect();
-    for path in not_files.iter().filter(|path| is_selected(path)) {
-        files_checked += 1;
-        findings.push(rules::not_a_file(path));
-    }
-    for doc in &documents {
-        if is_selected(&doc.path) {
-            files_checked += 1;
-            for rule in rules::DOCUMENT_RULES {
-                findings.extend(rule(doc));
-            }
-            texts.push((&doc.path, &doc.text));
-            findings.extend(rules::no_kind(doc, &kinds.unreadable));
-        }
-        findings.extend(rules::missing_paths(doc, &index));
-        findings.extend(rules::missing_sources(doc, &index));
-        findings.extend(rules::claims_without_source(doc, &index));
-        findings.extend(rules::missing_note_links(doc, &index));
-        findings.extend(rules::missing_links(doc, &index, links_of));
-        findings.extend(linked::unlinked_text(doc, &index));
-        findings.extend(rules::history_origin(doc, &index));
-    }
-    for raw in raws.iter().filter(|raw| is_selected(&raw.path)) {
-        files_checked += 1;
-        findings.extend(rules::raw_file(raw));
-        if let Some(text) = &raw.text {
-            texts.push((&raw.path, text));
-        }
-    }
-    findings.extend(rules::raw_links(&documents, &raws));
-    findings.extend(rules::two_current(&documents));
-    findings.extend(
-        texts
-            .iter()
-            .filter(|(path, _)| is_selected(&path.to_path_buf()))
-            .filter_map(|(path, text)| hidden::finding(path, text)),
-    );
-    // A hidden file is no item, but git commits it like any other file.
-    let hidden = hidden_texts(store_dir, is_selected)?;
-    texts.extend(hidden.iter().map(|(p, t)| (p.as_path(), t.as_str())));
-    let messages: Vec<&str> = findings.iter().map(|f| f.message.as_str()).collect();
-    let (never_findings, values) =
-        never::findings(&texts, &messages, &never_settings).map_err(Error::Scan)?;
-    for finding in &mut findings {
-        if values.hide(finding) {
-            never::LEFT_OUT.clone_into(&mut finding.message);
-        }
-    }
-    findings.extend(never_findings.into_iter().filter(|f| is_selected(&f.path)));
-    findings.sort_by(|a, b| {
-        (&a.path, a.line, a.rule, &a.message).cmp(&(&b.path, b.line, b.rule, &b.message))
-    });
-    findings.dedup();
-    Ok(Report {
-        findings,
-        files_checked,
-        values,
-    })
+/// What the rules find, before the look for secrets.
+pub(crate) struct Found<'a> {
+    pub(crate) findings: Vec<Finding>,
+    files_checked: usize,
+    /// The files that the look for secrets reads, with their text.
+    texts: Vec<(&'a Path, &'a str)>,
+    selected: Option<BTreeSet<PathBuf>>,
 }
 
-/// The text of each selected hidden file, for the never rules. A symlink is never read. A file
-/// with a zero byte holds no text, unless it is UTF-16 with a byte order mark.
-fn hidden_texts(
-    store_dir: &Path,
-    is_selected: impl Fn(&PathBuf) -> bool,
-) -> Result<Vec<(PathBuf, String)>, Error> {
-    let mut texts = Vec::new();
-    let all = files::hidden_files(store_dir)
-        .map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
-    for path in all.into_iter().filter(is_selected) {
-        let full = store_dir.join(&path);
-        let read = fs::symlink_metadata(&full)
-            .and_then(|meta| meta.is_file().then(|| fs::read(&full)).transpose());
-        let content = match read {
-            Ok(Some(content)) => content,
-            Ok(None) => continue,
-            Err(error) if files::is_out_of_reach(&error) => continue,
-            Err(error) => return Err(Error::Io(full, error)),
+impl<'a> Found<'a> {
+    /// Runs every rule on `files`. The rules for one file read the ones that `selected` names, or
+    /// all of them. A dead link on a page that `links_of` does not name counts only when it leads
+    /// to a file that it names, because it is no fault of a change to other files.
+    pub(crate) fn by_rules(
+        files: &'a Files,
+        selected: Option<&[PathBuf]>,
+        links_of: Option<&[PathBuf]>,
+    ) -> Found<'a> {
+        let kinds = files.kinds();
+        let (documents, raws) = read_files(files, &kinds);
+        let index = index(files, &documents, &raws, &kinds);
+        let mut found = Found {
+            // A kind file that cannot be read stops every save, so its findings always show (D-31).
+            findings: kinds.findings.clone(),
+            files_checked: 0,
+            texts: Vec::new(),
+            selected: selected.map(|paths| with_items_of_kinds(paths, &kinds, &documents)),
         };
-        if text::is_text(&content) {
-            texts.push((path, decode_text(&content)));
+        found.read_each(files);
+        for doc in &documents {
+            if found.is_selected(&doc.path) {
+                for rule in rules::DOCUMENT_RULES {
+                    found.findings.extend(rule(doc));
+                }
+                let no_kind = rules::no_kind(doc, &kinds.unreadable);
+                found.findings.extend(no_kind);
+            }
+            found.findings.extend(rules::missing_paths(doc, &index));
+            found.findings.extend(rules::missing_sources(doc, &index));
+            found
+                .findings
+                .extend(rules::claims_without_source(doc, &index));
+            found
+                .findings
+                .extend(rules::missing_links(doc, &index, links_of));
+            found.findings.extend(linked::unlinked_text(doc, &index));
+            found.findings.extend(rules::history_origin(doc, &index));
+        }
+        for raw in &raws {
+            if found.is_selected(&raw.path) {
+                found.findings.extend(rules::raw_file(raw));
+            }
+        }
+        found.findings.extend(rules::raw_links(&documents, &raws));
+        found.findings.extend(rules::two_current(&documents));
+        found
+    }
+
+    fn is_selected(&self, path: &Path) -> bool {
+        let selected = self.selected.as_ref();
+        selected.is_none_or(|paths| paths.contains(path))
+    }
+
+    /// Counts the selected files, looks for hidden characters in them, and takes their texts.
+    fn read_each(&mut self, files: &'a Files) {
+        for (path, file) in files.visible() {
+            let is_selected = self.is_selected(path);
+            self.files_checked += usize::from(is_selected);
+            let Some(file) = file else {
+                if is_selected {
+                    self.findings.push(rules::not_a_file(path));
+                }
+                continue;
+            };
+            let Some(text) = &file.text else { continue };
+            if is_selected {
+                self.findings.extend(hidden::finding(path, text));
+            }
+            // Every kind file is read, because the findings of a kind and of its items quote it.
+            if is_selected || files::is_kind_file(path) {
+                self.texts.push((path, text));
+            }
+        }
+        // A hidden file is no item, but git commits it like any other file.
+        for (path, file) in files.hidden() {
+            if let Some(text) = &file.text
+                && self.is_selected(path)
+            {
+                self.texts.push((path, text));
+            }
         }
     }
-    Ok(texts)
+
+    /// Looks for secrets, takes each one out of the messages, and sorts the findings.
+    pub(crate) fn report(mut self, settings: &never::Settings) -> Result<Report, Error> {
+        let mut findings = std::mem::take(&mut self.findings);
+        let messages: Vec<&str> = findings.iter().map(|f| f.message.as_str()).collect();
+        let (secrets, values) =
+            never::findings(&self.texts, &messages, settings).map_err(Error::Scan)?;
+        for finding in &mut findings {
+            if values.hide(finding) {
+                never::LEFT_OUT.clone_into(&mut finding.message);
+            }
+        }
+        findings.extend(secrets.into_iter().filter(|f| self.is_selected(&f.path)));
+        findings.sort_by(|a, b| {
+            (&a.path, a.line, a.rule, &a.message).cmp(&(&b.path, b.line, b.rule, &b.message))
+        });
+        findings.dedup();
+        Ok(Report {
+            findings,
+            files_checked: self.files_checked,
+            values,
+        })
+    }
 }
 
-/// Reads each file to check: a markdown file as a document, any other file as a raw file.
-fn read_files(
-    store_dir: &Path,
-    files: Vec<PathBuf>,
-    kinds: &Kinds,
-) -> Result<(Vec<Document>, Vec<RawFile>), Error> {
+/// The files that the rules read: a markdown file as a document, any other file as a raw file.
+fn read_files(files: &Files, kinds: &Kinds) -> (Vec<Document>, Vec<RawFile>) {
     let mut documents = Vec::new();
     let mut raws = Vec::new();
-    for path in files {
-        let full = store_dir.join(&path);
-        let io_error = |error| Error::Io(full.clone(), error);
-        if files::is_markdown(&path) {
-            let (text, utf8) = match String::from_utf8(fs::read(&full).map_err(io_error)?) {
-                Ok(text) => (text, true),
-                Err(error) => (
-                    String::from_utf8_lossy(error.as_bytes()).into_owned(),
-                    false,
-                ),
-            };
-            documents.push(Document::new(path, text, utf8, kinds));
+    for (path, file) in files.visible() {
+        let Some(file) = file.filter(|_| !files::is_kind_file(path)) else {
+            continue;
+        };
+        if files::is_markdown(path) {
+            let text = file.text.clone().unwrap_or_default();
+            documents.push(Document::new(path.clone(), text, file.utf8, kinds));
         } else {
-            let bytes = fs::metadata(&full).map_err(io_error)?.len();
-            // A file over the limit is reported by its size and not read.
-            let (sha256, text) = if bytes <= document::RAW_BYTES {
-                let content = fs::read(&full).map_err(io_error)?;
-                let extension = path.extension().and_then(|ext| ext.to_str());
-                let text = RawFile::holds_text(extension.unwrap_or(""), &content)
-                    .then(|| decode_text(&content));
-                (Some(hex(&Sha256::digest(&content))), text)
-            } else {
-                (None, None)
-            };
             raws.push(RawFile {
-                in_sources: files::is_raw_place(&path),
-                path,
-                bytes,
-                sha256,
-                text,
+                in_sources: files::is_raw_place(path),
+                path: path.clone(),
+                bytes: file.bytes,
+                sha256: file.sha256.clone(),
             });
         }
     }
-    Ok((documents, raws))
-}
-
-/// The files of the store in three groups: the files to check, the kind files with their
-/// bytes, and the symlinks and special files, which are reported and never read.
-fn sort_files(store_dir: &Path) -> Result<Sorted, Error> {
-    let all = files::files(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
-    let mut files = Vec::new();
-    let mut kind_files = Vec::new();
-    let mut not_files = Vec::new();
-    for path in all {
-        let full = store_dir.join(&path);
-        let io_error = |error| Error::Io(full.clone(), error);
-        // A symlink or a special file, such as a pipe, is reported and never read: reading
-        // could follow a link out of the store or wait forever.
-        if !fs::symlink_metadata(&full).map_err(io_error)?.is_file() {
-            not_files.push(path);
-        } else if files::is_kind_file(&path) {
-            let bytes = fs::read(&full).map_err(io_error)?;
-            kind_files.push((path, bytes));
-        } else {
-            files.push(path);
-        }
-    }
-    Ok(Sorted {
-        files,
-        kind_files,
-        not_files,
-    })
-}
-
-struct Sorted {
-    files: Vec<PathBuf>,
-    kind_files: Vec<KindFile>,
-    not_files: Vec<PathBuf>,
+    (documents, raws)
 }
 
 /// The places, origins, raw files and kinds that the rules across files read.
-fn index(documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
+fn index(files: &Files, documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
     Index {
         places: documents
             .iter()
@@ -330,18 +268,18 @@ fn index(documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
             .map(|raw| raw.path.clone())
             .collect(),
         kinds: kinds.kinds.clone(),
-        files: BTreeSet::new(),
+        files: files.paths().cloned().collect(),
     }
 }
 
-/// The findings of `kinds`, the kinds of the store at `store_dir`, without the text of a secret
-/// that a kind file holds. Without the never rules, no message shows.
-pub(crate) fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
-    if kinds.findings.is_empty() {
-        return Vec::new();
+/// The findings of the kinds in `files`, without the text of a secret that a kind file holds.
+/// Without the never rules, no message shows.
+pub(crate) fn kind_findings(files: &Files) -> Vec<Finding> {
+    let mut findings = files.kinds().findings;
+    if findings.is_empty() {
+        return findings;
     }
-    let checked = run(store_dir, Some(&[]));
-    let mut findings = kinds.findings.clone();
+    let checked = run_on(files, Some(&[]));
     for finding in &mut findings {
         match &checked {
             Ok(report) if report.values.hide(finding) => {
@@ -357,29 +295,14 @@ pub(crate) fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
     findings
 }
 
-/// Reads the kinds of the store at `store_dir` from the disk.
-pub(crate) fn load_kinds(store_dir: &Path) -> Result<Kinds, Error> {
-    let all = files::files(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
-    let mut kind_files = Vec::new();
-    for path in all.into_iter().filter(|path| files::is_kind_file(path)) {
-        let full = store_dir.join(&path);
-        let io_error = |error| Error::Io(full.clone(), error);
-        if fs::symlink_metadata(&full).map_err(io_error)?.is_file() {
-            let bytes = fs::read(&full).map_err(io_error)?;
-            kind_files.push((path, bytes));
-        }
-    }
-    Ok(kinds::load(&kind_files))
-}
-
 /// The selected paths, plus every item of a kind whose file is selected: a change to a kind can
 /// break each of its items.
 fn with_items_of_kinds(
     selected: &[PathBuf],
     kinds: &Kinds,
     documents: &[Document],
-) -> Vec<PathBuf> {
-    let mut paths = selected.to_vec();
+) -> BTreeSet<PathBuf> {
+    let mut paths: BTreeSet<PathBuf> = selected.iter().cloned().collect();
     // A changed kind file can also leave items in a folder that no kind declares any more.
     if selected.iter().any(|path| files::is_kind_file(path)) {
         paths.extend(

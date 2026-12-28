@@ -900,25 +900,34 @@ pub(crate) fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
         .collect()
 }
 
-/// K032: a link on a page names a file that the store does not hold. K027 reads the notes of a
-/// source, and K028 reads linked text.
+/// K032 and K027: a link on a page, or in the notes of a source, names a file that the store does not
+/// hold. K028 reads linked text.
 ///
-/// With `selected`, a page outside it is reported only for a link to a selected file or its folder,
-/// because a deletion breaks links in files that did not change.
+/// With `links_of`, a page outside it is reported only for a link to one of its files or their
+/// folder, because a deletion breaks links in files that did not change. rumdl does not read
+/// `sources/`, so notes are always reported.
 pub(crate) fn missing_links(
     doc: &Document,
     index: &Index,
-    selected: Option<&[PathBuf]>,
+    links_of: Option<&[PathBuf]>,
 ) -> Vec<Finding> {
-    let Some(body) = doc
-        .body
-        .as_ref()
-        .filter(|_| !doc.holds_notes() && !document::holds_raw_text(doc))
-    else {
+    let Some(body) = doc.body.as_ref().filter(|_| !document::holds_raw_text(doc)) else {
         return Vec::new();
     };
+    let in_notes = doc.holds_notes();
+    let (rule, message) = if in_notes {
+        (
+            Rule::MissingNoteLink,
+            "a link in these notes names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, or delete it when the file was deleted",
+        )
+    } else {
+        (
+            Rule::MissingLink,
+            "a link on this page names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, write an address as `<https://example.com/page>`, or delete the link when the file was deleted",
+        )
+    };
     let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-    let selected = selected.filter(|paths| !paths.contains(&doc.path));
+    let others = links_of.filter(|paths| !in_notes && !paths.contains(&doc.path));
     let is_linked_text = |link: &Link| {
         doc.kind()
             .is_some_and(|kind| document::is_linked(kind, &link.section))
@@ -927,55 +936,24 @@ pub(crate) fn missing_links(
         // A link can name a folder of the store, and its files come next in the order of paths.
         let next = index.files.range::<PathBuf, _>(target..).next();
         !next.is_some_and(|file| file.starts_with(target))
-            && selected.is_none_or(|paths| paths.iter().any(|path| path.starts_with(target)))
+            && others.is_none_or(|paths| paths.iter().any(|path| path.starts_with(target)))
     };
     body.links
         .iter()
         .filter(|link| link.form != LinkForm::DoubleBracket && !is_linked_text(link))
         .filter(|link| match resolve_link(folder, &link.target) {
             Some(path) => is_missing(&path),
-            // An HTML link has an empty target, and an address and a place on the page name no file.
+            // An address and a place on the page name no file. An HTML link has an empty target, and
+            // notes take none, because nothing else says that it leads nowhere.
             None => {
-                selected.is_none()
-                    && !link.target.is_empty()
+                others.is_none()
+                    && (in_notes || !link.target.is_empty())
                     && !link.target.contains(':')
                     && !link.target.starts_with('#')
             }
         })
-        .map(|link| {
-            // The path is left out, because it may hold a secret.
-            doc.finding(
-                link.line,
-                Rule::MissingLink,
-                "a link on this page names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, write an address as `<https://example.com/page>`, or delete the link when the file was deleted".to_owned(),
-            )
-        })
-        .collect()
-}
-
-/// K027: a link in the notes of a source names a file that the store does not hold. rumdl does not
-/// read `sources/`.
-pub(crate) fn missing_note_links(doc: &Document, index: &Index) -> Vec<Finding> {
-    let Some(body) = doc.body.as_ref().filter(|_| doc.holds_notes()) else {
-        return Vec::new();
-    };
-    let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-    body.links
-        .iter()
-        .filter(|link| link.form != LinkForm::DoubleBracket)
-        .filter(|link| match resolve_link(folder, &link.target) {
-            Some(target) => !index.files.contains(&target),
-            // An address and a place on the same page name no file, and an HTML link has no target.
-            None => !link.target.contains(':') && !link.target.starts_with('#'),
-        })
-        .map(|link| {
-            // The path is left out, because it may hold a secret.
-            doc.finding(
-                link.line,
-                Rule::MissingNoteLink,
-                "a link in these notes names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, or delete it when the file was deleted".to_owned(),
-            )
-        })
+        // The path is left out, because it may hold a secret.
+        .map(|link| doc.finding(link.line, rule, message.to_owned()))
         .collect()
 }
 

@@ -305,6 +305,20 @@ fn save_fixes_spacing_before_it_commits() {
 }
 
 #[test]
+fn a_page_that_is_not_utf_8_gets_one_reason() {
+    let fixture = Fixture::new();
+    let jane = fixture.new_item("person", "Jane Doe", &[]);
+    let mut page = fixture.read(&jane).into_bytes();
+    page.extend(b"- 2026-12-01 | A caf\xE9. | owner\n");
+    fs::write(fixture.store().join(&jane), page).unwrap();
+    let (code, stdout, stderr) = fixture.save(&[&jane]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("[K016]"), "{stdout}");
+    // rumdl would call the bytes of the page something else.
+    assert!(!stdout.contains("[MD"), "{stdout}");
+}
+
+#[test]
 fn a_save_puts_dated_lines_in_order() {
     let fixture = Fixture::new();
     let jane = fixture.new_item("person", "Jane Doe", &[]);

@@ -57,15 +57,14 @@ impl Start<'_> {
     /// Reads the last commit of the store.
     pub(crate) fn read(store: &Path) -> Result<Start<'_>, git::Error> {
         let files = git::committed(store)?;
-        let kind_files: Vec<_> = files
-            .iter()
-            .filter(|(path, _)| files::is_kind_file(path))
-            .cloned()
-            .collect();
+        let kind_files = files.iter().filter(|(path, _)| files::is_kind_file(path));
+        let kinds = kinds::load(
+            kind_files.map(|(path, bytes)| (path.as_path(), str::from_utf8(bytes).ok())),
+        );
         Ok(Start {
             store,
-            kinds: kinds::load(&kind_files),
             files,
+            kinds,
         })
     }
 

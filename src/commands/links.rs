@@ -5,17 +5,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use crate::check;
 use crate::commands::from_store_root;
 use crate::commands::items::{self, Listed};
 use crate::commands::output::fail;
 use crate::page::document::{Document, targets};
 use crate::page::files::{self, Place};
+use crate::store::files::{Files, Unreadable};
 use crate::store::location::{self, Env};
 
 /// Which of the two files points to the other.
@@ -59,29 +58,23 @@ pub(crate) struct Links {
 }
 
 /// The relations of `path`, a path from the store root; `None` when the store holds no such file.
-pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, check::Error> {
-    let kinds = check::load_kinds(store_dir)?;
+pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, Unreadable> {
+    let held = Files::pages(store_dir)?;
+    let kinds = held.kinds();
     let mut files = BTreeMap::new();
     let mut found = BTreeSet::new();
     let mut unread = Vec::new();
-    let all = files::files(store_dir)
-        .map_err(|error| check::Error::Io(store_dir.to_path_buf(), error))?;
-    for file in all {
-        let full = store_dir.join(&file);
-        if !fs::symlink_metadata(&full)
-            .map_err(|error| check::Error::Io(full.clone(), error))?
-            .is_file()
-        {
+    for (file, content) in held.visible() {
+        let (file, Some(content)) = (file.clone(), content) else {
             continue;
-        }
+        };
         let place = files::place(&file, &kinds);
         if place == Place::KindFile || !files::is_markdown(&file) {
             files.insert(file.clone(), items::no_item(file));
             continue;
         }
         let kind = files::kind_of(&file, &kinds);
-        let bytes = fs::read(&full).map_err(|error| check::Error::Io(full.clone(), error))?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let text = content.text.clone().unwrap_or_default();
         let listed = match place {
             Place::Core | Place::Erased | Place::Unsettled => items::no_item(file.clone()),
             _ => items::listed(file.clone(), kind.map(Rc::as_ref), &text),

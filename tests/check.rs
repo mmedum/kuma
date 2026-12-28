@@ -3314,6 +3314,9 @@ fn k027_rejects_a_link_in_notes_to_a_file_that_the_store_does_not_hold() {
         "\n[Jane](../people/jane-doe.md) drew it, see [the plan](2026-12-02-shed-plan.pdf), [a page](https://example.com/x) and [above](#top).\n",
     );
     assert_findings(&store.check(), &[]);
+    // A folder of the store is no dead end, as on a page.
+    store.append(PLAN, "[The facts](../facts/) say more.\n");
+    assert_findings(&store.check(), &[]);
     store.append(PLAN, "[John](../people/john-doe.md) builds it.\n");
     let line = store.line_of(PLAN, "[John](../people/john-doe.md) builds it.");
     // A deletion breaks a link in a file that did not change.

@@ -1,21 +1,20 @@
 //! What the checks say about a change to the store, before it is committed.
 
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::io;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::rc::Rc;
 
-use crate::check;
 use crate::check::answers::{self, Edit, Version};
 use crate::check::linked;
 use crate::check::never;
-use crate::check::rumdl::{linted, rumdl};
+use crate::check::rumdl;
+use crate::check::{self, Found};
 use crate::page::files::{self, STORE_FILE};
 use crate::page::finding::{Finding, Rule, Severity};
-use crate::page::kinds::{self, Kind, Kinds};
-use crate::store::git::{Error, blobs, files_at, git, git_ok, text};
-use crate::store::snapshot::Snapshot;
+use crate::page::kinds::{Kind, Kinds};
+use crate::store::files::Files;
+use crate::store::git::{Error, blobs, git_ok, text};
 
 /// What the checks of a change found.
 #[derive(Debug, Default)]
@@ -49,92 +48,79 @@ impl Checked {
 /// What a line of rumdl holds that reports a relative link to no file.
 pub(crate) const DEAD_LINK: &str = ": [MD057] ";
 
-/// Runs `kuma check` and `rumdl check` on the changed files in `tree`, a copy of what the
-/// commit would store, and compares its never rules with those of HEAD.
-pub(crate) fn check_tree(
-    store: &Path,
-    tree: &Path,
+/// Checks the changed files in `files`, which a commit would store, and compares the never rules with
+/// those in `last`, the files of the last commit. A finding that `last` already has in a file that the
+/// change leaves alone, such as a dead path after a join, is left out.
+pub(crate) fn check_change(
+    files: &Files,
+    last: &Files,
     changed: &[PathBuf],
     loosen: bool,
 ) -> Result<Checked, Error> {
-    let store_file = tree.join(STORE_FILE);
-    let new_never = fs::read_to_string(&store_file).ok();
-    let old = git(store, ["show", "HEAD:.kuma.toml"])?;
-    let old_never = old
-        .status
-        .success()
-        .then(|| String::from_utf8(old.stdout).ok())
-        .flatten();
+    let store_file = Path::new(STORE_FILE);
+    let (new_never, old_never) = (files.text(store_file), last.text(store_file));
     let whole = new_never != old_never;
-    let mut checked = check_files(store, tree, changed, whole)?;
-    leave_known(store, changed, whole, &mut checked)?;
-    checked.loosened = match &new_never {
-        Some(new) if !loosen && whole => {
-            let new = never::parse(new).map_err(Error::Never)?;
-            match old_never.map(|old| never::parse(&old)) {
-                Some(Ok(old)) => never::loosened(&old, &new),
-                // The rules of the last commit are unknown, so the strictest ones stand in for them.
-                _ => never::loosened(&never::Settings::strictest(), &new)
-                    .into_iter()
-                    .map(|change| {
-                        format!("kuma cannot read the rules of the last commit; against the strictest rules, {change}")
-                    })
-                    .collect(),
-            }
-        }
-        _ => Vec::new(),
-    };
+    let mut checked = check_files(files, Some(last), changed, whole)?;
+    if let Some(new) = new_never
+        && whole
+        && !loosen
+    {
+        let new = never::parse(new).map_err(Error::Never)?;
+        checked.loosened = match old_never.map(never::parse) {
+            Some(Ok(old)) => never::loosened(&old, &new),
+            // The rules of the last commit are unknown, so the strictest ones stand in for them.
+            _ => never::loosened(&never::Settings::strictest(), &new)
+                .into_iter()
+                .map(|change| {
+                    format!("kuma cannot read the rules of the last commit; against the strictest rules, {change}")
+                })
+                .collect(),
+        };
+    }
     Ok(checked)
 }
 
-/// Takes out the findings that the last commit already has in files that the change leaves alone,
-/// such as a dead path after a join, because this change did not cause them.
+/// Takes out the findings that `last` already has in files that the change leaves alone, because this
+/// change did not cause them.
 fn leave_known(
-    store: &Path,
+    found: &mut Vec<Finding>,
+    last: &Files,
     changed: &[PathBuf],
-    whole: bool,
-    checked: &mut Checked,
-) -> Result<(), Error> {
-    // A kind file that cannot be read stops every save (D-31), and so does a secret.
+    selected: Option<&[PathBuf]>,
+) {
+    // A kind file that cannot be read stops every save (D-31), and so does a hidden character.
     let can_be_known = |finding: &Finding| {
         !changed.contains(&finding.path)
-            && !matches!(
-                finding.rule,
-                Rule::KindFile | Rule::Secret | Rule::HiddenCharacters
-            )
+            && !matches!(finding.rule, Rule::KindFile | Rule::HiddenCharacters)
     };
-    let has_commit = git(store, ["rev-parse", "--verify", "--quiet", "HEAD"])?
-        .status
-        .success();
-    if !has_commit || !checked.findings.iter().any(can_be_known) {
-        return Ok(());
+    if found.iter().any(can_be_known) {
+        let known = Found::by_rules(last, selected, Some(changed)).findings;
+        found.retain(|finding| !can_be_known(finding) || !known.contains(finding));
     }
-    let last = Snapshot::of_tree(store, "HEAD")?;
-    let known = check::run_change(last.tree(), changed, whole)
-        .map_err(|error| check_failed(store, last.tree(), &error))?;
-    checked
-        .findings
-        .retain(|finding| !can_be_known(finding) || !known.findings.contains(finding));
-    Ok(())
 }
 
-/// Runs `kuma check` and `rumdl check` on the changed files in `tree`, a copy of what a commit
-/// stores. `whole` says that the never rules changed: the change can make them stricter, so
-/// `kuma check` reads the whole store.
+/// Runs the rules, the look for secrets and `rumdl check` on the changed files in `files`, which a
+/// commit stores. `whole` says that the never rules changed: the change can make them stricter, so
+/// the rules read the whole store.
 pub(crate) fn check_files(
-    store: &Path,
-    tree: &Path,
+    files: &Files,
+    last: Option<&Files>,
     changed: &[PathBuf],
     whole: bool,
 ) -> Result<Checked, Error> {
+    let settings = never::of(files).map_err(|error| check_failed(&check::Error::Never(error)))?;
     // A deleted file stays in the list, because the items of a deleted kind need a check.
-    let mut report = check::run_change(tree, changed, whole)
-        .map_err(|error| check_failed(store, tree, &error))?;
-    let markdown = linted(tree, changed);
-    let markdown = if markdown.is_empty() {
-        Vec::new()
-    } else {
-        rumdl_findings(tree, &markdown, &report)?
+    let selected = (!whole).then_some(changed);
+    let mut found = Found::by_rules(files, selected, Some(changed));
+    if let Some(last) = last {
+        leave_known(&mut found.findings, last, changed, selected);
+    }
+    let mut report = found
+        .report(&settings)
+        .map_err(|error| check_failed(&error))?;
+    let markdown = match rumdl::check(files, changed)? {
+        Some(output) => rumdl_findings(files, &output, changed, &report)?,
+        None => Vec::new(),
     };
     // rumdl names the target of the same dead link, so its line stays and ours goes.
     report.findings.retain(|finding| {
@@ -151,57 +137,48 @@ pub(crate) fn check_files(
     })
 }
 
-/// Why `kuma check` could not run on `tree`, a copy of the files of the store.
-pub(crate) fn check_failed(store: &Path, tree: &Path, error: &check::Error) -> Error {
-    let message = error
-        .to_string()
-        .replace(&tree.display().to_string(), &store.display().to_string());
+/// Why the check could not run on the files of a commit.
+pub(crate) fn check_failed(error: &check::Error) -> Error {
+    let message = error.to_string();
     match error {
-        check::Error::Never(..) => Error::Check(message),
+        check::Error::Never(_) => Error::Check(message),
         _ => Error::Tool(message),
     }
 }
 
-/// The change of each markdown file in `tree`, the copy of what the commit stores, as the answers
-/// read it. Kind files and hidden files propose nothing.
-pub(crate) fn edits(store: &Path, tree: &Path, files: &[PathBuf]) -> Result<Vec<Edit>, Error> {
-    let mut kinds = check::load_kinds(tree).map_err(|error| Error::Check(error.to_string()))?;
+/// The change of each markdown file from `last` to `files`, as the answers read it. Kind files and
+/// hidden files propose nothing.
+pub(crate) fn edits(
+    store: &Path,
+    last: &Files,
+    files: &Files,
+    changed: &[PathBuf],
+) -> Result<Vec<Edit>, Error> {
     // The old version of a file has the kind that the last commit held, and so have the items of a
     // kind that this commit deletes.
-    let mut earlier = kinds.clone();
-    if files.iter().any(|file| files::is_kind_file(file)) {
-        earlier = kinds::load(&files_at(store, "HEAD", files::is_kind_file)?);
-        let gone = |kind: &&Rc<Kind>| kinds.by_folder(&kind.folder).is_none();
-        let gone: Vec<Rc<Kind>> = earlier.kinds.iter().filter(gone).cloned().collect();
-        kinds.kinds.extend(gone);
-    }
-    let mut edits = Vec::new();
-    for file in files.iter().filter(|file| {
+    let (mut kinds, earlier) = (files.kinds(), last.kinds());
+    let gone = |kind: &&Rc<Kind>| kinds.by_folder(&kind.folder).is_none();
+    let gone: Vec<Rc<Kind>> = earlier.kinds.iter().filter(gone).cloned().collect();
+    kinds.kinds.extend(gone);
+    let version = |files: &Files, path: &Path, kinds: &Kinds| {
+        let text = files.file(path)?.text.as_deref()?;
+        Some(Version::of_file(path, text, Some(kinds)))
+    };
+    let pages = changed.iter().filter(|file| {
         files::is_markdown(file) && !files::is_kind_file(file) && !files::is_hidden(file)
-    }) {
-        let version =
-            |bytes: &[u8], kinds: &Kinds| Version::of_file(file, &text(bytes), Some(kinds));
-        let mut spec = OsString::from("HEAD:");
-        spec.push(file);
-        let old = git(store, [OsStr::new("show"), spec.as_os_str()])?;
-        let new = match fs::read(tree.join(file)) {
-            Ok(bytes) => Some(version(&bytes, &kinds)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(Error::Io(tree.join(file), error)),
-        };
-        edits.push(Edit {
-            path: file.clone(),
-            old: old.status.success().then(|| version(&old.stdout, &earlier)),
-            new,
+    });
+    let mut edits: Vec<Edit> = pages
+        .map(|path| Edit {
+            path: path.clone(),
+            old: version(last, path, &earlier),
+            new: version(files, path, &kinds),
             earlier: Vec::new(),
-        });
-    }
-    let changes = answers::changes(&edits);
-    if changes.iter().any(|(_, change)| change.altered > 0) {
-        for (edit, (_, change)) in edits.iter_mut().zip(&changes) {
-            if change.altered > 0 {
-                edit.earlier = earlier_versions(store, &edit.path)?;
-            }
+        })
+        .collect();
+    let found = answers::changes(&edits);
+    for (edit, (_, change)) in edits.iter_mut().zip(&found) {
+        if change.altered > 0 {
+            edit.earlier = earlier_versions(store, &edit.path)?;
         }
     }
     Ok(edits)
@@ -210,50 +187,36 @@ pub(crate) fn edits(store: &Path, tree: &Path, files: &[PathBuf]) -> Result<Vec<
 /// What Claude looks at again after the save: the sources that a topic page no longer links to, and
 /// the lines beside a new one.
 pub(crate) fn look_again(
-    store: &Path,
-    snapshot: &Snapshot,
-    files: &[PathBuf],
+    last: &Files,
+    files: &Files,
+    changed: &[PathBuf],
     edits: &[Edit],
 ) -> Vec<String> {
     // A secret refuses the save only under these settings, so with others the text can hold one.
-    let strictest = never::read(snapshot.tree()).is_ok_and(|settings| {
+    let strictest = never::of(files).is_ok_and(|settings| {
         settings.secrets == never::Level::Block && settings.allowed.is_empty()
     });
     let mut notes = Vec::new();
-    if let Ok(kinds) = check::load_kinds(snapshot.tree()) {
-        for file in files {
-            let kind = files::kind_of(file, &kinds);
-            let is_topic = kind.is_some_and(|kind| kind.has_linked_text());
-            let texts = (
-                last_version(store, file),
-                fs::read(snapshot.tree().join(file)),
-            );
-            if let (true, (Some(old), Ok(new))) = (is_topic, texts) {
-                let left = linked::sources_left(file, &old, &text(&new));
-                notes.extend(
-                    left.iter()
-                        .filter(|source| snapshot.tree().join(source).exists())
-                        .map(|source| {
-                            format!(
-                                "{}: no longer links to {}",
-                                file.display(),
-                                source.display()
-                            )
-                        }),
-                );
-            }
+    let kinds = files.kinds();
+    for file in changed {
+        let kind = files::kind_of(file, &kinds);
+        let texts = (last.text(file), files.text(file));
+        if let (true, (Some(old), Some(new))) =
+            (kind.is_some_and(|kind| kind.has_linked_text()), texts)
+        {
+            let left = linked::sources_left(file, old, new);
+            let left = left.iter().filter(|source| files.file(source).is_some());
+            notes.extend(left.map(|source| {
+                format!(
+                    "{}: no longer links to {}",
+                    file.display(),
+                    source.display()
+                )
+            }));
         }
     }
     notes.extend(answers::beside(edits, !strictest));
     notes
-}
-
-/// The text of a file in the last commit, if it holds one.
-pub(crate) fn last_version(store: &Path, file: &Path) -> Option<String> {
-    let mut spec = OsString::from("HEAD:");
-    spec.push(file);
-    let output = git(store, [OsStr::new("show"), spec.as_os_str()]).ok()?;
-    output.status.success().then(|| text(&output.stdout))
 }
 
 /// The versions of a file in the history of HEAD, newest first.
@@ -271,12 +234,12 @@ pub(crate) fn earlier_versions(store: &Path, file: &Path) -> Result<Vec<Version>
 /// The findings of `rumdl check`; it exits 1 when it finds any. Rumdl quotes the text of a file, so
 /// a finding shows only its place and rule when its file holds a secret, or when the finding
 /// repeats one of another file.
-pub(crate) fn rumdl_findings(
-    store: &Path,
-    files: &[PathBuf],
+fn rumdl_findings(
+    files: &Files,
+    output: &Output,
+    changed: &[PathBuf],
     report: &check::Report,
 ) -> Result<Vec<String>, Error> {
-    let output = rumdl(store, "check", files)?;
     let holders: Vec<&Path> = report
         .findings
         .iter()
@@ -291,7 +254,8 @@ pub(crate) fn rumdl_findings(
         let file = Path::new(parts.nth(2).unwrap_or(place));
         // With a `.rumdl.toml` in a folder, rumdl names a file from that folder.
         let holds = |holder: &&Path| {
-            *holder == file || (holder.ends_with(file) && !files.iter().any(|named| named == file))
+            *holder == file
+                || (holder.ends_with(file) && !changed.iter().any(|named| named == file))
         };
         if holders.iter().any(holds) || report.values.are_in(message) {
             let rule = message.split(']').next().unwrap_or_default();
@@ -315,18 +279,21 @@ pub(crate) fn rumdl_findings(
             .map(shown)
             .map(hinted)
             .collect()),
-        _ => Err(rumdl_failed(
-            store,
-            "check",
-            &format!("{}\n{}", text(&output.stdout), text(&output.stderr)),
-        )),
+        _ => {
+            let message = format!("{}\n{}", text(&output.stdout), text(&output.stderr));
+            Err(rumdl_failed("check", &message, check::run_on(files, None)))
+        }
     }
 }
 
 /// The failure of a rumdl command, without its message when that repeats a secret.
-/// The message can quote any settings file of the store, so the whole store is read.
-pub(crate) fn rumdl_failed(store: &Path, command: &str, message: &str) -> Error {
-    let message = match check::run(store, None) {
+/// The message can quote any settings file of the store, so `whole` is a check of the whole store.
+pub(crate) fn rumdl_failed(
+    command: &str,
+    message: &str,
+    whole: Result<check::Report, check::Error>,
+) -> Error {
+    let message = match whole {
         Ok(report) if report.values.are_in(message) => never::LEFT_OUT.to_owned(),
         Ok(_) => message.trim().to_owned(),
         Err(error) => format!(

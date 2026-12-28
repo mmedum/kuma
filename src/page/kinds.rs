@@ -352,20 +352,20 @@ fn line_at(text: &str, offset: usize) -> usize {
         .map_or(1, |head| head.bytes().filter(|&b| b == b'\n').count() + 1)
 }
 
-/// One file in `kinds/`: its path from the store root and its bytes.
-pub(crate) type KindFile = (PathBuf, Vec<u8>);
+/// One file in `kinds/`: its path from the store root and its text, or `None` when it is not UTF-8.
+pub(crate) type KindFile<'a> = (&'a Path, Option<&'a str>);
 
 const ONLY_KIND_FILES: &str = "the kinds folder holds only `<kind>.toml` and `<kind>.md` files";
 
 /// Reads the kinds from the files in `kinds/`.
 ///
 /// The caller supplies the files, so that the kinds can come from the disk or from git.
-pub(crate) fn load(files: &[KindFile]) -> Kinds {
+pub(crate) fn load<'a>(files: impl IntoIterator<Item = KindFile<'a>>) -> Kinds {
     let mut findings = Vec::new();
     let mut unreadable = Vec::new();
-    let mut pairs: BTreeMap<String, (Option<&KindFile>, Option<&KindFile>)> = BTreeMap::new();
+    let mut pairs: BTreeMap<String, (Option<KindFile<'a>>, Option<KindFile<'a>>)> = BTreeMap::new();
     for file in files {
-        let path = &file.0;
+        let path = file.0;
         let at = |message: &str| finding(path, 1, Rule::KindFile, message.to_owned());
         let parts: Vec<&str> = path.iter().filter_map(|part| part.to_str()).collect();
         let split = match parts.as_slice() {
@@ -405,7 +405,7 @@ pub(crate) fn load(files: &[KindFile]) -> Kinds {
             }
             (None, None) => continue,
         };
-        let (path, bytes) = definition;
+        let (path, text) = definition;
         if template.is_none() {
             findings.push(finding(
                 path,
@@ -414,12 +414,12 @@ pub(crate) fn load(files: &[KindFile]) -> Kinds {
                 format!("the kind has no template `kinds/{name}.md`"),
             ));
         }
-        match read_kind(name, bytes) {
+        match read_kind(name, text) {
             Ok(mut kind) => {
-                if let Some((template_path, bytes)) = template {
-                    match String::from_utf8(bytes.clone()) {
-                        Ok(text) => kind.template = Some(text),
-                        Err(_) => findings.push(finding(
+                if let Some((template_path, text)) = template {
+                    match text {
+                        Some(text) => kind.template = Some(text.to_owned()),
+                        None => findings.push(finding(
                             template_path,
                             1,
                             Rule::Template,
@@ -430,7 +430,7 @@ pub(crate) fn load(files: &[KindFile]) -> Kinds {
                 kinds.push(kind);
             }
             Err(problems) => {
-                unreadable.push(path.clone());
+                unreadable.push(path.to_path_buf());
                 findings.extend(
                     problems
                         .into_iter()
@@ -452,7 +452,7 @@ pub(crate) fn load(files: &[KindFile]) -> Kinds {
 /// The rules across kinds: one folder per kind, targets that exist, the fixed kinds, the
 /// templates, and the kinds that every store needs.
 fn check_across(
-    pairs: &BTreeMap<String, (Option<&KindFile>, Option<&KindFile>)>,
+    pairs: &BTreeMap<String, (Option<KindFile>, Option<KindFile>)>,
     kinds: &mut Vec<Kind>,
     findings: &mut Vec<Finding>,
     unreadable: &mut Vec<PathBuf>,
@@ -547,8 +547,8 @@ fn line_of_key(definition: &str, key: &str) -> usize {
 }
 
 /// Reads one definition, or returns each problem with its line.
-fn read_kind(name: &str, bytes: &[u8]) -> Result<Kind, Vec<(usize, String)>> {
-    let Ok(text) = std::str::from_utf8(bytes) else {
+fn read_kind(name: &str, text: Option<&str>) -> Result<Kind, Vec<(usize, String)>> {
+    let Some(text) = text else {
         return Err(vec![(1, "the file is not UTF-8 text".to_owned())]);
     };
     let raw: RawKind = toml::from_str(text).map_err(|error| {

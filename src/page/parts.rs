@@ -323,7 +323,7 @@ pub(crate) fn names(versions: &[&Page], present: usize) -> Vec<Name> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::page::{defaults, kinds};
+    use crate::page::defaults;
 
     /// The text of an item with these sections.
     fn page(sections: &str) -> String {
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn dated_lines_go_in_the_order_of_their_section() {
-        let kinds = kinds::load(&defaults::files());
+        let kinds = defaults::loaded();
         for (kind, written, expected) in [
             (
                 "person",
