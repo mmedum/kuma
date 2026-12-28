@@ -918,7 +918,7 @@ Status: accepted
 Kuma worked, but 17 of its 30 parts depended on each other, directly or through another part.
 Nobody could read, test or change one of them alone, and `src/main.rs` held the work of every command.
 So the code stands in five folders: `commands`, `sync`, `check`, `store` and `page`. Each uses only the ones after it in this list.
-`src/main.rs` makes one call into the library, one file holds one command, and only the commands print.
+`src/main.rs` only starts the command that the command line names. Each command has its file, and closely related ones share one. Only the commands print, apart from the help.
 A rule about text is a function from text to a result, so that a small test needs no git and no folder.
 The measure is the complexity of the code, which is the paths through a function and the dependencies between parts. The number of lines is no measure.
 

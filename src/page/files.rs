@@ -100,7 +100,7 @@ fn names(relative: &Path) -> Vec<&str> {
 
 /// Where a file sits in the store, which decides the rules that apply to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place {
+pub(crate) enum Place {
     /// `hot.md`, the core.
     Core,
     /// `erased.md`, the topics that the owner asked Claude to forget.

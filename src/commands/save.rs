@@ -8,9 +8,10 @@ use std::process::ExitCode;
 
 use crate::check::answers::{self, Notes};
 use crate::check::change::{Checked, DEAD_LINK, check_tree, edits, look_again, rumdl_failed};
+use crate::check::health;
 use crate::check::rumdl::{linted, rumdl};
+use crate::commands::from_store_root;
 use crate::commands::output::{fail, name_undone, print_checked, print_pull, sync_code, sync_note};
-use crate::commands::{from_store_root, health};
 use crate::page::files::{self, normalize, real_path};
 use crate::page::finding::{Finding, Rule};
 use crate::store::commit::{make_commit, move_with_index, tidy};

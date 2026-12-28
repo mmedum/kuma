@@ -3,6 +3,7 @@
 pub(crate) mod answers;
 pub(crate) mod betterleaks;
 pub(crate) mod change;
+pub(crate) mod health;
 pub(crate) mod linked;
 pub(crate) mod never;
 pub mod rules;
@@ -351,7 +352,7 @@ fn index(documents: &[Document], raws: &[RawFile], kinds: &Kinds) -> Index {
 
 /// The findings of `kinds`, the kinds of the store at `store_dir`, without the text of a secret
 /// that a kind file holds. Without the never rules, no message shows.
-pub fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
+pub(crate) fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
     if kinds.findings.is_empty() {
         return Vec::new();
     }
@@ -373,7 +374,7 @@ pub fn kind_findings(store_dir: &Path, kinds: &Kinds) -> Vec<Finding> {
 }
 
 /// Reads the kinds of the store at `store_dir` from the disk.
-pub fn load_kinds(store_dir: &Path) -> Result<Kinds, Error> {
+pub(crate) fn load_kinds(store_dir: &Path) -> Result<Kinds, Error> {
     let all = files::files(store_dir).map_err(|error| Error::Io(store_dir.to_path_buf(), error))?;
     let mut kind_files = Vec::new();
     for path in all.into_iter().filter(|path| files::is_kind_file(path)) {
@@ -430,7 +431,7 @@ fn with_items_of_kinds(
 /// A relative path is read from the store root, as in `kuma save`. Each path must name a file in the store. The store and
 /// the folder of each path are compared as real paths, so a store reached through a symlink
 /// works.
-pub fn resolve(store_dir: &Path, paths: &[PathBuf]) -> Result<Option<Vec<PathBuf>>, Error> {
+pub(crate) fn resolve(store_dir: &Path, paths: &[PathBuf]) -> Result<Option<Vec<PathBuf>>, Error> {
     if paths.is_empty() {
         return Ok(None);
     }

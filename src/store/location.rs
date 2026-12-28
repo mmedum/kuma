@@ -79,7 +79,7 @@ pub struct Env {
 
 impl Env {
     /// The environment of this process. An empty variable counts as unset.
-    pub fn from_process() -> io::Result<Env> {
+    pub(crate) fn from_process() -> io::Result<Env> {
         let var = |name: &str| {
             std::env::var_os(name)
                 .filter(|value| !value.is_empty())
@@ -121,7 +121,7 @@ impl Env {
     }
 
     /// A path as given by a user, read from the current folder, without `.` and `..`.
-    pub fn absolute(&self, path: &Path) -> PathBuf {
+    pub(crate) fn absolute(&self, path: &Path) -> PathBuf {
         normalize(&self.cwd.join(path))
     }
 }
@@ -302,7 +302,7 @@ impl std::error::Error for Error {}
 
 /// The settings that kuma keeps per machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Settings {
+pub(crate) struct Settings {
     /// The store, an absolute path.
     pub store: Option<PathBuf>,
     /// Whether the start of a session looks for a newer release of kuma. By default, it does.
@@ -310,7 +310,7 @@ pub struct Settings {
 }
 
 /// Reads the settings file. A missing file gives empty settings.
-pub fn read_settings(file: &Path) -> Result<Settings, Error> {
+pub(crate) fn read_settings(file: &Path) -> Result<Settings, Error> {
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
@@ -419,7 +419,7 @@ pub fn locate(flag: Option<&Path>, env: &Env) -> Result<Located, Error> {
 }
 
 /// Finds the store and checks that it is one that this kuma can read.
-pub fn open(flag: Option<&Path>, env: &Env) -> Result<PathBuf, Error> {
+pub(crate) fn open(flag: Option<&Path>, env: &Env) -> Result<PathBuf, Error> {
     let located = locate(flag, env)?;
     if located.path.exists() && !located.path.is_dir() {
         return Err(Error::NotAFolder(located.path));
@@ -432,7 +432,7 @@ pub fn open(flag: Option<&Path>, env: &Env) -> Result<PathBuf, Error> {
 }
 
 /// Checks that `folder` holds a `.kuma.toml` with a store format that this kuma reads.
-pub fn check_store(folder: &Path) -> Result<(), Error> {
+pub(crate) fn check_store(folder: &Path) -> Result<(), Error> {
     let file = folder.join(STORE_FILE);
     let text = match fs::read_to_string(&file) {
         Ok(text) => text,
@@ -467,7 +467,7 @@ pub fn check_store(folder: &Path) -> Result<(), Error> {
 
 /// What `kuma init` or `kuma use` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Outcome {
+pub(crate) struct Outcome {
     /// The store.
     pub store: PathBuf,
     /// The settings file that now names the store, if kuma wrote one.
@@ -481,7 +481,7 @@ pub struct Outcome {
 /// settings file, when kuma would not find it otherwise, because `--store` and `KUMA_STORE`
 /// choose a store for one run. Everything that can fail before the store exists is checked
 /// first; when a later step fails, `init` removes what it created.
-pub fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outcome, Error> {
+pub(crate) fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outcome, Error> {
     let store = match (path, flag) {
         (Some(_), Some(_)) => return Err(Error::TwoFolders),
         (Some(path), None) => env.absolute(path),
@@ -698,7 +698,7 @@ fn git(store: &Path, args: &[&std::ffi::OsStr]) -> Result<(), Error> {
 }
 
 /// Points the settings at an existing store, such as a clone on a second machine.
-pub fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
+pub(crate) fn use_store(path: &Path, env: &Env) -> Result<Outcome, Error> {
     let store = env.absolute(path);
     if store.exists() && !store.is_dir() {
         return Err(Error::NotAFolder(store));

@@ -27,12 +27,12 @@ The number of lines is no goal, and this work brings no new feature.
 |---|---|
 | `commands` | One file per command, such as `save`, `sync`, `new`, `list`, `health` and `start`, and the hook of the store. Each reads, decides and writes, in that order, and only these files print. |
 | `sync` | How saves reach the remote and come from there: fetch, join and push. The join makes one text from two versions and touches no git. |
-| `check` | Is this store valid, and which changes need the owner's yes? |
+| `check` | Is this store valid, which changes need the owner's yes, and what is worth a look? |
 | `store` | Finds the store, runs git, locks, commits, and moves the folder, with the undo of a stopped move. |
 | `page` | A file as its fields, sections, paragraphs and dated lines, and what a page of a kind holds. |
 
 A folder uses only the ones below it in this table. The reviewer of a change checks that.
-`src/main.rs` makes one call into the library, and `src/cli.rs` holds the commands, their options and their help.
+`src/main.rs` only starts the command that the command line names, and `src/cli.rs` holds the commands, their options and their help.
 Kuma stays one package, because no other program uses its code.
 
 - **`Files`** holds an entry per path: the text of a page, the size and SHA-256 of a raw file with its text if it has one, or "no regular file". It never holds the bytes of a large file. Git, the disk and a test can each make one.
@@ -136,7 +136,7 @@ A test that goes through git stays until a small one checks the same behavior. E
 Each step is one pull request, and Kuma works after each. Claude's instructions and the docs change together with the behavior.
 
 1. **Git, the disk and the shared helpers get their own parts, and the program gets its folders.** Nothing changes for a user. No part depends on itself through another part after it.
-2. **One reader for a page and its dated lines**, used by the check and the answers.
+2. **One reader for a page and its dated lines**, used by the check and the answers. The kind of a file is found in one place, a dated line is taken apart in one place, and the part of `check/words.rs` that reads markdown moves to `page`.
 3. **The join and the publishing are replaced.** Two reviewers look at this step.
 4. **The check and the answers work on `Files`.** The rules above go or change.
 5. **Claude's instructions become shorter.**

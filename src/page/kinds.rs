@@ -37,7 +37,7 @@ static NAME: LazyLock<Regex> =
 /// What a field holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum FieldType {
+pub(crate) enum FieldType {
     /// Plain text, limited to `values` when the kind lists them.
     Text,
     /// A date written YYYY-MM-DD.
@@ -51,7 +51,7 @@ pub enum FieldType {
 /// The lines of a section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Lines {
+pub(crate) enum Lines {
     /// Any markdown.
     Free,
     /// Text that links to the items that it rests on, and that states no fact itself.
@@ -65,7 +65,7 @@ pub enum Lines {
 /// The order of the lines in a dated section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Order {
+pub(crate) enum Order {
     /// The newest date on top.
     NewestFirst,
     /// The oldest date on top.
@@ -75,7 +75,7 @@ pub enum Order {
 /// The rule for the file name of an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum FileName {
+pub(crate) enum FileName {
     /// `short-name.md`.
     ShortName,
     /// `YYYY-MM-DD-short-name.md`, with the date of `date_field`.
@@ -86,7 +86,7 @@ pub enum FileName {
 
 /// What a path in a field may name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     /// Any item.
     Item,
     /// An item of the same kind.
@@ -102,7 +102,7 @@ pub enum Target {
 /// The stamp of a kind that was copied from a default.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Stamp {
+pub(crate) struct Stamp {
     /// The name of the default kind.
     pub default: String,
     /// The revision of the default that was copied.
@@ -112,7 +112,7 @@ pub struct Stamp {
 /// One field that a kind declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(clippy::struct_field_names, reason = "`type` is a keyword")]
-pub struct Field {
+pub(crate) struct Field {
     /// What it holds.
     pub field_type: FieldType,
     /// Whether it holds a list, such as `[a, b]`, rather than one value.
@@ -127,7 +127,7 @@ pub struct Field {
 
 /// One section that a kind declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Section {
+pub(crate) struct Section {
     /// The text of its `##` heading.
     pub name: String,
     /// What its lines hold.
@@ -148,7 +148,7 @@ pub struct Section {
 
 /// One kind of item, read from its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Kind {
+pub(crate) struct Kind {
     /// The name, which is the file name and the value of `type`.
     pub name: String,
     /// The default that the kind was copied from, if any.
@@ -183,7 +183,7 @@ pub struct Kind {
 
 impl Kind {
     /// Whether an item of this kind may hold the field `key`.
-    pub fn allows(&self, key: &str) -> bool {
+    pub(crate) fn allows(&self, key: &str) -> bool {
         COMMON_FIELDS.contains(&key)
             || (key == "status" && self.status)
             || (key == "verified" && self.verified)
@@ -191,24 +191,24 @@ impl Kind {
     }
 
     /// The declared field `key`, if the kind has one.
-    pub fn field(&self, key: &str) -> Option<&Field> {
+    pub(crate) fn field(&self, key: &str) -> Option<&Field> {
         self.fields.get(key)
     }
 
     /// The section with this heading, if the kind declares one.
-    pub fn section(&self, name: &str) -> Option<&Section> {
+    pub(crate) fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|section| section.name == name)
     }
 
     /// Whether a section holds linked text.
-    pub fn has_linked_text(&self) -> bool {
+    pub(crate) fn has_linked_text(&self) -> bool {
         let mut sections = self.sections.iter();
         sections.any(|section| section.lines == Lines::Linked)
     }
 
     /// Whether its items are topic pages: they hold linked text, and no free text and no field
     /// with words, so that only their dated lines state facts.
-    pub fn is_topic(&self) -> bool {
+    pub(crate) fn is_topic(&self) -> bool {
         let is_free = |section: &Section| section.lines == Lines::Free;
         let has_words = |field: &Field| {
             !field.list && matches!(field.field_type, FieldType::Text | FieldType::Date)
@@ -220,18 +220,18 @@ impl Kind {
     }
 
     /// The sections that take the lines that are no longer true.
-    pub fn earlier(&self) -> BTreeSet<String> {
+    pub(crate) fn earlier(&self) -> BTreeSet<String> {
         let sections = self.sections.iter();
         sections.filter_map(|s| s.moves_to.clone()).collect()
     }
 
     /// Whether this is the kind `history`, whose items hold lines moved out of a page.
-    pub fn is_history(&self) -> bool {
+    pub(crate) fn is_history(&self) -> bool {
         self.name == "history"
     }
 
     /// Whether this is the kind `source`, whose items hold raw material.
-    pub fn is_source(&self) -> bool {
+    pub(crate) fn is_source(&self) -> bool {
         self.name == "source"
     }
 }
@@ -242,7 +242,7 @@ impl Kind {
     clippy::struct_field_names,
     reason = "the field is the list that the struct is named for"
 )]
-pub struct Kinds {
+pub(crate) struct Kinds {
     /// Every kind that could be read, sorted by name.
     pub kinds: Vec<Rc<Kind>>,
     /// The findings on the files in `kinds/`.
@@ -253,17 +253,17 @@ pub struct Kinds {
 
 impl Kinds {
     /// The kind whose folder this is.
-    pub fn by_folder(&self, folder: &str) -> Option<&Rc<Kind>> {
+    pub(crate) fn by_folder(&self, folder: &str) -> Option<&Rc<Kind>> {
         self.kinds.iter().find(|kind| kind.folder == folder)
     }
 
     /// The kind with this name.
-    pub fn by_name(&self, name: &str) -> Option<&Rc<Kind>> {
+    pub(crate) fn by_name(&self, name: &str) -> Option<&Rc<Kind>> {
         self.kinds.iter().find(|kind| kind.name == name)
     }
 
     /// The names of every kind, for messages.
-    pub fn names(&self) -> String {
+    pub(crate) fn names(&self) -> String {
         let names: Vec<&str> = self.kinds.iter().map(|kind| kind.name.as_str()).collect();
         names.join(", ")
     }

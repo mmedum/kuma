@@ -50,8 +50,8 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 
 ## The Rust program
 
-- One package at the root. `src/main.rs` makes one call into the library, `src/cli.rs` holds the command line, and `src/commands/` has one file per command.
-- The folders `commands`, `sync`, `check`, `store` and `page` each use only the ones after them in this list (D-60), and only `commands` prints. Check both when you add a `use` line.
+- One package at the root. `src/main.rs` only starts the command that the command line names, `src/cli.rs` holds the command line, and `src/commands/` has one file per command.
+- The folders `commands`, `sync`, `check`, `store` and `page` each use only the ones after them in this list (D-60), and only `commands` prints, apart from the help. Check both when you add a `use` line.
 - Keep an item `pub(crate)` or private, unless `src/main.rs` or a file in `tests/` calls it, because the compiler finds unused code only then.
 - [The architecture](docs/architecture.md#the-code) says which file holds which job. Change that table when you add or move a file.
 - `plugin/` is the Claude Code plugin, listed in `.claude-plugin/marketplace.json`. Keep its skill in step with the commands. Check a change with `claude plugin validate plugin` and a real session on a throwaway store.

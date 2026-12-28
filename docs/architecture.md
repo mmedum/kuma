@@ -70,15 +70,15 @@ D-55 says why the commands are flat and what an option is called.
 ## The code
 
 Kuma is one Rust package.
-`src/main.rs` makes one call into the library behind `src/lib.rs`, and `src/cli.rs` holds the commands, their options and their help.
+`src/main.rs` reads the command line and starts the command, both with the library behind `src/lib.rs`, and `src/cli.rs` holds the commands, their options and their help.
 
 | Folder | Its job |
 |---|---|
-| `src/commands/` | Runs one command per file, and is the only part that prints |
+| `src/commands/` | Holds one file per command, and is the only part that prints, apart from the help; `init`, `use` and `path` share `init.rs` |
 | `src/sync/` | Fetches the saves of other machines, joins them and pushes |
-| `src/check/` | Says whether the files are valid, and whether a change needs the owner's yes |
+| `src/check/` | Says whether the files are valid, whether a change needs the owner's yes, and what is worth a look |
 | `src/store/` | Finds the store, runs git, locks, commits, and moves the folder to other commits |
-| `src/page/` | Reads a file of the store: its place, fields, text, dated lines and kind |
+| `src/page/` | Reads a file of the store: its place, fields, text, dated lines and kind. It also holds the default kinds, and reads the text of a web page |
 
 Each folder uses only the ones below it in this table (D-60).
 `src/release.rs` looks for a newer release with the help of `store`, and `src/text.rs` holds small helpers for text.
@@ -88,8 +88,9 @@ Each folder uses only the ones below it in this table (D-60).
 | Find, open and create a store | `store/location.rs`; `store/setup.rs` prepares its git repository, `page/files.rs` finds its files, and `page/defaults.rs` holds the default kinds |
 | Read an item | `page/document.rs` reads a file once; `page/front_matter.rs` reads the fields, `page/body.rs` the markdown and `page/kinds.rs` the kinds, and `page/kind.rs` holds the values that every kind shares |
 | Check a store | `check.rs` and `check/rules.rs`; `page/finding.rs` holds the code of each rule, `check/linked.rs` checks the links of a topic page, `page/hidden.rs` finds hidden characters, and `check/never.rs` finds secrets with `check/betterleaks.rs` |
-| Save | `commands/save.rs`, also for the pre-commit hook of the store; `check/change.rs` holds what the checks say about a change, `check/answers.rs` checks the answers that a save names, and `check/words.rs` finds the words of the facts outside the dated lines |
+| Save | `commands/save.rs`, also for the pre-commit hook of the store; `check/change.rs` holds what the checks say about a change, `check/answers.rs` checks the answers that a save names, and `check/words.rs` reads the text outside the dated lines and finds the words of the facts in it |
 | Join saves | `sync/pull.rs` holds the pull and the push; `sync/join.rs` joins a page line by line, `sync/settle.rs` holds the questions and their answers, `sync/rename.rs` gives a new file another name, `sync/marks.rs` holds the rules for proposals, and `sync/record.rs` reads the answers in the commits |
+| Look for what is worth a look | `check/health.rs` |
 | Create an item | `commands/new.rs`; `page/web_page.rs` reads the text of a web page |
 | Print the lines of items | `commands/items.rs`, which `list`, `links`, `start` and `new` share |
 | Print what several commands say | `commands/output.rs` |

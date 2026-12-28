@@ -1,4 +1,4 @@
-//! One file for each command. This is the only part of Kuma that prints.
+//! One file for each command; `init`, `use` and `path` share one. Only this part and the help print.
 
 // These take the place of the macros of the standard library, which panic when the reader of the
 // output has stopped, as in `kuma list | head -1`. The exit code must still tell the result.

@@ -11,7 +11,7 @@ use regex::Regex;
 
 /// A heading and the line that it starts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Heading {
+pub(crate) struct Heading {
     /// The line, counted from 1 in the whole file.
     pub line: usize,
     /// The level: 1 for `#` or a title underlined with `=`.
@@ -22,7 +22,7 @@ pub struct Heading {
 
 /// The form of a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkForm {
+pub(crate) enum LinkForm {
     /// A markdown link: inline, reference or autolink.
     Markdown,
     /// An image.
@@ -33,7 +33,7 @@ pub enum LinkForm {
 
 /// A link and the section that holds it. An HTML `<a href>` counts as a markdown link.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Link {
+pub(crate) struct Link {
     /// The line, counted from 1 in the whole file.
     pub line: usize,
     /// The text of the nearest `##` heading above, or empty before the first one.
@@ -46,7 +46,7 @@ pub struct Link {
 
 /// A list item, nested or not, and the section that holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Item {
+pub(crate) struct Item {
     /// The line of the list marker, counted from 1 in the whole file.
     pub line: usize,
     /// The last of the item's own lines, counted in the same way.
@@ -64,7 +64,7 @@ pub struct Item {
 
 /// A block outside every list, such as a paragraph or a table, and the section that holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Block {
+pub(crate) struct Block {
     /// The line that the block starts on, counted from 1 in the whole file.
     pub line: usize,
     /// The text of the nearest `##` heading above, or empty before the first one.
@@ -85,7 +85,7 @@ impl Block {
 
 /// What the rules read in a body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Body {
+pub(crate) struct Body {
     /// Every heading, in file order.
     pub headings: Vec<Heading>,
     /// Every link and image, in file order.

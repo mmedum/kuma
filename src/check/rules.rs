@@ -25,17 +25,17 @@ use crate::page::kind::{CommitmentState, Origin, Status, is_date};
 use crate::page::kinds::{FieldType, FileName, Kind, Lines, Order, Target};
 
 /// The most lines that a page may hold, the field block included.
-pub const PAGE_LINES: usize = 500;
+pub(crate) const PAGE_LINES: usize = 500;
 /// The most characters that a page may hold.
 pub const PAGE_CHARS: usize = 40_000;
 /// The most lines that the core may hold.
-pub const CORE_LINES: usize = 200;
+pub(crate) const CORE_LINES: usize = 200;
 
 /// The date fields that the program defines; a kind adds its own.
 const DATE_FIELDS: [&str; 3] = ["created", "updated", "verified"];
 
 /// K001: the field block is missing or cannot be read.
-pub fn field_block(doc: &Document) -> Vec<Finding> {
+pub(crate) fn field_block(doc: &Document) -> Vec<Finding> {
     match &doc.front_matter {
         Ok(_) => Vec::new(),
         Err(error) => vec![doc.finding(error.line, Rule::FieldBlock, error.message.clone())],
@@ -43,7 +43,7 @@ pub fn field_block(doc: &Document) -> Vec<Finding> {
 }
 
 /// K016: the file is not UTF-8 text.
-pub fn not_utf8(doc: &Document) -> Vec<Finding> {
+pub(crate) fn not_utf8(doc: &Document) -> Vec<Finding> {
     if doc.utf8 {
         return Vec::new();
     }
@@ -60,7 +60,7 @@ pub fn not_utf8(doc: &Document) -> Vec<Finding> {
 }
 
 /// K003: a required field is missing or empty.
-pub fn missing_fields(doc: &Document) -> Vec<Finding> {
+pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
     let Ok(fm) = &doc.front_matter else {
         return Vec::new();
     };
@@ -115,7 +115,7 @@ fn is_sha256(value: &str) -> bool {
 }
 
 /// K004: a field holds a value outside its fixed set, or a date that does not exist.
-pub fn unknown_values(doc: &Document) -> Vec<Finding> {
+pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };
@@ -199,7 +199,7 @@ fn quoted(values: &[String]) -> String {
 }
 
 /// K005: the file is not where the store keeps its kind.
-pub fn wrong_folder(doc: &Document) -> Vec<Finding> {
+pub(crate) fn wrong_folder(doc: &Document) -> Vec<Finding> {
     match (doc.place, &doc.front_matter) {
         (Place::Misplaced, _) => vec![doc.finding(
             1,
@@ -224,7 +224,7 @@ pub fn wrong_folder(doc: &Document) -> Vec<Finding> {
 }
 
 /// K014: a field that the kind does not have.
-pub fn unknown_fields(doc: &Document) -> Vec<Finding> {
+pub(crate) fn unknown_fields(doc: &Document) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };
@@ -302,7 +302,7 @@ fn name_problem(
 }
 
 /// K017: a file name does not follow the naming rule of its folder.
-pub fn file_name(doc: &Document) -> Vec<Finding> {
+pub(crate) fn file_name(doc: &Document) -> Vec<Finding> {
     if !matches!(doc.place, Place::Item(_)) {
         return Vec::new();
     }
@@ -319,7 +319,7 @@ pub fn file_name(doc: &Document) -> Vec<Finding> {
 
 /// K018: a markdown file directly in a folder that no kind declares. `unreadable` names the kind
 /// files that cannot be read, one of which may declare the folder.
-pub fn no_kind(doc: &Document, unreadable: &[PathBuf]) -> Vec<Finding> {
+pub(crate) fn no_kind(doc: &Document, unreadable: &[PathBuf]) -> Vec<Finding> {
     if doc.place != Place::NoKind {
         return Vec::new();
     }
@@ -345,7 +345,7 @@ pub fn no_kind(doc: &Document, unreadable: &[PathBuf]) -> Vec<Finding> {
 }
 
 /// K002: the body has a level-1 heading, in any form.
-pub fn level_one_heading(doc: &Document) -> Vec<Finding> {
+pub(crate) fn level_one_heading(doc: &Document) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
@@ -363,7 +363,7 @@ pub fn level_one_heading(doc: &Document) -> Vec<Finding> {
 }
 
 /// K007: a link in double-bracket form, outside code.
-pub fn double_bracket_links(doc: &Document) -> Vec<Finding> {
+pub(crate) fn double_bracket_links(doc: &Document) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
@@ -382,7 +382,7 @@ pub fn double_bracket_links(doc: &Document) -> Vec<Finding> {
 }
 
 /// K008: more links in a section than its kind allows. Images do not count.
-pub fn too_many_related(doc: &Document) -> Vec<Finding> {
+pub(crate) fn too_many_related(doc: &Document) -> Vec<Finding> {
     let (Some(body), Some(kind)) = (doc.readable_body(), doc.kind()) else {
         return Vec::new();
     };
@@ -433,7 +433,7 @@ fn line_form(doc: &Document, section: &str) -> Option<LineForm> {
 ///
 /// Every item in a dated section of a page, every item of a history item and of `erased.md` is
 /// a dated line, nested items included.
-pub fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
+pub(crate) fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
@@ -449,7 +449,7 @@ pub fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
 
 /// K021: a section of dated lines or a history item holds a block that is not a list, such as
 /// a paragraph or a table.
-pub fn dated_section_content(doc: &Document) -> Vec<Finding> {
+pub(crate) fn dated_section_content(doc: &Document) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
@@ -482,7 +482,7 @@ pub fn dated_section_content(doc: &Document) -> Vec<Finding> {
 /// K022: the dated lines of a section are not in the order that its kind declares.
 ///
 /// Only the lines of a top-level list count, and a line without a valid date is K009's.
-pub fn line_order(doc: &Document) -> Vec<Finding> {
+pub(crate) fn line_order(doc: &Document) -> Vec<Finding> {
     let (Some(body), Some(kind), Place::Item(_)) = (doc.readable_body(), doc.kind(), doc.place)
     else {
         return Vec::new();
@@ -534,7 +534,7 @@ pub fn line_order(doc: &Document) -> Vec<Finding> {
 ///
 /// The rules for dated lines and linked text find their section by its name, so a misspelled
 /// heading would turn them off. A kind without sections, such as `history`, allows every heading.
-pub fn unknown_sections(doc: &Document) -> Vec<Finding> {
+pub(crate) fn unknown_sections(doc: &Document) -> Vec<Finding> {
     let (Some(body), Some(kind), Place::Item(_)) = (doc.readable_body(), doc.kind(), doc.place)
     else {
         return Vec::new();
@@ -561,7 +561,7 @@ pub fn unknown_sections(doc: &Document) -> Vec<Finding> {
 }
 
 /// K031: `updated` lies before `created` or `verified`. A date that does not exist is K004's.
-pub fn date_order(doc: &Document) -> Vec<Finding> {
+pub(crate) fn date_order(doc: &Document) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };
@@ -586,7 +586,7 @@ pub fn date_order(doc: &Document) -> Vec<Finding> {
 ///
 /// Claude withdraws a proposal that repeats another in other words with `kuma save --withdraw`
 /// (D-24); an exact repeat has no place in the item at all.
-pub fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
+pub(crate) fn duplicate_proposals(doc: &Document) -> Vec<Finding> {
     let (Some(body), Place::Item(_)) = (doc.readable_body(), doc.place) else {
         return Vec::new();
     };
@@ -678,7 +678,7 @@ fn dated_line_error(line: &str, form: LineForm) -> Option<String> {
 const CLAIM: &str = "the source of a line with the mark `claimed` is a file in `sources/`, an address or a topic page, such as one in `concepts/`; mark what Claude infers `proposed`";
 
 /// K009: the source of a line with the mark `claimed` is a page that is no topic.
-pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
+pub(crate) fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
@@ -712,7 +712,7 @@ pub fn claims_without_source(doc: &Document, index: &Index) -> Vec<Finding> {
 }
 
 /// K012: a page over 500 lines or 40,000 characters.
-pub fn page_too_long(doc: &Document) -> Vec<Finding> {
+pub(crate) fn page_too_long(doc: &Document) -> Vec<Finding> {
     if !doc.kind().is_some_and(|kind| kind.page) {
         return Vec::new();
     }
@@ -732,7 +732,7 @@ pub fn page_too_long(doc: &Document) -> Vec<Finding> {
 }
 
 /// K013: the core over 200 lines.
-pub fn core_too_long(doc: &Document) -> Vec<Finding> {
+pub(crate) fn core_too_long(doc: &Document) -> Vec<Finding> {
     let lines = doc.text.lines().count();
     if doc.place == Place::Core && lines > CORE_LINES {
         vec![doc.finding(
@@ -746,7 +746,7 @@ pub fn core_too_long(doc: &Document) -> Vec<Finding> {
 }
 
 /// Every rule that reads one markdown file.
-pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 19] = [
+pub(crate) const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 19] = [
     field_block,
     not_utf8,
     missing_fields,
@@ -769,7 +769,7 @@ pub const DOCUMENT_RULES: [fn(&Document) -> Vec<Finding>; 19] = [
 ];
 
 /// K005, K015 and K017 on one raw file: its place, its type, its size and its name.
-pub fn raw_file(raw: &RawFile) -> Vec<Finding> {
+pub(crate) fn raw_file(raw: &RawFile) -> Vec<Finding> {
     let at = |rule: Rule, message: String| finding_at(&raw.path, 1, rule, message);
     if !raw.in_sources {
         return vec![at(
@@ -810,7 +810,7 @@ pub fn raw_file(raw: &RawFile) -> Vec<Finding> {
 }
 
 /// K005 on a symlink or a special file, such as a pipe, which the check does not read.
-pub fn not_a_file(path: &Path) -> Finding {
+pub(crate) fn not_a_file(path: &Path) -> Finding {
     finding_at(
         path,
         1,
@@ -821,7 +821,7 @@ pub fn not_a_file(path: &Path) -> Finding {
 
 /// K015 across the store: every raw file in `sources/` is named by one source item, and the
 /// SHA-256 in that item matches the file.
-pub fn raw_links(docs: &[Document], raws: &[RawFile]) -> Vec<Finding> {
+pub(crate) fn raw_links(docs: &[Document], raws: &[RawFile]) -> Vec<Finding> {
     let mut named: BTreeMap<PathBuf, usize> = BTreeMap::new();
     let mut findings = Vec::new();
     for doc in docs {
@@ -923,7 +923,7 @@ fn paths_in<'a>(doc: &'a Document, key: &str) -> Vec<&'a Path> {
 
 /// K030: an item names itself in `replaces` or `replaced_by`, or is `replaced` and names no item
 /// that took its place.
-pub fn half_replacement(doc: &Document) -> Vec<Finding> {
+pub(crate) fn half_replacement(doc: &Document) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };
@@ -953,7 +953,7 @@ pub fn half_replacement(doc: &Document) -> Vec<Finding> {
 ///
 /// The finding stands in the old item, so that `kuma new` can create the new one first. A proposed
 /// item may name a current one, because the old one holds until the owner's yes.
-pub fn two_current(docs: &[Document]) -> Vec<Finding> {
+pub(crate) fn two_current(docs: &[Document]) -> Vec<Finding> {
     let current: BTreeMap<&Path, &Document> = docs
         .iter()
         .filter(|doc| status(doc) == Some("current"))
@@ -992,7 +992,7 @@ pub fn two_current(docs: &[Document]) -> Vec<Finding> {
 
 /// K023: a path in `rests_on` has no link in the section that the kind declares for it, such as
 /// "Sources" on a concept page. A path that names no file is K006's.
-pub fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
+pub(crate) fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
     let (Some(kind), Ok(fm), Some(body)) = (doc.kind(), &doc.front_matter, doc.readable_body())
     else {
         return Vec::new();
@@ -1045,7 +1045,7 @@ pub fn unlisted_rests_on(doc: &Document, index: &Index) -> Vec<Finding> {
 }
 
 /// K006: a path in a field names no file, or a file of the wrong kind.
-pub fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
+pub(crate) fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };
@@ -1094,7 +1094,7 @@ pub fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
 }
 
 /// K025: the source of a dated line is the path of a file that the store does not hold.
-pub fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
+pub(crate) fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
@@ -1130,7 +1130,11 @@ pub fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
 ///
 /// With `selected`, a page outside it is reported only for a link to a selected file or its folder,
 /// because a deletion breaks links in files that did not change.
-pub fn missing_links(doc: &Document, index: &Index, selected: Option<&[PathBuf]>) -> Vec<Finding> {
+pub(crate) fn missing_links(
+    doc: &Document,
+    index: &Index,
+    selected: Option<&[PathBuf]>,
+) -> Vec<Finding> {
     let Some(body) = doc
         .body
         .as_ref()
@@ -1175,7 +1179,7 @@ pub fn missing_links(doc: &Document, index: &Index, selected: Option<&[PathBuf]>
 
 /// K027: a link in the notes of a source names a file that the store does not hold. rumdl does not
 /// read `sources/`.
-pub fn missing_note_links(doc: &Document, index: &Index) -> Vec<Finding> {
+pub(crate) fn missing_note_links(doc: &Document, index: &Index) -> Vec<Finding> {
     let Some(body) = doc.body.as_ref().filter(|_| doc.holds_notes()) else {
         return Vec::new();
     };
@@ -1200,7 +1204,7 @@ pub fn missing_note_links(doc: &Document, index: &Index) -> Vec<Finding> {
 }
 
 /// K004 across the store: a history item takes `origin` from its page.
-pub fn history_origin(doc: &Document, index: &Index) -> Vec<Finding> {
+pub(crate) fn history_origin(doc: &Document, index: &Index) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };

@@ -4,7 +4,7 @@ use crate::page::kinds::{self, Kind, KindFile};
 
 /// One default kind.
 #[derive(Debug, Clone, Copy)]
-pub struct DefaultKind {
+pub(crate) struct DefaultKind {
     /// The name of the kind.
     pub name: &'static str,
     /// The revision, counted from 1.
@@ -27,7 +27,7 @@ macro_rules! default {
 }
 
 /// The default kinds. A change to one raises its revision, so that `kuma kinds` can name an older copy.
-pub const KINDS: [DefaultKind; 7] = [
+pub(crate) const KINDS: [DefaultKind; 7] = [
     default!("concept", 3),
     default!("decision", 1),
     default!("fact", 1),
@@ -58,7 +58,7 @@ pub fn files() -> Vec<KindFile> {
 
 /// How a kind of a store relates to the defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
+pub(crate) enum State {
     /// The kind has no stamp: the owner made it.
     Own,
     /// The kind is the latest revision of its default, unedited.
@@ -81,7 +81,7 @@ pub enum State {
 
 /// How `kind` relates to the defaults. The definition is compared as TOML without its stamp and
 /// the template by its lines, so a change of layout alone is no edit.
-pub fn state(kind: &Kind) -> State {
+pub(crate) fn state(kind: &Kind) -> State {
     let Some(stamp) = &kind.stamp else {
         return State::Own;
     };

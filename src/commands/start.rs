@@ -11,8 +11,8 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use crate::check::answers::Version;
+use crate::check::health;
 use crate::check::never;
-use crate::commands::health;
 use crate::commands::items;
 use crate::commands::today;
 use crate::page::files::{self, Place, STORE_FILE};

@@ -40,7 +40,7 @@ pub(crate) const TEXT_TYPES: [&str; 5] = ["txt", "csv", "eml", "html", "json"];
 
 /// One markdown file of the store, read and placed.
 #[derive(Debug)]
-pub struct Document {
+pub(crate) struct Document {
     /// The path from the store root.
     pub path: PathBuf,
     /// Where the file sits, which decides the rules that apply.
@@ -61,7 +61,7 @@ pub struct Document {
 
 impl Document {
     /// Reads the field block and the body of `text`.
-    pub fn new(
+    pub(crate) fn new(
         path: PathBuf,
         place: Place,
         text: String,
@@ -119,7 +119,7 @@ impl Document {
 
 /// One file of the store that is not markdown.
 #[derive(Debug)]
-pub struct RawFile {
+pub(crate) struct RawFile {
     /// The path from the store root.
     pub path: PathBuf,
     /// Whether it sits directly in `sources/`, the only place for raw files.
@@ -141,13 +141,13 @@ impl RawFile {
     }
 
     /// Whether the check reads a file of this extension and content as text.
-    pub fn holds_text(extension: &str, content: &[u8]) -> bool {
+    pub(crate) fn holds_text(extension: &str, content: &[u8]) -> bool {
         TEXT_TYPES.contains(&extension) || (!BINARY_TYPES.contains(&extension) && is_text(content))
     }
 
     /// Whether the check finds what the file says. A coded file can hold no zero byte, and the
     /// check then reads it as text that says nothing.
-    pub fn is_readable(extension: &str, content: &[u8]) -> bool {
+    pub(crate) fn is_readable(extension: &str, content: &[u8]) -> bool {
         !BINARY_TYPES.contains(&extension) && is_plain(&text::decode_text(content))
     }
 }
@@ -269,7 +269,7 @@ pub(crate) fn source_of(item: &Item) -> Option<PathBuf> {
 
 /// The files of the store that a path in a field may name.
 #[derive(Debug, Default)]
-pub struct Index {
+pub(crate) struct Index {
     /// The place of every markdown file.
     pub places: BTreeMap<PathBuf, Place>,
     /// The `origin` of every item that has one.

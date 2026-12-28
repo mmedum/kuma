@@ -13,7 +13,7 @@ use crate::page::kind::is_date;
 
 /// The value of one field.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Value {
+pub(crate) enum Value {
     /// Nothing after the colon.
     Empty,
     /// One scalar, plain or in double quotes, without the quotes.
@@ -24,7 +24,7 @@ pub enum Value {
 
 /// One field and the line that it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Field {
+pub(crate) struct Field {
     /// The name before the colon.
     pub key: String,
     /// The value after the colon.
@@ -35,7 +35,7 @@ pub struct Field {
 
 /// The fields of a file, and where its body starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FrontMatter {
+pub(crate) struct FrontMatter {
     /// The fields in file order.
     pub fields: Vec<Field>,
     /// The first line after the closing `---`, counted from 1.
@@ -44,12 +44,12 @@ pub struct FrontMatter {
 
 impl FrontMatter {
     /// The field with this name.
-    pub fn get(&self, key: &str) -> Option<&Field> {
+    pub(crate) fn get(&self, key: &str) -> Option<&Field> {
         self.fields.iter().find(|field| field.key == key)
     }
 
     /// The text of this field, when it holds a scalar. A quoted empty value reads as [`Value::Empty`].
-    pub fn text(&self, key: &str) -> Option<&str> {
+    pub(crate) fn text(&self, key: &str) -> Option<&str> {
         match self.get(key).map(|field| &field.value) {
             Some(Value::Text(text)) => Some(text),
             _ => None,
@@ -59,7 +59,7 @@ impl FrontMatter {
 
 /// Why a field block cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError {
+pub(crate) struct ParseError {
     /// The line, counted from 1.
     pub line: usize,
     /// What is wrong, and what to do.

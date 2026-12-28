@@ -155,14 +155,14 @@ impl Values {
     /// Whether the message of `finding` must leave its text out: it holds one of the values, or
     /// it is about a kind whose files hold one. A parser can print such a value in another form,
     /// without the cue that the never rules need.
-    pub fn hide(&self, finding: &Finding) -> bool {
+    pub(crate) fn hide(&self, finding: &Finding) -> bool {
         self.kinds.contains(&finding.path.with_extension("")) || self.are_in(&finding.message)
     }
 
     /// Whether `message` holds one of the values. A value of at least 8 letters and digits also
     /// counts when its spaces, its punctuation or its case differ. An error can
     /// print a value escaped.
-    pub fn are_in(&self, message: &str) -> bool {
+    pub(crate) fn are_in(&self, message: &str) -> bool {
         let plain = plain(message);
         self.values.iter().any(|value| {
             let short = self::plain(value);
