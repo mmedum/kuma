@@ -124,9 +124,9 @@ Past about 30 kinds, the start of a session loads only the names and the cues (D
 
 ## Status and replacement
 
-- Claude uses only `current` items as facts. It may mention a `proposed` item as unconfirmed.
-- A decision or a fact that changes gets a new item. The new item names the old one in `replaces`, and the old one gets `status: replaced` and `replaced_by`. Links to the old item stay.
-- When an item is replaced, Claude lists the items that name it in `rests_on` and proposes for each: keep or replace.
+- Claude uses only `stable` items as facts. It may mention a `draft` as unconfirmed.
+- A decision or a fact that changes gets a new item. The new item links to the old one under "Replaces", and the old one gets `status: deprecated` and `superseded_by`. Links to the old item stay.
+- When an item is replaced, Claude lists the items that link to it under "Rests on" and proposes for each: keep or replace.
 - `set-aside` means that nobody answered within a month of `created`.
 - A page is not replaced because its content changed. A change is a new dated line, and the current part is updated.
 

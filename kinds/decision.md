@@ -1,18 +1,15 @@
 ---
-type: decision
+type:
 title:
-summary:
-aliases: []
-created:
-updated:
+description:
+x-kuma-aliases: []
+x-kuma-created:
+generated:
 verified:
-origin:
-rests_on: []
+x-kuma-origin:
 status:
-decided:
-project:
-replaces:
-replaced_by:
+x-kuma-decided:
+superseded_by:
 ---
 
 ## Decision
@@ -22,6 +19,12 @@ replaced_by:
 ## Options rejected
 
 ## Evidence
+
+## Project
+
+## Rests on
+
+## Replaces
 
 ## People
 

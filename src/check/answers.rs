@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use crate::check::words::{self, Reader, Words};
 use crate::page::body;
 use crate::page::front_matter;
+use crate::page::kind::Status;
 use crate::page::kinds::{Kind, Kinds};
-use crate::page::line::{Fact, Line, WAITING};
+use crate::page::line::{Fact, Line};
+use crate::page::link;
 
 /// An answer that Claude names for an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,21 +75,20 @@ impl Notes {
             .collect()
     }
 }
-/// The lines of a file, counted from 1, that wait for the owner's answer: its `status`, and each
+/// The lines of the file at `path`, counted from 1, that wait for the owner's answer: its `status`, and each
 /// dated line with a mark.
-pub(crate) fn waiting_lines(text: &str) -> Vec<usize> {
+pub(crate) fn waiting_lines(path: &Path, text: &str) -> Vec<usize> {
     let Ok(fields) = front_matter::parse(text) else {
         return Vec::new();
     };
-    let status = fields
-        .text("status")
-        .is_some_and(|status| WAITING.contains(&status));
+    let status = fields.status().is_some_and(Status::waits);
     let status = fields.get("status").filter(|_| status);
     let body = body::below(text, &fields);
+    let folder = link::folder_of(path);
     let marked = body
         .items
         .iter()
-        .filter(|item| Line::read(&item.section, &item.text).is_some_and(|line| line.mark));
+        .filter(|item| Line::read(folder, &item.section, &item.text).is_some_and(|line| line.mark));
     status
         .map(|field| field.line)
         .into_iter()
@@ -104,12 +105,14 @@ fn words_of(facts: &BTreeSet<Fact>) -> BTreeSet<Vec<String>> {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Version {
     lines: Vec<Line>,
-    status: Option<String>,
+    /// `None` when the file names no status that exists, which counts as `stable`, because
+    /// nothing says that the item waits.
+    status: Option<Status>,
     title: Option<String>,
     /// Whether `origin` is `claude` or `external`, so that the owner did not state the item.
     inferred: bool,
     /// Whether it is a topic page of Claude that states nothing outside its dated lines, so that
-    /// it can be `current` without an answer.
+    /// it can be `stable` without an answer.
     topic: bool,
     /// The sections that take the lines which are no longer true; `None` when the kind of the item
     /// is not known, and any section can be one.
@@ -120,21 +123,22 @@ pub(crate) struct Version {
 }
 
 impl Version {
-    /// Reads the dated lines and the `status` of a markdown file.
-    pub(crate) fn read(text: &str) -> Version {
-        Version::read_as(text, Reader::Nothing)
+    /// Reads the dated lines and the `status` of the markdown file at `path`.
+    pub(crate) fn read(path: &Path, text: &str) -> Version {
+        Version::read_as(path, text, Reader::Nothing)
     }
 
     /// Reads the file and the words that `reader` finds in it.
-    fn read_as(text: &str, reader: Reader) -> Version {
+    fn read_as(path: &Path, text: &str, reader: Reader) -> Version {
         let Ok(front_matter) = front_matter::parse(text) else {
             return Version::default();
         };
         let body = body::below(text, &front_matter);
         let mut lines = Vec::new();
         let mut dated = Vec::new();
+        let folder = link::folder_of(path);
         for item in &body.items {
-            if let Some(line) = Line::read(&item.section, &item.text) {
+            if let Some(line) = Line::read(folder, &item.section, &item.text) {
                 // A line that waits has an answer of its own, also without a valid source.
                 if line.mark || line.is_dated() {
                     dated.push(item.line);
@@ -142,7 +146,7 @@ impl Version {
                 lines.push(line);
             }
         }
-        let words = Words::read(text, &front_matter, &dated, reader);
+        let words = Words::read(path, text, &front_matter, &body, &dated, reader);
         let kind = match reader {
             Reader::Kind(kind) => Some(kind),
             _ => None,
@@ -162,7 +166,7 @@ impl Version {
                 _ => Some(kind.map_or_else(BTreeSet::new, Kind::earlier)),
             },
             replaced,
-            status: front_matter.text("status").map(str::to_owned),
+            status: front_matter.status(),
             title: front_matter.text("title").map(str::to_owned),
             inferred: matches!(front_matter.text("origin"), Some("claude" | "external")),
             words,
@@ -172,7 +176,7 @@ impl Version {
     /// Reads the file at this path from the store root, with the words that are facts in its kind.
     /// Without the kinds, all words count.
     pub(crate) fn of_file(path: &Path, text: &str, kinds: Option<&Kinds>) -> Version {
-        let version = Version::read_as(text, Reader::of(path, kinds));
+        let version = Version::read_as(path, text, Reader::of(path, kinds));
         // The text of a source item proposes and states nothing.
         if path.starts_with("sources") {
             return Version {
@@ -183,13 +187,32 @@ impl Version {
         version
     }
 
-    /// How many proposals wait for the owner: a `status` of `proposed`, and each line with that mark.
+    /// Whether both versions say the same, whatever their status, their times and their links are.
+    pub(crate) fn says_same(&self, other: &Version) -> bool {
+        self.lines == other.lines && self.words.are_same(&other.words)
+    }
+
+    /// Whether both versions state the same facts, whatever their claims, their proposals and the
+    /// dates of their lines are.
+    pub(crate) fn states_same(&self, other: &Version) -> bool {
+        // Each line counts, because the owner can confirm a thing twice in the same words.
+        let facts = |version: &Version| -> Vec<Vec<String>> {
+            let facts = version.lines.iter().filter(|line| line.is_fact());
+            let mut facts: Vec<Vec<String>> = facts.map(|line| line.says().to_vec()).collect();
+            facts.sort_unstable();
+            facts
+        };
+        facts(self) == facts(other) && self.words.are_same(&other.words)
+    }
+
+    /// How many proposals wait for the owner: a `status` of `draft`, and each line
+    /// with the mark `proposed`.
     pub(crate) fn proposals(&self) -> usize {
         let lines = self
             .lines
             .iter()
             .filter(|line| line.mark && line.parts.last().is_some_and(|mark| mark == "proposed"));
-        lines.count() + usize::from(self.status.as_deref() == Some("proposed"))
+        lines.count() + usize::from(self.status == Some(Status::Draft))
     }
 
     /// How many checks are due on the day `today`, a date as YYYY-MM-DD: the lines without a mark, in
@@ -210,9 +233,7 @@ impl Version {
     }
 
     fn status_waits(&self) -> bool {
-        self.status
-            .as_deref()
-            .is_some_and(|status| WAITING.contains(&status))
+        self.status.is_some_and(Status::waits)
     }
 }
 
@@ -242,7 +263,7 @@ struct Others {
     present: BTreeSet<Vec<String>>,
     /// The words of the lines with the mark `claimed` that any file held before or holds after.
     claims: BTreeSet<Vec<String>>,
-    /// The titles of the new items with the status `current`.
+    /// The titles of the new items with the status `stable`.
     titles: BTreeSet<String>,
     /// The words of the facts that the file held before, on as many dates or more, or that another
     /// file of the commit lost.
@@ -291,20 +312,20 @@ pub(crate) struct Change {
     /// section or file, or with another date.
     pub kept: usize,
     /// What the change states as a fact that no proposal held: new lines without a mark that name
-    /// another source than the owner or that a claim held, a new `current` item that Claude
-    /// inferred or took from outside, and a `rejected` or `replaced` item that is `current` again.
+    /// another source than the owner or that a claim held, a new `stable` item that Claude
+    /// inferred or took from outside, and a `rejected` or `deprecated` item that is `stable` again.
     pub stated: usize,
     /// Facts whose words went away: lines without a mark, and words outside the dated lines.
     pub gone: usize,
-    /// New or changed words of a fact outside the dated lines, a `current` statement that stops
+    /// New or changed words of a fact outside the dated lines, a `stable` statement that stops
     /// being one, and new lines that can be the changed words of a line that went away.
     pub changed: usize,
     /// The sections that a fact left for the one of what is no longer true, while no new fact took
     /// its place.
     pub over: BTreeSet<String>,
-    /// The new `status` when it left `proposed` or `set-aside`. A `status` that went away counts
-    /// as `current`, because nothing says any more that the item waits.
-    pub status: Option<String>,
+    /// The new `status` when it left `draft` or `set-aside`. A `status` that went away counts
+    /// as `stable`, because nothing says any more that the item waits.
+    pub status: Option<Status>,
 }
 
 impl Change {
@@ -331,20 +352,19 @@ impl Change {
 
     /// Whether the change holds something that `answer` can be about.
     fn shows(&self, answer: Answer) -> bool {
-        let status = self.status.as_deref();
+        let becomes = |status: Status| self.status == Some(status);
         match answer {
             Answer::Yes => {
-                self.confirmed > 0 || self.stated > 0 || self.rewords() || status == Some("current")
+                self.confirmed > 0 || self.stated > 0 || self.rewords() || becomes(Status::Stable)
             }
-            Answer::No => self.dropped + self.altered > 0 || status == Some("rejected"),
-            Answer::Withdraw => self.dropped + self.altered > 0 || status == Some("replaced"),
+            Answer::No => self.dropped + self.altered > 0 || becomes(Status::Rejected),
+            Answer::Withdraw => self.dropped + self.altered > 0 || becomes(Status::Deprecated),
         }
     }
 
     /// Whether `answer` covers all of the change.
     fn agrees(&self, answer: Answer, forgets: bool) -> bool {
-        let status = self.status.as_deref();
-        let only = |wanted: &str| status.is_none_or(|status| status == wanted);
+        let only = |wanted: Status| self.status.is_none_or(|status| status == wanted);
         let nothing_stated = self.confirmed == 0
             && self.stated == 0
             && self.changed == 0
@@ -353,9 +373,9 @@ impl Change {
         self.shows(answer)
             && self.altered == 0
             && match answer {
-                Answer::Yes => (self.dropped == 0 || forgets) && only("current"),
-                Answer::No => nothing_stated && only("rejected"),
-                Answer::Withdraw => nothing_stated && only("replaced"),
+                Answer::Yes => (self.dropped == 0 || forgets) && only(Status::Stable),
+                Answer::No => nothing_stated && only(Status::Rejected),
+                Answer::Withdraw => nothing_stated && only(Status::Deprecated),
             }
     }
 }
@@ -441,7 +461,7 @@ pub(crate) fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
                     .iter()
                     .filter(|other| other.old.is_none())
                     .filter_map(|other| other.new.as_ref())
-                    .filter(|new| new.status.as_deref() == Some("current"))
+                    .filter(|new| new.status == Some(Status::Stable))
                     .filter_map(|new| new.title.clone())
                     .collect(),
                 known,
@@ -588,13 +608,12 @@ fn change_of(edit: &Edit, others: &Others) -> Change {
             result.kept += 1;
         }
     }
-    if edit.old.is_none() && new.inferred && !new.topic && new.status.as_deref() == Some("current")
-    {
+    if edit.old.is_none() && new.inferred && !new.topic && new.status == Some(Status::Stable) {
         result.stated += 1;
     }
-    let refused = matches!(old.status.as_deref(), Some("rejected" | "replaced"));
-    // As for a proposal, a `status` that went away counts as `current`.
-    if edit.new.is_some() && refused && matches!(new.status.as_deref(), None | Some("current")) {
+    let refused = matches!(old.status, Some(Status::Rejected | Status::Deprecated));
+    // As for a proposal, a `status` that went away counts as `stable`.
+    if edit.new.is_some() && refused && matches!(new.status, None | Some(Status::Stable)) {
         result.stated += 1;
     }
     result
@@ -674,8 +693,7 @@ fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) ->
     });
     result.stated = news.count();
     if old.status_waits() && !new.status_waits() {
-        let status = new.status.as_deref().unwrap_or("current");
-        result.status = Some(status.to_owned());
+        result.status = Some(new.status.unwrap_or(Status::Stable));
     }
     result
 }
@@ -818,13 +836,13 @@ pub(crate) fn disagreements(
         } else {
             let needs = match answer {
                 Answer::Yes => {
-                    "a proposed or set-aside line that lost its mark, `status` going to `current`, a fact that the owner did not state, or changed words of a fact, and no proposed line that went away"
+                    "a proposed or set-aside line that lost its mark, `status` going to `stable`, a fact that the owner did not state, or changed words of a fact, and no proposed line that went away"
                 }
                 Answer::No => {
                     "a proposed or set-aside line or item that went away, or `status` going to `rejected`, and nothing in the same file that needs --yes"
                 }
                 Answer::Withdraw => {
-                    "a proposed or set-aside line or item that went away, or `status` going to `replaced`, and no other answer in the same file"
+                    "a proposed or set-aside line or item that went away, or `status` going to `deprecated`, and no other answer in the same file"
                 }
             };
             let free = if change.needs_answer(forgets) {
@@ -857,7 +875,7 @@ const CHANGED: &str = "a proposed commitment loses its mark and changes its stat
 const BOTH: &str = "a proposal and the words of a fact go away in one save, and one save takes one kind of answer for a file. When they moved, name the other file in the save too. Otherwise first take away only the proposal and save with --no or --withdraw, then change or delete the fact and save with --yes. When the item itself waits, start with the fact";
 
 /// The message for a fact that loses or changes its words.
-const REWORDED: &str = "the change takes away or changes the words of a fact, or adds words to one; name the owner's yes with --yes, or put the words back and add what is new as a line of its own. When the words moved, name the other file in the save too";
+const REWORDED: &str = "the change takes away or changes the words of a fact, or adds words to one; name the owner's yes with --yes, or put the words back and add what is new as a line of its own. The words include the reason of a link, which is about the file that the link names, so they also change when the link leads to another file. When the words moved, name the other file in the save too";
 
 /// The message for a fact that is said to be over while nothing takes its place.
 const OVER: &str = "a line moves to the section for what is no longer true, and no new line takes its place; add that line, or name the owner's yes with --yes. The line left";
@@ -870,13 +888,12 @@ fn missing(change: &Change, forgets: bool) -> String {
     if change.kept > 0 {
         return KEPT.to_owned();
     }
-    let status = change.status.as_deref();
-    let answers = change.confirmed > 0 || change.dropped > 0 || status.is_some();
+    let answers = change.confirmed > 0 || change.dropped > 0 || change.status.is_some();
     if change.dropped > 0 && change.rewords() && !forgets {
         return BOTH.to_owned();
     }
     // A "forget this" frees the proposal that went away, and not the changed words.
-    let freed = forgets && change.confirmed == 0 && status.is_none();
+    let freed = forgets && change.confirmed == 0 && change.status.is_none();
     if change.rewords() && (!answers || freed) {
         let only_over = change.changed == 0 && (change.gone == 0 || forgets);
         if only_over && !change.over.is_empty() {
@@ -886,7 +903,7 @@ fn missing(change: &Change, forgets: bool) -> String {
         return REWORDED.to_owned();
     }
     if !answers {
-        return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it, as in `- 2026-12-20 | Builds the shed. | claude | proposed`".to_owned();
+        return "the change states something as a fact that the owner did not; name the owner's yes with --yes, or mark it `proposed`, or `claimed` when a source says it, as in `- 2026-12-20 | Builds the shed. | claude | proposed`; an item takes `status: draft`".to_owned();
     }
     let forgets = if forgets {
         "; a new line in `erased.md` frees only what goes away"
@@ -900,7 +917,9 @@ fn missing(change: &Change, forgets: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    use crate::page::kind::Status;
 
     use super::{Answer, Change, Edit, Notes, Others, Version, change, changes, disagreements};
 
@@ -909,7 +928,8 @@ mod tests {
     const C: &str = "- 2026-12-01 | done 2026-12-20 | Order boards | claude | proposed";
 
     fn version(body: &str, status: &str) -> Version {
-        Version::read(&format!("---\nstatus: {status}\n---\n\n{body}"))
+        let text = format!("---\nstatus: {status}\n---\n\n{body}");
+        Version::read(Path::new("people/jane-doe.md"), &text)
     }
 
     #[test]
@@ -1003,8 +1023,8 @@ mod tests {
         ];
         for (old, new, expected) in cases {
             let result = change(
-                &version(&old, "current"),
-                &version(&new, "current"),
+                &version(&old, "stable"),
+                &version(&new, "stable"),
                 &[],
                 &Others::default(),
             );
@@ -1016,7 +1036,7 @@ mod tests {
 
     /// The changes of a commit, from the body of each file before and after it.
     fn commit(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<Change> {
-        let read = |lines: &str| version(&format!("## A\n\n{lines}\n"), "current");
+        let read = |lines: &str| version(&format!("## A\n\n{lines}\n"), "stable");
         let edits: Vec<Edit> = files
             .iter()
             .map(|(path, old, new)| Edit {
@@ -1294,13 +1314,13 @@ mod tests {
     #[test]
     fn every_status_that_stops_waiting_is_an_answer() {
         let cases = [
-            ("proposed", "current", Some("current")),
+            ("draft", "stable", Some("stable")),
             ("set-aside", "rejected", Some("rejected")),
-            ("proposed", "replaced", Some("replaced")),
-            ("proposed", "", Some("current")),
-            ("proposed", "set-aside", None),
-            ("set-aside", "proposed", None),
-            ("current", "rejected", None),
+            ("draft", "deprecated", Some("deprecated")),
+            ("draft", "", Some("stable")),
+            ("draft", "set-aside", None),
+            ("set-aside", "draft", None),
+            ("stable", "rejected", None),
         ];
         for (before, after, expected) in cases {
             let result = change(
@@ -1309,20 +1329,24 @@ mod tests {
                 &[],
                 &Others::default(),
             );
-            assert_eq!(result.status.as_deref(), expected, "{before} -> {after}");
+            assert_eq!(
+                result.status,
+                expected.and_then(Status::parse),
+                "{before} -> {after}"
+            );
         }
     }
 
     #[test]
-    fn a_refused_or_replaced_item_that_is_current_again_needs_a_yes() {
+    fn a_refused_or_deprecated_item_that_is_stable_again_needs_a_yes() {
         let item = |status: &str| Some(version("", status));
         for (before, after, expected) in [
-            ("rejected", item("current"), 1),
-            ("replaced", item("current"), 1),
+            ("rejected", item("stable"), 1),
+            ("deprecated", item("stable"), 1),
             ("rejected", item(""), 1),
-            ("replaced", item("proposed"), 0),
-            ("rejected", item("replaced"), 0),
-            ("current", item("current"), 0),
+            ("deprecated", item("draft"), 0),
+            ("rejected", item("deprecated"), 0),
+            ("stable", item("stable"), 0),
             ("rejected", None, 0),
         ] {
             let case = format!("{before} -> {after:?}");
@@ -1347,7 +1371,7 @@ mod tests {
         let of = |confirmed: usize, dropped: usize, status: Option<&str>| Change {
             confirmed,
             dropped,
-            status: status.map(str::to_owned),
+            status: status.and_then(Status::parse),
             ..Change::default()
         };
         let stated = |change: Change| Change {
@@ -1371,23 +1395,23 @@ mod tests {
         };
         let cases = [
             (Answer::Yes, of(1, 0, None), true),
-            (Answer::Yes, of(0, 0, Some("current")), true),
+            (Answer::Yes, of(0, 0, Some("stable")), true),
             (Answer::Yes, of(1, 0, Some("rejected")), false),
             (Answer::Yes, of(1, 1, None), false),
             (Answer::Yes, of(0, 0, None), false),
             (Answer::No, of(0, 1, None), true),
             (Answer::No, of(0, 0, Some("rejected")), true),
             (Answer::No, of(1, 1, None), false),
-            (Answer::No, of(0, 1, Some("current")), false),
+            (Answer::No, of(0, 1, Some("stable")), false),
             (Answer::No, of(0, 0, None), false),
             (Answer::Withdraw, of(0, 1, None), true),
             (Answer::Withdraw, of(1, 1, None), false),
             (Answer::Withdraw, of(0, 1, Some("rejected")), false),
             (Answer::Withdraw, of(0, 0, None), false),
-            (Answer::Withdraw, of(0, 0, Some("replaced")), true),
-            (Answer::Withdraw, of(0, 0, Some("current")), false),
-            (Answer::Yes, of(0, 0, Some("replaced")), false),
-            (Answer::No, of(0, 0, Some("replaced")), false),
+            (Answer::Withdraw, of(0, 0, Some("deprecated")), true),
+            (Answer::Withdraw, of(0, 0, Some("stable")), false),
+            (Answer::Yes, of(0, 0, Some("deprecated")), false),
+            (Answer::No, of(0, 0, Some("deprecated")), false),
             (Answer::Yes, stated(of(0, 0, None)), true),
             (Answer::Yes, stated(of(1, 0, None)), true),
             (Answer::No, stated(of(0, 1, None)), false),
@@ -1436,7 +1460,7 @@ mod tests {
     #[test]
     fn a_forgetting_frees_only_what_goes_away() {
         let none = Change::default;
-        let status = |status: &str| Some(status.to_owned());
+
         // The change, and whether it needs an answer in an ordinary commit and in a "forget this".
         for (found, ordinary, forgetting) in [
             (none(), false, false),
@@ -1484,7 +1508,7 @@ mod tests {
             ),
             (
                 Change {
-                    status: status("current"),
+                    status: Some(Status::Stable),
                     ..none()
                 },
                 true,

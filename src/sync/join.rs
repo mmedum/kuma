@@ -109,14 +109,18 @@ pub(crate) fn join(old: &Tree, this: &Tree, other: &Tree) -> Joined {
         let section = files::kind_of(path, &kinds)?.section(name)?;
         (section.lines != Lines::Free).then_some(section.order)
     };
+    let relations =
+        |path: &Path, name: &str| files::kind_of(path, &kinds)?.relations(name).cloned();
     let elsewhere = |words: &[String]| {
         let same = files.iter().filter(|(path, _)| is_page(path));
-        let mut pages = same.filter_map(|(_, file)| Page::read(file.text.as_deref()?));
-        pages.any(|page| lines::states(&page, words))
+        let mut pages =
+            same.filter_map(|(path, file)| Some((path, Page::read(file.text.as_deref()?)?)));
+        pages.any(|(path, page)| lines::states(path, &page, words))
     };
     let facts = Facts {
         forgot,
         order: &order,
+        relations: &relations,
         elsewhere: &elsewhere,
     };
     let [old, this, other] = &pages;

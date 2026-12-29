@@ -1,9 +1,9 @@
 ---
-type: history
+type:
 title:
-summary:
-created:
-updated:
-origin:
-page:
+description:
+x-kuma-created:
+generated:
+x-kuma-origin:
+x-kuma-page:
 ---

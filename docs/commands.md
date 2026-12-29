@@ -12,7 +12,7 @@ kuma [OPTIONS] <COMMAND>
 
 ```sh
 kuma init
-kuma new person --title "Jane Doe" --summary "The carpenter." --origin owner
+kuma new person --title "Jane Doe" --description "The carpenter." --origin owner
 kuma save people/jane-doe.md
 kuma list
 ```
@@ -120,7 +120,7 @@ kuma start core
 
 Print every item, one per line.
 
-The columns, separated by tabs, are the path, kind, status, title and summary.
+The columns, separated by tabs, are the path, kind, status, title and description.
 
 ```text
 kuma list [OPTIONS]
@@ -132,14 +132,14 @@ kuma list [OPTIONS]
 ```sh
 kuma list
 kuma list --kind person
-kuma list --status proposed
+kuma list --status draft
 ```
 
 ### `kuma links`
 
 Print what a file points to, and what points to it.
 
-Each line is one relation. The columns, separated by tabs, are: `in` when the other file points to this one or `out` when this one points to it; where the relation is written, which is a field such as `project`, a section such as `## People`, `link` for a link outside every section, or `source` for a dated line; then the path, kind, status and title of the other file. The status is `missing` when the store does not hold that file.
+Each line is one relation. The columns, separated by tabs, are: `in` when the other file points to this one or `out` when this one points to it; where the relation is written, which is a section such as `## Rests on`, a field such as `superseded_by`, `link` for a link outside every section, or `source` for a dated line; then the path, kind, status and title of the other file; and last the text around the link, which says why the two belong together. The status is `missing` when the store does not hold that file.
 
 ```text
 kuma links [OPTIONS] <PATH>
@@ -173,26 +173,26 @@ Create an item from the template of its kind.
 
 It prints the path of the item and the texts of the kind. Write in that file, then save it. With `--file` or `--web-page`, the second line is the path of the copy. Save both files.
 
-The item starts `current` when the owner supplied it or when it is a topic page of Claude, else `proposed`. A kind without a status, such as `source`, gets none. The item is checked at once and not kept when it breaks a rule (exit 1). When a page of the same kind has the same title or alias, the item is made all the same, and stderr names that page.
+The item starts `stable` when the owner supplied it or when it is a topic page of Claude, else `draft`. A kind without a status, such as `source`, gets none. The item is checked at once and not kept when it breaks a rule (exit 1). When a page of the same kind has the same title or alias, the item is made all the same, and stderr names that page.
 
 ```text
-kuma new [OPTIONS] --title <TITLE> --summary <SUMMARY> --origin <ORIGIN> <KIND>
+kuma new [OPTIONS] --title <TITLE> --description <DESCRIPTION> --origin <ORIGIN> <KIND>
 ```
 
 - `<KIND>`: The kind, such as `person`. `kuma kinds` prints them.
 - `--title <TITLE>`: The title.
-- `--summary <SUMMARY>`: One line that names what is inside.
+- `--description <DESCRIPTION>`: One line that names what is inside.
 - `--origin <ORIGIN>`: Who supplied it: owner, claude or external.
-- `--field <KEY=VALUE>`: A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`.
+- `--field <KEY=VALUE>`: A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`. A section of relations takes paths, as in `rests_on=[facts/size.md, sources/2026-12-20-plan.md]`, and kuma writes a link for each.
 - `--name <NAME>`: The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
-- `--file <PATH>`: A file that a source keeps unchanged. kuma copies it beside the item and fills `file` and `sha256`. A markdown file is kept as `.txt`.
-- `--web-page <PATH>`: An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`, and does not go together with `--file`.
+- `--file <PATH>`: A file that a source keeps unchanged. kuma copies it beside the item and fills `resource` and `x-kuma-sha256`. A markdown file is kept as `.txt`.
+- `--web-page <PATH>`: An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field sources=<address>`, and does not go together with `--file`.
 
 ```sh
-kuma new person --title "Jane Doe" --summary "The carpenter." --origin owner
-kuma new decision --title "Use larch" --summary "Larch for the shed." --origin owner --field decided=2026-12-20
-kuma new source --title "Shed plan" --summary "The drawing." --origin external --file ~/plan.pdf
-kuma new source --title "Larch" --summary "How long it lasts." --origin external --field location=https://example.com/larch --web-page page.html
+kuma new person --title "Jane Doe" --description "The carpenter." --origin owner
+kuma new decision --title "Use larch" --description "Larch for the shed." --origin owner --field decided=2026-12-20 --field project=projects/shed.md
+kuma new source --title "Shed plan" --description "The drawing." --origin external --file ~/plan.pdf
+kuma new source --title "Larch" --description "How long it lasts." --origin external --field sources=https://example.com/larch --web-page page.html
 ```
 
 ### `kuma check`
@@ -228,9 +228,9 @@ kuma save [OPTIONS] [PATHS]...
 
 - `[PATHS]...`: The files to save, as paths from the store root, such as `people/jane-doe.md`. Each ITEM below is such a path too. A deleted file is named too. Only these files go into the commit. None are needed when the save carries only `--health-done`.
 - `--loosen`: Let the change loosen the rules for secrets in `.kuma.toml`; only with the owner's yes.
-- `--yes <ITEM>`: An item in which the owner said yes to a proposal, to a new fact that the owner did not state, to other words of a fact or its removal, or to a rejected or replaced item that is current again. Name its file in the save too. May repeat.
+- `--yes <ITEM>`: An item in which the owner said yes to a proposal, to a new fact that the owner did not state, to other words of a fact or its removal, or to a rejected or deprecated item that is stable again. Name its file in the save too. May repeat.
 - `--no <ITEM>`: An item in which the owner said no to a proposal, a deleted one included. Name its file in the save too. May repeat.
-- `--withdraw <ITEM>`: An item from which Claude takes back its own proposal, by deleting it or with the status `replaced`. Name its file in the save too. May repeat.
+- `--withdraw <ITEM>`: An item from which Claude takes back its own proposal, by deleting it or with the status `deprecated`. Name its file in the save too. May repeat.
 - `--health-done <COMMIT>`: Record that Claude finished a health check, and name the commit that `kuma health` printed. What came after that commit stays on the list of the next check.
 
 ```sh

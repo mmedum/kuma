@@ -1,10 +1,10 @@
 [stamp]
 default = "history"
-revision = 2
+revision = 3
 
 [texts]
 what = "Older dated lines moved out of a page when it grew past its limit, under the same headings as the page. Only a deletion edits them."
-when = "Only when a page is past 500 lines or 40,000 characters: its oldest dated lines move here."
+when = "Only when a page is past 500 lines or 40,000 characters: its oldest dated lines move here, below a line that links to the page."
 name = "the page's folder and name plus a number, such as `people-jane-doe-1`"
 
 [kind]

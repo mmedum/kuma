@@ -16,13 +16,14 @@ use crate::check;
 use crate::commands::items::items_of;
 use crate::commands::kinds::describe;
 use crate::commands::output::fail;
-use crate::commands::today;
+use crate::commands::{now, today};
 use crate::page::document::{self, RAW_BYTES, RawFile, names};
 use crate::page::files;
 use crate::page::finding::{Finding, Severity};
-use crate::page::front_matter::{self, FrontMatter, Value};
+use crate::page::front_matter::{self, FrontMatter, GENERATED, SOURCES, VERIFIED, Value};
 use crate::page::kind::{Origin, is_date};
-use crate::page::kinds::{self, FileName, Kind, Kinds};
+use crate::page::kinds::{self, FileName, Kind, Kinds, RESOURCE, SET_BY_NEW};
+use crate::page::link;
 use crate::page::web_page;
 use crate::store::files::{Files, Unreadable};
 use crate::store::git;
@@ -36,8 +37,8 @@ pub(crate) struct NewItem<'a> {
     pub kind: &'a str,
     /// The title.
     pub title: &'a str,
-    /// The one-line summary.
-    pub summary: &'a str,
+    /// One line that names what is inside.
+    pub description: &'a str,
     /// Who supplied it: `owner`, `claude` or `external`.
     pub origin: &'a str,
     /// Values of the fields that the kind adds, such as `decided`.
@@ -48,6 +49,8 @@ pub(crate) struct NewItem<'a> {
     pub file: Option<Handed<'a>>,
     /// Today's date, as YYYY-MM-DD.
     pub today: &'a str,
+    /// The time, for the fields that say when the item was written and confirmed.
+    pub now: &'a str,
 }
 
 /// A file that a source keeps, and how.
@@ -155,18 +158,15 @@ impl From<Unreadable> for NewError {
     }
 }
 
-/// The fields that `kuma new` fills itself, which `--field` may not set.
-const SET_BY_NEW: [&str; 8] = [
-    "type", "title", "summary", "created", "updated", "origin", "status", "verified",
-];
-
 /// Creates an item of a kind from its template, with a copy of the file that the request names.
 ///
-/// The item starts `current`, with `verified` today, when the owner supplied it, and `proposed`
-/// otherwise; a topic page of Claude starts `current` too. The file name never replaces a file: a taken name gets `-2`, `-3` and so on.
+/// The item starts `stable`, with `verified` at this time, when the owner supplied it, and `draft`
+/// otherwise; a topic page of Claude starts `stable` too. A path given for a section of relations
+/// becomes a link there. The file name never replaces a file: a taken name gets `-2`, `-3` and so on.
 /// The new item and the copy are checked, and removed again when one breaks a rule.
 pub(crate) fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewError> {
-    let kinds = Files::pages(store_dir)?.kinds();
+    let files = Files::pages(store_dir)?;
+    let kinds = files.kinds();
     let kind = find_kind(&kinds, request.kind)?;
     if kind.is_history() {
         return Err(NewError::History);
@@ -178,41 +178,55 @@ pub(crate) fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Create
         .as_deref()
         .ok_or_else(|| NewError::NoTemplate(kind.name.clone()))?;
     let mut values: Vec<(String, String)> = vec![
+        ("type".to_owned(), kind.name.clone()),
         ("title".to_owned(), request.title.to_owned()),
-        ("summary".to_owned(), request.summary.to_owned()),
+        ("description".to_owned(), request.description.to_owned()),
         ("created".to_owned(), request.today.to_owned()),
-        ("updated".to_owned(), request.today.to_owned()),
+        (GENERATED.to_owned(), request.now.to_owned()),
         ("origin".to_owned(), request.origin.to_owned()),
     ];
     if kind.status {
         // A topic page states no fact, so it can be in use without the owner's answer.
         let states_nothing = kind.is_topic() && origin == Origin::Claude;
         let status = if origin == Origin::Owner || states_nothing {
-            "current"
+            "stable"
         } else {
-            "proposed"
+            "draft"
         };
         values.push(("status".to_owned(), status.to_owned()));
     }
     if kind.verified && origin == Origin::Owner {
-        values.push(("verified".to_owned(), request.today.to_owned()));
+        values.push((VERIFIED.to_owned(), request.now.to_owned()));
     }
+    let mut relations = Vec::new();
     let mut given = BTreeSet::new();
     for (key, value) in request.fields {
-        if !given.insert(key) {
+        let key = &front_matter::short(key).to_owned();
+        if !given.insert(key.clone()) {
             return Err(NewError::Field(format!(
                 "`{key}` is given twice; write a list as one value, such as `--field '{key}=[a, b]'`"
             )));
         }
         if SET_BY_NEW.contains(&key.as_str()) {
             return Err(NewError::Field(format!(
-                "`kuma new` sets `{key}` itself; give the title, summary and origin as options"
+                "`kuma new` sets `{key}` itself; give the title, description and origin as options"
             )));
         }
-        if request.file.is_some() && ["file", "sha256"].contains(&key.as_str()) {
+        if request.file.is_some() && [RESOURCE, "sha256"].contains(&key.as_str()) {
             return Err(NewError::Field(format!(
                 "`--file` sets `{key}` itself; leave out the field"
             )));
+        }
+        let mut sections = kind.sections.iter();
+        let section = sections.find(|section| section.relations.is_some() && section.key() == *key);
+        if let Some(section) = section.filter(|_| kind.field(key).is_none()) {
+            let links = links_to(&files, kind, value).ok_or_else(|| {
+                NewError::Field(format!(
+                    "`{key}` takes paths from the store root, such as `people/jane-doe.md`"
+                ))
+            })?;
+            relations.push((section.name.as_str(), links));
+            continue;
         }
         if !kind.allows(key) {
             return Err(NewError::Field(format!(
@@ -223,31 +237,14 @@ pub(crate) fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Create
         values.retain(|(known, _)| known != key);
         values.push((key.clone(), value.clone()));
     }
-    let raw = match request.file {
-        Some(_) if !kind.is_source() => {
-            return Err(NewError::File(format!(
-                "a {} keeps no file; make a source with `--file`, and name it in the item that uses it",
-                kind.name
-            )));
-        }
-        Some(Handed::File(file)) => Some(read_raw(store_dir, file)?),
-        Some(Handed::WebPage(file)) => {
-            if !values
-                .iter()
-                .any(|(key, value)| key == "location" && !value.trim().is_empty())
-            {
-                return Err(NewError::Field(
-                    "give the address of the page with `--field 'location=https://…'`".to_owned(),
-                ));
-            }
-            Some(read_web_page(store_dir, file)?)
-        }
-        None => None,
-    };
+    let raw = handed_over(store_dir, kind, request.file, &values)?;
     if let Some(raw) = &raw {
         values.push(("sha256".to_owned(), text::hex(&Sha256::digest(&raw.bytes))));
     }
-    let text = fill(template, &values)?;
+    let mut text = fill(template, &values)?;
+    for (section, links) in relations {
+        text = with_links(&text, section, &links);
+    }
     let stem = file_stem(kind, request, &values)?;
     let folder = store_dir.join(&kind.folder);
     let made = make_folder(&folder)?;
@@ -257,6 +254,35 @@ pub(crate) fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Create
         let _ = fs::remove_dir(&folder);
     }
     result
+}
+
+/// Reads the file or the web page that the request names, for a source that keeps it.
+fn handed_over(
+    store_dir: &Path,
+    kind: &Kind,
+    file: Option<Handed<'_>>,
+    values: &[(String, String)],
+) -> Result<Option<Raw>, NewError> {
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    if !kind.is_source() {
+        return Err(NewError::File(format!(
+            "a {} keeps no file; make a source with `--file`, and name it in the item that uses it",
+            kind.name
+        )));
+    }
+    let is_given = |(key, value): &(String, String)| key == SOURCES && !value.trim().is_empty();
+    let raw = match file {
+        Handed::File(file) => read_raw(store_dir, file)?,
+        Handed::WebPage(_) if !values.iter().any(is_given) => {
+            return Err(NewError::Field(
+                "give the address of the page with `--field 'sources=https://…'`".to_owned(),
+            ));
+        }
+        Handed::WebPage(file) => read_web_page(store_dir, file)?,
+    };
+    Ok(Some(raw))
 }
 
 /// Creates the files and checks them, and keeps none when the check refuses one or cannot run.
@@ -444,7 +470,7 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, NewError> {
         .map_err(unread)?;
     if bytes.len() as u64 > RAW_BYTES {
         return Err(NewError::File(format!(
-            "{shown} is over the limit of {RAW_BYTES} bytes; keep its text instead, such as a transcript, and put into `location` where the file is"
+            "{shown} is over the limit of {RAW_BYTES} bytes; keep its text instead, such as a transcript, and put into `sources` where the file is"
         )));
     }
     Ok(bytes)
@@ -467,19 +493,19 @@ fn find_held(store_dir: &Path, bytes: &[u8]) -> Result<Option<String>, NewError>
         let Some(fields) = fields_of(&files, &item.path) else {
             continue;
         };
-        let Some(raw) = fields.text("file") else {
+        let Some(raw) = fields.text(RESOURCE).and_then(link::in_field) else {
             continue;
         };
-        if !files::is_raw_place(Path::new(raw)) {
+        if !files::is_raw_place(&raw) {
             continue;
         }
-        let held = files.file(Path::new(raw));
+        let held = files.file(&raw);
         if held.is_none_or(|held| held.bytes != bytes.len() as u64) {
             continue;
         }
-        let full = store_dir.join(raw);
+        let full = store_dir.join(&raw);
         if fs::read(&full).map_err(|error| NewError::Io(full, error))? == bytes {
-            return Ok(Some(raw.to_owned()));
+            return Ok(Some(raw.display().to_string()));
         }
     }
     Ok(None)
@@ -545,7 +571,7 @@ fn fill(template: &str, values: &[(String, String)]) -> Result<String, NewError>
         match lines[1..close].iter().position(|existing| {
             existing
                 .split_once(':')
-                .is_some_and(|(name, _)| name == key)
+                .is_some_and(|(name, _)| name == front_matter::written(key))
         }) {
             Some(index) => lines[index + 1] = line,
             None => missing.push(line),
@@ -557,26 +583,88 @@ fn fill(template: &str, values: &[(String, String)]) -> Result<String, NewError>
     Ok(lines.join("\n") + "\n")
 }
 
+/// A link for each path in the value of `--field`, with the title of its item. A path that names no
+/// item is its own title, and the check then refuses the new item. `None` when the value holds
+/// something else than paths.
+fn links_to(files: &Files, kind: &Kind, value: &str) -> Option<Vec<String>> {
+    // The name of a section can hold any letter, and that of a field cannot, so the value is read
+    // under a name of its own.
+    const PATHS: &str = "paths";
+    let field = render(PATHS, value).ok()?;
+    let fields = front_matter::parse(&format!("---\n{field}\n---\n")).ok()?;
+    let from = Path::new(&kind.folder).join("new.md");
+    let line_of = |path: &String| {
+        let to = link::in_field(path)?;
+        let title = fields_of(files, &to).and_then(|fields| Some(fields.text("title")?.to_owned()));
+        let title = title.unwrap_or_else(|| to.display().to_string());
+        Some(format!("- {}", link::to_file(&from, &to, &title)))
+    };
+    fields
+        .get(PATHS)?
+        .value
+        .texts()
+        .iter()
+        .map(line_of)
+        .collect()
+}
+
+/// The text with `relations` as lines at the end of the section, which it gets when it lacks it.
+fn with_links(text: &str, section: &str, relations: &[String]) -> String {
+    if relations.is_empty() {
+        return text.to_owned();
+    }
+    let mut lines: Vec<&str> = text.lines().collect();
+    let heading = format!("## {section}");
+    let start = lines.iter().position(|line| *line == heading);
+    let start = start.unwrap_or_else(|| {
+        lines.extend(["", heading.as_str()]);
+        lines.len() - 1
+    });
+    let below = lines[start + 1..].iter();
+    let next = below.clone().position(|line| line.starts_with("## "));
+    let end = next.map_or(lines.len(), |index| start + 1 + index);
+    let last = lines[..end].iter().rposition(|line| !line.is_empty());
+    let last = last.unwrap_or(start);
+    let has_list = last > start && lines[last].starts_with("- ");
+    let mut added: Vec<&str> = Vec::new();
+    added.extend((!has_list).then_some(""));
+    added.extend(relations.iter().map(String::as_str));
+    added.extend(next.map(|_| ""));
+    lines.splice(last + 1..end, added);
+    lines.join("\n") + "\n"
+}
+
 /// The field line `key: value`, in double quotes when a YAML reader would read the plain value
 /// as something else.
 fn render(key: &str, value: &str) -> Result<String, NewError> {
     if value.contains(['\n', '\r']) {
         return Err(NewError::Field(format!("the value of `{key}` is one line")));
     }
+    match key {
+        VERIFIED => return Ok(format!("{key}: {}", front_matter::confirmed_at(value))),
+        GENERATED => return Ok(format!("{key}: {}", front_matter::written_at(value))),
+        // An address alone is one source.
+        SOURCES if !value.is_empty() && !value.starts_with('[') => {
+            return render(key, &format!("[{{ resource: \"{value}\" }}]"));
+        }
+        _ => {}
+    }
+    let name = front_matter::written(key);
     let reads_back = |line: &str| {
         front_matter::parse(&format!("---\n{line}\n---\n")).is_ok_and(|fm| {
             fm.get(key).is_some_and(|field| match &field.value {
                 Value::Text(text) => text == value,
-                Value::List(_) => value.starts_with('['),
+                Value::List(_) | Value::Maps(_) => value.starts_with('['),
                 Value::Empty => value.is_empty(),
+                Value::Map(_) => false,
             })
         })
     };
-    let plain = format!("{key}: {value}");
+    let plain = format!("{name}: {value}");
     if reads_back(&plain) {
         return Ok(plain);
     }
-    let quoted = format!("{key}: \"{value}\"");
+    let quoted = format!("{name}: \"{value}\"");
     if reads_back(&quoted) {
         return Ok(quoted);
     }
@@ -604,6 +692,12 @@ fn file_stem(
         }
         None => slug(request.title),
     };
+    // The date in front of a dated name keeps it apart from the reserved ones.
+    if files::RESERVED_NAMES.contains(&short.as_str()) && kind.file_name == FileName::ShortName {
+        return Err(NewError::Name(format!(
+            "the store keeps the name `{short}.md` for a file that is no item; give another with `--name`"
+        )));
+    }
     if short.is_empty() {
         return Err(NewError::Name(
             "the title gives no file name; give one with `--name`".to_owned(),
@@ -735,7 +829,7 @@ fn create_new(
             continue;
         };
         let copy = format!("{folder}/{name}.{}", raw.extension);
-        let text = fill(text, &[("file".to_owned(), copy.clone())])?;
+        let text = fill(text, &[(RESOURCE.to_owned(), format!("/{copy}"))])?;
         let copy = PathBuf::from(copy);
         if !write_new(&store_dir.join(&item), text.as_bytes())? {
             continue;
@@ -790,7 +884,7 @@ pub(crate) fn run(
     env: &Env,
     kind: &str,
     title: &str,
-    summary: &str,
+    description: &str,
     origin: &str,
     fields: &[String],
     name: Option<&str>,
@@ -810,6 +904,10 @@ pub(crate) fn run(
         Ok(today) => today,
         Err(message) => return fail("kuma new", &message),
     };
+    let now = match now() {
+        Ok(now) => now,
+        Err(message) => return fail("kuma new", &message),
+    };
     let store = match location::open(flag, env) {
         Ok(store) => store,
         Err(error) => return fail("kuma new", &error.to_string()),
@@ -817,12 +915,13 @@ pub(crate) fn run(
     let request = NewItem {
         kind,
         title,
-        summary,
+        description,
         origin,
         fields: &pairs,
         name,
         file,
         today: &today,
+        now: &now,
     };
     match new_item(&store, &request) {
         Ok(created) => {

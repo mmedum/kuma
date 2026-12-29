@@ -33,7 +33,7 @@ type Case<'a> = (
 /// The parts of a person page that the cases change.
 #[derive(Clone, Default)]
 struct Text {
-    summary: &'static str,
+    description: &'static str,
     status: &'static str,
     verified: &'static str,
     context: &'static str,
@@ -42,15 +42,23 @@ struct Text {
     earlier: Vec<String>,
 }
 
+/// The value of `verified` for this date.
+fn confirmed(date: &str) -> String {
+    if date.is_empty() {
+        return String::new();
+    }
+    format!("{{ by: \"human:owner\", at: {date} }}")
+}
+
 impl std::fmt::Display for Text {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let or = |value: &'static str, default| if value.is_empty() { default } else { value };
         write!(
             f,
-            "---\ntype: person\ntitle: Jane\nsummary: {}\nstatus: {}\nverified: {}\n---\n",
-            or(self.summary, "A person"),
-            or(self.status, "current"),
-            self.verified
+            "---\ntype: person\ntitle: Jane\ndescription: {}\nstatus: {}\nverified: {}\n---\n",
+            or(self.description, "A person"),
+            or(self.status, "stable"),
+            confirmed(self.verified)
         )?;
         write!(f, "\n## Context\n")?;
         if !self.context.is_empty() {
@@ -428,7 +436,7 @@ fn a_page_with_something_forgotten_is_named() {
     let more = entries(&[FOREMAN, OAK]);
     let [ill_old, ill_new, ill_more] = ["Tired, ill", "Tired", "In Oslo, ill"].map(|summary| {
         Text {
-            summary,
+            description: summary,
             ..Text::default()
         }
         .to_string()
@@ -454,7 +462,7 @@ fn a_page_with_something_forgotten_is_named() {
             [&ill_new, ""],
             [&ill_more, ""],
             &|jane, _, waits| {
-                jane.contains("summary: Tired\n")
+                jane.contains("description: Tired\n")
                     && waits.contains(JANE)
                     && !waits.contains("ill")
                     && !waits.contains("Oslo")
@@ -629,29 +637,29 @@ fn new_text_goes_where_it_belongs_beside_that_of_the_other_side() {
 #[test]
 fn a_status_belongs_to_the_text_of_its_item() {
     let item = |status, verified, context, summary| Text {
-        summary,
+        description: summary,
         status,
         verified,
         context,
         ..Text::default()
     };
-    let old = item("proposed", "", "Use larch.", "Larch").to_string();
-    let yes = item("current", "2030-01-05", "Use larch.", "Larch").to_string();
+    let old = item("draft", "", "Use larch.", "Larch").to_string();
+    let yes = item("stable", "2030-01-05", "Use larch.", "Larch").to_string();
     let with_line = Text {
         entries: vec![OAK.to_owned()],
-        ..item("proposed", "", "Use larch.", "Larch")
+        ..item("draft", "", "Use larch.", "Larch")
     };
     let waits_again = |jane: &str, _: &str, waits: &str| {
-        jane.contains("status: proposed\nverified: \n") && waits.matches(JANE).count() == 1
+        jane.contains("status: draft\nverified: \n") && waits.matches(JANE).count() == 1
     };
     for (what, other) in [
         (
             "other text",
-            item("proposed", "", "Use oak.", "Larch").to_string(),
+            item("draft", "", "Use oak.", "Larch").to_string(),
         ),
         (
             "another summary",
-            item("proposed", "", "Use larch.", "Oak").to_string(),
+            item("draft", "", "Use larch.", "Oak").to_string(),
         ),
         (
             "no",
@@ -660,7 +668,7 @@ fn a_status_belongs_to_the_text_of_its_item() {
         ("deleted", String::new()),
         (
             "a yes to other text",
-            item("current", "2030-01-05", "Use oak.", "Larch").to_string(),
+            item("stable", "2030-01-05", "Use oak.", "Larch").to_string(),
         ),
     ] {
         check(
@@ -677,16 +685,16 @@ fn a_status_belongs_to_the_text_of_its_item() {
         &[(JANE, &yes)],
         &[(JANE, &with_line.to_string())],
         &|jane, _, waits| {
-            jane.contains("status: current\nverified: 2030-01-05\n")
+            jane.contains("status: stable\nverified: { by: \"human:owner\", at: 2030-01-05 }\n")
                 && jane.contains(OAK)
                 && waits.is_empty()
         },
     );
 
     let [now, over, oak] = [
-        ("current", "Use larch."),
-        ("replaced", "Use larch."),
-        ("current", "Use oak."),
+        ("stable", "Use larch."),
+        ("deprecated", "Use larch."),
+        ("stable", "Use oak."),
     ]
     .map(|(status, context)| item(status, "", context, "Larch").to_string());
     check(
@@ -695,20 +703,544 @@ fn a_status_belongs_to_the_text_of_its_item() {
         &[(JANE, &over)],
         &[(JANE, &oak)],
         &|jane, _, waits| {
-            jane.contains("status: replaced") && jane.contains("Use oak.") && waits.contains(JANE)
+            jane.contains("status: deprecated") && jane.contains("Use oak.") && waits.contains(JANE)
         },
     );
     check(
         "two items under one name, one of which waits",
         &[],
         &[(JANE, &now)],
-        &[(JANE, &item("proposed", "", "Use oak.", "Larch").to_string())],
+        &[(JANE, &item("draft", "", "Use oak.", "Larch").to_string())],
         &|jane, _, waits| {
-            jane.contains("status: proposed")
+            jane.contains("status: draft")
                 && jane.contains("Use larch.")
                 && jane.contains("Use oak.")
                 && waits.contains(JANE)
         },
+    );
+}
+
+/// The page of Jane with these relations in `section`.
+fn page_with(
+    status: &'static str,
+    verified: &'static str,
+    section: &str,
+    lines: &[&str],
+) -> String {
+    let text = Text {
+        status,
+        verified,
+        context: "Use larch.",
+        ..Text::default()
+    };
+    let mut lines = lines.join("\n");
+    if !lines.is_empty() {
+        lines = format!("\n{lines}\n");
+    }
+    format!("{text}\n## {section}\n{lines}")
+}
+
+#[test]
+fn a_new_relation_takes_no_yes_back() {
+    let item =
+        |status, verified, relations: &[&str]| page_with(status, verified, "Rests on", relations);
+    let (oak, larch) = (
+        "- [Oak](../concepts/oak.md)",
+        "- [Larch](../concepts/larch.md)",
+    );
+    let why = "- [Oak](../concepts/oak.md): the price of the boards";
+    let is_stable = |jane: &str| {
+        jane.contains("status: stable\nverified: { by: \"human:owner\", at: 2030-01-05 }\n")
+    };
+    let waits_again = |jane: &str, _: &str, waits: &str| {
+        jane.contains("status: draft\n") && waits.matches(JANE).count() == 1
+    };
+    let old = item("draft", "", &[larch]);
+    let yes = item("stable", "2030-01-05", &[larch]);
+    check(
+        "a link alone",
+        &[(JANE, &old)],
+        &[(JANE, &yes)],
+        &[(JANE, &item("draft", "", &[larch, oak]))],
+        &|jane, _, waits| {
+            is_stable(jane) && jane.contains(oak) && jane.contains(larch) && waits.is_empty()
+        },
+    );
+    check(
+        "a link that goes away",
+        &[(JANE, &old)],
+        &[(JANE, &yes)],
+        &[(JANE, &item("draft", "", &[]))],
+        &|jane, _, waits| is_stable(jane) && !jane.contains(larch) && waits.is_empty(),
+    );
+    // The owner did not see the reason, so somebody reads it out.
+    check(
+        "a link with a reason",
+        &[(JANE, &old)],
+        &[(JANE, &yes)],
+        &[(JANE, &item("draft", "", &[larch, why]))],
+        &|jane, _, waits| {
+            is_stable(jane) && jane.contains(why) && waits.contains("gave it a relation")
+        },
+    );
+    let old = item("draft", "", &[larch, oak]);
+    let yes = item("stable", "2030-01-05", &[larch, oak]);
+    for (what, status, verified) in [
+        ("a first reason on a link", "draft", ""),
+        ("a yes to a first reason", "stable", "2030-01-05"),
+    ] {
+        check(
+            what,
+            &[(JANE, &old)],
+            &[(JANE, &yes)],
+            &[(JANE, &item(status, verified, &[larch, why]))],
+            &|jane, _, waits| {
+                is_stable(jane)
+                    && jane.contains(&format!("{larch}\n{why}\n"))
+                    && waits.contains("gave it a relation")
+            },
+        );
+    }
+    let old = item("draft", "", &[why]);
+    let yes = item("stable", "2030-01-05", &[why]);
+    check(
+        "a yes to a reason and one to its link alone",
+        &[(JANE, &old)],
+        &[(JANE, &yes)],
+        &[(JANE, &item("stable", "2030-01-05", &[oak]))],
+        &waits_again,
+    );
+    for (what, relations) in [
+        ("another reason", &[oak][..]),
+        ("a reason that goes away with its link", &[]),
+    ] {
+        check(
+            what,
+            &[(JANE, &old)],
+            &[(JANE, &yes)],
+            &[(JANE, &item("draft", "", relations))],
+            &waits_again,
+        );
+    }
+    // Outside a section of relations, the words after a link are the statement itself.
+    let context = |status, context| Text {
+        status,
+        context,
+        ..Text::default()
+    };
+    check(
+        "words in another section",
+        &[(JANE, &context("draft", "Use larch.").to_string())],
+        &[(JANE, &context("stable", "Use larch.").to_string())],
+        &[(
+            JANE,
+            &context(
+                "draft",
+                "Use larch.\n\n- [Oak](../concepts/oak.md): not oak",
+            )
+            .to_string(),
+        )],
+        &waits_again,
+    );
+}
+
+#[test]
+fn a_yes_to_each_of_two_first_reasons_waits_again() {
+    let item = |status, verified, line| page_with(status, verified, "Rests on", &[line]);
+    let why = "- [Oak](../concepts/oak.md): the price";
+    let other = "- [Oak](../concepts/oak.md): the weight";
+    check(
+        "each side confirms another reason",
+        &[(JANE, &item("draft", "", "- [Oak](../concepts/oak.md)"))],
+        &[(JANE, &item("stable", "2030-01-05", why))],
+        &[(JANE, &item("stable", "2030-01-05", other))],
+        &|jane, _, waits| {
+            let holds_both = jane.contains(why) && jane.contains(other);
+            holds_both && jane.contains("status: draft\n") && waits.contains("waits for the owner")
+        },
+    );
+}
+
+/// Whether the page of Jane has this status and just these lines under "Rests on".
+fn rests_on(jane: &str, status: &str, expected: &[&str]) -> bool {
+    let (_, list) = jane.split_once("## Rests on\n").unwrap();
+    let mut lines: Vec<&str> = list.lines().filter(|line| !line.is_empty()).collect();
+    let mut expected = expected.to_vec();
+    lines.sort_unstable();
+    expected.sort_unstable();
+    lines == expected && jane.contains(&format!("status: {status}\n"))
+}
+
+#[test]
+fn the_relations_of_both_sides_stand_in_one_list() {
+    let page = |lines: &[&str]| page_with("stable", "", "Rests on", lines);
+    let (larch, elm) = (
+        "- [Larch](../concepts/larch.md)",
+        "- [Elm](../concepts/elm.md)",
+    );
+    let (oak, title) = (
+        "- [Oak](../concepts/oak.md)",
+        "- [Oak tree](../concepts/oak.md)",
+    );
+    let (why, title_why, other) = (
+        "- [Oak](../concepts/oak.md): the price",
+        "- [Oak tree](../concepts/oak.md)：the price",
+        "- [Oak](../concepts/oak.md): the weight",
+    );
+    let third_why = "- [An oak](../concepts/oak.md): the price";
+    // The lines before, on both sides and in the result, and whether both sides changed one line.
+    // Two new lines are no such change, so `kuma` only prints the page.
+    for (what, old, one, two, expected, is_clash) in [
+        (
+            "each side adds a link",
+            &[larch][..],
+            &[larch, oak][..],
+            &[larch, elm][..],
+            &[larch, oak, elm][..],
+            false,
+        ),
+        ("one adds a reason", &[], &[oak], &[why], &[oak, why], false),
+        ("other titles", &[], &[oak], &[title], &[oak, title], false),
+        (
+            "one reason",
+            &[],
+            &[why],
+            &[title_why],
+            &[why, title_why],
+            false,
+        ),
+        ("two reasons", &[], &[why], &[other], &[why, other], false),
+        (
+            "two lines of one side",
+            &[larch],
+            &[larch, oak, why],
+            &[larch, elm],
+            &[larch, oak, why, elm],
+            false,
+        ),
+        (
+            "a title and a reason",
+            &[oak],
+            &[title],
+            &[why],
+            &[title, why],
+            true,
+        ),
+        (
+            "no reason on both sides",
+            &[why],
+            &[oak],
+            &[title],
+            &[oak, title],
+            true,
+        ),
+        (
+            "two titles for a reason",
+            &[why],
+            &[title_why],
+            &[third_why],
+            &[title_why, third_why],
+            true,
+        ),
+        (
+            "two first reasons",
+            &[oak],
+            &[why],
+            &[other],
+            &[why, other],
+            true,
+        ),
+    ] {
+        let [old, one, two] = [old, one, two].map(|lines| store(&[(JANE, &page(lines))]));
+        for (this, other) in [(&one, &two), (&two, &one)] {
+            let joined = join(&old, this, other);
+            let jane = text(&joined.files, JANE);
+            assert!(rests_on(jane, "stable", expected), "{what}\n{jane}");
+            let waits = text(&joined.files, "unsettled.md");
+            assert_eq!(waits.contains(JANE), is_clash, "{what}\n{waits}");
+            assert_eq!(joined.both.contains(Path::new(JANE)), !is_clash, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_reason_that_one_side_took_away_stays_in_a_line_of_the_other() {
+    let (why, title_why) = (
+        "- [Oak](../concepts/oak.md): the price",
+        "- [Oak tree](../concepts/oak.md): the price",
+    );
+    let (oak, other) = (
+        "- [Oak](../concepts/oak.md)",
+        "- [Oak](../concepts/oak.md): the weight",
+    );
+    let page = |status, lines: &[&str]| {
+        let verified = if status == "stable" { "2030-01-05" } else { "" };
+        page_with(status, verified, "Rests on", lines)
+    };
+    // The lines of the side that takes the reason away, those of the other side and of the result,
+    // whether `unsettled.md` names the page, and whether the other side changed the reasons.
+    for (what, taker, keeper, expected, is_named, is_changed) in [
+        (
+            "the line stays as it was",
+            &[oak][..],
+            &[why][..],
+            &[oak][..],
+            false,
+            false,
+        ),
+        (
+            "the link gets another text",
+            &[oak],
+            &[title_why],
+            &[oak, title_why],
+            true,
+            false,
+        ),
+        (
+            "the line goes",
+            &[],
+            &[title_why],
+            &[title_why],
+            true,
+            false,
+        ),
+        (
+            "the reason changes",
+            &[oak],
+            &[other],
+            &[oak, other],
+            true,
+            true,
+        ),
+        (
+            "another line comes",
+            &[oak],
+            &[title_why, other],
+            &[oak, title_why, other],
+            true,
+            true,
+        ),
+        (
+            "the line goes, and another one comes",
+            &[],
+            &[title_why, other],
+            &[title_why, other],
+            true,
+            true,
+        ),
+    ] {
+        check(
+            &format!("{what}, stable"),
+            &[(JANE, &page("stable", &[why]))],
+            &[(JANE, &page("stable", taker))],
+            &[(JANE, &page("stable", keeper))],
+            &|jane, _, waits| {
+                rests_on(jane, "stable", expected) && waits.contains(JANE) == is_named
+            },
+        );
+        // A yes counts only for words that the other side left alone.
+        let status = if is_changed { "draft" } else { "stable" };
+        check(
+            &format!("{what}, and the owner confirms the item without the reason"),
+            &[(JANE, &page("draft", &[why]))],
+            &[(JANE, &page("stable", taker))],
+            &[(JANE, &page("draft", keeper))],
+            &|jane, _, waits| rests_on(jane, status, expected) && waits.contains(JANE) == is_named,
+        );
+        check(
+            &format!("{what}, and the owner confirms the item with a reason"),
+            &[(JANE, &page("draft", &[why]))],
+            &[(JANE, &page("draft", taker))],
+            &[(JANE, &page("stable", keeper))],
+            &|jane, _, waits| rests_on(jane, "draft", expected) && waits.contains(JANE),
+        );
+    }
+}
+
+#[test]
+fn a_relation_that_the_other_side_wrote_anew_stays_also_after_a_forget() {
+    let (why, title_why) = (
+        "- [Oak](../concepts/oak.md): the price",
+        "- [Oak tree](../concepts/oak.md): the price",
+    );
+    let (oak, other) = (
+        "- [Oak](../concepts/oak.md)",
+        "- [Oak](../concepts/oak.md): the weight",
+    );
+    let title_other = "- [Oak tree](../concepts/oak.md): the weight";
+    let page = |lines: &[&str]| page_with("stable", "2030-01-05", "Rests on", lines);
+    let topic = erased(&[FORGET]);
+    for (what, taker, expected) in [
+        ("a forgotten reason", &[oak][..], &[oak, title_why][..]),
+        ("a forgotten line", &[], &[title_why]),
+        (
+            "another reason for a forgotten one",
+            &[other],
+            &[other, title_why],
+        ),
+    ] {
+        check(
+            what,
+            &[(JANE, &page(&[why]))],
+            &[(JANE, &page(taker)), ("erased.md", &topic)],
+            &[(JANE, &page(&[title_why]))],
+            &|jane, _, waits| {
+                rests_on(jane, "stable", expected) && waits.contains("forgot something")
+            },
+        );
+    }
+    // The lines before, on both sides and in the result.
+    for (what, old, one, two, expected) in [
+        (
+            "a reason that one side changed",
+            &[why][..],
+            &[other][..],
+            &[title_why][..],
+            &[title_why, other][..],
+        ),
+        (
+            "one reason of two",
+            &[why, other],
+            &[why, oak],
+            &[title_why, title_other],
+            &[title_why, oak, title_other],
+        ),
+        (
+            "each side takes another reason away",
+            &[why, other],
+            &[title_other],
+            &[title_why],
+            &[title_why, title_other],
+        ),
+    ] {
+        check(
+            what,
+            &[(JANE, &page(old))],
+            &[(JANE, &page(one))],
+            &[(JANE, &page(two))],
+            &|jane, _, waits| rests_on(jane, "stable", expected) && waits.contains(JANE),
+        );
+    }
+    // The side that forgot a topic wrote the link anew, so its line is the one that stays.
+    let moved = page(&[]).replace("Use larch.", &format!("Use larch.\n\n{why}"));
+    check(
+        "a line that moved, and a forgotten topic of the other side",
+        &[(JANE, &page(&[why]))],
+        &[(JANE, &moved)],
+        &[(JANE, &page(&[title_why])), ("erased.md", &topic)],
+        &|jane, _, waits| rests_on(jane, "stable", &[title_why]) && waits.contains(JANE),
+    );
+    check(
+        "a deleted page",
+        &[(JANE, &page(&[why]))],
+        &[],
+        &[(JANE, &page(&[title_why]))],
+        &|jane, _, waits| jane.contains(title_why) && waits.contains(JANE),
+    );
+}
+
+/// A link without a reason stands on many pages, and each one is a relation of its own.
+#[test]
+fn a_link_that_one_page_loses_stays_on_the_other_pages() {
+    let (oak, title) = (
+        "- [Oak](../concepts/oak.md)",
+        "- [Oak tree](../concepts/oak.md)",
+    );
+    let page = |lines: &[&str]| page_with("stable", "2030-01-05", "Rests on", lines);
+    let changed = |lines: &[&str]| page(lines).replace("Use larch.", "Use elm.");
+    let topic = erased(&[FORGET]);
+    check(
+        "one side forgets a link of Jane, and the other changes its text on both pages",
+        &[(JANE, &page(&[oak])), (JOHN, &page(&[oak]))],
+        &[
+            (JANE, &page(&[])),
+            (JOHN, &page(&[oak])),
+            ("erased.md", &topic),
+        ],
+        &[(JANE, &page(&[title])), (JOHN, &page(&[title]))],
+        &|_, john, waits| rests_on(john, "stable", &[title]) && !waits.contains(JOHN),
+    );
+    check(
+        "one side deletes John and changes the link of Jane, and the other changes John",
+        &[(JANE, &page(&[oak])), (JOHN, &page(&[oak]))],
+        &[(JANE, &page(&[title]))],
+        &[(JANE, &page(&[oak])), (JOHN, &changed(&[oak]))],
+        &|jane, john, waits| {
+            rests_on(jane, "stable", &[title])
+                && rests_on(john, "stable", &[oak])
+                && waits.contains(JOHN)
+        },
+    );
+}
+
+#[test]
+fn two_links_in_a_section_for_one_are_named() {
+    let kind = defaults::files()
+        .into_iter()
+        .find(|(path, _)| path.ends_with("person.toml"));
+    let kind = String::from_utf8(kind.unwrap().1).unwrap()
+        + "\n[[sections]]\nname = \"Mentor\"\nlines = \"relation\"\nabout = \"One person.\"\n";
+    let kind = ("kinds/person.toml", kind.as_str());
+    let (ann, bo, eve) = (
+        "- [Ann](../people/ann.md)",
+        "- [Bo](../people/bo.md)",
+        "- [Eve](../people/eve.md)",
+    );
+    let reason = "- [Ann](../people/ann.md): she taught him";
+    for (what, old, one, two, count, is_named) in [
+        (
+            "each side fills it",
+            &[][..],
+            &[ann][..],
+            &[bo][..],
+            2,
+            true,
+        ),
+        ("each side replaces it", &[ann], &[bo], &[eve], 2, true),
+        ("one file", &[], &[ann], &[reason], 2, true),
+        ("one side fills it", &[], &[ann], &[], 1, false),
+        ("one side breaks it", &[], &[ann, bo], &[], 2, false),
+    ] {
+        let page = |lines: &[&str]| page_with("stable", "", "Mentor", lines);
+        // The other side changes something else too.
+        let other = page(two).replace("Use larch.", "Use oak.");
+        check(
+            what,
+            &[kind, (JANE, &page(old))],
+            &[kind, (JANE, &page(one))],
+            &[kind, (JANE, &other)],
+            &|jane, _, waits| {
+                jane.matches("](../people/").count() == count
+                    && waits.contains("the section `Mentor`") == is_named
+            },
+        );
+    }
+}
+
+#[test]
+fn a_renamed_source_keeps_every_path_to_it() {
+    let source = |what: &str| {
+        format!("---\ntype: source\ntitle: {what}\ndescription: {what}\nx-kuma-body: notes\n---\n")
+    };
+    let (item, item2) = ("sources/2030-01-01-plan.md", "sources/2030-01-01-plan-2.md");
+    // A field and links from the root and from the folder, one of them the source of a line.
+    let own = "sources/2030-01-02-own.md";
+    let newer = format!(
+        "---\ntype: source\ntitle: Own\nstatus: deprecated\nsuperseded_by: /{item}\nx-kuma-body: notes\n---\n"
+    );
+    let page = format!(
+        "{}\n## Rests on\n\n- [Plan](/{item}): the size\n",
+        entries(&[&format!("- 2030-01-05 | Read {item} | [Plan](../{item})")])
+    );
+    let one = store(&[(item, &source("Mine")), (own, &newer), (JANE, &page)]);
+    let two = store(&[(item, &source("Theirs"))]);
+    let files = join(&store(&[]), &one, &two).files;
+    assert_eq!(text(&files, item2), source("Mine"));
+    assert_eq!(text(&files, own), newer.replace(item, item2));
+    assert_eq!(
+        text(&files, JANE),
+        page.replace(&format!("(/{item})"), &format!("(/{item2})"))
+            .replace(&format!("(../{item})"), &format!("(../{item2})"))
     );
 }
 
@@ -719,17 +1251,17 @@ fn a_field_that_both_sides_changed_holds_the_version_of_the_remote() {
         store(&[(
             JANE,
             &Text {
-                summary,
+                description: summary,
                 ..Text::default()
             }
             .to_string(),
         )])
     });
     let files = join(&old, &one, &two).files;
-    assert!(text(&files, JANE).contains("summary: A `roofer`\n"));
+    assert!(text(&files, JANE).contains("description: A `roofer`\n"));
     assert!(text(&files, "unsettled.md").contains("the other one was `A builder`."));
     let files = join(&old, &two, &one).files;
-    assert!(text(&files, JANE).contains("summary: A builder\n"));
+    assert!(text(&files, JANE).contains("description: A builder\n"));
     assert!(text(&files, "unsettled.md").contains("the other one was `` A `roofer` ``."));
 
     // Of two dates, the later one stands on its own.
@@ -746,7 +1278,9 @@ fn a_field_that_both_sides_changed_holds_the_version_of_the_remote() {
         &[(JANE, &old)],
         &[(JANE, &one)],
         &[(JANE, &two)],
-        &|jane, _, waits| jane.contains("verified: 2030-01-09\n") && waits.is_empty(),
+        &|jane, _, waits| {
+            jane.contains("verified: { by: \"human:owner\", at: 2030-01-09 }\n") && waits.is_empty()
+        },
     );
 }
 
@@ -845,7 +1379,7 @@ fn the_never_rules_of_both_sides_count() {
             .map(|&n| format!("\"{}\"", hashes[n]))
             .collect();
         format!(
-            "store_format = 1\n\n# Mine.\n[never]\nsecrets = \"{level}\"\nallowed = [{}]\n",
+            "store_format = 2\n\n# Mine.\n[never]\nsecrets = \"{level}\"\nallowed = [{}]\n",
             allowed.join(", ")
         )
     };
@@ -916,7 +1450,7 @@ fn a_list_of_topics_or_of_open_points_is_only_added_to_and_taken_from() {
     // A line that is there already does not come twice.
     let page = |summary| {
         Text {
-            summary,
+            description: summary,
             ..Text::default()
         }
         .to_string()
@@ -934,7 +1468,7 @@ fn a_list_of_topics_or_of_open_points_is_only_added_to_and_taken_from() {
 fn two_new_sources_under_one_name_both_stay() {
     let source = |what: &str, file: &str| {
         format!(
-            "---\ntype: source\ntitle: {what}\nsummary: {what}\nfile: {file}\nbody: notes\n---\n"
+            "---\ntype: source\ntitle: {what}\nsummary: {what}\nresource: /{file}\nx-kuma-body: notes\n---\n"
         )
     };
     let (item, raw) = ("sources/2030-01-01-plan.md", "sources/2030-01-01-plan.pdf");
@@ -943,7 +1477,7 @@ fn two_new_sources_under_one_name_both_stay() {
         "sources/2030-01-01-plan-2.pdf",
     );
     let (item3, raw3) = (item2.replace("-2.", "-3."), raw2.replace("-2.", "-3."));
-    let link = "- 2030-01-05 | Read [the plan](../sources/2030-01-01-plan.md) | sources/2030-01-01-plan.md";
+    let link = "- 2030-01-05 | Read [the plan](../sources/2030-01-01-plan.md) | [Plan](../sources/2030-01-01-plan.md)";
     let (mine, theirs) = (source("Mine", raw), source("Theirs", raw));
     let old = store(&[(raw2, "taken")]);
     let one = store(&[
@@ -1194,4 +1728,69 @@ fn no_random_join_breaks_a_rule_without_a_word() {
         }
     }
     assert!((30..270).contains(&named), "{named} joins named something");
+}
+
+#[test]
+fn a_link_that_goes_from_one_page_and_comes_on_another_is_no_move() {
+    let oak = "- [Oak](../concepts/oak.md)";
+    let page = |lines: &[&str]| page_with("stable", "", "Rests on", lines);
+    let topic = erased(&[FORGET]);
+    check(
+        "one side forgets the link of Jane, and the other gives John the same link",
+        &[(JANE, &page(&[oak])), (JOHN, &page(&[]))],
+        &[
+            (JANE, &page(&[])),
+            (JOHN, &page(&[])),
+            ("erased.md", &topic),
+        ],
+        &[(JANE, &page(&[])), (JOHN, &page(&[oak]))],
+        &|jane, john, _| rests_on(jane, "stable", &[]) && rests_on(john, "stable", &[oak]),
+    );
+    check(
+        "each side takes the link from one page and gives it to another",
+        &[(JANE, &page(&[oak])), (JOHN, &page(&[oak]))],
+        &[(JANE, &page(&[])), (JOHN, &page(&[oak]))],
+        &[(JANE, &page(&[oak])), (JOHN, &page(&[]))],
+        &|jane, john, _| rests_on(jane, "stable", &[]) && rests_on(john, "stable", &[]),
+    );
+}
+
+#[test]
+fn the_later_time_of_two_changes_stays() {
+    let page = |time: &str| {
+        let line = format!("generated: {{ by: \"agent:claude\", at: {time} }}\nstatus:");
+        Text::default().to_string().replace("status:", &line)
+    };
+    let [old, noon, evening] = [
+        "2030-01-01",
+        "\"2030-01-08T12:00:00Z\"",
+        "\"2030-01-08T20:00:00Z\"",
+    ]
+    .map(page);
+    check(
+        "two times of one day",
+        &[(JANE, &old)],
+        &[(JANE, &noon)],
+        &[(JANE, &evening)],
+        &|jane, _, waits| jane == evening && waits.is_empty(),
+    );
+}
+
+#[test]
+fn a_day_that_somebody_chose_is_not_lost_without_a_word() {
+    let page = |day: &str| {
+        let line = format!("stale_after: {day}\nstatus:");
+        Text::default().to_string().replace("status:", &line)
+    };
+    let [old, one, two] = ["2030-01-01", "2030-02-01", "2030-03-01"].map(page);
+    check(
+        "each side sets another day",
+        &[(JANE, &old)],
+        &[(JANE, &one)],
+        &[(JANE, &two)],
+        &|jane, _, waits| {
+            (jane == one && waits.contains("2030-03-01"))
+                || (jane == two && waits.contains("2030-02-01"))
+        },
+    );
 }

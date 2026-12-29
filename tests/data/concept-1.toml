@@ -17,11 +17,7 @@ file_name = "short-name"
 [fields.aliases]
 list = true
 
-[fields.rests_on]
-type = "path"
-list = true
-
-[fields.replaced_by]
+[fields.superseded_by]
 type = "path"
 target = "same"
 

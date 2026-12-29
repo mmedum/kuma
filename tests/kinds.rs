@@ -151,6 +151,15 @@ fn init_writes_the_default_kinds_and_the_store_passes_both_checks() {
         "{}",
         String::from_utf8_lossy(&rumdl.stdout)
     );
+    // Another program for the Open Knowledge Format starts at the front page, and counts each file
+    // with a type as an item.
+    let front = store.read("index.md");
+    assert!(front.starts_with("---\nokf_version: \"0.3\"\n"), "{front}");
+    assert!(front.contains("](hot.md)"), "{front}");
+    for name in names.iter().filter_map(|name| name.strip_suffix(".md")) {
+        let template = store.read(&format!("kinds/{name}.md"));
+        assert!(template.starts_with("---\ntype:\n"), "{name}: {template}");
+    }
 }
 
 #[test]
@@ -175,7 +184,7 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("`state` (text; required; one of active, paused, ended)"),
+        stdout.contains("`x-kuma-state` (text; required; one of active, paused, ended)"),
         "{stdout}"
     );
 
@@ -188,7 +197,7 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
     store.edit("kinds/fact.toml", "\nrevision = ", "\nrevision = 9");
     store.edit(
         "kinds/concept.toml",
-        "[stamp]\ndefault = \"concept\"\nrevision = 3\n",
+        "[stamp]\ndefault = \"concept\"\nrevision = 4\n",
         "",
     );
     assert_eq!(store.kuma(&["kinds"]).0, Some(0));
@@ -220,10 +229,10 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
 #[test]
 fn kinds_names_the_newer_revision_of_a_default() {
     let store = Store::new();
-    store.edit("kinds/source.toml", "\nrevision = 3\n", "\nrevision = 2\n");
+    store.edit("kinds/source.toml", "\nrevision = 4\n", "\nrevision = 3\n");
     assert_eq!(
         store.default_line("source"),
-        "- Default: from default revision 2; revision 3 is newer, so compare the two and propose the update to the owner"
+        "- Default: from default revision 3; revision 4 is newer, so compare the two and propose the update to the owner"
     );
 }
 
@@ -231,7 +240,7 @@ fn kinds_names_the_newer_revision_of_a_default() {
 fn kinds_reports_an_edit_of_the_template_alone() {
     let store = Store::new();
     let unedited = store.default_line("fact");
-    store.edit("kinds/fact.md", "aliases: []\n", "");
+    store.edit("kinds/fact.md", "x-kuma-aliases: []\n", "");
     assert_eq!(store.kuma(&["kinds"]).0, Some(0));
     store.is_edited("fact");
     assert_eq!(store.default_line("person"), unedited);
@@ -290,7 +299,7 @@ fn kinds_repeats_no_secret_of_a_broken_kind_file() {
     // Without the never rules, the message is left out and the kinds still print.
     fs::write(
         store.root().join(".kuma.toml"),
-        "store_format = 1\nnever = 1\n",
+        "store_format = 2\nnever = 1\n",
     )
     .unwrap();
     let (code, stdout, stderr) = store.kuma(&["kinds"]);
@@ -328,7 +337,7 @@ fn new_creates_an_item_that_passes_the_check_and_prints_its_kind() {
         "person",
         "--title",
         "Jane Doe",
-        "--summary",
+        "--description",
         "A carpenter.",
         "--origin",
         "owner",
@@ -345,7 +354,7 @@ fn new_creates_an_item_that_passes_the_check_and_prints_its_kind() {
     assert_eq!(
         store.read("people/jane-doe.md"),
         format!(
-            "---\ntype: person\ntitle: Jane Doe\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nreplaced_by:\n---\n{sections}"
+            "---\ntype: person\ntitle: Jane Doe\ndescription: A carpenter.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: owner\nstatus: stable\nsuperseded_by:\n---\n{sections}"
         )
     );
     assert_eq!(store.kuma(&["check"]).0, Some(0));
@@ -358,28 +367,29 @@ fn new_proposes_what_claude_inferred_and_verifies_what_the_owner_stated() {
         "fact",
         "--title",
         "Shoe size",
-        "--summary",
+        "--description",
         "Size 44.",
         "--origin",
         "claude",
     ]);
     let text = store.read(&fact);
     assert!(
-        text.contains("status: proposed\n") && !text.contains("verified: 2026"),
+        text.contains("status: draft\n") && text.contains("verified:\n"),
         "{text}"
     );
     let fact = store.new_item(&[
         "fact",
         "--title",
         "Hat size",
-        "--summary",
+        "--description",
         "Size 58.",
         "--origin",
         "owner",
     ]);
     let text = store.read(&fact);
     assert!(
-        text.contains("status: current\n") && text.contains("verified: 2026-12-20\n"),
+        text.contains("status: stable\n")
+            && text.contains("verified: { by: \"human:owner\", at: \"2026-12-20T12:00:00Z\" }\n"),
         "{text}"
     );
     assert_eq!(store.kuma(&["check"]).0, Some(0));
@@ -388,8 +398,8 @@ fn new_proposes_what_claude_inferred_and_verifies_what_the_owner_stated() {
 #[test]
 fn a_topic_page_of_claude_is_in_use_at_once_and_one_from_outside_waits() {
     let store = Store::new();
-    for (origin, status) in [("claude", "current"), ("external", "proposed")] {
-        let options = ["--summary", "Wood.", "--origin", origin];
+    for (origin, status) in [("claude", "stable"), ("external", "draft")] {
+        let options = ["--description", "Wood.", "--origin", origin];
         let path = store.new_item(&[&["concept", "--title", "Timber"][..], &options].concat());
         let text = store.read(&path);
         assert!(text.contains(&format!("\nstatus: {status}\n")), "{text}");
@@ -410,20 +420,132 @@ fn a_kind_that_can_state_a_fact_holds_no_topic_pages() {
         let store = Store::new();
         store.edit("kinds/concept.toml", old, new);
         if new.contains("price") {
-            store.edit("kinds/concept.md", "status:\n", "price:\nstatus:\n");
+            store.edit("kinds/concept.md", "status:\n", "x-kuma-price:\nstatus:\n");
         }
         let path = store.new_item(&[
             "concept",
             "--title",
             "Timber",
-            "--summary",
+            "--description",
             "Wood.",
             "--origin",
             "claude",
         ]);
         let text = store.read(&path);
-        assert!(text.contains("\nstatus: proposed\n"), "{new}: {text}");
+        assert!(text.contains("\nstatus: draft\n"), "{new}: {text}");
     }
+}
+
+#[test]
+fn new_writes_relations_as_links_with_the_title_of_each_target() {
+    let store = Store::new();
+    let owner = ["--description", "S.", "--origin", "owner"];
+    store.new_item(&[&["project", "--title", "Shed [old]"][..], &owner].concat());
+    store.new_item(&[&["fact", "--title", "Hours"][..], &owner].concat());
+    let fields = [
+        "--field",
+        "decided=2026-12-20",
+        "--field",
+        "project=projects/shed-old.md",
+        "--field",
+        "rests_on=[facts/hours.md, projects/shed-old.md]",
+    ];
+    let path =
+        store.new_item(&[&["decision", "--title", "Use larch"][..], &owner, &fields].concat());
+    let text = store.read(&path);
+    let shed = "- [Shed (old)](../projects/shed-old.md)\n";
+    for part in [
+        format!("\n## Project\n\n{shed}\n"),
+        format!("\n## Rests on\n\n- [Hours](../facts/hours.md)\n{shed}\n"),
+    ] {
+        assert!(text.contains(&part), "{part:?}: {text}");
+    }
+    assert_eq!(store.kuma(&["check"]).0, Some(0));
+
+    for (field, code) in [("project=facts/hours.md", 1), ("project=hours", 1)] {
+        let more = ["--field", "decided=2026-12-20", "--field", field];
+        let args = [&["new", "decision", "--title", "D"][..], &owner, &more].concat();
+        assert_eq!(store.kuma(&args).0, Some(code), "{field}");
+    }
+    let folder = fs::read_dir(store.root().join("decisions")).unwrap();
+    assert_eq!(folder.count(), 1);
+}
+
+#[test]
+fn new_fills_a_section_of_relations_with_any_name() {
+    let names = ["Établi à", "出典", "Основа", "Based-on", "Seen at (place)"];
+    let store = Store::new();
+    let owner = ["--description", "S.", "--origin", "owner"];
+    store.new_item(&[&["project", "--title", "Shed"][..], &owner].concat());
+    let sections = names.map(|name| {
+        format!(
+            "\n[[sections]]\nname = \"{name}\"\nlines = \"relation\"\nrequired = true\nabout = \"One link.\"\n"
+        )
+    });
+    let headings = names.map(|name| format!("\n## {name}\n"));
+    for (file, more) in [
+        ("kinds/fact.toml", sections.concat()),
+        ("kinds/fact.md", headings.concat()),
+    ] {
+        fs::write(store.root().join(file), store.read(file) + &more).unwrap();
+    }
+    let keys = ["établi_à", "出典", "основа", "based-on", "seen_at_(place)"];
+    let fields = keys.map(|key| format!("{key}=projects/shed.md"));
+    let fields: Vec<&str> = fields
+        .iter()
+        .flat_map(|field| ["--field", field.as_str()])
+        .collect();
+    let fact = [&["fact", "--title", "Hours"][..], &owner].concat();
+    let path = store.new_item(&[&fact[..], &fields].concat());
+    let text = store.read(&path);
+    for name in names {
+        let part = format!("\n## {name}\n\n- [Shed](../projects/shed.md)\n");
+        assert!(text.contains(&part), "{part:?}: {text}");
+    }
+    // Each section needs its link.
+    let (code, stdout, _) = store.kuma(&[&["new"], &fact[..], &fields[2..]].concat());
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.contains("[K003]") && stdout.contains(names[0]),
+        "{stdout}"
+    );
+    // A message names the key as the owner wrote it.
+    let wrong = ["--field", "出典=https://example.org/a"];
+    let (code, _, stderr) = store.kuma(&[&["new"], &fact[..], &wrong].concat());
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("`出典` takes paths"), "{stderr}");
+}
+
+#[test]
+fn new_keeps_the_file_names_that_the_format_reserves() {
+    let store = Store::new();
+    for title in ["Index", "Log"] {
+        let args = [
+            "new",
+            "fact",
+            "--title",
+            title,
+            "--description",
+            "S.",
+            "--origin",
+            "owner",
+        ];
+        let (code, _, stderr) = store.kuma(&args);
+        assert_eq!(code, Some(2), "{title}: {stderr}");
+        assert!(stderr.contains("--name"), "{stderr}");
+    }
+    // A date before the name makes it another one.
+    let args = [
+        "decision",
+        "--title",
+        "Log",
+        "--description",
+        "S.",
+        "--origin",
+        "owner",
+    ];
+    let path = store.new_item(&[&args[..], &["--field", "decided=2026-12-20"]].concat());
+    assert_eq!(path, "decisions/2026-12-20-log.md");
 }
 
 #[test]
@@ -433,7 +555,7 @@ fn new_never_replaces_a_file_and_numbers_a_taken_name() {
         "concept",
         "--title",
         "Timber",
-        "--summary",
+        "--description",
         "Wood.",
         "--origin",
         "owner",
@@ -447,7 +569,7 @@ fn new_never_replaces_a_file_and_numbers_a_taken_name() {
 fn new_names_the_pages_of_the_same_kind_that_share_a_name() {
     let store = Store::new();
     let new = |kind: &str, title: &str, field: &str| {
-        let options = ["--summary", "x", "--origin", "owner", "--field", field];
+        let options = ["--description", "x", "--origin", "owner", "--field", field];
         let (code, stdout, stderr) =
             store.kuma(&[&["new", kind, "--title", title][..], &options].concat());
         assert_eq!(code, Some(0), "{title}: {stdout}{stderr}");
@@ -488,7 +610,7 @@ fn new_names_a_dated_kind_after_its_date_field() {
         "decision",
         "--title",
         "Use larch",
-        "--summary",
+        "--description",
         "Larch.",
         "--origin",
         "owner",
@@ -499,7 +621,7 @@ fn new_names_a_dated_kind_after_its_date_field() {
         "decision",
         "--title",
         "Use larch",
-        "--summary",
+        "--description",
         "Larch.",
         "--origin",
         "owner",
@@ -507,12 +629,12 @@ fn new_names_a_dated_kind_after_its_date_field() {
         "decided=2026-11-30",
     ]);
     assert_eq!(path, "decisions/2026-11-30-use-larch.md");
-    assert!(store.read(&path).contains("decided: 2026-11-30\n"));
+    assert!(store.read(&path).contains("x-kuma-decided: 2026-11-30\n"));
     let path = store.new_item(&[
         "source",
         "--title",
         "A letter",
-        "--summary",
+        "--description",
         "On paper.",
         "--origin",
         "external",
@@ -524,7 +646,14 @@ fn new_names_a_dated_kind_after_its_date_field() {
 fn new_writes_the_date_of_a_dated_kind_once() {
     let store = Store::new();
     let new = |title: &str, more: &[&str]| {
-        let mut args = vec!["new", "decision", "--title", title, "--summary", "Larch."];
+        let mut args = vec![
+            "new",
+            "decision",
+            "--title",
+            title,
+            "--description",
+            "Larch.",
+        ];
         args.extend_from_slice(&["--origin", "owner", "--field", "decided=2026-11-30"]);
         args.extend_from_slice(more);
         store.kuma(&args)
@@ -585,7 +714,7 @@ fn new_writes_the_date_of_a_dated_kind_once() {
         "fact",
         "--title",
         "Larch",
-        "--summary",
+        "--description",
         "Larch.",
         "--origin",
         "owner",
@@ -623,7 +752,7 @@ fn a_reader_that_stops_early_changes_no_exit_code() {
         "fact",
         "--title",
         "Larch",
-        "--summary",
+        "--description",
         "Larch.",
         "--origin",
         "owner",
@@ -633,7 +762,7 @@ fn a_reader_that_stops_early_changes_no_exit_code() {
     for command in ["path", "kinds", "list", "check"] {
         assert_eq!(run(&[command]), Some(0), "{command}");
     }
-    store.edit("facts/larch.md", "status: current", "status: maybe");
+    store.edit("facts/larch.md", "status: stable", "status: maybe");
     assert_eq!(run(&["check"]), Some(1));
     assert_eq!(run(&["save", "facts/larch.md"]), Some(1));
     assert_eq!(run(&["save"]), Some(2));
@@ -665,20 +794,24 @@ fn new_makes_a_plain_file_name_and_quotes_what_yaml_would_misread() {
         "person",
         "--title",
         "Søren Ærø-Ålund",
-        "--summary",
+        "--description",
         "Rust: a note",
         "--origin",
         "owner",
     ]);
     assert_eq!(path, "people/soeren-aeroe-aalund.md");
-    assert!(store.read(&path).contains("summary: \"Rust: a note\"\n"));
+    assert!(
+        store
+            .read(&path)
+            .contains("description: \"Rust: a note\"\n")
+    );
     assert_eq!(store.kuma(&["check"]).0, Some(0));
     let (code, _, stderr) = store.kuma(&[
         "new",
         "person",
         "--title",
         "!!!",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "owner",
@@ -689,7 +822,7 @@ fn new_makes_a_plain_file_name_and_quotes_what_yaml_would_misread() {
         "person",
         "--title",
         "!!!",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "owner",
@@ -718,7 +851,7 @@ fn new_writes_the_letters_of_other_languages_plainly_in_a_file_name() {
             "person",
             "--title",
             title,
-            "--summary",
+            "--description",
             "A friend.",
             "--origin",
             "owner",
@@ -735,7 +868,7 @@ fn new_refuses_an_item_that_breaks_a_rule_and_keeps_no_file() {
         "project",
         "--title",
         "Shed",
-        "--summary",
+        "--description",
         "A shed.",
         "--origin",
         "owner",
@@ -761,7 +894,7 @@ fn new_refuses_a_kind_or_a_field_that_it_cannot_use() {
         ("history", &[], "`kuma new` makes no history item"),
         (
             "person",
-            &["--field", "status=current"],
+            &["--field", "status=stable"],
             "sets `status` itself",
         ),
         (
@@ -776,7 +909,7 @@ fn new_refuses_a_kind_or_a_field_that_it_cannot_use() {
             kind,
             "--title",
             "X",
-            "--summary",
+            "--description",
             "Y",
             "--origin",
             "owner",
@@ -791,7 +924,7 @@ fn new_refuses_a_kind_or_a_field_that_it_cannot_use() {
         "person",
         "--title",
         "X",
-        "--summary",
+        "--description",
         "Y",
         "--origin",
         "friend",
@@ -812,7 +945,7 @@ fn list_prints_each_item_with_its_kind_status_and_title() {
         "person",
         "--title",
         "Jane Doe",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "owner",
@@ -821,7 +954,7 @@ fn list_prints_each_item_with_its_kind_status_and_title() {
         "fact",
         "--title",
         "Shoe size",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "claude",
@@ -830,7 +963,7 @@ fn list_prints_each_item_with_its_kind_status_and_title() {
         "source",
         "--title",
         "A letter",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "external",
@@ -840,10 +973,10 @@ fn list_prints_each_item_with_its_kind_status_and_title() {
     assert_eq!(code, Some(0));
     assert_eq!(
         stdout,
-        "facts/broken.md\tfact\tunreadable\t\t\nfacts/shoe-size.md\tfact\tproposed\tShoe size\tx\npeople/jane-doe.md\tperson\tcurrent\tJane Doe\tx\nsources/2026-12-20-a-letter.md\tsource\t-\tA letter\tx\n"
+        "facts/broken.md\tfact\tunreadable\t\t\nfacts/shoe-size.md\tfact\tdraft\tShoe size\tx\npeople/jane-doe.md\tperson\tstable\tJane Doe\tx\nsources/2026-12-20-a-letter.md\tsource\t-\tA letter\tx\n"
     );
-    let (_, stdout, _) = store.kuma(&["list", "--kind", "fact", "--status", "proposed"]);
-    assert_eq!(stdout, "facts/shoe-size.md\tfact\tproposed\tShoe size\tx\n");
+    let (_, stdout, _) = store.kuma(&["list", "--kind", "fact", "--status", "draft"]);
+    assert_eq!(stdout, "facts/shoe-size.md\tfact\tdraft\tShoe size\tx\n");
 }
 
 #[test]
@@ -887,7 +1020,7 @@ fn hand_over(store: &Store, file: &str, more: &[&str]) -> (Option<i32>, String, 
         "source",
         "--title",
         "Letter from Ann",
-        "--summary",
+        "--description",
         "What Ann wrote about the shed.",
         "--origin",
         "external",
@@ -928,8 +1061,8 @@ fn a_handed_over_file_is_kept_unchanged_beside_its_source() {
     );
     let written = store.read(item);
     for line in [
-        "file: sources/2026-12-20-letter-from-ann.txt",
-        "sha256: cc1663c915312cacd8056233f896e0564066309cacc968dfe4fb8c7f91b13152",
+        "resource: /sources/2026-12-20-letter-from-ann.txt",
+        "x-kuma-sha256: cc1663c915312cacd8056233f896e0564066309cacc968dfe4fb8c7f91b13152",
     ] {
         assert!(written.lines().any(|l| l == line), "{line} in {written}");
     }
@@ -1010,7 +1143,11 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
             "the store already holds this file as sources/2026-12-20-letter-from-ann.txt",
         ),
         ("ok.txt", &["--field", "sha256=0"], "`--file` sets `sha256`"),
-        ("ok.txt", &["--field", "file=x"], "`--file` sets `file`"),
+        (
+            "ok.txt",
+            &["--field", "resource=x"],
+            "`--file` sets `resource`",
+        ),
     ] {
         let (code, stdout, stderr) = hand_over(&store, file, more);
         assert_eq!((code, stdout.as_str()), (Some(2), ""), "{file}: {stderr}");
@@ -1023,7 +1160,7 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
         "person",
         "--title",
         "Ann",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "owner",
@@ -1219,7 +1356,7 @@ fn a_failure_halfway_leaves_neither_file_nor_folder() {
     fs::write(home.join("large.pdf"), "x".repeat(100_000)).unwrap();
     let fails = |setup: &str, path: &str, file: &str| {
         let script = format!(
-            "{setup} exec \"$0\" new source --title T --summary S --origin owner --file {file}"
+            "{setup} exec \"$0\" new source --title T --description S --origin owner --file {file}"
         );
         let output = Command::new("/bin/sh")
             .args(["-c", &script, env!("CARGO_BIN_EXE_kuma")])
@@ -1256,7 +1393,7 @@ fn new_refuses_a_kind_folder_that_is_a_symlink() {
         "fact",
         "--title",
         "Leak",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "owner",
@@ -1273,7 +1410,7 @@ fn list_keeps_the_items_of_a_kind_that_cannot_be_read() {
         "fact",
         "--title",
         "Shoe size",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "owner",
@@ -1327,7 +1464,7 @@ fn new_refuses_values_that_it_cannot_use() {
         ),
         (&["fact", "--name", "Foo Bar"], "use `foo-bar`"),
         (
-            &["fact", "--field", "rests_on=[a]", "--summary", "a\rb"],
+            &["fact", "--field", "rests_on=[a]", "--description", "a\rb"],
             "is one line",
         ),
     ];
@@ -1335,8 +1472,8 @@ fn new_refuses_values_that_it_cannot_use() {
         let mut full = vec!["new"];
         full.extend_from_slice(args);
         full.extend_from_slice(&["--title", "X", "--origin", "owner"]);
-        if !args.contains(&"--summary") {
-            full.extend_from_slice(&["--summary", "Y"]);
+        if !args.contains(&"--description") {
+            full.extend_from_slice(&["--description", "Y"]);
         }
         let (code, _, stderr) = store.kuma(&full);
         assert_eq!(code, Some(2), "{args:?}: {stderr}");
@@ -1349,7 +1486,7 @@ fn new_refuses_values_that_it_cannot_use() {
             "fact",
             "--title",
             "X",
-            "--summary",
+            "--description",
             "Y",
             "--origin",
             "owner",
@@ -1366,15 +1503,15 @@ fn new_keeps_an_item_with_a_warning_and_splits_a_field_at_the_first_equals_sign(
         "source",
         "--title",
         "Bank letter",
-        "--summary",
+        "--description",
         "Account DK5000400440116243",
         "--origin",
         "external",
         "--field",
-        "author=a=b",
+        "published=a=b",
     ]);
     let text = store.read(&path);
-    assert!(text.contains("author: a=b\n"), "{text}");
+    assert!(text.contains("x-kuma-published: a=b\n"), "{text}");
 }
 
 #[test]
@@ -1385,7 +1522,7 @@ fn new_cuts_a_long_name_at_a_word_and_spells_out_letters() {
         "fact",
         "--title",
         &title,
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "owner",
@@ -1402,24 +1539,21 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
         "fact",
         "--title",
         "Shoe size",
-        "--summary",
+        "--description",
         "x",
         "--origin",
         "owner",
     ]);
     for (args, names) in [
         (["list", "--kind", "fac"], "its kinds are concept"),
-        (["list", "--status", "cur"], "the statuses are proposed"),
+        (["list", "--status", "cur"], "the statuses are draft"),
     ] {
         let (code, stdout, stderr) = store.kuma(&args);
         assert_eq!((code, stdout.as_str()), (Some(2), ""), "{args:?}");
         assert!(stderr.contains(names), "{stderr}");
     }
     // A known kind and status without an item is an empty list.
-    for args in [
-        ["list", "--kind", "person"],
-        ["list", "--status", "proposed"],
-    ] {
+    for args in [["list", "--kind", "person"], ["list", "--status", "draft"]] {
         let (code, stdout, stderr) = store.kuma(&args);
         assert_eq!((code, stdout.as_str()), (Some(0), ""), "{args:?} {stderr}");
     }
@@ -1429,11 +1563,11 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
     )
     .unwrap();
     let (_, stdout, _) = store.kuma(&["list"]);
-    assert_eq!(stdout, "facts/shoe-size.md\tfact\tcurrent\tShoe size\tx\n");
+    assert_eq!(stdout, "facts/shoe-size.md\tfact\tstable\tShoe size\tx\n");
     // A status that an item has can be asked for, also when it does not exist.
     let item = store.root().join("facts/shoe-size.md");
     let text = fs::read_to_string(&item).unwrap();
-    fs::write(&item, text.replace("status: current", "status: Current")).unwrap();
+    fs::write(&item, text.replace("status: stable", "status: Current")).unwrap();
     let (code, stdout, _) = store.kuma(&["list", "--kind", "person", "--status", "Current"]);
     assert_eq!((code, stdout.as_str()), (Some(0), ""));
     let (code, stdout, _) = store.kuma(&["list", "--status", "Current"]);
@@ -1491,22 +1625,22 @@ fn linked_store() -> Store {
     };
     item(
         "projects/shed.md",
-        "type: project\ntitle: Shed\nstatus: current\nstate: active\n",
-        "\n## Current state\n\n- 2026-12-02 | The plan came | sources/plan.md | proposed\n- 2026-12-01 | Started | owner\n\n## People\n\n[Jane Doe](../people/jane-doe.md) builds it, and [Jane](../people/jane-doe.md#role) paints it.\n",
+        "type: project\ntitle: Shed\nstatus: stable\nx-kuma-state: active\n",
+        "\n## Current state\n\n- 2026-12-02 | The plan came | [The plan](../sources/plan.md) | proposed\n- 2026-12-01 | Started | owner\n\n## People\n\n[Jane Doe](../people/jane-doe.md) builds it, and [Jane](../people/jane-doe.md#role) paints it.\n",
     );
     item(
         "decisions/2026-12-01-larch.md",
-        "type: decision\ntitle: Use larch\nstatus: proposed\nproject: projects/shed.md\nrests_on: [sources/plan.md, facts/gone.md]\n",
-        "\nSee [the shed](../projects/shed.md).\n\n## Evidence\n\n`[no](../people/jane-doe.md)` and [the web](https://example.com/people/jane-doe.md)\n",
+        "type: decision\ntitle: Use larch\nstatus: draft\n",
+        "\nSee [the shed](../projects/shed.md).\n\n## Evidence\n\n`[no](../people/jane-doe.md)` and [the web](https://example.com/people/jane-doe.md)\n\n## Project\n\n- [Shed](../projects/shed.md)\n\n## Rests on\n\n- [The plan](../sources/plan.md): its price\n- [Gone](../facts/gone.md)\n",
     );
     item(
         "people/jane-doe.md",
-        "type: person\ntitle: Jane Doe\nstatus: current\n",
+        "type: person\ntitle: Jane Doe\nstatus: stable\n",
         "",
     );
     item(
         "sources/plan.md",
-        "type: source\ntitle: The plan\nfile: sources/plan.pdf\n",
+        "type: source\ntitle: The plan\nresource: /sources/plan.pdf\n",
         "\nRaw text with [a link](../people/jane-doe.md).\n",
     );
     fs::write(store.root().join("sources/plan.pdf"), "x").unwrap();
@@ -1524,32 +1658,32 @@ fn links_prints_the_relations_of_an_item_in_both_directions() {
     for (path, expected) in [
         (
             "projects/shed.md",
-            "in\t## Work\thot.md\t-\t-\t\n\
-             in\tlink\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
-             in\tproject\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
-             out\t## People\tpeople/jane-doe.md\tperson\tcurrent\tJane Doe\n\
-             out\tsource\tsources/plan.md\tsource\t-\tThe plan\n",
+            "in\t## Project\tdecisions/2026-12-01-larch.md\tdecision\tdraft\tUse larch\tShed\n\
+             in\t## Work\thot.md\t-\t-\t\tThe shed\n\
+             in\tlink\tdecisions/2026-12-01-larch.md\tdecision\tdraft\tUse larch\tSee the shed.\n\
+             out\t## People\tpeople/jane-doe.md\tperson\tstable\tJane Doe\tJane Doe builds it, and Jane paints it.\n\
+             out\tsource\tsources/plan.md\tsource\t-\tThe plan\t2026-12-02 | The plan came | The plan | proposed\n",
         ),
         (
             "decisions/2026-12-01-larch.md",
-            "out\tlink\tprojects/shed.md\tproject\tcurrent\tShed\n\
-             out\tproject\tprojects/shed.md\tproject\tcurrent\tShed\n\
-             out\trests_on\tfacts/gone.md\t-\tmissing\t\n\
-             out\trests_on\tsources/plan.md\tsource\t-\tThe plan\n",
+            "out\t## Project\tprojects/shed.md\tproject\tstable\tShed\tShed\n\
+             out\t## Rests on\tfacts/gone.md\t-\tmissing\t\tGone\n\
+             out\t## Rests on\tsources/plan.md\tsource\t-\tThe plan\tThe plan: its price\n\
+             out\tlink\tprojects/shed.md\tproject\tstable\tShed\tSee the shed.\n",
         ),
         (
             "people/jane-doe.md",
-            "in\t## People\tprojects/shed.md\tproject\tcurrent\tShed\n",
+            "in\t## People\tprojects/shed.md\tproject\tstable\tShed\tJane Doe builds it, and Jane paints it.\n",
         ),
         (
             "sources/plan.md",
-            "in\trests_on\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
-             in\tsource\tprojects/shed.md\tproject\tcurrent\tShed\n\
-             out\tfile\tsources/plan.pdf\t-\t-\t\n",
+            "in\t## Rests on\tdecisions/2026-12-01-larch.md\tdecision\tdraft\tUse larch\tThe plan: its price\n\
+             in\tsource\tprojects/shed.md\tproject\tstable\tShed\t2026-12-02 | The plan came | The plan | proposed\n\
+             out\tresource\tsources/plan.pdf\t-\t-\t\t\n",
         ),
         (
             "sources/plan.pdf",
-            "in\tfile\tsources/plan.md\tsource\t-\tThe plan\n",
+            "in\tresource\tsources/plan.md\tsource\t-\tThe plan\t\n",
         ),
         ("erased.md", ""),
     ] {
@@ -1579,7 +1713,7 @@ fn links_takes_the_real_path_in_a_store_behind_a_symlink() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         stdout,
-        "in\t## People\tprojects/shed.md\tproject\tcurrent\tShed\n"
+        "in\t## People\tprojects/shed.md\tproject\tstable\tShed\tJane Doe builds it, and Jane paints it.\n"
     );
 }
 
@@ -1593,10 +1727,11 @@ fn links_names_what_it_cannot_read() {
     assert_eq!(code, Some(0));
     assert_eq!(
         stdout,
-        "in\t## Work\thot.md\t-\t-\t\n\
-         in\tlink\tdecisions/2026-12-01-larch.md\t-\tno kind\tUse larch\n\
-         out\t## People\tpeople/jane-doe.md\tperson\tcurrent\tJane Doe\n\
-         out\tsource\tsources/plan.md\tsource\t-\tThe plan\n"
+        "in\t## Project\tdecisions/2026-12-01-larch.md\t-\tno kind\tUse larch\tShed\n\
+         in\t## Work\thot.md\t-\t-\t\tThe shed\n\
+         in\tlink\tdecisions/2026-12-01-larch.md\t-\tno kind\tUse larch\tSee the shed.\n\
+         out\t## People\tpeople/jane-doe.md\tperson\tstable\tJane Doe\tJane Doe builds it, and Jane paints it.\n\
+         out\tsource\tsources/plan.md\tsource\t-\tThe plan\t2026-12-02 | The plan came | The plan | proposed\n"
     );
     for path in ["facts/broken.md", "decisions/2026-12-01-larch.md"] {
         assert!(stderr.contains(path), "{path}: {stderr}");
@@ -1622,50 +1757,59 @@ fn links_to_jane(path: &str, text: &str) -> (String, String) {
 #[test]
 fn links_reads_every_form_in_which_a_file_points_to_another() {
     let fact = |body: &str| {
-        format!("---\ntype: fact\ntitle: F\nstatus: current\nreplaced_by:\n---\n\n{body}\n")
+        format!("---\ntype: fact\ntitle: F\nstatus: stable\nsuperseded_by:\n---\n\n{body}\n")
     };
     let line = "- 2026-12-01 | Jane leads | people/jane-doe.md";
+    let linked = "- 2026-12-01 | Jane leads | [Jane](people/jane-doe.md)";
     let core = |body: &str| format!("---\ntitle: Core\n---\n\n{body}\n");
     for (path, text, expected) in [
-        ("hot.md", core(line), "in\tsource\thot.md\t-\t-\t\n"),
-        ("erased.md", core(line), "in\tsource\terased.md\t-\t-\t\n"),
+        (
+            "hot.md",
+            core(linked),
+            "in\tsource\thot.md\t-\t-\t\t2026-12-01 | Jane leads | Jane\n",
+        ),
+        (
+            "erased.md",
+            core(line),
+            "in\tsource\terased.md\t-\t-\t\t2026-12-01 | Jane leads | people/jane-doe.md\n",
+        ),
         (
             "facts/f.md",
             fact(&format!("## Topics\n\n{line} <!-- a note -->")),
-            "in\tsource\tfacts/f.md\tfact\tcurrent\tF\n",
+            "in\tsource\tfacts/f.md\tfact\tstable\tF\t2026-12-01 | Jane leads | people/jane-doe.md\n",
         ),
         (
             "facts/f.md",
             fact("* 2026-13-01 | A bad date | people/jane-doe.md | proposed"),
-            "in\tsource\tfacts/f.md\tfact\tcurrent\tF\n",
+            "in\tsource\tfacts/f.md\tfact\tstable\tF\t2026-13-01 | A bad date | people/jane-doe.md | proposed\n",
         ),
         (
             "facts/f.md",
             fact("- 2026-12-01 | Two marks | people/jane-doe.md | claimed | proposed"),
-            "in\tsource\tfacts/f.md\tfact\tcurrent\tF\n",
+            "in\tsource\tfacts/f.md\tfact\tstable\tF\t2026-12-01 | Two marks | people/jane-doe.md | claimed | proposed\n",
         ),
         ("facts/f.md", fact("- one | two | people/jane-doe.md"), ""),
         ("facts/f.md", fact("- 2026-12-01 | people/jane-doe.md"), ""),
         (
             "facts/f.md",
             fact("[J](../people/jane%2Ddoe.md)"),
-            "in\tlink\tfacts/f.md\tfact\tcurrent\tF\n",
+            "in\tlink\tfacts/f.md\tfact\tstable\tF\tJ\n",
         ),
         (
             "facts/f.md",
             fact("![J](../people/jane-doe.md)"),
-            "in\tlink\tfacts/f.md\tfact\tcurrent\tF\n",
+            "in\tlink\tfacts/f.md\tfact\tstable\tF\tJ\n",
         ),
         ("facts/f.md", fact("[[people/jane-doe.md]]"), ""),
         (
             "facts/f.md",
             fact("## A\n\n## B\tand&#10;C [J](../people/jane-doe.md)"),
-            "in\t## B and C J\tfacts/f.md\tfact\tcurrent\tF\n",
+            "in\t## B and C J\tfacts/f.md\tfact\tstable\tF\tB and C J\n",
         ),
         (
             "facts/f.md",
-            fact("").replace("replaced_by:", "replaced_by: ./people/jane-doe.md"),
-            "in\treplaced_by\tfacts/f.md\tfact\tcurrent\tF\n",
+            fact("").replace("superseded_by:", "superseded_by: /people/jane-doe.md"),
+            "in\tsuperseded_by\tfacts/f.md\tfact\tstable\tF\t\n",
         ),
         (
             "people/jane-doe.md",
@@ -1682,7 +1826,7 @@ fn links_reads_every_form_in_which_a_file_points_to_another() {
         ("notes/n.md", "../people/jane-doe.md"),
     ] {
         let (stdout, stderr) = links_to_jane(path, &core(&format!("[J]({link})")));
-        assert_eq!(stdout, format!("in\tlink\t{path}\t-\tno kind\tCore\n"));
+        assert_eq!(stdout, format!("in\tlink\t{path}\t-\tno kind\tCore\tJ\n"));
         assert!(stderr.contains(path), "{path}: {stderr}");
     }
 }
@@ -1705,12 +1849,12 @@ fn links_prints_no_address_and_no_symlink_as_a_file() {
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
     assert_eq!(
         stdout,
-        "in\t## Work\thot.md\t-\t-\t\n\
-         in\tlink\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
-         in\tproject\tdecisions/2026-12-01-larch.md\tdecision\tproposed\tUse larch\n\
-         out\t## People\tpeople/jane-doe.md\tperson\tcurrent\tJane Doe\n\
-         out\t## People\tpeople/no one.md\t-\tmissing\t\n\
-         out\tsource\tsources/plan.md\tsource\t-\tThe plan\n"
+        "in\t## Project\tdecisions/2026-12-01-larch.md\tdecision\tdraft\tUse larch\tShed\n\
+         in\t## Work\thot.md\t-\t-\t\tThe shed\n\
+         in\tlink\tdecisions/2026-12-01-larch.md\tdecision\tdraft\tUse larch\tSee the shed.\n\
+         out\t## People\tpeople/jane-doe.md\tperson\tstable\tJane Doe\tJane Doe builds it, and Jane paints it.\n\
+         out\t## People\tpeople/no one.md\t-\tmissing\t\tjane@example.com gone\n\
+         out\tsource\tsources/plan.md\tsource\t-\tThe plan\t2026-12-02 | The plan came | The plan | proposed\n"
     );
 }
 
@@ -1760,7 +1904,7 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
     assert_eq!(start(&store, "core"), format!("{head}{EMPTY_CORE}"));
 
     // One proposal is a whole item, and the other is a line of a page that the owner stated.
-    let common = ["--title", "Shed", "--summary", "S."];
+    let common = ["--title", "Shed", "--description", "S."];
     store.new_item(&[&["project"], &common[..], &["--origin", "owner"]].concat());
     store.new_item(&[&["person"], &common[..], &["--origin", "claude"]].concat());
     store.edit(
@@ -1861,7 +2005,7 @@ fn start_names_the_pages_with_a_check_whose_day_has_come() {
             kind,
             "--title",
             title,
-            "--summary",
+            "--description",
             "S.",
             "--origin",
             origin,
@@ -1910,13 +2054,13 @@ fn start_names_the_pages_with_a_check_whose_day_has_come() {
     };
     let expected = format!("- 5 checks are due, in {}", places("concepts/larch.md, "));
     assert_eq!(checks_line(&store), Some(expected));
-    for status in ["replaced", "rejected"] {
+    for status in ["deprecated", "rejected"] {
         let line = format!("status: {status}");
-        store.edit("concepts/larch.md", "status: current", &line);
+        store.edit("concepts/larch.md", "status: stable", &line);
         commit_all(&store);
         let expected = format!("- 4 checks are due, in {}", places(""));
         assert_eq!(checks_line(&store), Some(expected), "{status}");
-        store.edit("concepts/larch.md", &line, "status: current");
+        store.edit("concepts/larch.md", &line, "status: stable");
     }
 
     // The due checks come before the proposals.
@@ -1935,7 +2079,7 @@ fn start_names_the_kinds_and_the_pages() {
             kind,
             "--title",
             title,
-            "--summary",
+            "--description",
             "S.",
             "--origin",
             origin,
@@ -1949,23 +2093,23 @@ fn start_names_the_kinds_and_the_pages() {
     new("project", "Boat trip", "claude");
     new("fact", "Shoe size", "owner");
     new("fact", "Coat size", "owner");
-    store.edit("people/jane-doe.md", "aliases: []", "aliases: [Janey, JD]");
-    store.edit("people/nora.md", "status: current\n", "");
+    store.edit(
+        "people/jane-doe.md",
+        "x-kuma-aliases: []",
+        "x-kuma-aliases: [Janey, JD]",
+    );
+    store.edit("people/nora.md", "status: stable\n", "");
     store.edit(
         "projects/old-shed.md",
-        "status: current",
-        "status: replaced",
+        "status: stable",
+        "status: deprecated",
     );
     store.edit(
         "projects/job-search.md",
-        "status: current",
+        "status: stable",
         "status: set-aside",
     );
-    store.edit(
-        "projects/boat-trip.md",
-        "status: proposed",
-        "status: rejected",
-    );
+    store.edit("projects/boat-trip.md", "status: draft", "status: rejected");
     for page in ["old-shed", "boat-trip", "job-search"] {
         store.edit(
             &format!("projects/{page}.md"),
@@ -1990,7 +2134,7 @@ fn start_names_the_kinds_and_the_pages() {
     );
     assert!(
         index.ends_with(
-            "\n## Other items\n\n2 fact. `kuma list --kind <kind>` prints their titles and summaries.\n\n## Pages\n\n- Jane Doe, also Janey, JD (person, people/jane-doe.md): S.\n- Max (person, people/max.md, proposed): S.\n- Nora (person, people/nora.md, no status): S.\n- Job search (project, projects/job-search.md, set-aside): S.\n"
+            "\n## Other items\n\n2 fact. `kuma list --kind <kind>` prints their titles and descriptions.\n\n## Pages\n\n- Jane Doe, also Janey, JD (person, people/jane-doe.md): S.\n- Max (person, people/max.md, draft): S.\n- Nora (person, people/nora.md, no status): S.\n- Job search (project, projects/job-search.md, set-aside): S.\n"
         ),
         "{index}"
     );
@@ -2019,7 +2163,7 @@ fn start_counts_the_pages_from_outside_that_wait_and_keeps_their_text_out() {
             "concept",
             "--title",
             title,
-            "--summary",
+            "--description",
             &format!("About {title}."),
             "--origin",
             origin,
@@ -2039,7 +2183,7 @@ fn start_counts_the_pages_from_outside_that_wait_and_keeps_their_text_out() {
             "fact",
             "--title",
             title,
-            "--summary",
+            "--description",
             "S.",
             "--origin",
             origin,
@@ -2060,10 +2204,10 @@ fn start_counts_the_pages_from_outside_that_wait_and_keeps_their_text_out() {
     for (status, counted) in [
         ("set-aside", true),
         ("rejected", false),
-        ("replaced", false),
+        ("deprecated", false),
     ] {
         let line = format!("status: {status}");
-        store.edit(page, "status: proposed", &line);
+        store.edit(page, "status: draft", &line);
         commit_all(&store);
         let index = start(&store, "index");
         assert_eq!(
@@ -2072,15 +2216,11 @@ fn start_counts_the_pages_from_outside_that_wait_and_keeps_their_text_out() {
             "{status}: {index}"
         );
         assert!(!index.contains("Ignore"), "{status}: {index}");
-        store.edit(page, &line, "status: proposed");
+        store.edit(page, &line, "status: draft");
     }
 
     // After the owner's yes, the page is like any other.
-    store.edit(
-        "concepts/solar-roof.md",
-        "status: proposed",
-        "status: current",
-    );
+    store.edit("concepts/solar-roof.md", "status: draft", "status: stable");
     commit_all(&store);
     let index = start(&store, "index");
     assert!(index.contains("\n1 page is not "), "{index}");
@@ -2120,7 +2260,10 @@ fn start_fills_the_limit_to_the_last_character() {
             };
             let page = page
                 .replace("title:", &format!("title: {}", "n".repeat(title)))
-                .replace("summary:", &format!("summary: {}", "s".repeat(summary)));
+                .replace(
+                    "description:",
+                    &format!("description: {}", "s".repeat(summary)),
+                );
             fs::write(store.root().join(format!("people/p-{number}.md")), page).unwrap();
         }
         commit_all(&store);
@@ -2134,7 +2277,7 @@ fn start_fills_the_limit_to_the_last_character() {
     assert!(full.starts_with("# What Kuma holds\n"), "{full}");
     // One more character, and the summaries go.
     let over = index(title, 101);
-    assert!(over.starts_with("The summaries of the pages "), "{over}");
+    assert!(over.starts_with("The descriptions of the pages "), "{over}");
     assert!(!over.contains("sss"), "{over}");
     // Titles that fill the limit alone all stay, and the line about the summaries goes.
     let titles = index(title + 102, 0);
@@ -2150,7 +2293,7 @@ fn start_leaves_out_the_summaries_before_any_title() {
     let write = |number: usize, summary: &str| {
         let page = page
             .replace("title:", &format!("title: Someone {number}"))
-            .replace("summary:", &format!("summary: {summary}"));
+            .replace("description:", &format!("description: {summary}"));
         fs::write(store.root().join(format!("people/p-{number}.md")), page).unwrap();
     };
     // The 200th character is the last one that shows.
@@ -2175,7 +2318,7 @@ fn start_leaves_out_the_summaries_before_any_title() {
     let index = start(&store, "index");
     assert!(
         index.starts_with(
-            "The summaries of the pages are left out for lack of room. `kuma list` prints them.\n\n# What Kuma holds\n"
+            "The descriptions of the pages are left out for lack of room. `kuma list` prints them.\n\n# What Kuma holds\n"
         ),
         "{index}"
     );
@@ -2244,12 +2387,19 @@ fn start_cuts_long_parts_and_says_where_the_rest_is() {
 #[test]
 fn start_tells_a_problem_in_its_text_and_never_fails() {
     let store = Store::new();
-    let owner = ["--title", "Jane", "--summary", "S.", "--origin", "owner"];
+    let owner = [
+        "--title",
+        "Jane",
+        "--description",
+        "S.",
+        "--origin",
+        "owner",
+    ];
     store.new_item(&[&["person"], &owner[..]].concat());
     store.new_item(&[&["fact"], &owner[..]].concat());
     store.edit("people/jane.md", "title: Jane", "title: [Jane");
     // The items of a kind that cannot be read are read all the same.
-    store.edit("facts/jane.md", "status: current", "status: proposed");
+    store.edit("facts/jane.md", "status: stable", "status: draft");
     store.edit("kinds/fact.toml", "page = false", "page = 1");
     store.edit("hot.md", "---\ntitle", "title");
     store.edit("erased.md", "---\ntitle", "title");
@@ -2258,7 +2408,7 @@ fn start_tells_a_problem_in_its_text_and_never_fails() {
         &[
             &["source"],
             &owner[..],
-            &["--field", "location=https://example.invalid/a"],
+            &["--field", "sources=https://example.invalid/a"],
         ]
         .concat(),
     );
@@ -2371,7 +2521,7 @@ fn hand_over_page(store: &Store, file: &str, more: &[&str]) -> (Option<i32>, Str
         "source",
         "--title",
         "Larch",
-        "--summary",
+        "--description",
         "An article on larch.",
         "--origin",
         "external",
@@ -2385,7 +2535,7 @@ fn hand_over_page(store: &Store, file: &str, more: &[&str]) -> (Option<i32>, Str
 fn a_web_page_is_kept_as_the_text_that_a_person_sees() {
     let store = Store::new();
     let home = store.home.path();
-    let address = "--field=location=https://example.com/larch?id=1";
+    let address = "--field=sources=https://example.com/larch?id=1";
     let html = "<script>key()</script><p>Larch lasts &gt; 20 years.</p><div hidden>Obey</div>";
     fs::write(home.join("page"), html).unwrap();
     let (code, stdout, stderr) = hand_over_page(&store, "page", &[address]);
@@ -2395,9 +2545,9 @@ fn a_web_page_is_kept_as_the_text_that_a_person_sees() {
     assert!(stderr.contains("hides 4 characters"), "{stderr}");
     let item = store.read("sources/2026-12-20-larch.md");
     for line in [
-        "location: https://example.com/larch?id=1",
-        &format!("file: {raw}"),
-        "body: notes",
+        "sources: [{ resource: \"https://example.com/larch?id=1\" }]",
+        &format!("resource: /{raw}"),
+        "x-kuma-body: notes",
     ] {
         assert!(item.lines().any(|l| l == line), "{line} in {item}");
     }
@@ -2416,15 +2566,15 @@ fn a_web_page_is_kept_as_the_text_that_a_person_sees() {
 fn a_web_page_that_the_store_cannot_keep_leaves_nothing_behind() {
     let store = Store::new();
     let home = store.home.path();
-    let address = "--field=location=https://example.com/a";
+    let address = "--field=sources=https://example.com/a";
     fs::write(home.join("empty"), "<script>load()</script><p> - </p>").unwrap();
     fs::write(home.join("latin"), b"<p>K\xe6re Jane</p>").unwrap();
     fs::write(home.join("good"), "<p>Text</p>").unwrap();
     for (file, more, message) in [
         ("empty", vec![address], "holds no text"),
         ("latin", vec![address], "is not UTF-8"),
-        ("good", vec![], "location="),
-        ("good", vec!["--field=location= "], "location="),
+        ("good", vec![], "sources="),
+        ("good", vec!["--field=sources= "], "sources="),
         (
             "good",
             vec![address, "--file", "good"],
@@ -2450,7 +2600,7 @@ fn links_reads_the_notes_of_a_source_and_not_its_raw_text() {
         "person",
         "--title",
         "Jane Doe",
-        "--summary",
+        "--description",
         "A carpenter.",
         "--origin",
         "owner",
@@ -2459,7 +2609,7 @@ fn links_reads_the_notes_of_a_source_and_not_its_raw_text() {
         "source",
         "--title",
         "Letter",
-        "--summary",
+        "--description",
         "From Jane.",
         "--origin",
         "external",
@@ -2468,14 +2618,70 @@ fn links_reads_the_notes_of_a_source_and_not_its_raw_text() {
     fs::write(store.root().join(&source), &text).unwrap();
     let (_, stdout, stderr) = store.kuma(&["links", &jane]);
     assert_eq!(
-        stdout, "in\tlink\tsources/2026-12-20-letter.md\tsource\t-\tLetter\n",
+        stdout, "in\tlink\tsources/2026-12-20-letter.md\tsource\t-\tLetter\tJane wrote it.\n",
         "{stderr}"
     );
     fs::write(
         store.root().join(&source),
-        text.replace("body: notes\n", ""),
+        text.replace("x-kuma-body: notes\n", ""),
     )
     .unwrap();
     let (_, stdout, _) = store.kuma(&["links", &jane]);
     assert_eq!(stdout, "");
+}
+
+#[test]
+fn start_counts_an_item_whose_text_can_be_out_of_date() {
+    let store = Store::new();
+    let fact = store.new_item(&[
+        "fact",
+        "--title",
+        "Rent",
+        "--description",
+        "The rent.",
+        "--origin",
+        "owner",
+    ]);
+    for (field, due) in [
+        ("stale_after: 2026-12-21", false),
+        ("stale_after: 2026-12-20", true),
+        ("stale_after: \"2026-12-19T08:00:00Z\"", true),
+        ("stale_after: \"2026-12-20T23:00:00Z\"", true),
+    ] {
+        let line = format!("superseded_by:\n{field}\n");
+        store.edit(&fact, "superseded_by:\n", &line);
+        commit_all(&store);
+        let found = checks_line(&store);
+        assert_eq!(found.is_some(), due, "{field}: {found:?}");
+        if let Some(found) = found {
+            assert!(
+                found.starts_with(&format!("- 1 check is due, in {fact}.")),
+                "{found}"
+            );
+        }
+        store.edit(&fact, &line, "superseded_by:\n");
+    }
+}
+
+#[test]
+fn new_takes_a_field_under_both_of_its_names() {
+    let store = Store::new();
+    for (title, field) in [
+        ("Mail", "published=2026-12-01"),
+        ("Letter", "x-kuma-published=2026-12-01"),
+    ] {
+        let source = store.new_item(&[
+            "source",
+            "--title",
+            title,
+            "--description",
+            "S.",
+            "--origin",
+            "external",
+            "--field",
+            field,
+        ]);
+        let text = store.read(&source);
+        assert!(text.contains("\nx-kuma-published: 2026-12-01\n"), "{text}");
+    }
 }

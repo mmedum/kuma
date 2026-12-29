@@ -61,22 +61,28 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 1. What one side added stays, and what one side took away goes.
 2. A line that a side moved, dated anew or answered is still the same line. The change of one side counts when the other side left the line alone.
 3. When both sides changed or replaced the same thing, both results stay, and `kuma` says so.
-4. What one side forgot stays gone, also when the other side moved it or gave it a new date. `kuma` names each page that both sides changed and where something was forgotten.
-5. A yes counts only for what the owner saw. When the other side said no, or changed the words, the proposal waits again. This holds for a line and for a whole item, whose `status` belongs to its text. A yes to corrected words counts for those words.
+4. What one side forgot stays gone, also when the other side moved it or gave it a new date. `kuma` names each page that both sides changed and where something was forgotten. Text that the other side wrote in other words stays, and so does a relation whose link got another text there.
+5. A yes counts only for what the owner saw. When the other side said no, or changed the words, the proposal waits again. This holds for a line and for a whole item, whose `status` belongs to its text. A yes to corrected words counts for those words. A relation that the other side added takes no yes back; see below.
 6. When each side took another fact out of one section, or another copy of one fact, both stay, because otherwise nothing would be left. `kuma` says so.
 
 - A line is the same only when a side took it away in one place and wrote its text in another place or with another date. Equal words on two pages are otherwise two lines, so words that one side forgot on one page stay on another where the other side wrote them.
+- A link without a reason, in a list item of its own, moves only within its page. Two pages can each link to one item, so equal links on two pages say nothing about a move (D-67).
 - A side forgot what it took away when its `erased.md` names a new topic.
-- When both sides changed a field, a date takes the later value. Any other field takes the value of the side that forgot something on the page, or else the value on the remote. `kuma` names the value that lost, but not on a page where something was forgotten.
+- When both sides changed a field, `generated`, `verified` and `x-kuma-created` take the later value. Any other field takes the value of the side that forgot something on the page, or else the value on the remote. `kuma` names the value that lost, but not on a page where something was forgotten.
 - A page that one side deleted and the other changed stays, unless the first side forgot something in that save.
 - Two new pages under one name become one page with the text of both. It waits when one of them did.
 - The fields, the sections and the blocks stand in the order of the side that gave them another one. When both did, this side's order stays, and `kuma` names the page only as one that both sides changed.
 - When both sides add text at one place, a new heading or list of one side comes after what the other side added, because it would take that text over. When both sides add a heading or a list there, text of one can land under that of the other. A new block stays below the one that it was written under, also when the other side corrected that one.
+- A relation is a list item, and the rules hold for it as for any other text. A link with another text is another line.
+- So one relation can stand twice in its section after a join, until Claude settles it with the owner. When both sides only added a line for it, `unsettled.md` does not name the page, and `kuma` prints it as one that both sides changed.
+- When each side writes a link of its own in a section that holds one relation, both stay, and `kuma` names the section.
+- A relation that one side added leaves the status of the item as the owner set it on the other, and so does a first reason on a link that had none. When it gives a reason, `kuma` names the page, because the owner said yes without it. A reason that one side changed or took away counts as changed words.
+- When the owner confirmed a draft on both sides, each time with another first reason, the draft waits again, because no yes covers both. A `stable` item stays `stable`, and both lines stay.
 - `erased.md` and `unsettled.md` follow only rule 1.
 
 ### Joining other files
 
-- Two new sources under one name both stay. The one that is not on the remote gets the next free name, such as `2030-01-10-note-2.md`, and its raw file gets the same number. Every field, link and source of a dated line on this side that names the old file gets the new name. The words of a line and the raw text of a source stay as they are. `kuma` names a page whose link it cannot change, such as one with a coded letter.
+- Two new sources under one name both stay. The one that is not on the remote gets the next free name, such as `2030-01-10-note-2.md`, and its raw file gets the same number. Every field, link, relation and source of a dated line on this side that names the old file gets the new name. The words of a line and the raw text of a source stay as they are. `kuma` names a page whose link it cannot change, such as one with a coded letter.
 - When both sides changed a kind file, the version on the remote stays, and the other one is in the git history. The same holds for any other file that is not a page, and for a page that `kuma` cannot read.
 - In `.kuma.toml`, rule 1 holds for each allowed hash, and the stricter level stays.
 
@@ -116,10 +122,11 @@ When git itself is killed, it can leave a lock of its own, such as `index.lock`.
 - When a page clashes a second time for the same reason before the first clash is settled, `unsettled.md` holds one line for both. When one side deletes that line at that moment, the second clash is no longer named. Both texts stay on the page.
 - When both sides write the same thing in other words, it stands twice, and `kuma` does not notice. This includes two items that both replace one.
 - Everything that one side took away between two joins with a "forget this" counts as forgotten, also what it only deleted. The page is named.
+- When each side takes away another one of two lines for one file in a section of relations, both are gone, and `kuma` does not say so.
 - `kuma` cannot tell that a line says something forgotten in other words, or that a longer line holds it.
 - When each side takes another line out of a section and that empties it, both lines come back, although each side meant its own.
 - After a crash between the push and the move, a later edit on this machine that links to a source with a new name means the source of the other side. An edit that no save took does so too.
-- Saves of two store formats must be brought over by hand. Only one format exists.
+- Saves of two store formats must be brought over by hand, because a `kuma` reads one format only.
 - A plain `git commit` in the store that starts in the instant in which a save moves the branch can take the saved text back, because git reads the branch and the index before it takes its lock. The git history keeps the text. A second `kuma save` does not have this fault, because the saves wait for each other.
 - A link that one machine adds to a page can lead to another subject, because the other machine deleted that page and made one about something else under its name. `kuma` does not notice.
 - The undo of a move can disturb another git command that holds `index.lock` at that moment.

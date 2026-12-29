@@ -225,7 +225,7 @@ fn page(title: &str, agreed: &[&str], entries: &[&str]) -> String {
         }
     };
     format!(
-        "---\ntype: person\ntitle: {title}\nsummary: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nreplaced_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
+        "---\ntype: person\ntitle: {title}\ndescription: A carpenter.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }}\nx-kuma-origin: owner\nstatus: stable\nsuperseded_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
         lines(agreed),
         lines(entries)
     )
@@ -345,7 +345,7 @@ fn a_save_with_nothing_to_do_catches_up() {
 fn another_store_format_on_one_side_stops_the_merge() {
     let m = Machines::with(&[]);
     let store_file = m.read("two", ".kuma.toml");
-    let newer = store_file.replace("store_format = 1", "store_format = 2");
+    let newer = store_file.replace("store_format = 2", "store_format = 3");
     m.commit("two", &[(".kuma.toml", &newer)], "A newer format");
     m.git("two", &["push", "-q"]);
     let remote = m.remote();
@@ -360,7 +360,7 @@ fn another_store_format_on_one_side_stops_the_merge() {
 fn a_newer_store_format_of_the_remote_is_not_pulled() {
     let m = Machines::with(&[]);
     let store_file = m.read("two", ".kuma.toml");
-    let newer = store_file.replace("store_format = 1", "store_format = 2");
+    let newer = store_file.replace("store_format = 2", "store_format = 3");
     m.commit("two", &[(".kuma.toml", &newer)], "A newer format");
     m.git("two", &["push", "-q"]);
     let head = m.head("one");
@@ -589,12 +589,15 @@ fn a_setting_for_every_repository_in_the_environment_counts_and_one_of_another_c
 fn an_error_in_the_joined_files_is_pushed_and_corrected_later() {
     let john = page("John Roe", &[], &[]);
     let plain = page("Jane Doe", &[], &[]);
-    let field = plain.replace("rests_on: []", "rests_on: [people/john-roe.md]");
+    let field = plain.replace(
+        "## Topics\n",
+        "## Topics\n\n## Rests on\n\n- [John Roe](john-roe.md)\n",
+    );
     let link = plain.replace("## Topics\n", "## Topics\n\nSee [John Roe](john-roe.md).\n");
     let yes: &[&str] = &["--yes", JANE];
     for (jane, finding, options) in [
-        (&field, "people/jane-doe.md:9: [K006]", &[][..]),
-        (&link, "people/jane-doe.md:24:16: [MD057]", yes),
+        (&field, "people/jane-doe.md:25: [K006]", &[][..]),
+        (&link, "people/jane-doe.md:23:16: [MD057]", yes),
     ] {
         let m = Machines::with(&[(JOHN, &john)]);
         m.save("two", &[(JOHN, "")], &[]).is(0);
@@ -626,10 +629,10 @@ fn a_changed_kind_or_never_rule_widens_the_check_of_the_joined_files() {
     let kind = m.read("one", "kinds/person.toml");
     let template = m.read("one", "kinds/person.md");
     let stricter = kind.replace(
-        "[fields.rests_on]",
-        "[fields.phone]\nrequired = true\n\n[fields.rests_on]",
+        "[fields.superseded_by]",
+        "[fields.phone]\nrequired = true\n\n[fields.superseded_by]",
     );
-    let with_phone = template.replace("\nrests_on:", "\nphone:\nrests_on:");
+    let with_phone = template.replace("\nsuperseded_by:", "\nx-kuma-phone:\nsuperseded_by:");
     m.save(
         "one",
         &[
@@ -640,7 +643,7 @@ fn a_changed_kind_or_never_rule_widens_the_check_of_the_joined_files() {
     )
     .is(0)
     .prints("people/jane-doe.md:")
-    .prints("`phone`");
+    .prints("`x-kuma-phone`");
     m.joined(&[]);
 
     // Another machine makes the never rules stricter than an unchanged file allows.
@@ -875,7 +878,7 @@ fn a_fact_that_one_side_took_away_and_the_other_moved_stays_and_is_named() {
 fn a_fact_that_each_side_keeps_on_another_page_does_not_go_away() {
     let fact = "- 2030-01-03 | Lives in Oslo. | owner";
     let with = page("John Roe", &[fact], &[]);
-    let touched = |page: String| page.replace("aliases: []", "aliases: [Bee]");
+    let touched = |page: String| page.replace("x-kuma-aliases: []", "x-kuma-aliases: [Bee]");
     let m = Machines::with(&[(JANE, &sheds(&[], &[fact])), (JOHN, &with)]);
     let john = touched(with.clone());
     m.save("two", &[(JANE, &sheds(&[], &[])), (JOHN, &john)], &[])
@@ -1147,7 +1150,7 @@ fn a_clash_is_named_also_when_the_move_stops() {
     ));
     let mine = start.replace("A carpenter.", "A teacher.");
     let run = m.save("one", &[(JANE, &mine)], &[]).is(3);
-    let clash = "both sides changed the field `summary`";
+    let clash = "both sides changed the field `description`";
     assert!(run.out.contains(clash), "{}", run.out);
 }
 
@@ -1348,7 +1351,7 @@ fn a_raw_file_keeps_its_bytes_whatever_attributes_every_repository_has() {
                 "source",
                 "--title",
                 &title,
-                "--summary",
+                "--description",
                 "S.",
                 "--origin",
                 "owner",
@@ -1688,10 +1691,10 @@ fn a_move_that_git_cannot_finish_is_undone_at_once() {
 #[test]
 fn a_line_that_names_a_source_that_the_other_machine_deleted_is_pushed_with_a_finding() {
     let bill = "sources/2030-01-02-bill.md";
-    let source = "---\ntype: source\ntitle: Bill\nsummary: A bill.\ncreated: 2030-01-02\nupdated: 2030-01-02\norigin: external\n---\n\nTen euro.\n";
+    let source = "---\ntype: source\ntitle: Bill\ndescription: A bill.\nx-kuma-created: 2030-01-02\ngenerated: { by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }\nx-kuma-origin: external\n---\n\nTen euro.\n";
     let john = page(
         "John Roe",
-        &[&format!("- 2030-01-03 | Sent a bill. | {bill}")],
+        &[&format!("- 2030-01-03 | Sent a bill. | [Bill](../{bill})")],
         &[],
     );
     for deletes in [false, true] {
@@ -1985,7 +1988,7 @@ fn a_session_start_stays_before_a_store_format_that_it_cannot_read() {
     let m = Machines::with(&[]);
     let newer = m
         .read("two", ".kuma.toml")
-        .replace("store_format = 1", "store_format = 2");
+        .replace("store_format = 2", "store_format = 3");
     m.commit("two", &[(".kuma.toml", &newer)], "By hand");
     m.git("two", &["push", "-q"]);
     let before = m.head("one");
@@ -2618,8 +2621,8 @@ fn what_each_side_forgot_is_gone() {
         ),
         // The title and the summary.
         (
-            page("Jane Oak Doe", &[], &[]).replace("summary: ", "summary: Is ill. "),
-            page("Jane Doe", &[], &[]).replace("summary: ", "summary: Is ill. "),
+            page("Jane Oak Doe", &[], &[]).replace("description: ", "description: Is ill. "),
+            page("Jane Doe", &[], &[]).replace("description: ", "description: Is ill. "),
             page("Jane Oak Doe", &[], &[]),
             empty.clone(),
         ),
@@ -2645,6 +2648,74 @@ fn what_each_side_forgot_is_gone() {
     }
 }
 
+#[test]
+fn a_relation_from_one_machine_keeps_the_yes_of_the_other() {
+    let fact = |status: &str, verified: &str, relations: &str| {
+        format!(
+            "---\ntype: fact\ntitle: Size\ndescription: The size.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }}\nx-kuma-origin: claude\nstatus: {status}\nverified:{verified}\nsuperseded_by:\n---\n\n## Fact\n\nThe shed is 3 by 4 meters.\n\n## Rests on\n\n{relations}"
+        )
+    };
+    let size = "facts/size.md";
+    let yes = " { by: \"human:owner\", at: \"2030-01-10T12:00:00Z\" }";
+    let link = "- [John Roe](../people/john-roe.md)\n";
+    let reason = "- [John Roe](../people/john-roe.md): he measured it\n";
+    for (relation, unsettled) in [(link, &[][..]), (reason, &[size][..])] {
+        let files = [
+            (JOHN, page("John Roe", &[], &[])),
+            (size, fact("draft", "", "").trim_end().to_owned() + "\n"),
+        ];
+        let m = Machines::with(&files.each_ref().map(|(path, text)| (*path, text.as_str())));
+        m.save("two", &[(size, &fact("draft", "", relation))], &[])
+            .is(0);
+        let stable = fact("stable", yes, "").trim_end().to_owned() + "\n";
+        m.save("one", &[(size, &stable)], &["--yes", size]).is(0);
+        assert_eq!(m.read("one", size), fact("stable", yes, relation));
+        m.joined(unsettled);
+        m.kuma("one", &["check"]).is(0);
+    }
+}
+
+#[test]
+fn a_later_version_beside_another_status_can_be_repaired_after_a_join() {
+    let jane = |status: &str, newer: &str| {
+        page("Jane Doe", &[], &[])
+            .replace("status: stable", &format!("status: {status}"))
+            .replace("superseded_by:\n", &format!("superseded_by:{newer}\n"))
+    };
+    let john = format!(" /{JOHN}");
+    // The status before, of the side that names no later version, and after the join, with the
+    // option for the other side.
+    for (before, other, after, back) in [
+        ("draft", "stable", "draft", "--withdraw"),
+        ("stable", "rejected", "rejected", "--yes"),
+    ] {
+        // Each way out: the later version goes, or the status follows it.
+        for (status, newer) in [(after, ""), ("deprecated", &john)] {
+            let what = format!("{before}, {other} to {status}");
+            let m = Machines::with(&[
+                (JOHN, &page("John Roe", &[], &[])),
+                (JANE, &jane(before, "")),
+            ]);
+            m.save("two", &[(JANE, &jane(other, ""))], &["--yes", JANE])
+                .is(0);
+            m.save("one", &[(JANE, &jane("deprecated", &john))], &[back, JANE])
+                .is(0)
+                .prints("[K030]");
+            assert_eq!(m.read("one", JANE), jane(after, &john), "{what}");
+            assert!(m.unsettled("one").contains(&JANE.to_owned()), "{what}");
+            // It stops no save of another item.
+            let called = page("John Roe", &[], &["- 2030-01-10 | Called. | owner"]);
+            m.save("one", &[(JOHN, &called)], &[]).is(0);
+            let withdraw = ["--withdraw", JANE];
+            let is_answer = after == "draft" && status == "deprecated";
+            let options = if is_answer { &withdraw[..] } else { &[] };
+            m.save("one", &[(JANE, &jane(status, newer))], options)
+                .is(0);
+            m.kuma("one", &["check"]).is(0);
+        }
+    }
+}
+
 // Two new files with one name.
 
 const NOTE: &str = "sources/2030-01-10-note.md";
@@ -2652,7 +2723,7 @@ const NOTE: &str = "sources/2030-01-10-note.md";
 /// A source with a text of its own.
 fn note(text: &str) -> String {
     format!(
-        "---\ntype: source\ntitle: Note\nsummary: A note.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: owner\nreplaced_by:\n---\n\n{text}\n"
+        "---\ntype: source\ntitle: Note\ndescription: A note.\nx-kuma-created: 2030-01-10\ngenerated: {{ by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }}\nx-kuma-origin: owner\nsuperseded_by:\n---\n\n{text}\n"
     )
 }
 
@@ -2677,7 +2748,7 @@ fn two_new_history_items_with_one_name_become_one() {
     let first = "history/people-jane-doe-1.md";
     let history = |line: &str| {
         format!(
-            "---\ntype: history\ntitle: Jane Doe, older\nsummary: Older lines.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: owner\npage: {JANE}\n---\n\n## Entries\n\n{line}\n"
+            "---\ntype: history\ntitle: Jane Doe, older\ndescription: Older lines.\nx-kuma-created: 2030-01-10\ngenerated: {{ by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }}\nx-kuma-origin: owner\nx-kuma-page: {JANE}\n---\n\nOlder lines of [Jane Doe](../{JANE}).\n\n## Entries\n\n{line}\n"
         )
     };
     let (new, old) = (
@@ -2706,13 +2777,12 @@ fn a_new_source_gets_the_next_name_when_the_remote_holds_another() {
     .is(0);
     let john = page(
         "John Roe",
-        &["- 2030-01-06 | Sent `sources/2030-01-10-note.md`. | sources/2030-01-10-note.md"],
+        &["- 2030-01-06 | Sent `sources/2030-01-10-note.md`. | [Note](../sources/2030-01-10-note.md)"],
         &[],
     )
-    .replace("rests_on: []", "rests_on: [sources/2030-01-10-note.md]")
     .replace(
         "## Topics\n",
-        "## Topics\n\nWrote [it](../sources/2030-01-10-note.md \"A note\") and [the second page][1].\n\n[1]: ../sources/2030-01-10-note.md\n",
+        "## Topics\n\nWrote [it](../sources/2030-01-10-note.md \"A note\") and [the second page][1].\n\n[1]: ../sources/2030-01-10-note.md\n\n## Rests on\n\n- [Note](/sources/2030-01-10-note.md): the size of the shed\n",
     );
     let core = m.core("Read [the note](sources/2030-01-10-note.md).");
     m.save(
@@ -2731,10 +2801,10 @@ fn a_new_source_gets_the_next_name_when_the_remote_holds_another() {
     );
     let john = m.read("one", JOHN);
     for text in [
-        "rests_on: [sources/2030-01-10-note-2.md]",
+        "- [Note](/sources/2030-01-10-note-2.md): the size of the shed\n",
         "Wrote [it](../sources/2030-01-10-note-2.md \"A note\") and [the second page][1].",
         "[1]: ../sources/2030-01-10-note-2.md\n",
-        "- 2030-01-06 | Sent `sources/2030-01-10-note.md`. | sources/2030-01-10-note-2.md\n",
+        "- 2030-01-06 | Sent `sources/2030-01-10-note.md`. | [Note](../sources/2030-01-10-note-2.md)\n",
     ] {
         assert!(john.contains(text), "no {text:?} in {john}");
     }
@@ -2821,7 +2891,7 @@ fn a_raw_file_follows_its_item_to_the_new_name() {
             let summary = format!("Kept by {name}.");
             let file = file.to_str().unwrap();
             let args = ["new", "source", "--title", "Note", "--origin", "owner"];
-            let args = [&args[..], &["--summary", &summary, "--file", file]].concat();
+            let args = [&args[..], &["--description", &summary, "--file", file]].concat();
             m.kuma(name, &args).is(0);
             let files = ["sources/2030-01-10-note.md", "sources/2030-01-10-note.txt"];
             m.kuma(name, &["save", files[0], files[1]]).is(0);
@@ -2831,7 +2901,7 @@ fn a_raw_file_follows_its_item_to_the_new_name() {
         assert_eq!(m.read("one", "sources/2030-01-10-note-2.txt"), texts[0]);
         let item = m.read("one", "sources/2030-01-10-note-2.md");
         assert!(
-            item.contains("\nfile: sources/2030-01-10-note-2.txt\n")
+            item.contains("\nresource: /sources/2030-01-10-note-2.txt\n")
                 && item.contains("Kept by one."),
             "{item}"
         );
@@ -2847,7 +2917,7 @@ fn a_raw_file_gets_another_name_also_when_its_item_keeps_its_own() {
         let file = m.path(&format!("{name}.txt"));
         fs::write(&file, name).unwrap();
         let args = ["new", "source", "--title", "Note", "--origin", "owner"];
-        let file = ["--summary", "A note.", "--file", file.to_str().unwrap()];
+        let file = ["--description", "A note.", "--file", file.to_str().unwrap()];
         m.kuma(name, &[&args[..], &file].concat()).is(0);
         let item = format!("sources/2030-01-10-{item}.md");
         let made = m.path(name).join("sources/2030-01-10-note.md");
@@ -2858,7 +2928,7 @@ fn a_raw_file_gets_another_name_also_when_its_item_keeps_its_own() {
     assert_eq!(m.read("one", "sources/2030-01-10-note-2.txt"), "one");
     let item = m.read("one", "sources/2030-01-10-mine.md");
     assert!(
-        item.contains("\nfile: sources/2030-01-10-note-2.txt\n"),
+        item.contains("\nresource: /sources/2030-01-10-note-2.txt\n"),
         "{item}"
     );
     assert_eq!(m.head("one"), m.remote());
@@ -2866,7 +2936,7 @@ fn a_raw_file_gets_another_name_also_when_its_item_keeps_its_own() {
 
 #[test]
 fn a_link_to_another_item_and_a_raw_text_stay() {
-    let fact = "---\ntype: fact\ntitle: First\nsummary: A fact.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nrests_on: []\nstatus: current\nverified: 2026-12-20\nreplaces:\nreplaced_by:\n---\n\nFirst\n";
+    let fact = "---\ntype: fact\ntitle: First\ndescription: A fact.\nx-kuma-created: 2026-12-20\ngenerated: { by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }\nx-kuma-origin: owner\nstatus: stable\nverified: { by: \"human:owner\", at: 2026-12-20 }\nsuperseded_by:\n---\n\nFirst\n";
     let m = Machines::with(&[("facts/2030-01-10-note.md", fact)]);
     m.save("two", &[(NOTE, &note("Two."))], &[]).is(0);
     let links = "[![It](../facts/2030-01-10-note.md)][n]\n\n[n]: ../sources/2030-01-10-note.md\n";
@@ -2874,8 +2944,9 @@ fn a_link_to_another_item_and_a_raw_text_stay() {
     // The raw text of a source holds what somebody else wrote.
     let old = "sources/2030-01-10-old.md";
     let line = format!("- 2030-01-02 | As written there. | {NOTE}");
-    let raw = |replaced_by: &str| {
-        note(&line).replace("replaced_by:", &format!("replaced_by: {replaced_by}"))
+    let raw = |newer: &str| {
+        let fields = format!("status: deprecated\nsuperseded_by: /{newer}");
+        note(&line).replace("superseded_by:", &fields)
     };
     m.save(
         "one",

@@ -1,20 +1,22 @@
 ---
-type: fact
+type:
 title:
-summary:
-aliases: []
-created:
-updated:
+description:
+x-kuma-aliases: []
+x-kuma-created:
+generated:
 verified:
-origin:
-rests_on: []
+x-kuma-origin:
 status:
-replaces:
-replaced_by:
+superseded_by:
 ---
 
 ## Fact
 
 ## Basis
+
+## Rests on
+
+## Replaces
 
 ## Topics

@@ -1,6 +1,6 @@
 [stamp]
 default = "decision"
-revision = 1
+revision = 2
 
 [texts]
 what = "One item per decision: the decision, the reason, the options rejected, and the evidence. Not a lasting fact; use `fact`. Not the project that it belongs to; use `project`."
@@ -18,23 +18,11 @@ date_field = "decided"
 [fields.aliases]
 list = true
 
-[fields.rests_on]
-type = "path"
-list = true
-
 [fields.decided]
 type = "date"
 required = true
 
-[fields.project]
-type = "path"
-target = "project"
-
-[fields.replaces]
-type = "path"
-target = "same"
-
-[fields.replaced_by]
+[fields.superseded_by]
 type = "path"
 target = "same"
 
@@ -53,6 +41,24 @@ about = "One line per option, with the reason."
 [[sections]]
 name = "Evidence"
 about = "The sentence from the session or the quote from the source."
+
+[[sections]]
+name = "Project"
+lines = "relation"
+target = "project"
+about = "The project that the decision belongs to."
+
+[[sections]]
+name = "Rests on"
+lines = "relation"
+list = true
+about = "One link per item that this one is based on: - [Title](../folder/name.md): what comes from it"
+
+[[sections]]
+name = "Replaces"
+lines = "relation"
+target = "same"
+about = "The older decision whose place this one takes, and why."
 
 [[sections]]
 name = "People"

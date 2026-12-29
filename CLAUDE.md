@@ -22,7 +22,8 @@ Add a line under "Unreleased" in `CHANGELOG.md` for each change that a user of t
 ```sh
 just setup             # Turn on the pre-commit hook; once per clone.
 just check             # fmt, clippy, test, doc, rumdl and tombi; needs the Rust toolchain, rumdl, tombi and betterleaks.
-just ci                # Adds typos, actionlint and cargo-deny; these run in CI, not locally.
+just ci                # Adds okf, typos, actionlint and cargo-deny; CI runs all of it.
+just okf               # The official checker of the Open Knowledge Format on a made-up store; run it after a change to the format of a store.
 just markdown          # rumdl check of the whole repository.
 just commands          # Write docs/commands.md from the help in src/cli.rs, after each change to the help.
 cargo test <name>      # Run the tests whose name contains <name>.
@@ -68,15 +69,8 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 - Each rule of `kuma check` has a code from K001 in `src/page/finding.rs`. A code never changes meaning, so a new rule gets the next free code.
 - Each rule has a test in `tests/check.rs` that breaks one valid store minimally and expects exactly one finding.
   The valid store itself must pass with no finding, so every rule has an accepted input and a rejected one.
-- Watch each test or case that you add fail once, on the unfixed code or on a scratch copy with one planted fault.
-- While you work, run the tests that match the change. Run `just check` once before each push.
-- Size the review by the risk of the change:
-  - A trivial change, such as a typo, a rename or one config value, gets the checks alone.
-  - Any other change gets one fresh reviewer, once, who reads only the change, for about 15 minutes.
-  - A change to saving, joining or the search for secrets is risky. It gets two fresh reviewers at the same time, for about 30 minutes: one tries the program on a made-up store, and the other reads the change against its goal and the design.
-- Ask the reviewer for gaps that somebody meets in normal use, and not for style. Reviewers plant no faults.
-- Fix what matters, with a test. A risky change gets another round only when the last one led to fixes: one reviewer reads only those fixes. After three rounds, fix what is left, but rethink the change with the owner when the third one finds a serious fault.
-- Set no coverage or mutation-score target.
+- Run `just check` once before each push.
+- A change to saving, joining or the search for secrets is risky. When it is reviewed, one reviewer tries the program on a made-up store.
 - CI runs every test on Linux and macOS. On Windows it runs the unit tests and `tests/platforms.rs`, because the other test files need Unix.
 - The macOS tests run after a merge and once a week, not on a pull request, because GitHub can take longer than 15 minutes to start a Mac. Look at the run on `main` after each merge. Run a macOS job that got no machine again with `gh run rerun <run> --failed`, and fix a failing test in a new pull request.
 - Make a path from the store root with `files::portable` or from text with `/`, so that every machine writes the same path.
@@ -91,8 +85,7 @@ Run a cargo command outside `just` with that variable too, or a warning that CI 
 
 - `kinds/` holds the default kinds that `kuma init` copies into a store, and `kinds/README.md` defines the keys of a kind.
   A change to a default raises its revision, also in `src/page/defaults.rs`, because stores hold copies of the older one.
-- A path in a field is written from the store root, such as `people/jane-doe.md`.
-  A link in a body is a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`.
+- `docs/format.md` says how a path in a field and a relation are written. A link in a body is a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`.
 - The path of an item is its identity: never rename or move an item.
 - `sources/` in a store holds raw material byte for byte; never edit it.
 - `rumdl fmt` may rewrite only the spacing rules listed in `.rumdl.toml`.

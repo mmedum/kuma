@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 
 use crate::page::body;
 use crate::page::files;
-use crate::page::kind::is_date;
-use crate::page::kinds::Order;
-use crate::page::line::{Line, WAITING};
+use crate::page::front_matter;
+use crate::page::kind::Status;
+use crate::page::kinds::{Order, Relations};
+use crate::page::line::Line;
+use crate::page::link;
 use crate::page::parts::{self, Name, Page};
+use crate::page::relation::{self, Relation};
 
 /// The pages of one version of the store.
 pub(crate) type Pages = BTreeMap<PathBuf, Page>;
@@ -18,8 +21,9 @@ pub(crate) type Pages = BTreeMap<PathBuf, Page>;
 /// What Claude has to look at after a join: the page and the reason.
 pub(crate) type Notes = BTreeSet<(PathBuf, String)>;
 
-const FORGOTTEN: &str = "one side forgot something on this page, and the other changed the page; what was forgotten is gone, so read what is left";
+const FORGOTTEN: &str = "one side forgot something on this page, and the other changed the page; read the page, because it can hold the same thing in other words";
 const WAITS_AGAIN: &str = "one side answered a proposal, and the other took it away or changed its words; it waits for the owner again";
+const YES_AND_RELATION: &str = "one side answered a proposal, and the other gave it a relation that says something; the answer stays, so read what the relation says to the owner";
 const TAKEN_AND_CHANGED: &str =
     "one side took a line away, and the other moved or changed it; it stays";
 const BOTH_CHANGED: &str = "both sides changed one line, each in another way; both lines stay";
@@ -37,6 +41,8 @@ pub(crate) struct Facts<'a> {
     pub(crate) forgot: [bool; 2],
     /// The order of the dated lines in a section of a page, if it has one.
     pub(crate) order: &'a dyn Fn(&Path, &str) -> Option<Order>,
+    /// What the links in a section of a page point to, when it holds relations only.
+    pub(crate) relations: &'a dyn Fn(&Path, &str) -> Option<Relations>,
     /// Whether a page that no side changed states a fact with these words.
     pub(crate) elsewhere: &'a dyn Fn(&[String]) -> bool,
 }
@@ -63,10 +69,10 @@ struct Says {
 }
 
 impl Says {
-    fn read(text: &str) -> Says {
+    fn read(folder: &Path, text: &str) -> Says {
         let items = body::read(text, 0).items;
         let line = items.first().and_then(|item| {
-            let line = Line::read("", &item.text)?;
+            let line = Line::read(folder, "", &item.text)?;
             // A line that waits has an answer of its own, also without a valid source.
             (line.mark || line.is_dated()).then_some((item, line))
         });
@@ -111,9 +117,14 @@ impl Change {
         let (gone, new) = (old - side, side - old);
         let mut moved: BTreeMap<Part, BTreeSet<Part>> = BTreeMap::new();
         for part in &gone {
+            // A link without a reason stands on many pages, and each one is a relation of its own.
+            let stays_here = relation_in(link::folder_of(&part.path), &part.text)
+                .is_some_and(|relation| relation.reason.is_empty());
             // A guess in the words of a fact is not that fact.
             let to = new.iter().filter(|new| {
-                new.says.is_same(&part.says) && !(part.says.is_fact() && new.says.waits)
+                new.says.is_same(&part.says)
+                    && !(part.says.is_fact() && new.says.waits)
+                    && (!stays_here || new.path == part.path)
             });
             let to: BTreeSet<Part> = to.cloned().collect();
             if !to.is_empty() {
@@ -137,6 +148,8 @@ struct Join<'a> {
     old: &'a Pages,
     sides: [&'a Pages; 2],
     facts: &'a Facts<'a>,
+    /// The blocks of each side.
+    parts: [BTreeSet<Part>; 2],
     changes: [Change; 2],
     /// The blocks that the joined pages hold.
     result: BTreeSet<Part>,
@@ -163,12 +176,14 @@ pub(crate) fn join(
         old,
         sides,
         facts,
+        parts: after,
         changes,
         result,
         kept: BTreeSet::new(),
         notes: Notes::new(),
     };
     join.settle_moves();
+    join.name_second_links();
     join.name_replaced();
     join.keep_last();
     let paths: BTreeSet<&PathBuf> = sides.iter().flat_map(|side| side.keys()).collect();
@@ -195,18 +210,18 @@ fn parts_in(path: &Path, page: &Page) -> Vec<Part> {
                 section: section.name.clone(),
                 text: text.clone(),
                 copy: copy.count(),
-                says: Says::read(text),
+                says: Says::read(link::folder_of(path), text),
             });
         }
     }
     parts
 }
 
-/// Whether the page states a fact with these words.
-pub(crate) fn states(page: &Page, words: &[String]) -> bool {
+/// Whether the page at `path` states a fact with these words.
+pub(crate) fn states(path: &Path, page: &Page, words: &[String]) -> bool {
     let mut blocks = page.sections.iter().flat_map(|section| &section.blocks);
     blocks.any(|text| {
-        let says = Says::read(text);
+        let says = Says::read(link::folder_of(path), text);
         says.is_fact() && says.words == words
     })
 }
@@ -269,6 +284,25 @@ impl Join<'_> {
             for to in to {
                 self.note(&to.path, TAKEN_AND_CHANGED);
             }
+        }
+    }
+
+    /// Each side wrote a line of its own in a section that holds one relation.
+    fn name_second_links(&mut self) {
+        let is_for_one = |part: &&Part| {
+            let relations = (self.facts.relations)(&part.path, &part.section.0);
+            relations.is_some_and(|relations| !relations.list)
+                && relation_in(link::folder_of(&part.path), &part.text).is_some()
+        };
+        let written = [0, 1].map(|side| {
+            let own = &self.parts[side] - &self.parts[1 - side];
+            let own = own.intersection(&self.result).filter(is_for_one);
+            own.map(|part| (part.path.clone(), part.section.clone()))
+                .collect::<BTreeSet<_>>()
+        });
+        for (path, section) in &written[0] & &written[1] {
+            let section = quoted(&section.0);
+            self.note(&path, &format!("each side wrote a link of its own in the section {section}, which holds one; both stay until the owner says which one is right"));
         }
     }
 
@@ -412,8 +446,8 @@ impl Join<'_> {
                 lines[0]
             } else if lines[0] == before {
                 lines[1]
-            } else if let Some(date) = later(lines) {
-                Some(date)
+            } else if let Some(time) = later(lines).filter(|_| is_stamp(&key)) {
+                Some(time)
             } else if let Some(side) = forgetting {
                 lines[side]
             } else if key == "status" && old.is_some_and(is_waiting) {
@@ -433,7 +467,7 @@ impl Join<'_> {
         fields
     }
 
-    /// Rule 5 for a whole item: its status belongs to its title, its summary and its text.
+    /// Rule 5 for a whole item: its status belongs to its title, its description and its text.
     fn settle_status(
         &mut self,
         path: &Path,
@@ -449,11 +483,15 @@ impl Join<'_> {
             return;
         };
         let answered = sides.map(|side| status(side) != status(old));
-        let changed = sides.map(|side| statement(path, side) != statement(path, old));
+        let before = self.statement(path, old);
+        let after = sides.map(|side| self.statement(path, side));
+        let changed = [0, 1].map(|side| {
+            before.is_changed_between(&before, &after[side]) || before.loses_in(&after[side])
+        });
         let is_clash = match answered {
             [true, true] => {
                 status(sides[0]) != status(sides[1])
-                    || statement(path, sides[0]) != statement(path, sides[1])
+                    || before.is_changed_between(&after[0], &after[1])
             }
             [true, false] => changed[1],
             [false, true] => changed[0],
@@ -466,7 +504,49 @@ impl Join<'_> {
             } else {
                 self.note(path, ANSWERED_AND_CHANGED);
             }
+            return;
         }
+        let is_answered = |side: usize| answered[side] && !is_waiting(sides[side]);
+        if is_waiting(old)
+            && [0, 1].into_iter().any(|side| {
+                is_answered(side) && after[1 - side].says_more_than([&before, &after[side]])
+            })
+        {
+            self.note(path, YES_AND_RELATION);
+        }
+    }
+
+    /// What the status of an item is about: its title, its description and the text outside its dated
+    /// lines. A link to another file says nothing itself, and its reason belongs to that relation.
+    fn statement(&self, path: &Path, page: &Page) -> Statement {
+        let fields = ["title", "description"].into_iter();
+        let fields = fields.filter_map(|key| page.field(key).cloned());
+        let mut statement = Statement {
+            texts: fields.collect(),
+            reasons: BTreeMap::new(),
+        };
+        for part in parts_in(path, page) {
+            if part.says.date.is_some() {
+                continue;
+            }
+            let is_relation = |relation: &Relation| {
+                relation.reason.is_empty()
+                    || (self.facts.relations)(path, &part.section.0).is_some()
+            };
+            match relation_in(link::folder_of(path), &part.text).filter(is_relation) {
+                Some(relation) => {
+                    // Two lines for one file in one section both count.
+                    let place = (part.section, relation.target);
+                    let reasons = statement.reasons.entry(place).or_default();
+                    if !relation.reason.is_empty() {
+                        reasons.push_str(&relation.reason);
+                        reasons.push('\n');
+                    }
+                }
+                None => statement.texts.push(part.text),
+            }
+        }
+        statement
     }
 
     /// The text of a page with the blocks of the result. The first `present` of the `versions` are
@@ -549,12 +629,12 @@ fn in_order<'a>(lists: &[Vec<&'a Part>], present: usize) -> Vec<Vec<&'a Part>> {
     lists
 }
 
-fn status(page: &Page) -> &str {
-    page.field("status").map_or("", |line| parts::value(line))
+fn status(page: &Page) -> Option<Status> {
+    Status::parse(parts::value(page.field("status")?))
 }
 
 fn is_waiting(page: &Page) -> bool {
-    WAITING.contains(&status(page))
+    status(page).is_some_and(Status::waits)
 }
 
 /// Takes the status of a version that waits, and the day on which that one was verified.
@@ -571,20 +651,62 @@ fn wait_again(fields: &mut Vec<(String, String)>, waiting: &Page) {
     }
 }
 
-/// What the status of an item is about: its title, its summary and the text outside its dated lines.
-fn statement(path: &Path, page: &Page) -> Vec<String> {
-    let fields = ["title", "summary"].into_iter();
-    let fields = fields.filter_map(|key| page.field(key).cloned());
-    let text = parts_in(path, page).into_iter();
-    let text = text.filter(|part| part.says.date.is_none());
-    fields.chain(text.map(|part| part.text)).collect()
+/// What the owner's answer to an item is about.
+struct Statement {
+    texts: Vec<String>,
+    /// The reason of each relation, which is empty for a link alone, by its section and its file.
+    reasons: BTreeMap<(Name, PathBuf), String>,
+}
+
+impl Statement {
+    /// Whether `one` and `two`, which both come from this version, have other texts or another reason
+    /// for a relation of both. A first reason adds to a link that stood there alone, and changes no
+    /// words.
+    fn is_changed_between(&self, one: &Statement, two: &Statement) -> bool {
+        let had_none = |place| self.reasons.get(place).is_none_or(String::is_empty);
+        let mut reasons = one.reasons.iter();
+        one.texts != two.texts
+            || reasons.any(|(place, reason)| {
+                two.reasons.get(place).is_some_and(|other| {
+                    let is_first = had_none(place) && (reason.is_empty() || other.is_empty());
+                    other != reason && !is_first
+                })
+            })
+    }
+
+    /// Whether a reason went away with its relation.
+    fn loses_in(&self, other: &Statement) -> bool {
+        let mut reasons = self.reasons.iter();
+        reasons.any(|(place, reason)| !reason.is_empty() && !other.reasons.contains_key(place))
+    }
+
+    /// Whether it gives a relation a reason that none of `others` gives.
+    fn says_more_than(&self, others: [&Statement; 2]) -> bool {
+        self.reasons.iter().any(|(place, reason)| {
+            let is_known = |other: &&Statement| other.reasons.get(place) == Some(reason);
+            !reason.is_empty() && !others.iter().any(is_known)
+        })
+    }
+}
+
+/// The relation that a block of a page in `folder` holds, when it is one list item of that form.
+fn relation_in(folder: &Path, text: &str) -> Option<Relation> {
+    match body::read(text, 0).items.as_slice() {
+        [item] => relation::read(folder, &item.text),
+        _ => None,
+    }
+}
+
+/// Whether `kuma` writes the time in this field, so that nobody loses a word when the later one stays.
+fn is_stamp(key: &str) -> bool {
+    [front_matter::GENERATED, front_matter::VERIFIED, "created"].contains(&front_matter::short(key))
 }
 
 /// The line with the later date, when both hold one.
 fn later(lines: [Option<&String>; 2]) -> Option<&String> {
     let [one, two] = [lines[0]?, lines[1]?];
-    let (first, second) = (parts::value(one), parts::value(two));
-    (is_date(first) && is_date(second)).then(|| if first >= second { one } else { two })
+    let (first, second) = (front_matter::time_in(one)?, front_matter::time_in(two)?);
+    Some(if first >= second { one } else { two })
 }
 
 /// A value as code, so that nothing in it counts as a link or as markdown.

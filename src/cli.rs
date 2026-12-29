@@ -12,7 +12,7 @@ use crate::release;
 #[command(version = release::VERSION, about, after_help = "\
 Examples:
   kuma init
-  kuma new person --title \"Jane Doe\" --summary \"The carpenter.\" --origin owner
+  kuma new person --title \"Jane Doe\" --description \"The carpenter.\" --origin owner
   kuma save people/jane-doe.md
   kuma list
 
@@ -81,15 +81,15 @@ pub(crate) enum Command {
     ///
     /// It prints the path of the item and the texts of the kind. Write in that file, then save it. With `--file` or `--web-page`, the second line is the path of the copy. Save both files.
     ///
-    /// The item starts `current` when the owner supplied it or when it is a topic page of Claude, else `proposed`. A kind without a status, such as `source`, gets none. The item is checked
+    /// The item starts `stable` when the owner supplied it or when it is a topic page of Claude, else `draft`. A kind without a status, such as `source`, gets none. The item is checked
     /// at once and not kept when it breaks a rule (exit 1). When a page of the same kind has the
     /// same title or alias, the item is made all the same, and stderr names that page.
     #[command(after_help = "\
 Examples:
-  kuma new person --title \"Jane Doe\" --summary \"The carpenter.\" --origin owner
-  kuma new decision --title \"Use larch\" --summary \"Larch for the shed.\" --origin owner --field decided=2026-12-20
-  kuma new source --title \"Shed plan\" --summary \"The drawing.\" --origin external --file ~/plan.pdf
-  kuma new source --title \"Larch\" --summary \"How long it lasts.\" --origin external --field location=https://example.com/larch --web-page page.html")]
+  kuma new person --title \"Jane Doe\" --description \"The carpenter.\" --origin owner
+  kuma new decision --title \"Use larch\" --description \"Larch for the shed.\" --origin owner --field decided=2026-12-20 --field project=projects/shed.md
+  kuma new source --title \"Shed plan\" --description \"The drawing.\" --origin external --file ~/plan.pdf
+  kuma new source --title \"Larch\" --description \"How long it lasts.\" --origin external --field sources=https://example.com/larch --web-page page.html")]
     New {
         /// The kind, such as `person`. `kuma kinds` prints them.
         kind: String,
@@ -98,20 +98,20 @@ Examples:
         title: String,
         /// One line that names what is inside.
         #[arg(long)]
-        summary: String,
+        description: String,
         /// Who supplied it: owner, claude or external.
         #[arg(long)]
         origin: String,
-        /// A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`.
+        /// A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`. A section of relations takes paths, as in `rests_on=[facts/size.md, sources/2026-12-20-plan.md]`, and kuma writes a link for each.
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
         /// The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
         #[arg(long)]
         name: Option<String>,
-        /// A file that a source keeps unchanged. kuma copies it beside the item and fills `file` and `sha256`. A markdown file is kept as `.txt`.
+        /// A file that a source keeps unchanged. kuma copies it beside the item and fills `resource` and `x-kuma-sha256`. A markdown file is kept as `.txt`.
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
-        /// An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`, and does not go together with `--file`.
+        /// An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field sources=<address>`, and does not go together with `--file`.
         #[arg(long, value_name = "PATH", conflicts_with = "file")]
         web_page: Option<PathBuf>,
     },
@@ -139,15 +139,15 @@ Examples:
         #[arg(long)]
         loosen: bool,
         /// An item in which the owner said yes to a proposal, to a new fact that the owner did not
-        /// state, to other words of a fact or its removal, or to a rejected or replaced item that is
-        /// current again. Name its file in the save too. May repeat.
+        /// state, to other words of a fact or its removal, or to a rejected or deprecated item that is
+        /// stable again. Name its file in the save too. May repeat.
         #[arg(long = "yes", value_name = "ITEM")]
         yes: Vec<PathBuf>,
         /// An item in which the owner said no to a proposal, a deleted one included. Name its file in the save too. May repeat.
         #[arg(long = "no", value_name = "ITEM")]
         no: Vec<PathBuf>,
         /// An item from which Claude takes back its own proposal, by deleting it or with the status
-        /// `replaced`. Name its file in the save too. May repeat.
+        /// `deprecated`. Name its file in the save too. May repeat.
         #[arg(long = "withdraw", value_name = "ITEM")]
         withdraw: Vec<PathBuf>,
         /// Record that Claude finished a health check, and name the commit that `kuma health` printed.
@@ -165,9 +165,10 @@ Examples:
     /// Print what a file points to, and what points to it.
     ///
     /// Each line is one relation. The columns, separated by tabs, are: `in` when the other file points to this one or `out`
-    /// when this one points to it; where the relation is written, which is a field such as
-    /// `project`, a section such as `## People`, `link` for a link outside every section, or
-    /// `source` for a dated line; then the path, kind, status and title of the other file. The
+    /// when this one points to it; where the relation is written, which is a section such as
+    /// `## Rests on`, a field such as `superseded_by`, `link` for a link outside every section, or
+    /// `source` for a dated line; then the path, kind, status and title of the other file; and last
+    /// the text around the link, which says why the two belong together. The
     /// status is `missing` when the store does not hold that file.
     #[command(after_help = "Example:\n  kuma links people/jane-doe.md")]
     Links {
@@ -202,9 +203,9 @@ Examples:
     Version,
     /// Print every item, one per line.
     ///
-    /// The columns, separated by tabs, are the path, kind, status, title and summary.
+    /// The columns, separated by tabs, are the path, kind, status, title and description.
     #[command(
-        after_help = "Examples:\n  kuma list\n  kuma list --kind person\n  kuma list --status proposed"
+        after_help = "Examples:\n  kuma list\n  kuma list --kind person\n  kuma list --status draft"
     )]
     List {
         /// Only items of this kind.

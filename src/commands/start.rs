@@ -17,7 +17,8 @@ use crate::commands::items;
 use crate::commands::today;
 use crate::page::files::{self, Place, STORE_FILE};
 use crate::page::front_matter::{self, FrontMatter, Value};
-use crate::page::kinds::{self, Kind, Kinds};
+use crate::page::kind::Status;
+use crate::page::kinds::{self, Kind, Kinds, STALE_AFTER};
 use crate::release;
 use crate::store::git;
 use crate::store::location::{self, Env};
@@ -32,8 +33,8 @@ const LIMIT: usize = 10_000;
 /// The most that the forgotten topics take of it, so that they leave room for the core.
 const TOPICS_LIMIT: usize = 3_000;
 
-/// The most characters of one summary, so that a long one leaves room for the other pages.
-const SUMMARY_LIMIT: usize = 200;
+/// The most characters of one description, so that a long one leaves room for the other pages.
+const DESCRIPTION_LIMIT: usize = 200;
 
 /// The most characters of an error, which can quote a file.
 const ERROR_LIMIT: usize = 500;
@@ -127,7 +128,7 @@ impl Start<'_> {
         fit(out, LIMIT, &notice)
     }
 
-    /// The kinds, and the title, path and summary of every page.
+    /// The kinds, and the title, path and description of every page.
     ///
     /// A page from outside that the owner has not confirmed is only counted, because every session
     /// reads this text and somebody else wrote that title.
@@ -158,8 +159,8 @@ impl Start<'_> {
             };
             let item = items::listed(path.clone(), Some(Rc::as_ref(kind)), text);
             let mark = match item.status.as_str() {
-                "-" | "current" => String::new(),
-                "replaced" | "rejected" => continue,
+                "-" | "stable" => String::new(),
+                "deprecated" | "rejected" => continue,
                 "" => ", no status".to_owned(),
                 status => format!(", {status}"),
             };
@@ -179,7 +180,7 @@ impl Start<'_> {
                 item.kind,
                 shown(path)
             );
-            pages.push((page, item.summary));
+            pages.push((page, item.description));
         }
         if !others.is_empty() {
             let counts: Vec<String> = others
@@ -188,7 +189,7 @@ impl Start<'_> {
                 .collect();
             let _ = write!(
                 out,
-                "\n## Other items\n\n{}. `kuma list --kind <kind>` prints their titles and summaries.\n",
+                "\n## Other items\n\n{}. `kuma list --kind <kind>` prints their titles and descriptions.\n",
                 counts.join(", ")
             );
         }
@@ -203,19 +204,19 @@ impl Start<'_> {
             out.push_str("\n## Pages\n\n");
         }
         let mut full = out.clone();
-        for (page, summary) in &pages {
+        for (page, description) in &pages {
             let _ = writeln!(out, "{page}");
-            let _ = match shortened(summary) {
-                summary if summary.is_empty() => writeln!(full, "{page}"),
-                summary => writeln!(full, "{page}: {summary}"),
+            let _ = match shortened(description) {
+                description if description.is_empty() => writeln!(full, "{page}"),
+                description => writeln!(full, "{page}: {description}"),
             };
         }
         if length(&full) <= LIMIT {
             return full;
         }
-        // The titles matter most, so the summaries go first, and then the line that says so.
+        // The titles matter most, so the descriptions go first, and then the line that says so.
         let noted = format!(
-            "The summaries of the pages are left out for lack of room. `kuma list` prints them.\n\n{out}"
+            "The descriptions of the pages are left out for lack of room. `kuma list` prints them.\n\n{out}"
         );
         if length(&noted) <= LIMIT {
             return noted;
@@ -227,8 +228,8 @@ impl Start<'_> {
         )
     }
 
-    /// One line per thing that needs attention.
-    fn notes(&self, today: Option<&str>) -> Vec<String> {
+    /// The proposals and the checks that wait for the owner, and the files that cannot be read.
+    fn waiting(&self, today: Option<&str>) -> (Waiting<'_>, Waiting<'_>, Vec<&PathBuf>) {
         let mut proposals = Waiting::default();
         let mut checks = Waiting::default();
         let mut unreadable = Vec::new();
@@ -248,18 +249,28 @@ impl Start<'_> {
             let kind = files::kind_of(path, &self.kinds);
             let is_source = kind.is_some_and(|kind| kind.is_source());
             // An answer about a page that is out of use changes nothing.
-            if is_source || matches!(fields.text("status"), Some("replaced" | "rejected")) {
+            let is_out = matches!(fields.status(), Some(Status::Deprecated | Status::Rejected));
+            if is_out {
                 continue;
             }
-            let version = Version::read(text);
-            let due = kind
-                .zip(today)
-                .map_or(0, |(kind, today)| version.checks_due(kind, today));
             let hidden = is_unconfirmed_outside(&fields, kind.map(Rc::as_ref));
+            let stale = usize::from(today.is_some_and(|today| is_stale(&fields, today)));
+            if is_source {
+                checks.add(stale, path, hidden);
+                continue;
+            }
+            let version = Version::read(path, text);
+            let due = kind.zip(today);
+            let due = due.map_or(0, |(kind, today)| version.checks_due(kind, today)) + stale;
             proposals.add(version.proposals(), path, hidden);
             checks.add(due, path, hidden);
         }
+        (proposals, checks, unreadable)
+    }
 
+    /// One line per thing that needs attention.
+    fn notes(&self, today: Option<&str>) -> Vec<String> {
+        let (proposals, checks, unreadable) = self.waiting(today);
         let mut notes = Vec::new();
         if checks.number > 0 {
             notes.push(format!(
@@ -391,15 +402,23 @@ impl<'a> Waiting<'a> {
 fn is_unconfirmed_outside(fields: &FrontMatter, kind: Option<&Kind>) -> bool {
     kind.is_none_or(|kind| kind.status)
         && fields.text("origin") == Some("external")
-        && fields.text("status") != Some("current")
+        && fields.status() != Some(Status::Stable)
 }
 
-/// The summary, cut at [`SUMMARY_LIMIT`].
-fn shortened(summary: &str) -> String {
-    if summary.chars().count() <= SUMMARY_LIMIT {
-        return summary.to_owned();
+/// Whether the day has come from which the item has to be looked at again.
+fn is_stale(fields: &FrontMatter, today: &str) -> bool {
+    let time = fields
+        .text(STALE_AFTER)
+        .filter(|time| front_matter::is_time(time));
+    time.is_some_and(|time| time.split('T').next() <= Some(today))
+}
+
+/// The description, cut at [`DESCRIPTION_LIMIT`].
+fn shortened(description: &str) -> String {
+    if description.chars().count() <= DESCRIPTION_LIMIT {
+        return description.to_owned();
     }
-    let start: String = summary.chars().take(SUMMARY_LIMIT).collect();
+    let start: String = description.chars().take(DESCRIPTION_LIMIT).collect();
     format!("{}…", start.trim_end())
 }
 

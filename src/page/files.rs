@@ -50,6 +50,8 @@ fn names(relative: &Path) -> Vec<&str> {
 pub(crate) enum Place {
     /// `hot.md`, the core.
     Core,
+    /// `index.md`, which says what the store is and how to read it.
+    Front,
     /// `erased.md`, the topics that the owner asked Claude to forget.
     Erased,
     /// `unsettled.md`, what Claude has to settle after a join.
@@ -79,6 +81,7 @@ pub(crate) fn place(relative: &Path, kinds: &Kinds) -> Place {
     }
     match names(relative).as_slice() {
         ["hot.md"] => Place::Core,
+        [FRONT_PAGE] => Place::Front,
         ["erased.md"] => Place::Erased,
         [UNSETTLED] => Place::Unsettled,
         [folder, _] => kinds
@@ -101,11 +104,21 @@ pub(crate) fn kind_of<'a>(relative: &Path, kinds: &'a Kinds) -> Option<&'a Rc<Ki
 /// The file at the root of a store that marks the folder as a store.
 pub(crate) const STORE_FILE: &str = ".kuma.toml";
 
+/// The front page of a store, which tells every reader of the Open Knowledge Format what it holds.
+pub(crate) const FRONT_PAGE: &str = "index.md";
+
+/// The names, without `.md`, that the Open Knowledge Format keeps for itself in every folder, so that
+/// no item and no kind takes one.
+pub(crate) const RESERVED_NAMES: [&str; 2] = ["index", "log"];
+
+/// The version of the Open Knowledge Format that a store of [`STORE_FORMAT`] follows.
+pub(crate) const OKF_VERSION: &str = "0.3";
+
 /// The list of what Claude has to settle after a join of two sides.
 pub(crate) const UNSETTLED: &str = "unsettled.md";
 
 /// The store format that this kuma reads and writes.
-pub(crate) const STORE_FORMAT: i64 = 1;
+pub(crate) const STORE_FORMAT: i64 = 2;
 
 /// Removes `.` and `..` without reading the file system, so that a missing path still resolves.
 pub(crate) fn normalize(path: &Path) -> PathBuf {
@@ -181,6 +194,8 @@ mod tests {
         let cases = [
             ("hot.md", Place::Core),
             ("erased.md", Place::Erased),
+            ("index.md", Place::Front),
+            ("people/index.md", index("person")),
             ("unsettled.md", Place::Unsettled),
             ("log/laptop/2026-12-20-a.md", Place::Misplaced),
             ("people/jane-doe.md", index("person")),

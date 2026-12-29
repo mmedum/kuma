@@ -21,11 +21,11 @@ pub(crate) struct Listed {
     pub status: String,
     /// The title.
     pub title: String,
-    /// The one-line summary.
-    pub summary: String,
+    /// The one-line description.
+    pub description: String,
 }
 
-/// The path, kind, status and title; `kuma list` puts the summary after them.
+/// The path, kind, status and title; `kuma list` puts the description after them.
 impl fmt::Display for Listed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -83,14 +83,17 @@ pub(crate) fn listed(path: PathBuf, kind: Option<&Kind>, text: &str) -> Listed {
         _ if fields.is_none() => "unreadable".to_owned(),
         None => "no kind".to_owned(),
         Some(kind) if kind.status => field("status"),
-        Some(_) => "-".to_owned(),
+        // Only a source that something newer replaces has one.
+        Some(_) => Some(field("status"))
+            .filter(|status| !status.is_empty())
+            .unwrap_or_else(|| "-".to_owned()),
     };
     Listed {
         path,
         kind: kind.map_or_else(|| "-".to_owned(), |kind| kind.name.clone()),
         status,
         title: field("title"),
-        summary: field("summary"),
+        description: field("description"),
     }
 }
 
@@ -101,6 +104,6 @@ pub(crate) fn no_item(path: PathBuf) -> Listed {
         kind: "-".to_owned(),
         status: "-".to_owned(),
         title: String::new(),
-        summary: String::new(),
+        description: String::new(),
     }
 }

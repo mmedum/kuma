@@ -1,6 +1,6 @@
 [stamp]
 default = "source"
-revision = 3
+revision = 4
 
 [texts]
 what = "Raw material as the owner added it: a mail, a letter, a document, or the text of a page. The raw file beside the item never changes, and the body holds the notes of Claude about it. Not a page about its subject; use `concept`."
@@ -15,20 +15,16 @@ verified = false
 file_name = "dated"
 date_field = "created"
 
-[fields.author]
-
 [fields.published]
 
-[fields.location]
-
-[fields.file]
+[fields.resource]
 type = "path"
 target = "raw"
 
 [fields.sha256]
 type = "sha256"
 
-[fields.replaced_by]
+[fields.superseded_by]
 type = "path"
 target = "same"
 

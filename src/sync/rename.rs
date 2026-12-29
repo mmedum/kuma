@@ -10,8 +10,9 @@ use pulldown_cmark::{Event, LinkType, Parser, Tag};
 use crate::page::body;
 use crate::page::document::{self, Document};
 use crate::page::files;
-use crate::page::kinds::{FieldType, Kinds};
+use crate::page::kinds::{FieldType, Kinds, RESOURCE};
 use crate::page::line;
+use crate::page::link;
 use crate::store::git;
 use crate::sync::join::{File, Tree};
 use crate::sync::lines::Notes;
@@ -83,7 +84,7 @@ pub(crate) fn free(
 fn raw_of(document: &Document) -> Option<PathBuf> {
     let fields = document.front_matter.as_ref().ok()?;
     let is_source = document.kind.as_ref().is_some_and(|kind| kind.is_source());
-    let raw = PathBuf::from(fields.text("file").filter(|_| is_source)?);
+    let raw = link::in_field(fields.text(RESOURCE).filter(|_| is_source)?)?;
     files::is_raw_place(&raw).then_some(raw)
 }
 
@@ -130,7 +131,7 @@ fn numbered(path: &Path, number: usize) -> PathBuf {
 fn renamed_targets(document: &Document, names: &Names) -> BTreeSet<PathBuf> {
     let targets = document::targets(document)
         .into_iter()
-        .map(|(_, path)| path);
+        .map(|target| target.path);
     targets.filter(|path| names.contains_key(path)).collect()
 }
 
@@ -144,8 +145,9 @@ fn relinked(document: &Document, names: &Names) -> Document {
     document.with_text(text)
 }
 
-/// The text with the new paths in the fields and in the sources of the dated lines. The words of a
-/// line stay, also when they hold a path.
+/// The text with the new paths in the fields and in the sources of the dated lines that are plain
+/// paths. A source that is a link follows with the other links. The words of a line stay, also when
+/// they hold a path.
 fn with_new_paths(document: &Document, names: &Names) -> String {
     let mut lines: Vec<String> = document
         .text
@@ -173,7 +175,8 @@ fn with_new_paths(document: &Document, names: &Names) -> String {
         .filter(|_| !document::holds_raw_text(document))
         .map_or(&[][..], |body| &body.items)
     {
-        let source = line::source_of(item);
+        let source = line::source_of(link::folder_of(&document.path), item)
+            .filter(|_| !line::has_linked_source(item));
         if let Some((old, new)) = source.and_then(|path| names.get_key_value(&path)) {
             // The source is the last path of the item.
             for line in lines[item.line - 1..item.last_line].iter_mut().rev() {
@@ -187,13 +190,18 @@ fn with_new_paths(document: &Document, names: &Names) -> String {
     lines.concat()
 }
 
-/// Where a line holds this path last, and not as a part of a longer one.
+/// Where a line holds this path last, and not as a part of a longer one. A `/` in front of it stands
+/// for the root of the store.
 fn last_path(line: &str, path: &Path) -> Option<Range<usize>> {
     let is_path = |c: char| c.is_alphanumeric() || "-_/.%".contains(c);
     let path = path.to_string_lossy();
     line.rmatch_indices(&*path)
         .map(|(start, _)| start..start + path.len())
-        .find(|at| !line[..at.start].ends_with(is_path) && !line[at.end..].starts_with(is_path))
+        .find(|at| {
+            let before = &line[..at.start];
+            let before = before.strip_suffix('/').unwrap_or(before);
+            !before.ends_with(is_path) && !line[at.end..].starts_with(is_path)
+        })
 }
 
 /// The text with the new names in the links of the body.
@@ -201,7 +209,7 @@ fn with_new_links(document: &Document, names: &Names) -> String {
     let Ok(fields) = &document.front_matter else {
         return document.text.clone();
     };
-    let folder = document.path.parent().unwrap_or_else(|| Path::new(""));
+    let folder = link::folder_of(&document.path);
     let start = document
         .text
         .split_inclusive('\n')
@@ -210,7 +218,7 @@ fn with_new_links(document: &Document, names: &Names) -> String {
     let body = &document.text[start..];
     let mut edits: BTreeMap<usize, (usize, String)> = BTreeMap::new();
     let mut rename = |target: &str, range: Range<usize>, address: Option<usize>| {
-        let Some((old, new)) = document::resolve_link(folder, target)
+        let Some((old, new)) = link::resolve(folder, target)
             .as_ref()
             .and_then(|path| names.get_key_value(path))
         else {

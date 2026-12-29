@@ -11,5 +11,7 @@ pub(crate) mod hidden;
 pub(crate) mod kind;
 pub(crate) mod kinds;
 pub(crate) mod line;
+pub(crate) mod link;
 pub(crate) mod parts;
+pub(crate) mod relation;
 pub(crate) mod web_page;

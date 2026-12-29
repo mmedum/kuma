@@ -12,7 +12,7 @@ use std::rc::Rc;
 use crate::commands::from_store_root;
 use crate::commands::items::{self, Listed};
 use crate::commands::output::fail;
-use crate::page::document::{Document, targets};
+use crate::page::document::{Document, Pointer, targets};
 use crate::page::files::{self, Place};
 use crate::store::files::{Files, Unreadable};
 use crate::store::location::{self, Env};
@@ -31,11 +31,12 @@ pub(crate) enum Direction {
 pub(crate) struct Relation {
     /// Which file points.
     pub direction: Direction,
-    /// Where the relation is written: the name of a field, `## ` and the section of a link,
-    /// `link` for a link outside every section, or `source` for the source of a dated line.
+    /// Where the relation is written; see [`Pointer::place`].
     pub place: String,
     /// The other file. Its status is `missing` when the store does not hold it.
     pub other: Listed,
+    /// What stands around the link; see [`Pointer::text`].
+    pub text: String,
 }
 
 impl fmt::Display for Relation {
@@ -44,7 +45,11 @@ impl fmt::Display for Relation {
             Direction::In => "in",
             Direction::Out => "out",
         };
-        write!(f, "{direction}\t{}\t{}", self.place, self.other)
+        write!(
+            f,
+            "{direction}\t{}\t{}\t{}",
+            self.place, self.other, self.text
+        )
     }
 }
 
@@ -76,7 +81,9 @@ pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, Unre
         let kind = files::kind_of(&file, &kinds);
         let text = content.text.clone().unwrap_or_default();
         let listed = match place {
-            Place::Core | Place::Erased | Place::Unsettled => items::no_item(file.clone()),
+            Place::Core | Place::Erased | Place::Unsettled | Place::Front => {
+                items::no_item(file.clone())
+            }
             _ => items::listed(file.clone(), kind.map(Rc::as_ref), &text),
         };
         files.insert(file.clone(), listed);
@@ -92,14 +99,19 @@ pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, Unre
                 doc.path.display()
             ));
         }
-        for (place, target) in targets(&doc) {
+        for Pointer {
+            place,
+            path: target,
+            text,
+        } in targets(&doc)
+        {
             if target == doc.path {
                 continue;
             }
             if target == path {
-                found.insert((Direction::In, place, doc.path.clone()));
+                found.insert((Direction::In, place, doc.path.clone(), text));
             } else if doc.path == path {
-                found.insert((Direction::Out, place, target));
+                found.insert((Direction::Out, place, target, text));
             }
         }
     }
@@ -108,9 +120,10 @@ pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, Unre
     }
     let relations = found
         .into_iter()
-        .map(|(direction, place, other)| Relation {
+        .map(|(direction, place, other, text)| Relation {
             direction,
             place,
+            text,
             other: files.get(&other).cloned().unwrap_or_else(|| Listed {
                 status: "missing".to_owned(),
                 ..items::no_item(other)

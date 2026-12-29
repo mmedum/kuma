@@ -17,18 +17,20 @@ fn is_linted(file: &Path) -> bool {
     files::is_markdown(file) && !file.starts_with("sources") && !files::is_hidden(file)
 }
 
-/// The ones of `files` that rumdl formats in the store. A symlink, or a file in a folder that is one,
-/// is left out, because `rumdl fmt` would rewrite a file outside the store.
+/// The ones of `files` that rumdl formats in the store.
 pub(crate) fn linted(store: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
-    let is_linked = |file: &Path| {
-        let parts = file.ancestors().filter(|part| !part.as_os_str().is_empty());
-        parts.into_iter().any(|part| store.join(part).is_symlink())
-    };
-    files
-        .iter()
-        .filter(|file| is_linted(file) && store.join(file).is_file() && !is_linked(file))
+    let linted = files.iter().filter(|file| is_linted(file));
+    linted
+        .filter(|file| is_own_file(store, file))
         .cloned()
         .collect()
+}
+
+/// Whether `file` is a file of the store that kuma may rewrite. A symlink, or a file in a folder that
+/// is one, is not, because the text can stand outside the store.
+pub(crate) fn is_own_file(store: &Path, file: &Path) -> bool {
+    let mut parts = file.ancestors().filter(|part| !part.as_os_str().is_empty());
+    store.join(file).is_file() && !parts.any(|part| store.join(part).is_symlink())
 }
 
 /// What `rumdl check` says about the ones of `changed` that it reads, or `None` when it reads none. It

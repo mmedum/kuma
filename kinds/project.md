@@ -1,15 +1,14 @@
 ---
-type: project
+type:
 title:
-summary:
-aliases: []
-created:
-updated:
-origin:
-rests_on: []
+description:
+x-kuma-aliases: []
+x-kuma-created:
+generated:
+x-kuma-origin:
 status:
-state: active
-replaced_by:
+x-kuma-state: active
+superseded_by:
 ---
 
 ## Purpose
@@ -27,6 +26,8 @@ replaced_by:
 ## Where things live
 
 ## Topics
+
+## Rests on
 
 ## Entries
 

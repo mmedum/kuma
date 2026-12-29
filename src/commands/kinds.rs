@@ -7,7 +7,8 @@ use std::process::ExitCode;
 use crate::check;
 use crate::commands::output::fail;
 use crate::page::defaults::{self, State};
-use crate::page::kinds::{FieldType, Kind, Lines, Target};
+use crate::page::front_matter;
+use crate::page::kinds::{FieldType, Kind, Lines, Relations, Target};
 use crate::store::files::Files;
 use crate::store::location::{self, Env};
 
@@ -26,7 +27,9 @@ pub(crate) fn describe(kind: &Kind) -> String {
         fields.push("`status` (required)".to_owned());
     }
     if kind.verified {
-        fields.push("`verified` (date; required when `status` is `current`)".to_owned());
+        fields.push(
+            "`verified` (who confirmed it and when; required when `status` is `stable`)".to_owned(),
+        );
     }
     for (key, field) in &kind.fields {
         let mut parts = vec![
@@ -48,15 +51,13 @@ pub(crate) fn describe(kind: &Kind) -> String {
             parts.push(format!("one of {}", field.values.join(", ")));
         }
         if field.field_type == FieldType::Path {
-            parts.push(match &field.target {
-                Target::Item => "to any item".to_owned(),
-                Target::Same => format!("to a {}", kind.name),
-                Target::Page => "to a page".to_owned(),
-                Target::Raw => "to a raw file".to_owned(),
-                Target::Kind(name) => format!("to a {name}"),
-            });
+            parts.push(target_of(kind, &field.target));
         }
-        fields.push(format!("`{key}` ({})", parts.join("; ")));
+        fields.push(format!(
+            "`{}` ({})",
+            front_matter::written(key),
+            parts.join("; ")
+        ));
     }
     let _ = writeln!(
         out,
@@ -76,6 +77,10 @@ pub(crate) fn describe(kind: &Kind) -> String {
             }
             Lines::Dated => " (dated lines)".to_owned(),
             Lines::Commitments => " (commitments)".to_owned(),
+            Lines::Relation => section
+                .relations
+                .as_ref()
+                .map_or_else(String::new, |relations| links_of(kind, relations)),
         };
         let _ = writeln!(
             out,
@@ -96,6 +101,27 @@ pub(crate) fn describe(kind: &Kind) -> String {
     };
     let _ = writeln!(out, "- Default: {state}");
     out
+}
+
+/// What a path or a link of this kind may name, in words.
+fn target_of(kind: &Kind, target: &Target) -> String {
+    match target {
+        Target::Item => "to any item".to_owned(),
+        Target::Same => format!("to a {}", kind.name),
+        Target::Page => "to a page".to_owned(),
+        Target::Raw => "to a raw file".to_owned(),
+        Target::Kind(name) => format!("to a {name}"),
+    }
+}
+
+/// What a section of relations takes, in words.
+fn links_of(kind: &Kind, relations: &Relations) -> String {
+    let number = if relations.list { "links" } else { "one link" };
+    let required = if relations.required { "; required" } else { "" };
+    format!(
+        " ({number} {}{required})",
+        target_of(kind, &relations.target)
+    )
 }
 
 /// Prints each kind.

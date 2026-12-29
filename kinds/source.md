@@ -1,15 +1,15 @@
 ---
-type: source
+type:
 title:
-summary:
-created:
-updated:
-origin:
-author:
-published:
-location:
-file:
-sha256:
-replaced_by:
-body: notes
+description:
+x-kuma-created:
+generated:
+x-kuma-origin:
+sources: []
+x-kuma-published:
+resource:
+x-kuma-sha256:
+status:
+superseded_by:
+x-kuma-body: notes
 ---

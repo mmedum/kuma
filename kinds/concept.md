@@ -1,13 +1,13 @@
 ---
-type: concept
+type:
 title:
-summary:
-aliases: []
-created:
-updated:
-origin:
+description:
+x-kuma-aliases: []
+x-kuma-created:
+generated:
+x-kuma-origin:
 status:
-replaced_by:
+superseded_by:
 ---
 
 ## What it is

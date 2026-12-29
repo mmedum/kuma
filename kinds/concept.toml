@@ -1,6 +1,6 @@
 [stamp]
 default = "concept"
-revision = 3
+revision = 4
 
 [texts]
 what = "One page per topic, which can be a concept, an idea or an answer worth keeping: what is known about it, what follows from it, and what is open. Not a decision; use `decision`. Not one fact about the owner; use `fact`."
@@ -17,7 +17,7 @@ file_name = "short-name"
 [fields.aliases]
 list = true
 
-[fields.replaced_by]
+[fields.superseded_by]
 type = "path"
 target = "same"
 
