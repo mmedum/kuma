@@ -225,7 +225,7 @@ fn page(title: &str, agreed: &[&str], entries: &[&str]) -> String {
         }
     };
     format!(
-        "---\ntype: person\ntitle: {title}\ndescription: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nstatus: stable\nsuperseded_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
+        "---\ntype: person\ntitle: {title}\ndescription: A carpenter.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }}\nx-kuma-origin: owner\nstatus: stable\nsuperseded_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n{}\n## Topics\n\n## Entries\n{}",
         lines(agreed),
         lines(entries)
     )
@@ -632,7 +632,7 @@ fn a_changed_kind_or_never_rule_widens_the_check_of_the_joined_files() {
         "[fields.superseded_by]",
         "[fields.phone]\nrequired = true\n\n[fields.superseded_by]",
     );
-    let with_phone = template.replace("\nsuperseded_by:", "\nphone:\nsuperseded_by:");
+    let with_phone = template.replace("\nsuperseded_by:", "\nx-kuma-phone:\nsuperseded_by:");
     m.save(
         "one",
         &[
@@ -643,7 +643,7 @@ fn a_changed_kind_or_never_rule_widens_the_check_of_the_joined_files() {
     )
     .is(0)
     .prints("people/jane-doe.md:")
-    .prints("`phone`");
+    .prints("`x-kuma-phone`");
     m.joined(&[]);
 
     // Another machine makes the never rules stricter than an unchanged file allows.
@@ -878,7 +878,7 @@ fn a_fact_that_one_side_took_away_and_the_other_moved_stays_and_is_named() {
 fn a_fact_that_each_side_keeps_on_another_page_does_not_go_away() {
     let fact = "- 2030-01-03 | Lives in Oslo. | owner";
     let with = page("John Roe", &[fact], &[]);
-    let touched = |page: String| page.replace("aliases: []", "aliases: [Bee]");
+    let touched = |page: String| page.replace("x-kuma-aliases: []", "x-kuma-aliases: [Bee]");
     let m = Machines::with(&[(JANE, &sheds(&[], &[fact])), (JOHN, &with)]);
     let john = touched(with.clone());
     m.save("two", &[(JANE, &sheds(&[], &[])), (JOHN, &john)], &[])
@@ -1691,7 +1691,7 @@ fn a_move_that_git_cannot_finish_is_undone_at_once() {
 #[test]
 fn a_line_that_names_a_source_that_the_other_machine_deleted_is_pushed_with_a_finding() {
     let bill = "sources/2030-01-02-bill.md";
-    let source = "---\ntype: source\ntitle: Bill\ndescription: A bill.\ncreated: 2030-01-02\nupdated: 2030-01-02\norigin: external\n---\n\nTen euro.\n";
+    let source = "---\ntype: source\ntitle: Bill\ndescription: A bill.\nx-kuma-created: 2030-01-02\ngenerated: { by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }\nx-kuma-origin: external\n---\n\nTen euro.\n";
     let john = page(
         "John Roe",
         &[&format!("- 2030-01-03 | Sent a bill. | [Bill](../{bill})")],
@@ -2652,11 +2652,11 @@ fn what_each_side_forgot_is_gone() {
 fn a_relation_from_one_machine_keeps_the_yes_of_the_other() {
     let fact = |status: &str, verified: &str, relations: &str| {
         format!(
-            "---\ntype: fact\ntitle: Size\ndescription: The size.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\nstatus: {status}\nverified:{verified}\nsuperseded_by:\n---\n\n## Fact\n\nThe shed is 3 by 4 meters.\n\n## Rests on\n\n{relations}"
+            "---\ntype: fact\ntitle: Size\ndescription: The size.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }}\nx-kuma-origin: claude\nstatus: {status}\nverified:{verified}\nsuperseded_by:\n---\n\n## Fact\n\nThe shed is 3 by 4 meters.\n\n## Rests on\n\n{relations}"
         )
     };
     let size = "facts/size.md";
-    let yes = " { by: \"human:owner\", at: 2030-01-10 }";
+    let yes = " { by: \"human:owner\", at: \"2030-01-10T12:00:00Z\" }";
     let link = "- [John Roe](../people/john-roe.md)\n";
     let reason = "- [John Roe](../people/john-roe.md): he measured it\n";
     for (relation, unsettled) in [(link, &[][..]), (reason, &[size][..])] {
@@ -2723,7 +2723,7 @@ const NOTE: &str = "sources/2030-01-10-note.md";
 /// A source with a text of its own.
 fn note(text: &str) -> String {
     format!(
-        "---\ntype: source\ntitle: Note\ndescription: A note.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: owner\nsuperseded_by:\n---\n\n{text}\n"
+        "---\ntype: source\ntitle: Note\ndescription: A note.\nx-kuma-created: 2030-01-10\ngenerated: {{ by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }}\nx-kuma-origin: owner\nsuperseded_by:\n---\n\n{text}\n"
     )
 }
 
@@ -2748,7 +2748,7 @@ fn two_new_history_items_with_one_name_become_one() {
     let first = "history/people-jane-doe-1.md";
     let history = |line: &str| {
         format!(
-            "---\ntype: history\ntitle: Jane Doe, older\ndescription: Older lines.\ncreated: 2030-01-10\nupdated: 2030-01-10\norigin: owner\npage: {JANE}\n---\n\nOlder lines of [Jane Doe](../{JANE}).\n\n## Entries\n\n{line}\n"
+            "---\ntype: history\ntitle: Jane Doe, older\ndescription: Older lines.\nx-kuma-created: 2030-01-10\ngenerated: {{ by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }}\nx-kuma-origin: owner\nx-kuma-page: {JANE}\n---\n\nOlder lines of [Jane Doe](../{JANE}).\n\n## Entries\n\n{line}\n"
         )
     };
     let (new, old) = (
@@ -2936,7 +2936,7 @@ fn a_raw_file_gets_another_name_also_when_its_item_keeps_its_own() {
 
 #[test]
 fn a_link_to_another_item_and_a_raw_text_stay() {
-    let fact = "---\ntype: fact\ntitle: First\ndescription: A fact.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nstatus: stable\nverified: { by: \"human:owner\", at: 2026-12-20 }\nsuperseded_by:\n---\n\nFirst\n";
+    let fact = "---\ntype: fact\ntitle: First\ndescription: A fact.\nx-kuma-created: 2026-12-20\ngenerated: { by: \"agent:claude\", at: \"2030-01-10T12:00:00Z\" }\nx-kuma-origin: owner\nstatus: stable\nverified: { by: \"human:owner\", at: 2026-12-20 }\nsuperseded_by:\n---\n\nFirst\n";
     let m = Machines::with(&[("facts/2030-01-10-note.md", fact)]);
     m.save("two", &[(NOTE, &note("Two."))], &[]).is(0);
     let links = "[![It](../facts/2030-01-10-note.md)][n]\n\n[n]: ../sources/2030-01-10-note.md\n";

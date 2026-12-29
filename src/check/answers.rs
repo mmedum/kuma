@@ -187,6 +187,24 @@ impl Version {
         version
     }
 
+    /// Whether both versions say the same, whatever their status, their times and their links are.
+    pub(crate) fn says_same(&self, other: &Version) -> bool {
+        self.lines == other.lines && self.words.are_same(&other.words)
+    }
+
+    /// Whether both versions state the same facts, whatever their claims, their proposals and the
+    /// dates of their lines are.
+    pub(crate) fn states_same(&self, other: &Version) -> bool {
+        // Each line counts, because the owner can confirm a thing twice in the same words.
+        let facts = |version: &Version| -> Vec<Vec<String>> {
+            let facts = version.lines.iter().filter(|line| line.is_fact());
+            let mut facts: Vec<Vec<String>> = facts.map(|line| line.says().to_vec()).collect();
+            facts.sort_unstable();
+            facts
+        };
+        facts(self) == facts(other) && self.words.are_same(&other.words)
+    }
+
     /// How many proposals wait for the owner: a `status` of `draft`, and each line
     /// with the mark `proposed`.
     pub(crate) fn proposals(&self) -> usize {

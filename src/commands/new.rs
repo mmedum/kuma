@@ -16,11 +16,11 @@ use crate::check;
 use crate::commands::items::items_of;
 use crate::commands::kinds::describe;
 use crate::commands::output::fail;
-use crate::commands::today;
+use crate::commands::{now, today};
 use crate::page::document::{self, RAW_BYTES, RawFile, names};
 use crate::page::files;
 use crate::page::finding::{Finding, Severity};
-use crate::page::front_matter::{self, FrontMatter, VERIFIED, Value};
+use crate::page::front_matter::{self, FrontMatter, GENERATED, SOURCES, VERIFIED, Value};
 use crate::page::kind::{Origin, is_date};
 use crate::page::kinds::{self, FileName, Kind, Kinds, RESOURCE, SET_BY_NEW};
 use crate::page::link;
@@ -49,6 +49,8 @@ pub(crate) struct NewItem<'a> {
     pub file: Option<Handed<'a>>,
     /// Today's date, as YYYY-MM-DD.
     pub today: &'a str,
+    /// The time, for the fields that say when the item was written and confirmed.
+    pub now: &'a str,
 }
 
 /// A file that a source keeps, and how.
@@ -158,7 +160,7 @@ impl From<Unreadable> for NewError {
 
 /// Creates an item of a kind from its template, with a copy of the file that the request names.
 ///
-/// The item starts `stable`, with `verified` today, when the owner supplied it, and `draft`
+/// The item starts `stable`, with `verified` at this time, when the owner supplied it, and `draft`
 /// otherwise; a topic page of Claude starts `stable` too. A path given for a section of relations
 /// becomes a link there. The file name never replaces a file: a taken name gets `-2`, `-3` and so on.
 /// The new item and the copy are checked, and removed again when one breaks a rule.
@@ -180,7 +182,7 @@ pub(crate) fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Create
         ("title".to_owned(), request.title.to_owned()),
         ("description".to_owned(), request.description.to_owned()),
         ("created".to_owned(), request.today.to_owned()),
-        ("updated".to_owned(), request.today.to_owned()),
+        (GENERATED.to_owned(), request.now.to_owned()),
         ("origin".to_owned(), request.origin.to_owned()),
     ];
     if kind.status {
@@ -194,12 +196,13 @@ pub(crate) fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Create
         values.push(("status".to_owned(), status.to_owned()));
     }
     if kind.verified && origin == Origin::Owner {
-        values.push((VERIFIED.to_owned(), request.today.to_owned()));
+        values.push((VERIFIED.to_owned(), request.now.to_owned()));
     }
     let mut relations = Vec::new();
     let mut given = BTreeSet::new();
     for (key, value) in request.fields {
-        if !given.insert(key) {
+        let key = &front_matter::short(key).to_owned();
+        if !given.insert(key.clone()) {
             return Err(NewError::Field(format!(
                 "`{key}` is given twice; write a list as one value, such as `--field '{key}=[a, b]'`"
             )));
@@ -269,12 +272,12 @@ fn handed_over(
             kind.name
         )));
     }
-    let is_given = |(key, value): &(String, String)| key == "location" && !value.trim().is_empty();
+    let is_given = |(key, value): &(String, String)| key == SOURCES && !value.trim().is_empty();
     let raw = match file {
         Handed::File(file) => read_raw(store_dir, file)?,
         Handed::WebPage(_) if !values.iter().any(is_given) => {
             return Err(NewError::Field(
-                "give the address of the page with `--field 'location=https://…'`".to_owned(),
+                "give the address of the page with `--field 'sources=https://…'`".to_owned(),
             ));
         }
         Handed::WebPage(file) => read_web_page(store_dir, file)?,
@@ -467,7 +470,7 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, NewError> {
         .map_err(unread)?;
     if bytes.len() as u64 > RAW_BYTES {
         return Err(NewError::File(format!(
-            "{shown} is over the limit of {RAW_BYTES} bytes; keep its text instead, such as a transcript, and put into `location` where the file is"
+            "{shown} is over the limit of {RAW_BYTES} bytes; keep its text instead, such as a transcript, and put into `sources` where the file is"
         )));
     }
     Ok(bytes)
@@ -568,7 +571,7 @@ fn fill(template: &str, values: &[(String, String)]) -> Result<String, NewError>
         match lines[1..close].iter().position(|existing| {
             existing
                 .split_once(':')
-                .is_some_and(|(name, _)| name == key)
+                .is_some_and(|(name, _)| name == front_matter::written(key))
         }) {
             Some(index) => lines[index + 1] = line,
             None => missing.push(line),
@@ -637,24 +640,31 @@ fn render(key: &str, value: &str) -> Result<String, NewError> {
     if value.contains(['\n', '\r']) {
         return Err(NewError::Field(format!("the value of `{key}` is one line")));
     }
-    if key == VERIFIED {
-        return Ok(format!("{key}: {}", front_matter::confirmed_on(value)));
+    match key {
+        VERIFIED => return Ok(format!("{key}: {}", front_matter::confirmed_at(value))),
+        GENERATED => return Ok(format!("{key}: {}", front_matter::written_at(value))),
+        // An address alone is one source.
+        SOURCES if !value.is_empty() && !value.starts_with('[') => {
+            return render(key, &format!("[{{ resource: \"{value}\" }}]"));
+        }
+        _ => {}
     }
+    let name = front_matter::written(key);
     let reads_back = |line: &str| {
         front_matter::parse(&format!("---\n{line}\n---\n")).is_ok_and(|fm| {
             fm.get(key).is_some_and(|field| match &field.value {
                 Value::Text(text) => text == value,
-                Value::List(_) => value.starts_with('['),
+                Value::List(_) | Value::Maps(_) => value.starts_with('['),
                 Value::Empty => value.is_empty(),
                 Value::Map(_) => false,
             })
         })
     };
-    let plain = format!("{key}: {value}");
+    let plain = format!("{name}: {value}");
     if reads_back(&plain) {
         return Ok(plain);
     }
-    let quoted = format!("{key}: \"{value}\"");
+    let quoted = format!("{name}: \"{value}\"");
     if reads_back(&quoted) {
         return Ok(quoted);
     }
@@ -894,6 +904,10 @@ pub(crate) fn run(
         Ok(today) => today,
         Err(message) => return fail("kuma new", &message),
     };
+    let now = match now() {
+        Ok(now) => now,
+        Err(message) => return fail("kuma new", &message),
+    };
     let store = match location::open(flag, env) {
         Ok(store) => store,
         Err(error) => return fail("kuma new", &error.to_string()),
@@ -907,6 +921,7 @@ pub(crate) fn run(
         name,
         file,
         today: &today,
+        now: &now,
     };
     match new_item(&store, &request) {
         Ok(created) => {

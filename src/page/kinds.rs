@@ -16,7 +16,7 @@ use toml::Spanned;
 use crate::page::body;
 use crate::page::files::RESERVED_NAMES;
 use crate::page::finding::{Finding, Rule, Severity};
-use crate::page::front_matter::{self, VERIFIED, Value};
+use crate::page::front_matter::{self, GENERATED, SOURCES, USAGE_WINDOW, VERIFIED, Value};
 use crate::page::kind::{Origin, Status, is_date};
 
 /// The folder of the kind files, at the store root.
@@ -27,16 +27,22 @@ pub(crate) const COMMON_FIELDS: [&str; 6] = [
     "title",
     "description",
     "created",
-    "updated",
+    GENERATED,
     "origin",
 ];
+/// The fields of the Open Knowledge Format that every item can hold, which no kind declares.
+const OPTIONAL_FIELDS: [&str; 4] = [TAGS, SOURCES, USAGE_WINDOW, STALE_AFTER];
+/// The field with free words that hold for items of any kind.
+pub(crate) const TAGS: &str = "tags";
+/// The field with the time from which an item has to be looked at again.
+pub(crate) const STALE_AFTER: &str = "stale_after";
 /// The fields that `kuma new` fills itself, which its option `--field` may not set.
 pub(crate) const SET_BY_NEW: [&str; 8] = [
     "type",
     "title",
     "description",
     "created",
-    "updated",
+    GENERATED,
     "origin",
     "status",
     VERIFIED,
@@ -48,17 +54,14 @@ pub(crate) const RESOURCE: &str = "resource";
 /// The path fields that the Open Knowledge Format defines. They start with `/`, because another
 /// reader takes a path without one from the folder of the item.
 pub(crate) const ROOTED_PATHS: [&str; 2] = [SUPERSEDED_BY, RESOURCE];
-/// The fields that the Open Knowledge Format gives a form which Kuma does not write.
-const OKF_FIELDS: [&str; 9] = [
+/// The fields of the Open Knowledge Format for an item that a program computes, which Kuma, as it
+/// runs nothing, does not write.
+const COMPUTED_FIELDS: [&str; 5] = [
     "attester",
     "computation",
     "executor",
-    "generated",
     "parameters",
     "runtime",
-    "sources",
-    "stale_after",
-    "usage_window",
 ];
 /// The folders that the store uses itself, which no kind may take.
 const RESERVED_FOLDERS: [&str; 1] = [FOLDER];
@@ -276,6 +279,8 @@ impl Kind {
     /// Whether an item of this kind may hold the field `key`.
     pub(crate) fn allows(&self, key: &str) -> bool {
         COMMON_FIELDS.contains(&key)
+            || OPTIONAL_FIELDS.contains(&key)
+            || front_matter::is_foreign(key)
             // A source that something newer replaces says so.
             || (key == "status" && (self.status || self.is_source()))
             || (key == VERIFIED && self.verified)
@@ -872,12 +877,16 @@ fn read_field(key: &str, field: &RawField) -> (Field, Vec<String>) {
             "the field name `{key}` is lowercase letters, digits and `_`, starting with a letter"
         ));
     }
-    if COMMON_FIELDS.contains(&key) || key == "status" || key == VERIFIED {
+    if COMMON_FIELDS.contains(&key)
+        || OPTIONAL_FIELDS.contains(&key)
+        || key == "status"
+        || key == VERIFIED
+    {
         problems.push(format!(
             "`{key}` is a field that the program defines; a kind does not declare it"
         ));
     }
-    if OKF_FIELDS.contains(&key) {
+    if COMPUTED_FIELDS.contains(&key) {
         problems.push(format!(
             "the Open Knowledge Format gives `{key}` a form of its own; choose another name"
         ));
@@ -1096,9 +1105,12 @@ fn template_findings(kind: &Kind) -> Vec<Finding> {
         if !kind.allows(key) {
             findings.push(at(
                 field.line,
-                format!("the kind `{}` has no field `{key}`", kind.name),
+                format!("the kind `{}` has no field `{}`", kind.name, field.name()),
             ));
             continue;
+        }
+        if let Some(name) = field.right_name() {
+            findings.push(at(field.line, wrong_name(&name)));
         }
         if let Some(problem) = template_value_problem(kind, key, &field.value) {
             findings.push(at(field.line, problem));
@@ -1133,19 +1145,44 @@ fn template_findings(kind: &Kind) -> Vec<Finding> {
     findings
 }
 
+/// What to do about a field whose name in the file is not `name`.
+pub(crate) fn wrong_name(name: &str) -> String {
+    format!(
+        "write this field as `{name}`: a field that the Open Knowledge Format does not define starts with `x-kuma-`"
+    )
+}
+
 /// Why a value that a template fills in would break the check in every item, if it would.
 fn template_value_problem(kind: &Kind, key: &str, value: &Value) -> Option<String> {
     let declared = kind.field(key);
     if key == VERIFIED && *value != Value::Empty {
-        return front_matter::confirmation_date(value).is_none().then(|| {
+        return front_matter::confirmation_time(value).is_none().then(|| {
             format!("the template fills `{key}` with a value that the kind does not allow")
         });
+    }
+    // An empty list is only a place for the values of an item.
+    let is_empty = match value {
+        Value::Empty => true,
+        Value::List(items) => key == SOURCES && items.is_empty(),
+        _ => false,
+    };
+    if [GENERATED, SOURCES, USAGE_WINDOW].contains(&key) && !is_empty {
+        return Some(format!(
+            "the template leaves `{key}` empty, because it says something about one item"
+        ));
+    }
+    if key == STALE_AFTER && matches!(value, Value::List(_)) {
+        return Some(format!("`{key}` holds one date or time, not a list"));
+    }
+    if key == TAGS && matches!(value, Value::Text(_)) {
+        return Some(format!("`{key}` holds a list, such as `[a, b]`"));
     }
     let fits = |text: &str| match key {
         "type" | "title" | "description" => true,
         "status" => Status::parse(text).is_some(),
         "origin" => Origin::parse(text).is_some(),
-        "created" | "updated" => is_date(text),
+        "created" => is_date(text),
+        STALE_AFTER => front_matter::is_time(text),
         _ => declared.is_none_or(|declared| {
             (declared.field_type != FieldType::Date || is_date(text))
                 && (declared.values.is_empty() || declared.values.iter().any(|v| v == text))
@@ -1153,6 +1190,9 @@ fn template_value_problem(kind: &Kind, key: &str, value: &Value) -> Option<Strin
     };
     let mut values = value.texts().iter();
     values.find(|text| !fits(text)).map(|text| {
-        format!("the template fills `{key}` with `{text}`, which the kind does not allow")
+        format!(
+            "the template fills `{}` with `{text}`, which the kind does not allow",
+            front_matter::written(key)
+        )
     })
 }

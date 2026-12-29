@@ -185,14 +185,14 @@ kuma new [OPTIONS] --title <TITLE> --description <DESCRIPTION> --origin <ORIGIN>
 - `--origin <ORIGIN>`: Who supplied it: owner, claude or external.
 - `--field <KEY=VALUE>`: A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`. A section of relations takes paths, as in `rests_on=[facts/size.md, sources/2026-12-20-plan.md]`, and kuma writes a link for each.
 - `--name <NAME>`: The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
-- `--file <PATH>`: A file that a source keeps unchanged. kuma copies it beside the item and fills `resource` and `sha256`. A markdown file is kept as `.txt`.
-- `--web-page <PATH>`: An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`, and does not go together with `--file`.
+- `--file <PATH>`: A file that a source keeps unchanged. kuma copies it beside the item and fills `resource` and `x-kuma-sha256`. A markdown file is kept as `.txt`.
+- `--web-page <PATH>`: An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field sources=<address>`, and does not go together with `--file`.
 
 ```sh
 kuma new person --title "Jane Doe" --description "The carpenter." --origin owner
 kuma new decision --title "Use larch" --description "Larch for the shed." --origin owner --field decided=2026-12-20 --field project=projects/shed.md
 kuma new source --title "Shed plan" --description "The drawing." --origin external --file ~/plan.pdf
-kuma new source --title "Larch" --description "How long it lasts." --origin external --field location=https://example.com/larch --web-page page.html
+kuma new source --title "Larch" --description "How long it lasts." --origin external --field sources=https://example.com/larch --web-page page.html
 ```
 
 ### `kuma check`

@@ -117,9 +117,14 @@ impl Change {
         let (gone, new) = (old - side, side - old);
         let mut moved: BTreeMap<Part, BTreeSet<Part>> = BTreeMap::new();
         for part in &gone {
+            // A link without a reason stands on many pages, and each one is a relation of its own.
+            let stays_here = relation_in(link::folder_of(&part.path), &part.text)
+                .is_some_and(|relation| relation.reason.is_empty());
             // A guess in the words of a fact is not that fact.
             let to = new.iter().filter(|new| {
-                new.says.is_same(&part.says) && !(part.says.is_fact() && new.says.waits)
+                new.says.is_same(&part.says)
+                    && !(part.says.is_fact() && new.says.waits)
+                    && (!stays_here || new.path == part.path)
             });
             let to: BTreeSet<Part> = to.cloned().collect();
             if !to.is_empty() {
@@ -441,8 +446,8 @@ impl Join<'_> {
                 lines[0]
             } else if lines[0] == before {
                 lines[1]
-            } else if let Some(date) = later(lines) {
-                Some(date)
+            } else if let Some(time) = later(lines).filter(|_| is_stamp(&key)) {
+                Some(time)
             } else if let Some(side) = forgetting {
                 lines[side]
             } else if key == "status" && old.is_some_and(is_waiting) {
@@ -692,10 +697,15 @@ fn relation_in(folder: &Path, text: &str) -> Option<Relation> {
     }
 }
 
+/// Whether `kuma` writes the time in this field, so that nobody loses a word when the later one stays.
+fn is_stamp(key: &str) -> bool {
+    [front_matter::GENERATED, front_matter::VERIFIED, "created"].contains(&front_matter::short(key))
+}
+
 /// The line with the later date, when both hold one.
 fn later(lines: [Option<&String>; 2]) -> Option<&String> {
     let [one, two] = [lines[0]?, lines[1]?];
-    let (first, second) = (front_matter::date_in(one)?, front_matter::date_in(two)?);
+    let (first, second) = (front_matter::time_in(one)?, front_matter::time_in(two)?);
     Some(if first >= second { one } else { two })
 }
 

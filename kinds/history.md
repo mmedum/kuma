@@ -2,8 +2,8 @@
 type:
 title:
 description:
-created:
-updated:
-origin:
-page:
+x-kuma-created:
+generated:
+x-kuma-origin:
+x-kuma-page:
 ---

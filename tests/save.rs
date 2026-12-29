@@ -1432,7 +1432,7 @@ fn jane(lines: &[&str], status: &str) -> String {
         format!("{}\n\n", lines.join("\n"))
     };
     format!(
-        "---\ntype: person\ntitle: Jane Doe\ndescription: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nstatus: {status}\nsuperseded_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n\n{agreed}## Topics\n\n## Entries\n"
+        "---\ntype: person\ntitle: Jane Doe\ndescription: A carpenter.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: owner\nstatus: {status}\nsuperseded_by:\n---\n\n## Role\n\n## Context\n\n## How to work with them\n\n## Agreed\n\n{agreed}## Topics\n\n## Entries\n"
     )
 }
 
@@ -1621,7 +1621,7 @@ fn a_status_that_leaves_proposed_needs_an_answer() {
 /// A project page with `lines` under "Commitments".
 fn project(title: &str, lines: &[&str]) -> String {
     format!(
-        "---\ntype: project\ntitle: {title}\ndescription: A project.\naliases: []\ncreated: 2026-12-01\nupdated: 2026-12-20\norigin: owner\nstatus: stable\nstate: active\nsuperseded_by:\n---\n\n## Purpose\n\n## Current state\n\n## Commitments\n\n{}\n\n## People\n\n## Tried and dropped\n\n## Where things live\n\n## Topics\n\n## Entries\n",
+        "---\ntype: project\ntitle: {title}\ndescription: A project.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-01\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: owner\nstatus: stable\nx-kuma-state: active\nsuperseded_by:\n---\n\n## Purpose\n\n## Current state\n\n## Commitments\n\n{}\n\n## People\n\n## Tried and dropped\n\n## Where things live\n\n## Topics\n\n## Entries\n",
         lines.join("\n")
     )
 }
@@ -1744,7 +1744,7 @@ fn a_proposed_commitment_that_moves_leaves_no_other_state_behind() {
 /// A history item of Jane's page with `lines` under "Agreed".
 fn history(lines: &[&str]) -> String {
     format!(
-        "---\ntype: history\ntitle: Jane Doe, older lines\ndescription: Older lines of the page.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\npage: {JANE}\n---\n\nOlder lines of [Jane Doe](../{JANE}).\n\n## Agreed\n\n{}\n",
+        "---\ntype: history\ntitle: Jane Doe, older lines\ndescription: Older lines of the page.\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: owner\nx-kuma-page: {JANE}\n---\n\nOlder lines of [Jane Doe](../{JANE}).\n\n## Agreed\n\n{}\n",
         lines.join("\n")
     )
 }
@@ -1760,7 +1760,9 @@ fn with_topic(fixture: &Fixture) -> String {
 #[test]
 fn a_moved_or_erased_proposal_needs_no_answer() {
     for origin in ["owner", "claude"] {
-        let from = |page: String| page.replace("origin: owner", &format!("origin: {origin}"));
+        let from = |page: String| {
+            page.replace("x-kuma-origin: owner", &format!("x-kuma-origin: {origin}"))
+        };
         let fixture = Fixture::new();
         fixture.write(JANE, &from(jane(&[SHED, TEA], "stable")));
         let yes: Lines = if origin == "claude" {
@@ -1918,7 +1920,8 @@ fn a_fact_takes_a_new_date_freely_and_other_words_with_a_yes() {
     ] {
         let page = |date: &str, text: &str| {
             let line = format!("- {date} | {text} | {source}");
-            jane(&[&line], "stable").replace("origin: owner", &format!("origin: {origin}"))
+            jane(&[&line], "stable")
+                .replace("x-kuma-origin: owner", &format!("x-kuma-origin: {origin}"))
         };
         let fixture = Fixture::new();
         fixture.write(JANE, &page("2026-12-18", "She asks for 10 euro."));
@@ -1968,7 +1971,7 @@ const LARCH: &str = "decisions/2026-12-20-use-larch.md";
 
 /// A decision that the owner stated.
 fn decision() -> String {
-    "---\ntype: decision\ntitle: Use larch\ndescription: The shed gets larch.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nstatus: stable\nverified: { by: \"human:owner\", at: 2026-12-20 }\ndecided: 2026-12-20\nsuperseded_by:\n---\n\n## Decision\n\nLarch for the walls.\n\n## Reason\n\nIt lasts without\ntreatment.\n\n## Options rejected\n\n- Pine: it rots.\n\n## Evidence\n\n## People\n\n## Topics\n".to_owned()
+    "---\ntype: decision\ntitle: Use larch\ndescription: The shed gets larch.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: { by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }\nx-kuma-origin: owner\nstatus: stable\nverified: { by: \"human:owner\", at: 2026-12-20 }\nx-kuma-decided: 2026-12-20\nsuperseded_by:\n---\n\n## Decision\n\nLarch for the walls.\n\n## Reason\n\nIt lasts without\ntreatment.\n\n## Options rejected\n\n- Pine: it rots.\n\n## Evidence\n\n## People\n\n## Topics\n".to_owned()
 }
 
 #[test]
@@ -2009,7 +2012,7 @@ fn the_words_of_a_decision_change_only_with_a_yes() {
             "verified: { by: \"human:owner\", at: 2026-12-19 }",
             false,
         ),
-        ("aliases: []", "aliases: [cladding]", false),
+        ("x-kuma-aliases: []", "x-kuma-aliases: [cladding]", false),
     ] {
         assert!(old.contains(from), "{from}");
         assert_words(LARCH, &old, &old.replace(from, to), needs_yes);
@@ -2442,7 +2445,7 @@ fn a_link_in_the_history_of_a_page_hides_no_relation_that_went_away() {
         let history = format!("history/{stem}-1.md");
         let item = |lines: &str| {
             format!(
-                "---\ntype: history\ntitle: Older lines\ndescription: Older lines.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\npage: {page}\n---\n\nOlder lines of [The page](../{page}).\n\n## Entries\n\n{lines}"
+                "---\ntype: history\ntitle: Older lines\ndescription: Older lines.\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: owner\nx-kuma-page: {page}\n---\n\nOlder lines of [The page](../{page}).\n\n## Entries\n\n{lines}"
             )
         };
         let other = "- 2026-12-02 | Has a van | owner\n";
@@ -2621,7 +2624,7 @@ fn a_page_is_replaced_without_a_yes_only_by_the_item_that_it_names() {
         fixture.write(JANE, &left);
         let touched = fixture
             .read(beside)
-            .replace("aliases: []", "aliases: [Bee]");
+            .replace("x-kuma-aliases: []", "x-kuma-aliases: [Bee]");
         fixture.write(beside, &touched);
         let (code, stdout, stderr) = fixture.save(&[JANE, beside]);
         assert_eq!(code, Some(expected), "{beside}: {stdout}{stderr}");
@@ -2717,7 +2720,8 @@ fn the_same_words_on_another_date_are_another_fact() {
             fixture.write(JANE, &jane(&[&today], "stable"));
             fixture.write(ann, &page_of_ann(&today));
         } else {
-            let touched = jane(&[&new], "stable").replace("aliases: []", "aliases: [Ann Bee]");
+            let touched =
+                jane(&[&new], "stable").replace("x-kuma-aliases: []", "x-kuma-aliases: [Ann Bee]");
             fixture.write(JANE, &touched);
             fs::remove_file(fixture.store().join(ann)).unwrap();
         }
@@ -2806,7 +2810,9 @@ fn a_replacement_that_its_successor_does_not_name_needs_a_yes() {
         .replace("status: stable", "status: deprecated")
         .replace("superseded_by:", &format!("superseded_by: /{oak}"));
     fixture.write(LARCH, &old);
-    let touched = fixture.read(oak).replace("aliases: []", "aliases: [oak]");
+    let touched = fixture
+        .read(oak)
+        .replace("x-kuma-aliases: []", "x-kuma-aliases: [oak]");
     fixture.write(oak, &touched);
     assert_eq!(fixture.save(&[LARCH, oak]).0, Some(1));
     let (code, stdout, stderr) = fixture.save(&[LARCH, oak, "--yes", LARCH]);
@@ -2821,7 +2827,7 @@ fn a_field_that_the_owner_added_to_a_kind_changes_only_with_a_yes() {
     let of = |birthday: &str| {
         jane(&[], "stable").replace(
             "superseded_by:",
-            &format!("birthday: {birthday}\nsuperseded_by:"),
+            &format!("x-kuma-birthday: {birthday}\nsuperseded_by:"),
         )
     };
     for (before, after) in [
@@ -2863,7 +2869,10 @@ fn a_field_that_the_owner_added_to_a_kind_changes_only_with_a_yes() {
         } else {
             fixture.write(JANE, &of(""));
         }
-        fixture.write(ann, &of_ann.replace("aliases: []", "aliases: [Bee]"));
+        fixture.write(
+            ann,
+            &of_ann.replace("x-kuma-aliases: []", "x-kuma-aliases: [Bee]"),
+        );
         let (code, stdout, stderr) = fixture.save(&[JANE, ann]);
         assert_eq!(code, Some(expected), "{deleted}: {stdout}{stderr}");
     }
@@ -2888,7 +2897,7 @@ fn the_plain_text_of_a_page_changes_only_with_a_yes() {
             "## People\n\n- [The core](../hot.md), the carpenter\n",
             true,
         ),
-        ("state: active", "state: ended", true),
+        ("x-kuma-state: active", "x-kuma-state: ended", true),
         (
             "## People\n",
             "## People\n\n- [The core](../hot.md)\n",
@@ -2932,8 +2941,8 @@ const PAY_12: &str = "30185975381f05081fbcacf3991e8c528b837c6529ffe1cf66df32ae48
 #[test]
 fn the_raw_text_of_a_source_stays_as_it_was_added() {
     let path = "sources/2026-12-20-letter.md";
-    let raw = "---\ntype: source\ntitle: Letter\ndescription: A letter.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: external\nauthor:\npublished:\nlocation:\nresource:\nsha256:\nsuperseded_by:\n---\n\nPay 10 euro.\n";
-    let notes = raw.replace("superseded_by:\n", "superseded_by:\nbody: notes\n");
+    let raw = "---\ntype: source\ntitle: Letter\ndescription: A letter.\nx-kuma-created: 2026-12-20\ngenerated: { by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }\nx-kuma-origin: external\nx-kuma-published:\nresource:\nx-kuma-sha256:\nsuperseded_by:\n---\n\nPay 10 euro.\n";
+    let notes = raw.replace("superseded_by:\n", "superseded_by:\nx-kuma-body: notes\n");
     let empty = raw.replace("\nPay 10 euro.\n", "");
     for (before, after, needs_yes) in [
         (raw, raw.replace("10", "12"), true),
@@ -2951,8 +2960,8 @@ fn the_raw_text_of_a_source_stays_as_it_was_added() {
     // The hash stands for the raw file, which must match it.
     let file = "sources/2026-12-20-letter.txt";
     let with_hash = |hash: &str| {
-        let fields = format!("resource: /{file}\nsha256: {hash}\n");
-        notes.replace("resource:\nsha256:\n", &fields)
+        let fields = format!("resource: /{file}\nx-kuma-sha256: {hash}\n");
+        notes.replace("resource:\nx-kuma-sha256:\n", &fields)
     };
     let fixture = Fixture::without_remote();
     fixture.write(file, "Pay 10 euro.\n");
@@ -3188,8 +3197,8 @@ const STATED: &str = ": the change states something as a fact that the owner did
 fn a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
     let bill = "sources/2026-12-20-bill.md";
     let from = |source: &str| format!("- 2026-12-20 | She asks for 10 euro. | {source}");
-    let external = jane(&[], "stable").replace("origin: owner", "origin: external");
-    let inferred = external.replace("origin: external", "origin: claude");
+    let external = jane(&[], "stable").replace("x-kuma-origin: owner", "x-kuma-origin: external");
+    let inferred = external.replace("x-kuma-origin: external", "x-kuma-origin: claude");
     let guess = jane(&[SHED_YES], "stable");
     let mail = jane(&[&from("<https://example.org/m/1>")], "stable");
     let file = jane(&[&from(&format!("[Bill](../{bill})"))], "stable");
@@ -3476,14 +3485,14 @@ fn use_refuses_a_shallow_clone() {
 #[test]
 fn a_heading_of_only_a_link_without_a_text_needs_no_yes() {
     let kind = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = true\nstatus = false\nverified = false\nfile_name = \"short-name\"\n";
-    let fields = "---\ntype: recipe\ntitle: Bread\ndescription: Bread.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\n---\n";
+    let fields = "---\ntype: recipe\ntitle: Bread\ndescription: Bread.\nx-kuma-created: 2026-12-20\ngenerated: { by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }\nx-kuma-origin: owner\n---\n";
     let page = format!("{fields}\n## Steps\n\nHEADING\n\nKnead.\n");
     for heading in ["### [](../hot.md)", "## [](../hot.md)"] {
         let fixture = Fixture::without_remote();
         fixture.write("kinds/recipe.toml", kind);
         fixture.write(
             "kinds/recipe.md",
-            "---\ntype:\ntitle:\ndescription:\ncreated:\nupdated:\norigin:\n---\n",
+            "---\ntype:\ntitle:\ndescription:\nx-kuma-created:\ngenerated:\nx-kuma-origin:\n---\n",
         );
         let path = "recipes/bread.md";
         let without = page.replace("HEADING\n\n", "");
@@ -3524,7 +3533,8 @@ fn a_save_changes_no_file_outside_the_store() {
     let outside = fixture.home.path().join("outside");
     fs::create_dir(&outside).unwrap();
     let target = outside.join("jane-doe.md");
-    let text = "# Outside\n\n\n\nA line.   \n";
+    let item = jane(&[SHED_OWNER], "stable").replace("2026-12-20T12", "2026-12-01T12") + "\n\n\n";
+    let text = item.as_str();
     fs::write(&target, text).unwrap();
 
     fs::remove_file(store.join(JANE)).unwrap();
@@ -3900,7 +3910,7 @@ fn a_markdown_finding_keeps_its_text_unless_its_file_holds_a_secret() {
 /// The page of Jane with these lines under "Role" and under "Earlier".
 fn role(now: &str, earlier: &str) -> String {
     format!(
-        "---\ntype: person\ntitle: Jane Doe\ndescription: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nstatus: stable\nsuperseded_by:\n---\n\n## Role\n\n{now}\n## Context\n\n## Earlier\n\n{earlier}"
+        "---\ntype: person\ntitle: Jane Doe\ndescription: A carpenter.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: owner\nstatus: stable\nsuperseded_by:\n---\n\n## Role\n\n{now}\n## Context\n\n## Earlier\n\n{earlier}"
     )
 }
 
@@ -3983,7 +3993,7 @@ fn a_line_that_is_said_to_be_over_on_a_history_item_needs_a_yes_too() {
         fixture.write(
             history,
             &format!(
-                "---\ntype: history\ntitle: Jane Doe, older entries 1\ndescription: Older lines.\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\npage: {JANE}\n---\n\nOlder lines of [Jane Doe](../{JANE}).\n\n## {heading}\n\n{CARPENTER}"
+                "---\ntype: history\ntitle: Jane Doe, older entries 1\ndescription: Older lines.\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: owner\nx-kuma-page: {JANE}\n---\n\nOlder lines of [Jane Doe](../{JANE}).\n\n## {heading}\n\n{CARPENTER}"
             ),
         );
         let (found, stdout, stderr) = fixture.save(&[JANE, history]);
@@ -4008,8 +4018,7 @@ fn the_words_of_a_page_whose_kind_has_no_status_change_with_a_yes() {
     let fixture = Fixture::without_remote();
     let kind = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = true\nstatus = false\nverified = false\nfile_name = \"short-name\"\n\n[[sections]]\nname = \"Steps\"\nabout = \"How to make it.\"\n";
     fixture.write("kinds/recipe.toml", kind);
-    let template =
-        "---\ntype:\ntitle:\ndescription:\ncreated:\nupdated:\norigin:\n---\n\n## Steps\n";
+    let template = "---\ntype:\ntitle:\ndescription:\nx-kuma-created:\ngenerated:\nx-kuma-origin:\n---\n\n## Steps\n";
     fixture.write("kinds/recipe.md", template);
     let (code, stdout, stderr) = fixture.save(&["kinds/recipe.toml", "kinds/recipe.md"]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
@@ -4046,8 +4055,7 @@ fn an_item_of_a_kind_without_pages_and_status_changes_with_a_yes() {
     let fixture = Fixture::without_remote();
     let kind = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = false\nstatus = false\nverified = false\nfile_name = \"short-name\"\n\n[[sections]]\nname = \"Steps\"\nabout = \"How to make it.\"\n";
     fixture.write("kinds/recipe.toml", kind);
-    let template =
-        "---\ntype:\ntitle:\ndescription:\ncreated:\nupdated:\norigin:\n---\n\n## Steps\n";
+    let template = "---\ntype:\ntitle:\ndescription:\nx-kuma-created:\ngenerated:\nx-kuma-origin:\n---\n\n## Steps\n";
     fixture.write("kinds/recipe.md", template);
     let (code, stdout, stderr) = fixture.save(&["kinds/recipe.toml", "kinds/recipe.md"]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
@@ -4141,7 +4149,7 @@ fn a_save_prints_the_lines_beside_a_new_one() {
 /// A topic page of Claude with this text under "What is known" and these dated lines.
 fn topic(known: &str, lines: &str) -> String {
     format!(
-        "---\ntype: concept\ntitle: Larch\ndescription: Larch as an outdoor wood.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: claude\nstatus: stable\nsuperseded_by:\n---\n\n## What is known\n\n{known}\n\n## What follows from it\n\n{lines}"
+        "---\ntype: concept\ntitle: Larch\ndescription: Larch as an outdoor wood.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: claude\nstatus: stable\nsuperseded_by:\n---\n\n## What is known\n\n{known}\n\n## What follows from it\n\n{lines}"
     )
 }
 
@@ -4199,7 +4207,7 @@ fn a_new_topic_page_needs_a_yes_only_when_it_states_something() {
             false,
         ),
         (
-            topic(known, "").replace("origin: claude", "origin: external"),
+            topic(known, "").replace("x-kuma-origin: claude", "x-kuma-origin: external"),
             false,
         ),
         (plain, false),
@@ -4219,7 +4227,7 @@ fn a_page_loses_no_text_when_its_kind_takes_linked_text() {
     fixture.write(kind, include_str!("data/concept-1.toml"));
     fixture.write(template, include_str!("data/concept-1.md"));
     let old = topic("", "")
-        .replace("origin: claude", "origin: owner")
+        .replace("x-kuma-origin: claude", "x-kuma-origin: owner")
         .replace(
             "## What is known\n",
             "## What it is\n\nThe wood of the owner's boat.\n",
@@ -4911,4 +4919,146 @@ fn a_killed_save_whose_commit_git_removed_stops_no_later_one() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(fixture.committed(), JANE);
     assert_eq!(fixture.status(), "");
+}
+
+/// The day of December 2026 on which a save of these tests runs, as the value of a time.
+fn noon(day: u8) -> String {
+    format!("at: \"2026-12-{day}T12:00:00Z\" }}\n")
+}
+
+fn written(day: u8) -> String {
+    format!("generated: {{ by: \"agent:claude\", {}", noon(day))
+}
+
+fn confirmed(day: u8) -> String {
+    format!("verified: {{ by: \"human:owner\", {}", noon(day))
+}
+
+/// The path of a decision, its text as saved on December 20, and the same decision as a draft.
+fn timed_decision() -> (&'static str, String, String) {
+    let first = decision().replace(
+        "verified: { by: \"human:owner\", at: 2026-12-20 }\n",
+        &confirmed(20),
+    );
+    let draft = first
+        .replace("status: stable", "status: draft")
+        .replace(&confirmed(20), "verified:\n");
+    ("decisions/2026-12-20-use-larch.md", first, draft)
+}
+
+#[test]
+fn a_save_writes_the_time_of_a_change_and_of_a_yes() {
+    let (path, first, draft) = timed_decision();
+    let rejected = first.replace("status: stable", "status: rejected");
+    let oak = first.replace("Larch for the walls.", "Oak for the walls.");
+    let link = first.replace(
+        "## People\n",
+        "## People\n\n- [Jane Doe](../people/jane-doe.md)\n",
+    );
+    let other_time = link.replace(&written(20), &written(28));
+    for (what, before, after, days) in [
+        ("a link comes", &first, &link, (20, 20)),
+        (
+            "a link comes, and Claude writes a time",
+            &first,
+            &other_time,
+            (20, 20),
+        ),
+        ("the words change", &first, &oak, (22, 22)),
+        ("the owner agrees with a proposal", &draft, &first, (20, 22)),
+        ("the owner takes a no back", &rejected, &first, (20, 22)),
+    ] {
+        let fixture = with_jane(&[]);
+        fixture.write(path, before);
+        let (code, stdout, stderr) = fixture.save(&[path]);
+        assert_eq!(code, Some(0), "{what}: {stdout}{stderr}");
+        fixture.write(path, after);
+        let args = ["save", path, "--yes", path];
+        let args = if days.1 == 20 { &args[..2] } else { &args };
+        let (code, stdout, stderr) = fixture.kuma_with(&[("KUMA_TODAY", "2026-12-22")], args);
+        assert_eq!(code, Some(0), "{what}: {stdout}{stderr}");
+        let saved = fixture.read(path);
+        assert!(saved.contains(&written(days.0)), "{what}: {saved}");
+        assert!(saved.contains(&confirmed(days.1)), "{what}: {saved}");
+        assert_eq!(
+            git(&fixture.store(), &["status", "--porcelain"]),
+            "",
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_save_renews_no_confirmation_of_what_the_owner_did_not_state() {
+    let (path, first, draft) = timed_decision();
+    let evidence = |line: &str| first.replace("## Evidence\n", &format!("## Evidence\n\n{line}\n"));
+    let claimed = evidence("- 2026-12-20 | It lasts. | <https://example.com/larch> | claimed");
+    let proposed = evidence("- 2026-12-20 | It lasts. | claude | proposed");
+    let owned = evidence("- 2026-12-20 | It lasts. | owner");
+    let new_day = owned.replace("- 2026-12-20 | It", "- 2026-12-21 | It");
+    let again = owned.replace(
+        "| It lasts. | owner\n",
+        "| It lasts. | owner\n- 2026-12-19 | It lasts. | owner\n",
+    );
+    let by_hand = draft.replace("verified:\n", &confirmed(21));
+    let tagged = first.replace("superseded_by:\n", "superseded_by:\ntags: [wood]\n");
+    for (what, before, after, answer, written_on, confirmed_on) in [
+        ("a claim comes", &first, &claimed, "", 22, Some(20)),
+        ("a proposal comes", &first, &proposed, "", 22, Some(20)),
+        (
+            "a proposal goes",
+            &proposed,
+            &first,
+            "--withdraw",
+            22,
+            Some(20),
+        ),
+        (
+            "a line gets another day",
+            &owned,
+            &new_day,
+            "",
+            22,
+            Some(20),
+        ),
+        ("the owner states more", &first, &owned, "", 22, Some(22)),
+        ("the owner says it again", &owned, &again, "", 22, Some(22)),
+        ("a tag comes", &first, &tagged, "", 20, Some(20)),
+        (
+            "a draft gets a time by hand",
+            &draft,
+            &by_hand,
+            "",
+            20,
+            None,
+        ),
+    ] {
+        let fixture = with_jane(&[]);
+        fixture.write(path, before);
+        let (code, stdout, stderr) = fixture.save(&[path]);
+        assert_eq!(code, Some(0), "{what}: {stdout}{stderr}");
+        fixture.write(path, after);
+        let args = ["save", path, answer, path];
+        let args = if answer.is_empty() { &args[..2] } else { &args };
+        let (code, stdout, stderr) = fixture.kuma_with(&[("KUMA_TODAY", "2026-12-22")], args);
+        assert_eq!(code, Some(0), "{what}: {stdout}{stderr}");
+        let saved = fixture.read(path);
+        let verified = confirmed_on.map_or("verified:\n".to_owned(), confirmed);
+        assert!(saved.contains(&written(written_on)), "{what}: {saved}");
+        assert!(saved.contains(&verified), "{what}: {saved}");
+    }
+}
+
+#[test]
+fn a_page_gets_the_time_of_its_new_words_and_no_confirmation() {
+    let fixture = with_jane(&[]);
+    fixture.write(JANE, &jane(&[SHED], "stable"));
+    let today = [("KUMA_TODAY", "2026-12-22")];
+    let (code, stdout, stderr) = fixture.kuma_with(&today, &["save", JANE]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let saved = fixture.read(JANE);
+    assert!(
+        saved.contains(&written(22)) && !saved.contains("verified"),
+        "{saved}"
+    );
 }

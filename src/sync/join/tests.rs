@@ -1220,13 +1220,13 @@ fn two_links_in_a_section_for_one_are_named() {
 #[test]
 fn a_renamed_source_keeps_every_path_to_it() {
     let source = |what: &str| {
-        format!("---\ntype: source\ntitle: {what}\ndescription: {what}\nbody: notes\n---\n")
+        format!("---\ntype: source\ntitle: {what}\ndescription: {what}\nx-kuma-body: notes\n---\n")
     };
     let (item, item2) = ("sources/2030-01-01-plan.md", "sources/2030-01-01-plan-2.md");
     // A field and links from the root and from the folder, one of them the source of a line.
     let own = "sources/2030-01-02-own.md";
     let newer = format!(
-        "---\ntype: source\ntitle: Own\nstatus: deprecated\nsuperseded_by: /{item}\nbody: notes\n---\n"
+        "---\ntype: source\ntitle: Own\nstatus: deprecated\nsuperseded_by: /{item}\nx-kuma-body: notes\n---\n"
     );
     let page = format!(
         "{}\n## Rests on\n\n- [Plan](/{item}): the size\n",
@@ -1468,7 +1468,7 @@ fn a_list_of_topics_or_of_open_points_is_only_added_to_and_taken_from() {
 fn two_new_sources_under_one_name_both_stay() {
     let source = |what: &str, file: &str| {
         format!(
-            "---\ntype: source\ntitle: {what}\nsummary: {what}\nresource: /{file}\nbody: notes\n---\n"
+            "---\ntype: source\ntitle: {what}\nsummary: {what}\nresource: /{file}\nx-kuma-body: notes\n---\n"
         )
     };
     let (item, raw) = ("sources/2030-01-01-plan.md", "sources/2030-01-01-plan.pdf");
@@ -1728,4 +1728,69 @@ fn no_random_join_breaks_a_rule_without_a_word() {
         }
     }
     assert!((30..270).contains(&named), "{named} joins named something");
+}
+
+#[test]
+fn a_link_that_goes_from_one_page_and_comes_on_another_is_no_move() {
+    let oak = "- [Oak](../concepts/oak.md)";
+    let page = |lines: &[&str]| page_with("stable", "", "Rests on", lines);
+    let topic = erased(&[FORGET]);
+    check(
+        "one side forgets the link of Jane, and the other gives John the same link",
+        &[(JANE, &page(&[oak])), (JOHN, &page(&[]))],
+        &[
+            (JANE, &page(&[])),
+            (JOHN, &page(&[])),
+            ("erased.md", &topic),
+        ],
+        &[(JANE, &page(&[])), (JOHN, &page(&[oak]))],
+        &|jane, john, _| rests_on(jane, "stable", &[]) && rests_on(john, "stable", &[oak]),
+    );
+    check(
+        "each side takes the link from one page and gives it to another",
+        &[(JANE, &page(&[oak])), (JOHN, &page(&[oak]))],
+        &[(JANE, &page(&[])), (JOHN, &page(&[oak]))],
+        &[(JANE, &page(&[oak])), (JOHN, &page(&[]))],
+        &|jane, john, _| rests_on(jane, "stable", &[]) && rests_on(john, "stable", &[]),
+    );
+}
+
+#[test]
+fn the_later_time_of_two_changes_stays() {
+    let page = |time: &str| {
+        let line = format!("generated: {{ by: \"agent:claude\", at: {time} }}\nstatus:");
+        Text::default().to_string().replace("status:", &line)
+    };
+    let [old, noon, evening] = [
+        "2030-01-01",
+        "\"2030-01-08T12:00:00Z\"",
+        "\"2030-01-08T20:00:00Z\"",
+    ]
+    .map(page);
+    check(
+        "two times of one day",
+        &[(JANE, &old)],
+        &[(JANE, &noon)],
+        &[(JANE, &evening)],
+        &|jane, _, waits| jane == evening && waits.is_empty(),
+    );
+}
+
+#[test]
+fn a_day_that_somebody_chose_is_not_lost_without_a_word() {
+    let page = |day: &str| {
+        let line = format!("stale_after: {day}\nstatus:");
+        Text::default().to_string().replace("status:", &line)
+    };
+    let [old, one, two] = ["2030-01-01", "2030-02-01", "2030-03-01"].map(page);
+    check(
+        "each side sets another day",
+        &[(JANE, &old)],
+        &[(JANE, &one)],
+        &[(JANE, &two)],
+        &|jane, _, waits| {
+            (jane == one && waits.contains("2030-03-01"))
+                || (jane == two && waits.contains("2030-02-01"))
+        },
+    );
 }

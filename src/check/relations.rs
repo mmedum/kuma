@@ -166,7 +166,7 @@ pub(crate) fn link_to_page(doc: &Document, index: &Index) -> Vec<Finding> {
     vec![doc.finding(
         line,
         Rule::InvalidRelation,
-        "a history item starts with one line that links to the page in `page`, above the first heading: `Older lines of [Jane Doe](../people/jane-doe.md).`".to_owned(),
+        "a history item starts with one line that links to the page in `x-kuma-page`, above the first heading: `Older lines of [Jane Doe](../people/jane-doe.md).`".to_owned(),
     )]
 }
 

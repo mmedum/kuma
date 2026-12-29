@@ -4,7 +4,7 @@ A save also joins what the owner's other machines saved. When both sides changed
 Settle a line when it comes up, or at a pause:
 
 1. Read the page. When both versions are true beside each other, leave both. When they say the same in other words, or one only adds to the other, show the owner the one line that you would write in their place, and write it after the yes. Linked text of a topic page needs no yes.
-2. When two facts exclude each other, show both to the owner and ask. When a proposal waits again, ask about it once more, and look first whether the page already holds the change that a yes made, such as a new line under "Role" or another `state`. After a no, take that change back too, and move the older line back from "Earlier".
+2. When two facts exclude each other, show both to the owner and ask. When a proposal waits again, ask about it once more, and look first whether the page already holds the change that a yes made, such as a new line under "Role" or another `x-kuma-state`. After a no, take that change back too, and move the older line back from "Earlier".
 3. When the reason says that something was forgotten, look whether the rest of the page still holds it in other words. Show the owner such a line, and take it out after the yes.
 4. When two pages became one, read whether it is about one person or subject. When it is not, move the lines of the second one to a page of its own.
 5. When two sources had one name, read both. When they are the same, keep one and change the links. A relation with a reason needs the owner's yes and `--yes <path>` for that, because the reason is about the file that the link names. When they are not, and the reason names a link that still leads to the other source, point that link to the right one.

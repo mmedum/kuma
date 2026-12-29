@@ -24,6 +24,7 @@ mod list;
 mod new;
 mod output;
 mod save;
+mod stamp;
 mod start;
 mod sync;
 mod version;
@@ -118,6 +119,16 @@ fn today() -> Result<String, String> {
         Ok(value) => Err(format!("KUMA_TODAY is {value:?}, not a date as YYYY-MM-DD")),
         Err(_) => Ok(jiff::ZonedDateTime::now().date().to_string()),
     }
+}
+
+/// The time in UTC, or noon of the day in `KUMA_TODAY` when it is set.
+fn now() -> Result<String, String> {
+    if std::env::var_os("KUMA_TODAY").is_some() {
+        return Ok(format!("{}T12:00:00Z", today()?));
+    }
+    Ok(jiff::Timestamp::now()
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+        .to_string())
 }
 
 /// `path`, read from the store root, as a plain path from there.

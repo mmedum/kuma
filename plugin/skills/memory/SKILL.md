@@ -55,7 +55,7 @@ Save an answer of yours too, without asking, when it brings together two or more
 |---|---|---|
 | A statement: the owner said it | `owner` | nothing |
 | A guess: you inferred it, did it or checked it yourself | `claude`, or what it rests on | `\| proposed` |
-| A claim: an article, a mail or a page says it | a file in `sources/`, a topic page, or an address such as `<https://example.com/page>` | `\| claimed` |
+| A claim: an article, a mail or a page says it | a link to an item in `sources/` or to a topic page, or an address such as `<https://example.com/page>` | `\| claimed` |
 
 "The ladder is in my garage again" states where a ladder is. That Ann gave it back is a guess, and so is a general rule that you draw from single remarks.
 A guess or a claim about a person or a project never changes what is on the page. Add it as a line under "Entries", also when it is about a field, and make the change itself after the yes. A guess about a decision or a fact is a new item.
@@ -75,14 +75,14 @@ A later session has only the page, not this conversation.
 
 1. Search the store for the pages that the new thing matters for, also with other words, and read them. When a page about the person, project or topic exists, add to it.
 2. Otherwise run `kuma new <kind> --title "…" --description "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision, and for each [relation](#relations), such as `--field project=projects/shed.md`. It prints the path and what each section holds. The origin is `owner`, `claude` or `external`, as in the table above. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead.
-3. Edit the file with your edit tool. Leave a section empty when you know nothing for it, and set `updated` to today in an item that you change.
+3. Edit the file with your edit tool. Leave a section empty when you know nothing for it. `kuma save` writes the times in `generated` and `verified`.
 4. Change the other pages that the new thing touches, as [Work it into the pages](#work-it-into-the-pages) says.
 5. Run `kuma save <path> <path>…` with exactly the files that you changed, after the edits succeeded. It sorts dated lines, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.
 
 - A dated line has the form `- YYYY-MM-DD | text | source`.
 - A commitment stands under "Commitments" of a project: `- YYYY-MM-DD | open | what | source`. When it is settled, change `open` to `done YYYY-MM-DD` or `dropped YYYY-MM-DD` and keep the first date. It never ends in `| claimed`, so a promise in a mail is a proposal in the same section: `- YYYY-MM-DD | open | what | <address> | proposed`. A promise that belongs to no project is a line without a state under "Agreed" of the person.
 - "Role", "Context", "How to work with them" and "Current state" hold only what is true, one line per subject. When a new line replaces an old one, move the old one word for word to "Earlier" in the same save, which needs no option, and correct the `description` from the lines without a mark. This holds only for a new line that the owner stated. When `kuma save` prints a line that the new one replaces, move it then, with `--yes <path>`. Something that is over and gets no new line moves with `--yes <path>` too. Add the heading "Earlier" at the end of a page that lacks it.
-- Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. An item as the source of a line is such a link too: `| [Larch article](../sources/2026-12-01-larch.md)`. A path in a field starts with `/`, such as `superseded_by: /decisions/2026-12-01-use-oak.md`. Only the `page` of a history item has no `/`.
+- Link to another item with a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. An item as the source of a line is such a link too: `| [Larch article](../sources/2026-12-01-larch.md)`. A path in a field starts with `/`, such as `superseded_by: /decisions/2026-12-01-use-oak.md`. Only `x-kuma-page` of a history item has no `/`. Add `tags: [a, b]` for words that no title holds, and `stale_after: YYYY-MM-DD` when a text holds until a day.
 - Save no password, key or token. Save where it is kept instead, such as "in the password manager under X". When `kuma save` finds one, take it out. When the owner calls it a false alarm or wants it kept, say first that the git history keeps it for good. Then add the SHA-256 that the finding names to `allowed` in `.kuma.toml`, and save with `--loosen`. When the owner refuses that command, undo every edit that holds it.
 - Ask the owner before you change `hot.md` or a file in `kinds/`. Never rename or move an item, except the history items of joined pages, never edit a raw file in `sources/`, and do not save files that another session left unsaved.
 - A rule for how Claude should work belongs in the owner's `CLAUDE.md`. Suggest it there.
@@ -99,7 +99,7 @@ How two items belong together is knowledge of its own, so write it down whenever
 
 ## Change what the owner stated
 
-The words of a fact change only with the owner's yes: a dated line without a mark, a decision, a fact, a value such as `state`, and the text of a page outside its dated sections and linked text.
+The words of a fact change only with the owner's yes: a dated line without a mark, a decision, a fact, a value such as `x-kuma-state`, and the text of a page outside its dated sections and linked text.
 When the owner states the change in the conversation, that is the yes: save with `--yes <path>`. Otherwise ask first.
 These need no yes: a new date, the state of a commitment, a link without a reason, linked text, the title and the description of a page, and text that only moves. When a refusal says that words went away and they only moved to another file, name that file in the save too.
 
@@ -126,12 +126,12 @@ Ask about a proposal at most once in a session: when the work is about its page,
 
 | Answer | Item with `status: draft` | Line that ends in `\| proposed` | Save with |
 |---|---|---|---|
-| Yes | Set `status: stable`, and where the kind has it `verified: { by: "human:owner", at: <today> }`. | Remove the mark, and make the change that the line proposes. | `--yes <path>` |
+| Yes | Set `status: stable`. | Remove the mark, and make the change that the line proposes. | `--yes <path>` |
 | Yes, with a correction | The same, with the corrected text. | Correct the text, keep the date and the source, remove the mark, and make the change. | `--yes <path>` |
 | No | Set `status: rejected`. | Delete the line. | `--no <path>` |
 
 - An answer goes in the same command as the file: `kuma save facts/shoe-size.md --yes facts/shoe-size.md`. Use `--yes` and `--no` only for an answer that the owner gave, never to get past a refusal.
-- To reword, take back or delete your own open proposal, save with `--withdraw <path>`.
+- To take back or delete your own open proposal, or reword a proposed line, save with `--withdraw <path>`.
 - One save takes one kind of answer per file, and confirms a line in its place. Move it, or change the text or state of a commitment, in a later save.
 - When a yes corrects the date of a decision, make a new item with `--origin owner`, because the date is in the file name. Set the draft to `status: deprecated` with `superseded_by`, and save both with `--withdraw <path of the draft>`.
 - To make a `rejected` or `deprecated` item `stable` again, ask first, and save with `--yes <path>`.

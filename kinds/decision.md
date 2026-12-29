@@ -2,13 +2,13 @@
 type:
 title:
 description:
-aliases: []
-created:
-updated:
+x-kuma-aliases: []
+x-kuma-created:
+generated:
 verified:
-origin:
+x-kuma-origin:
 status:
-decided:
+x-kuma-decided:
 superseded_by:
 ---
 

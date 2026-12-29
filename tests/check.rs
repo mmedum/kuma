@@ -16,14 +16,14 @@ use sha2::{Digest, Sha256};
 const FILES: [(&str, &str); 12] = [
     (
         "people/jane-doe.md",
-        r"---
+        r#"---
 type: person
 title: Jane Doe
 description: A carpenter who builds the garden shed.
-aliases: []
-created: 2026-12-01
-updated: 2026-12-01
-origin: owner
+x-kuma-aliases: []
+x-kuma-created: 2026-12-01
+generated: { by: "agent:claude", at: 2026-12-01 }
+x-kuma-origin: owner
 status: stable
 superseded_by:
 ---
@@ -44,20 +44,20 @@ superseded_by:
 
 <!-- Newest first. -->
 - 2026-12-01 | Page created. | claude
-",
+"#,
     ),
     (
         "projects/garden-shed.md",
-        r"---
+        r#"---
 type: project
 title: Garden shed
 description: Building a larch shed in the garden.
-aliases: []
-created: 2026-12-01
-updated: 2026-12-01
-origin: owner
+x-kuma-aliases: []
+x-kuma-created: 2026-12-01
+generated: { by: "agent:claude", at: 2026-12-01 }
+x-kuma-origin: owner
 status: stable
-state: active
+x-kuma-state: active
 superseded_by:
 ---
 
@@ -80,18 +80,18 @@ A dry place for the tools.
 ## Entries
 
 - 2026-12-01 | Page created. | claude
-",
+"#,
     ),
     (
         "concepts/timber.md",
-        r"---
+        r#"---
 type: concept
 title: Timber
 description: Which woods last outdoors without treatment.
-aliases: [wood]
-created: 2026-12-01
-updated: 2026-12-01
-origin: owner
+x-kuma-aliases: [wood]
+x-kuma-created: 2026-12-01
+generated: { by: "agent:claude", at: 2026-12-01 }
+x-kuma-origin: owner
 status: stable
 superseded_by:
 ---
@@ -112,7 +112,7 @@ Larch and oak last outdoors without treatment, says the
 ## Related
 
 - [Garden shed](../projects/garden-shed.md), which is built of larch
-",
+"#,
     ),
     (
         "decisions/2026-12-01-use-larch.md",
@@ -120,13 +120,13 @@ Larch and oak last outdoors without treatment, says the
 type: decision
 title: Use larch for the shed
 description: The shed is built of untreated larch.
-aliases: []
-created: 2026-12-01
-updated: 2026-12-01
+x-kuma-aliases: []
+x-kuma-created: 2026-12-01
+generated: { by: "agent:claude", at: 2026-12-01 }
 verified: { by: "human:owner", at: 2026-12-01 }
-origin: owner
+x-kuma-origin: owner
 status: stable
-decided: 2026-12-01
+x-kuma-decided: 2026-12-01
 superseded_by:
 ---
 
@@ -157,11 +157,11 @@ Larch lasts outdoors without treatment.
 type: fact
 title: Workshop hours
 description: The owner works in the workshop on Saturday mornings.
-aliases: []
-created: 2026-12-01
-updated: 2026-12-01
+x-kuma-aliases: []
+x-kuma-created: 2026-12-01
+generated: { by: "agent:claude", at: 2026-12-01 }
 verified: { by: "human:owner", at: 2026-12-01 }
-origin: owner
+x-kuma-origin: owner
 status: stable
 superseded_by:
 ---
@@ -181,59 +181,57 @@ The owner stated it on 2026-12-01.
     ),
     (
         "sources/2026-12-01-larch-article.md",
-        r"---
+        r#"---
 type: source
 title: Larch outdoors
 description: An article on larch as an outdoor wood.
-created: 2026-12-01
-updated: 2026-12-01
-origin: owner
-author: A. Writer
-published: 2025-05-14
-location: https://example.com/larch
+x-kuma-created: 2026-12-01
+generated: { by: "agent:claude", at: 2026-12-01 }
+x-kuma-origin: owner
+sources: [{ resource: "https://example.com/larch", author: "human:a-writer" }]
+x-kuma-published: 2025-05-14
 ---
 
 # Larch outdoors
 
 Raw text, kept as it was pasted, with [[odd links]] and - no dates.
-",
+"#,
     ),
     (
         "sources/2026-12-02-shed-plan.md",
-        r"---
+        r#"---
 type: source
 title: Shed plan
 description: The carpenter's drawing of the shed, as a PDF.
-created: 2026-12-02
-updated: 2026-12-02
-origin: external
-author: Jane Doe
-published: 2026-11-30
-location: Mail from Jane Doe
+x-kuma-created: 2026-12-02
+generated: { by: "agent:claude", at: 2026-12-02 }
+x-kuma-origin: external
+sources: [{ resource: "Mail from Jane Doe", author: "human:jane-doe" }]
+x-kuma-published: 2026-11-30
 resource: /sources/2026-12-02-shed-plan.pdf
-sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d0
+x-kuma-sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d0
 ---
 
 The plan shows a shed of 3 by 4 meters.
-",
+"#,
     ),
     ("sources/2026-12-02-shed-plan.pdf", "%PDF-1.4 shed plan\n"),
     (
         "history/people-jane-doe-1.md",
-        r"---
+        r#"---
 type: history
 title: Jane Doe, older entries 1
 description: Entries of Jane Doe's page from November 2026.
-created: 2026-12-01
-updated: 2026-12-01
-origin: owner
-page: people/jane-doe.md
+x-kuma-created: 2026-12-01
+generated: { by: "agent:claude", at: 2026-12-01 }
+x-kuma-origin: owner
+x-kuma-page: people/jane-doe.md
 ---
 
 Older lines of [Jane Doe](../people/jane-doe.md).
 
 - 2026-11-20 | Met at the timber yard. | owner
-",
+"#,
     ),
     (
         "index.md",
@@ -289,14 +287,14 @@ fn fact_text() -> &'static str {
 }
 
 /// An item of the first revision of the kind `concept`.
-const FIRST_CONCEPT: &str = r"---
+const FIRST_CONCEPT: &str = r#"---
 type: concept
 title: Timber
 description: Which woods last outdoors without treatment.
-aliases: [wood]
-created: 2026-12-01
-updated: 2026-12-01
-origin: owner
+x-kuma-aliases: [wood]
+x-kuma-created: 2026-12-01
+generated: { by: "agent:claude", at: 2026-12-01 }
+x-kuma-origin: owner
 status: stable
 superseded_by:
 ---
@@ -316,7 +314,7 @@ Larch and oak last outdoors without treatment.
 ## Entries
 
 - 2026-12-01 | Page created. | claude
-";
+"#;
 
 /// The files of the valid store: `FILES` and the default kinds.
 fn valid_files() -> usize {
@@ -407,8 +405,8 @@ impl Store {
         for line in &mut lines {
             if line.starts_with("resource: ") {
                 *line = format!("resource: /{raw_path}");
-            } else if line.starts_with("sha256: ") {
-                *line = format!("sha256: {}", sha256(bytes));
+            } else if line.starts_with("x-kuma-sha256: ") {
+                *line = format!("x-kuma-sha256: {}", sha256(bytes));
             }
         }
         self.write(PLAN, &(lines.join("\n") + "\n"));
@@ -555,7 +553,11 @@ fn k004_rejects_an_unknown_status() {
 fn k001_rejects_an_unquoted_date_that_does_not_exist() {
     // YAML readers reject the whole field block over such a date.
     let store = Store::valid();
-    store.edit(FACT, "created: 2026-12-01", "created: 2026-02-30");
+    store.edit(
+        FACT,
+        "x-kuma-created: 2026-12-01",
+        "x-kuma-created: 2026-02-30",
+    );
     let report = store.check();
     assert_findings(&report, &[("facts/workshop-hours.md", 6, "K001")]);
     assert!(
@@ -568,7 +570,7 @@ fn k001_rejects_an_unquoted_date_that_does_not_exist() {
 #[test]
 fn k004_rejects_an_unknown_project_state() {
     let store = Store::valid();
-    store.edit(PROJECT, "state: active", "state: busy");
+    store.edit(PROJECT, "x-kuma-state: active", "x-kuma-state: busy");
     assert_findings(&store.check(), &[("projects/garden-shed.md", 10, "K004")]);
 }
 
@@ -684,7 +686,7 @@ fn k009_takes_the_mark_claimed_only_with_a_source_that_claims() {
     let line = "- 2026-12-01 | She builds the shed in March. | owner";
     for (source, valid) in [
         (LARCH_LINK, true),
-        (PLAN_PDF, true),
+        (PLAN_PDF, false),
         ("[Timber](../concepts/timber.md)", true),
         ("<https://example.com/a>", true),
         ("owner", false),
@@ -758,7 +760,7 @@ fn k010_rejects_a_secret_even_in_a_source() {
     store.append(SOURCE, &format!("The key was {key}.\n"));
     assert_findings(
         &store.check(),
-        &[("sources/2026-12-01-larch-article.md", 16, "K010")],
+        &[("sources/2026-12-01-larch-article.md", 15, "K010")],
     );
 }
 
@@ -797,7 +799,11 @@ fn k013_accepts_a_core_of_200_lines_and_rejects_201() {
 #[test]
 fn k014_rejects_a_field_that_the_kind_does_not_have() {
     let store = Store::valid();
-    store.edit(FACT, "superseded_by:\n", "superseded_by:\ntags: [a]\n");
+    store.edit(
+        FACT,
+        "superseded_by:\n",
+        "superseded_by:\nx-kuma-color: a\n",
+    );
     assert_findings(&store.check(), &[("facts/workshop-hours.md", 12, "K014")]);
 }
 
@@ -866,7 +872,7 @@ fn k015_rejects_a_raw_file_that_changed_after_it_was_added() {
     store.write_bytes(PLAN_PDF, b"%PDF-1.4 shed plan, edited\n");
     let line = store.line_of(
         PLAN,
-        &format!("sha256: {}", sha256(b"%PDF-1.4 shed plan\n")),
+        &format!("x-kuma-sha256: {}", sha256(b"%PDF-1.4 shed plan\n")),
     );
     assert_findings(
         &store.check(),
@@ -928,9 +934,9 @@ fn k015_accepts_a_raw_file_at_the_size_limit_and_rejects_one_byte_more() {
 #[test]
 fn k003_requires_sha256_when_file_is_set() {
     let store = Store::valid();
-    let old = format!("sha256: {}", sha256(b"%PDF-1.4 shed plan\n"));
+    let old = format!("x-kuma-sha256: {}", sha256(b"%PDF-1.4 shed plan\n"));
     let line = store.line_of(PLAN, &old);
-    store.edit(PLAN, &old, "sha256:");
+    store.edit(PLAN, &old, "x-kuma-sha256:");
     assert_findings(
         &store.check(),
         &[("sources/2026-12-02-shed-plan.md", line, "K003")],
@@ -940,9 +946,13 @@ fn k003_requires_sha256_when_file_is_set() {
 #[test]
 fn k004_rejects_a_sha256_that_is_not_64_hexadecimal_digits() {
     let store = Store::valid();
-    let old = format!("sha256: {}", sha256(b"%PDF-1.4 shed plan\n"));
+    let old = format!("x-kuma-sha256: {}", sha256(b"%PDF-1.4 shed plan\n"));
     let line = store.line_of(PLAN, &old);
-    store.edit(PLAN, &old, &old.to_uppercase().replace("SHA256", "sha256"));
+    store.edit(
+        PLAN,
+        &old,
+        &old.to_uppercase().replace("X-KUMA-SHA256", "x-kuma-sha256"),
+    );
     assert_findings(
         &store.check(),
         &[("sources/2026-12-02-shed-plan.md", line, "K004")],
@@ -1109,11 +1119,11 @@ fn k006_rejects_a_path_to_a_file_of_the_wrong_kind() {
 #[test]
 fn k006_rejects_a_history_page_that_is_not_a_page() {
     let store = Store::valid();
-    let line = store.line_of(HISTORY, "page: people/jane-doe.md");
+    let line = store.line_of(HISTORY, "x-kuma-page: people/jane-doe.md");
     store.edit(
         HISTORY,
-        "page: people/jane-doe.md",
-        "page: facts/workshop-hours.md",
+        "x-kuma-page: people/jane-doe.md",
+        "x-kuma-page: facts/workshop-hours.md",
     );
     store.edit(
         HISTORY,
@@ -1359,11 +1369,11 @@ fn k007_skips_double_brackets_in_code() {
 #[test]
 fn k003_requires_the_fields_of_each_kind() {
     let cases = [
-        (DECISION, "decided: 2026-12-01"),
-        (HISTORY, "page: people/jane-doe.md"),
-        (PROJECT, "state: active"),
+        (DECISION, "x-kuma-decided: 2026-12-01"),
+        (HISTORY, "x-kuma-page: people/jane-doe.md"),
+        (PROJECT, "x-kuma-state: active"),
         ("erased.md", "title: Erased"),
-        (SOURCE, "origin: owner"),
+        (SOURCE, "x-kuma-origin: owner"),
     ];
     for (path, line_text) in cases {
         let store = Store::valid();
@@ -1386,15 +1396,23 @@ fn k003_counts_a_quoted_empty_value_as_missing() {
 #[test]
 fn k004_rejects_unknown_values_and_dates_that_do_not_exist() {
     let cases = [
-        (FACT, "origin: owner", "origin: friend"),
+        (FACT, "x-kuma-origin: owner", "x-kuma-origin: friend"),
         (FACT, "type: fact", "type: thing"),
         (
             FACT,
             "verified: { by: \"human:owner\", at: 2026-12-01 }",
             "verified: \"2026-12-32\"",
         ),
-        (FACT, "updated: 2026-12-01", "updated: \"2026-13-01\""),
-        (DECISION, "decided: 2026-12-01", "decided: \"2026-02-29\""),
+        (
+            FACT,
+            "generated: { by: \"agent:claude\", at: 2026-12-01 }",
+            "generated: { by: \"agent:claude\", at: \"2026-13-01\" }",
+        ),
+        (
+            DECISION,
+            "x-kuma-decided: 2026-12-01",
+            "x-kuma-decided: \"2026-02-29\"",
+        ),
     ];
     for (path, old, new) in cases {
         let store = Store::valid();
@@ -1590,8 +1608,8 @@ fn a_kind_that_the_check_can_read_shows_no_secret_in_its_findings() {
     let token = fake_token();
     store.edit(
         "kinds/person.md",
-        "\norigin:\n",
-        &format!("\norigin: {token}\n"),
+        "\nx-kuma-origin:\n",
+        &format!("\nx-kuma-origin: {token}\n"),
     );
     let report = store.check_only(&["hot.md"]);
     let shown: Vec<String> = report.findings.iter().map(ToString::to_string).collect();
@@ -1607,9 +1625,13 @@ fn a_finding_of_an_item_shows_no_secret_of_its_kind_file() {
         "kinds/fact.toml",
         &format!("\n[fields.color]\nvalues = [\"{token}\", \"blue\"]\n"),
     );
-    store.edit(FACT, "superseded_by:\n", "superseded_by:\ncolor: red\n");
+    store.edit(
+        FACT,
+        "superseded_by:\n",
+        "superseded_by:\nx-kuma-color: red\n",
+    );
     let report = store.check_only(&[FACT]);
-    let line = store.line_of(FACT, "color: red");
+    let line = store.line_of(FACT, "x-kuma-color: red");
     assert_findings(&report, &[(FACT, line, "K004")]);
     assert_eq!(
         report.findings[0].message,
@@ -1647,7 +1669,11 @@ fn a_finding_shows_no_secret_that_a_kind_file_holds_in_a_coded_form() {
         "kinds/fact.toml",
         &format!("\n[fields.color]\nvalues = [\"{key}\", \"blue\"]\n"),
     );
-    store.edit(FACT, "superseded_by:\n", "superseded_by:\ncolor: red\n");
+    store.edit(
+        FACT,
+        "superseded_by:\n",
+        "superseded_by:\nx-kuma-color: red\n",
+    );
     // A message is no file, so only the kind file gives a finding for the secret.
     let secrets = store.check().findings;
     let secrets: Vec<_> = secrets.iter().filter(|f| f.rule.code() == "K010").collect();
@@ -1677,15 +1703,17 @@ fn a_finding_shows_a_value_of_a_kind_that_is_no_secret() {
         store.edit(
             FACT,
             "superseded_by:\n",
-            "superseded_by:\ncolor: red\nsizes: [large]\n",
+            "superseded_by:\nx-kuma-color: red\nx-kuma-sizes: [large]\n",
         );
         let report = store.check();
         let messages: Vec<&str> = report.findings.iter().map(|f| f.message.as_str()).collect();
         assert_eq!(
             messages,
             [
-                format!("the value of `color` is not allowed; use `{value}`, `blue`"),
-                format!("the list item `large` in `sizes` is not allowed; use `{value}`, `small`"),
+                format!("the value of `x-kuma-color` is not allowed; use `{value}`, `blue`"),
+                format!(
+                    "the list item `large` in `x-kuma-sizes` is not allowed; use `{value}`, `small`"
+                ),
             ]
         );
     }
@@ -1775,8 +1803,8 @@ fn k006_rejects_a_path_that_is_not_written_plainly() {
         ),
         (
             HISTORY,
-            "page: people/jane-doe.md",
-            "page: people/jane-doe.md/",
+            "x-kuma-page: people/jane-doe.md",
+            "x-kuma-page: people/jane-doe.md/",
         ),
     ];
     for (path, old, new) in cases {
@@ -1791,13 +1819,17 @@ fn k006_rejects_a_path_that_is_not_written_plainly() {
 #[test]
 fn k004_rejects_a_list_in_a_one_value_field_and_one_value_in_a_list_field() {
     let cases = [
-        (DECISION, "decided: 2026-12-01", "decided: [2026-12-01]"),
+        (
+            DECISION,
+            "x-kuma-decided: 2026-12-01",
+            "x-kuma-decided: [2026-12-01]",
+        ),
         (
             FACT,
             "superseded_by:",
             "superseded_by: [/facts/workshop-hours.md]",
         ),
-        (FACT, "aliases: []", "aliases: hours"),
+        (FACT, "x-kuma-aliases: []", "x-kuma-aliases: hours"),
     ];
     for (path, old, new) in cases {
         let store = Store::valid();
@@ -1811,8 +1843,8 @@ fn k004_rejects_a_list_in_a_one_value_field_and_one_value_in_a_list_field() {
 #[test]
 fn k004_rejects_a_history_origin_that_differs_from_its_page() {
     let store = Store::valid();
-    let line = store.line_of(HISTORY, "origin: owner");
-    store.edit(HISTORY, "origin: owner", "origin: claude");
+    let line = store.line_of(HISTORY, "x-kuma-origin: owner");
+    store.edit(HISTORY, "x-kuma-origin: owner", "x-kuma-origin: claude");
     assert_findings(
         &store.check(),
         &[("history/people-jane-doe-1.md", line, "K004")],
@@ -1825,10 +1857,10 @@ fn k004_rejects_sha256_without_file() {
     let sha = sha256(b"x");
     store.edit(
         SOURCE,
-        "location: https://example.com/larch",
-        &format!("location: https://example.com/larch\nsha256: {sha}"),
+        "x-kuma-published: 2025-05-14\n",
+        &format!("x-kuma-published: 2025-05-14\nx-kuma-sha256: {sha}\n"),
     );
-    let line = store.line_of(SOURCE, &format!("sha256: {sha}"));
+    let line = store.line_of(SOURCE, &format!("x-kuma-sha256: {sha}"));
     assert_findings(
         &store.check(),
         &[("sources/2026-12-01-larch-article.md", line, "K004")],
@@ -1864,7 +1896,10 @@ fn k015_rejects_a_changed_raw_file_at_the_size_limit() {
     let size = usize::try_from(RAW_BYTES).unwrap();
     store.replace_plan(PLAN_PDF, &vec![b'a'; size]);
     store.write_bytes(PLAN_PDF, &vec![b'b'; size]);
-    let line = store.line_of(PLAN, &format!("sha256: {}", sha256(&vec![b'a'; size])));
+    let line = store.line_of(
+        PLAN,
+        &format!("x-kuma-sha256: {}", sha256(&vec![b'a'; size])),
+    );
     assert_findings(
         &store.check(),
         &[("sources/2026-12-02-shed-plan.md", line, "K015")],
@@ -1953,17 +1988,21 @@ fn k014_rejects_the_fields_of_other_kinds() {
         (SOURCE, "rests_on: []"),
         (HISTORY, "status: stable"),
         (HISTORY, "verified: { by: \"human:owner\", at: 2026-12-01 }"),
-        (PROJECT, "decided: 2026-12-01"),
-        (PERSON, "state: active"),
+        (PROJECT, "x-kuma-decided: 2026-12-01"),
+        (PERSON, "x-kuma-state: active"),
         (PERSON, "project: projects/garden-shed.md"),
         (CONCEPT, "replaces: concepts/timber.md"),
-        (FACT, "decided: 2026-12-01"),
-        (FACT, "page: people/jane-doe.md"),
+        (FACT, "x-kuma-decided: 2026-12-01"),
+        (FACT, "x-kuma-page: people/jane-doe.md"),
         (DECISION, "resource: /sources/2026-12-02-shed-plan.pdf"),
     ];
     for (path, extra) in cases {
         let store = Store::with_first_concept();
-        store.edit(path, "origin: ", &format!("{extra}\norigin: "));
+        store.edit(
+            path,
+            "x-kuma-origin: ",
+            &format!("{extra}\nx-kuma-origin: "),
+        );
         let line = store.line_of(path, extra);
         let full = path.to_string();
         assert_findings(&store.check(), &[(full.as_str(), line, "K014")]);
@@ -2022,8 +2061,8 @@ fn k014_rejects_verified_on_a_page_and_a_current_page_needs_none() {
     assert_findings(&store.check(), &[]);
     store.edit(
         PERSON,
-        "origin: owner\n",
-        "verified: { by: \"human:owner\", at: 2026-12-01 }\norigin: owner\n",
+        "x-kuma-origin: owner\n",
+        "verified: { by: \"human:owner\", at: 2026-12-01 }\nx-kuma-origin: owner\n",
     );
     assert_findings(&store.check(), &[("people/jane-doe.md", 8, "K014")]);
 }
@@ -2034,7 +2073,7 @@ fn a_field_added_to_a_kind_is_allowed_and_a_required_one_is_enforced() {
     store.edit(
         PERSON,
         "superseded_by:\n",
-        "superseded_by:\nphone: 555 0100\n",
+        "superseded_by:\nx-kuma-phone: 555 0100\n",
     );
     assert_findings(&store.check(), &[("people/jane-doe.md", 11, "K014")]);
     store.append(PERSON_KIND, "\n[fields.phone]\n");
@@ -2044,14 +2083,14 @@ fn a_field_added_to_a_kind_is_allowed_and_a_required_one_is_enforced() {
         "[fields.phone]\n",
         "[fields.phone]\nrequired = true\n",
     );
-    store.edit(PERSON, "phone: 555 0100\n", "phone:\n");
+    store.edit(PERSON, "x-kuma-phone: 555 0100\n", "x-kuma-phone:\n");
     assert_findings(&store.check(), &[("people/jane-doe.md", 11, "K003")]);
 }
 
 #[test]
 fn a_kind_made_in_the_store_checks_its_items() {
     let store = Store::valid();
-    let recipe = "---\ntype: recipe\ntitle: Bread\ndescription: A plain loaf.\ncreated: 2026-12-01\nupdated: 2026-12-01\norigin: owner\n---\n\n## Steps\n\nMix and bake.\n";
+    let recipe = "---\ntype: recipe\ntitle: Bread\ndescription: A plain loaf.\nx-kuma-created: 2026-12-01\ngenerated: { by: \"agent:claude\", at: 2026-12-01 }\nx-kuma-origin: owner\n---\n\n## Steps\n\nMix and bake.\n";
     store.write("recipes/bread.md", recipe);
     assert_findings(&store.check(), &[("recipes/bread.md", 1, "K018")]);
     store.write(
@@ -2060,13 +2099,13 @@ fn a_kind_made_in_the_store_checks_its_items() {
     );
     store.write(
         "kinds/recipe.md",
-        "---\ntype:\ntitle:\ndescription:\ncreated:\nupdated:\norigin:\n---\n\n## Steps\n",
+        "---\ntype:\ntitle:\ndescription:\nx-kuma-created:\ngenerated:\nx-kuma-origin:\n---\n\n## Steps\n",
     );
     assert_findings(&store.check(), &[]);
     store.edit(
         "recipes/bread.md",
-        "origin: owner\n",
-        "origin: owner\nstatus: stable\n",
+        "x-kuma-origin: owner\n",
+        "x-kuma-origin: owner\nstatus: stable\n",
     );
     assert_findings(&store.check(), &[("recipes/bread.md", 8, "K014")]);
 }
@@ -2258,7 +2297,11 @@ fn k019_keeps_the_fixed_form_of_history_and_source() {
     );
     let store = Store::valid();
     store.append("kinds/source.toml", "\n[fields.publisher]\n");
-    store.edit("kinds/source.md", "location:\n", "location:\npublisher:\n");
+    store.edit(
+        "kinds/source.md",
+        "status:\n",
+        "x-kuma-publisher:\nstatus:\n",
+    );
     assert_findings(&store.check(), &[]);
 }
 
@@ -2359,13 +2402,17 @@ fn a_required_list_field_with_items_passes_and_its_values_are_checked() {
     let store = Store::valid();
     store.append(
         "kinds/fact.toml",
-        "\n[fields.tags]\nlist = true\nrequired = true\nvalues = [\"wood\", \"tools\"]\n",
+        "\n[fields.woods]\nlist = true\nrequired = true\nvalues = [\"wood\", \"tools\"]\n",
     );
-    store.edit(FACT, "superseded_by:\n", "superseded_by:\ntags: [wood]\n");
+    store.edit(
+        FACT,
+        "superseded_by:\n",
+        "superseded_by:\nx-kuma-woods: [wood]\n",
+    );
     assert_findings(&store.check_only(&[FACT]), &[]);
-    store.edit(FACT, "tags: [wood]", "tags: [wood, food]");
+    store.edit(FACT, "x-kuma-woods: [wood]", "x-kuma-woods: [wood, food]");
     assert_findings(&store.check_only(&[FACT]), &[(FACT, 12, "K004")]);
-    store.edit(FACT, "tags: [wood, food]", "tags: []");
+    store.edit(FACT, "x-kuma-woods: [wood, food]", "x-kuma-woods: []");
     assert_findings(&store.check_only(&[FACT]), &[(FACT, 12, "K003")]);
 }
 
@@ -2384,11 +2431,29 @@ fn k020_rejects_a_template_whose_items_would_break_a_rule() {
     store.edit(PERSON_TEMPLATE, "## Role\n", "# Person\n\n## Role\n");
     assert_findings(&store.check(), &[(PERSON_TEMPLATE, 13, "K020")]);
     let store = Store::valid();
-    store.edit("kinds/project.md", "state: active", "state: busy");
+    store.edit(
+        "kinds/project.md",
+        "x-kuma-state: active",
+        "x-kuma-state: busy",
+    );
     assert_findings(&store.check(), &[("kinds/project.md", 10, "K020")]);
     let store = Store::valid();
     store.edit(PERSON_TEMPLATE, "status:", "status: done");
     assert_findings(&store.check(), &[(PERSON_TEMPLATE, 9, "K020")]);
+    for (field, is_wrong) in [
+        ("tags: [work]", false),
+        ("tags: work", true),
+        ("sources: []", false),
+        ("sources: [{ title: Larch }]", true),
+        ("usage_window: { from: 2026-11-01 }", true),
+        ("usage_window: []", true),
+        ("stale_after: []", true),
+    ] {
+        let store = Store::valid();
+        store.edit(PERSON_TEMPLATE, "\nstatus:", &format!("\n{field}\nstatus:"));
+        let found = [(PERSON_TEMPLATE, 9, "K020")];
+        assert_findings(&store.check(), if is_wrong { &found } else { &[] });
+    }
 }
 
 #[test]
@@ -2418,8 +2483,7 @@ fn checking_a_kind_file_reports_the_items_that_it_leaves_without_a_kind() {
 
 /// A valid kind made in the store, which the cases below break one key at a time.
 const RECIPE: &str = "[texts]\nwhat = \"One recipe.\"\nwhen = \"The owner cooks.\"\nname = \"short-name\"\n\n[kind]\nfolder = \"recipes\"\npage = false\nstatus = false\nverified = false\nfile_name = \"short-name\"\n\n[fields.serves]\n\n[[sections]]\nname = \"Steps\"\nabout = \"How to make it.\"\n";
-const RECIPE_TEMPLATE: &str =
-    "---\ntype:\ntitle:\ndescription:\ncreated:\nupdated:\norigin:\nserves:\n---\n\n## Steps\n";
+const RECIPE_TEMPLATE: &str = "---\ntype:\ntitle:\ndescription:\nx-kuma-created:\ngenerated:\nx-kuma-origin:\nx-kuma-serves:\n---\n\n## Steps\n";
 
 #[test]
 fn k019_rejects_each_broken_key_of_a_kind() {
@@ -2540,10 +2604,10 @@ fn k004_rejects_a_sha256_of_65_digits() {
     let store = Store::valid();
     store.edit(
         PLAN,
-        "sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d0",
-        "sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d00",
+        "x-kuma-sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d0",
+        "x-kuma-sha256: 65a6b129a3baef7109998df0257b606d8802969681219c4eba4685ba0144b9d00",
     );
-    assert_findings(&store.check(), &[(PLAN, 12, "K004")]);
+    assert_findings(&store.check(), &[(PLAN, 11, "K004")]);
 }
 
 #[test]
@@ -2613,7 +2677,6 @@ fn k025_rejects_a_source_that_the_store_does_not_hold() {
     let agreed = Store::valid().line_of(PERSON, line);
     for (source, found) in [
         (LARCH_LINK, false),
-        (PLAN_PDF, false),
         ("kinds/person.md", false),
         (".notes.txt", false),
         ("<https://example.com/a.md>", false),
@@ -3363,7 +3426,11 @@ fn betterleaks_reads_no_variable_from_kuma() {
 /// A valid store whose shed plan holds notes, with these lines at the end.
 fn with_notes(lines: &str) -> Store {
     let store = Store::valid();
-    store.edit(PLAN, "\n---\n\nThe plan", "\nbody: notes\n---\n\nThe plan");
+    store.edit(
+        PLAN,
+        "\n---\n\nThe plan",
+        "\nx-kuma-body: notes\n---\n\nThe plan",
+    );
     store.append(PLAN, lines);
     store
 }
@@ -3394,7 +3461,7 @@ fn k027_rejects_a_link_in_notes_to_a_file_that_the_store_does_not_hold() {
     }
     // The raw text of a source is not Claude's writing.
     store.append(PLAN, "\n[John](../people/john-doe.md)\n");
-    store.edit(PLAN, "body: notes\n", "");
+    store.edit(PLAN, "x-kuma-body: notes\n", "");
     assert_findings(&store.check(), &[]);
 }
 
@@ -3450,7 +3517,7 @@ fn notes_in_a_source_follow_the_rules_of_a_page() {
         assert_findings(&report, &[(PLAN, line, code)]);
         assert_eq!(report.findings[0].severity, Severity::Error, "{text:?}");
         // YAML reads the same value with quote marks.
-        store.edit(PLAN, "body: notes", "body: \"notes\"");
+        store.edit(PLAN, "x-kuma-body: notes", "x-kuma-body: \"notes\"");
         assert_eq!(store.check().findings, report.findings, "{text:?}");
     }
 }
@@ -3459,7 +3526,7 @@ fn notes_in_a_source_follow_the_rules_of_a_page() {
 fn only_the_field_of_a_source_makes_its_body_notes() {
     // The line stands in the raw text, not in the fields.
     let store = Store::valid();
-    store.append(PLAN, "body: notes\nA\u{200B}\u{200B}\u{200B}B\n");
+    store.append(PLAN, "x-kuma-body: notes\nA\u{200B}\u{200B}\u{200B}B\n");
     let line = store.line_of(PLAN, "A\u{200B}\u{200B}\u{200B}B");
     let report = store.check();
     assert_findings(&report, &[(PLAN, line, "K026")]);
@@ -3472,7 +3539,7 @@ fn only_the_field_of_a_source_makes_its_body_notes() {
         "kinds/person.toml",
         &format!("{kind}\n[fields.body]\nvalues = [\"notes\"]\n"),
     );
-    store.edit(PERSON, "\n---\n", "\nbody: notes\n---\n");
+    store.edit(PERSON, "\n---\n", "\nx-kuma-body: notes\n---\n");
     store.append(PERSON, "\n[John](john-doe.md)\n");
     assert!(
         store
@@ -3701,7 +3768,11 @@ fn k029_accepts_a_smaller_heading_and_a_kind_without_sections() {
         let store = Store::valid();
         store.edit(path, old, new);
         if path == PLAN {
-            store.edit(PLAN, "author: Jane Doe", "author: Jane Doe\nbody: notes");
+            store.edit(
+                PLAN,
+                "x-kuma-published:",
+                "x-kuma-body: notes\nx-kuma-published:",
+            );
         }
         assert_findings(&store.check(), &[]);
     }
@@ -3753,13 +3824,13 @@ fn k030_rejects_a_replacement_that_contradicts_itself() {
         ),
         (
             SOURCE,
-            "origin: owner",
-            "origin: owner\nsuperseded_by: /sources/2026-12-02-shed-plan.md",
+            "x-kuma-origin: owner",
+            "x-kuma-origin: owner\nsuperseded_by: /sources/2026-12-02-shed-plan.md",
         ),
         (
             SOURCE,
-            "origin: owner",
-            "origin: owner\nstatus: deprecated\nsuperseded_by: /sources/2026-12-01-larch-article.md",
+            "x-kuma-origin: owner",
+            "x-kuma-origin: owner\nstatus: deprecated\nsuperseded_by: /sources/2026-12-01-larch-article.md",
         ),
     ] {
         let store = Store::valid();
@@ -3785,7 +3856,11 @@ fn k030_wants_the_status_deprecated_beside_a_later_version() {
     // The template of a source writes the field without a value.
     let store = Store::valid();
     let newer = format!("superseded_by: /{SOURCE}");
-    store.edit(PLAN, "\norigin: ", &format!("\nstatus:\n{newer}\norigin: "));
+    store.edit(
+        PLAN,
+        "\nx-kuma-origin: ",
+        &format!("\nstatus:\n{newer}\nx-kuma-origin: "),
+    );
     let line = store.line_of(PLAN, &newer);
     assert_findings(&store.check(), &[(PLAN, line, "K030")]);
     store.edit(PLAN, "status:\n", "status: deprecated\n");
@@ -3801,12 +3876,15 @@ fn k030_wants_the_status_deprecated_beside_a_later_version() {
     );
     store.write(
         "kinds/recipe.md",
-        "---\ntype:\ntitle:\ndescription:\ncreated:\nupdated:\norigin:\n---\n\n## Steps\n",
+        "---\ntype:\ntitle:\ndescription:\nx-kuma-created:\ngenerated:\nx-kuma-origin:\n---\n\n## Steps\n",
     );
-    let bread = "---\ntype: recipe\ntitle: Bread\ndescription: A plain loaf.\ncreated: 2026-12-01\nupdated: 2026-12-01\norigin: owner\n---\n\n## Steps\n\nMix and bake.\n";
+    let bread = "---\ntype: recipe\ntitle: Bread\ndescription: A plain loaf.\nx-kuma-created: 2026-12-01\ngenerated: { by: \"agent:claude\", at: 2026-12-01 }\nx-kuma-origin: owner\n---\n\n## Steps\n\nMix and bake.\n";
     store.write("recipes/rye.md", bread);
-    let newer = "origin: owner\nsuperseded_by: /recipes/rye.md";
-    store.write("recipes/bread.md", &bread.replace("origin: owner", newer));
+    let newer = "x-kuma-origin: owner\nsuperseded_by: /recipes/rye.md";
+    store.write(
+        "recipes/bread.md",
+        &bread.replace("x-kuma-origin: owner", newer),
+    );
     assert_findings(&store.check(), &[]);
 }
 
@@ -3859,7 +3937,11 @@ fn a_field_that_the_kind_lacks_gives_only_k014() {
         (PERSON, "verified: { by: \"human:owner\", at: 2026-12-02 }"),
     ] {
         let store = Store::valid();
-        store.edit(path, "origin: owner", &format!("origin: owner\n{field}"));
+        store.edit(
+            path,
+            "x-kuma-origin: owner",
+            &format!("x-kuma-origin: owner\n{field}"),
+        );
         let line = store.line_of(path, field);
         assert_findings(&store.check(), &[(path, line, "K014")]);
     }
@@ -3870,7 +3952,7 @@ fn k004_rejects_every_status_of_a_source_but_deprecated() {
     for status in ["draft", "stable", "rejected", "set-aside", "maybe"] {
         let store = Store::valid();
         let line = format!("status: {status}");
-        store.edit(PLAN, "origin: ", &format!("{line}\norigin: "));
+        store.edit(PLAN, "x-kuma-origin: ", &format!("{line}\nx-kuma-origin: "));
         let number = store.line_of(PLAN, &line);
         assert_findings(&store.check(), &[(PLAN, number, "K004")]);
     }
@@ -3898,10 +3980,16 @@ fn k004_takes_only_the_full_form_of_a_confirmation() {
 #[test]
 fn k009_wants_a_link_when_the_source_is_an_item() {
     let line = "- 2026-12-01 | She builds the shed in March. | owner";
-    let store = Store::valid();
-    let number = store.line_of(PERSON, line);
-    store.edit(PERSON, line, &line.replace("owner", SOURCE));
-    assert_findings(&store.check(), &[(PERSON, number, "K009")]);
+    for source in [
+        SOURCE,
+        PLAN_PDF,
+        "[Plan](../sources/2026-12-02-shed-plan.pdf)",
+    ] {
+        let store = Store::valid();
+        let number = store.line_of(PERSON, line);
+        store.edit(PERSON, line, &line.replace("owner", source));
+        assert_findings(&store.check(), &[(PERSON, number, "K009")]);
+    }
 }
 
 #[test]
@@ -3984,7 +4072,7 @@ fn a_kind_with_only_relations_takes_every_heading() {
         "kinds/recipe.md",
         &RECIPE_TEMPLATE.replace("## Steps", "## Rests on"),
     );
-    let recipe = "---\ntype: recipe\ntitle: Bread\ndescription: A plain loaf.\ncreated: 2026-12-01\nupdated: 2026-12-01\norigin: owner\n---\n\n## Any words\n\nMix and bake.\n\n## Rests on\n\n- [Timber](../concepts/timber.md)\n";
+    let recipe = "---\ntype: recipe\ntitle: Bread\ndescription: A plain loaf.\nx-kuma-created: 2026-12-01\ngenerated: { by: \"agent:claude\", at: 2026-12-01 }\nx-kuma-origin: owner\n---\n\n## Any words\n\nMix and bake.\n\n## Rests on\n\n- [Timber](../concepts/timber.md)\n";
     store.write("recipes/bread.md", recipe);
     assert_findings(&store.check(), &[]);
     // With a section of its own words, the kind names every heading again.
@@ -4092,4 +4180,99 @@ fn k033_wants_the_line_of_a_history_item_that_links_to_its_page() {
     let store = Store::valid();
     store.edit(HISTORY, &format!("{line}\n\n"), "");
     assert_findings(&store.check(), &[(HISTORY, 10, "K033")]);
+}
+
+#[test]
+fn k004_takes_only_the_forms_of_the_open_knowledge_format() {
+    let entry =
+        |rest: &str| format!("sources: [{{ resource: \"https://example.com/a\", {rest} }}]");
+    let good = [
+        "tags: [wood, tools]".to_owned(),
+        "stale_after: 2027-06-01".to_owned(),
+        "stale_after: \"2027-06-01T08:00:00Z\"".to_owned(),
+        "sources: []".to_owned(),
+        entry("id: a, title: \"Larch, and oak\", author: \"team:oak-weekly\""),
+        entry("usage_count: 3, last_modified: 2026-11-01"),
+        entry("usage_window: { from: 2026-11-01, to: 2026-12-01 }"),
+        "usage_window: { from: 2026-11-01, to: 2026-12-01 }".to_owned(),
+        "x-other-rating: \"5\"".to_owned(),
+    ];
+    let bad = [
+        "tags: wood".to_owned(),
+        "stale_after: soon".to_owned(),
+        "stale_after: \"2027-02-30\"".to_owned(),
+        "sources: \"https://example.com/a\"".to_owned(),
+        "sources: [{ title: Larch }]".to_owned(),
+        "sources: [{ resource: \"/people/jane-doe.md\" }]".to_owned(),
+        entry("author: \"Ann Lee\""),
+        entry("author: \"human:Ann Lee\""),
+        entry("usage_count: many"),
+        entry("last_modified: \"2026-13-01\""),
+        entry("publisher: Oak"),
+        entry("usage_window: { from: 2026-11-01 }"),
+        "usage_window: { from: 2026-11-01 }".to_owned(),
+    ];
+    let cases = good.iter().map(|field| (field, false));
+    for (field, is_wrong) in cases.chain(bad.iter().map(|field| (field, true))) {
+        let store = Store::valid();
+        store.edit(
+            FACT,
+            "superseded_by:\n",
+            &format!("superseded_by:\n{field}\n"),
+        );
+        let found = [(FACT, 12, "K004")];
+        let expected = if is_wrong { &found[..] } else { &[] };
+        let report = store.check();
+        assert_eq!(
+            report.findings.len(),
+            expected.len(),
+            "{field}: {:?}",
+            report.findings
+        );
+        assert_findings(&report, expected);
+    }
+}
+
+#[test]
+fn k004_wants_who_wrote_an_item_and_when() {
+    let good = "generated: { by: \"agent:claude\", at: 2026-12-01 }";
+    for (value, is_wrong) in [
+        (
+            "{ by: \"agent:claude\", at: \"2026-12-01T09:30:00Z\" }",
+            false,
+        ),
+        ("2026-12-01", true),
+        ("{ by: \"agent:claude\" }", true),
+        ("{ at: 2026-12-01 }", true),
+        (
+            "{ by: \"agent:claude\", at: \"2026-12-01T25:00:00Z\" }",
+            true,
+        ),
+    ] {
+        let store = Store::valid();
+        let line = store.line_of(FACT, good);
+        store.edit(FACT, good, &format!("generated: {value}"));
+        let found = [(FACT, line, "K004")];
+        assert_findings(&store.check(), if is_wrong { &found } else { &[] });
+    }
+}
+
+#[test]
+fn k014_names_the_right_form_of_a_field_name() {
+    for (from, to, name) in [
+        (
+            "x-kuma-created: 2026-12-01",
+            "created: 2026-12-01",
+            "x-kuma-created",
+        ),
+        ("\nstatus: stable", "\nx-kuma-status: stable", "status"),
+    ] {
+        let store = Store::valid();
+        store.edit(FACT, from, to);
+        let line = store.line_of(FACT, to.trim_start());
+        let report = store.check();
+        assert_findings(&report, &[(FACT, line, "K014")]);
+        let message = &report.findings[0].message;
+        assert!(message.contains(&format!("`{name}`")), "{message}");
+    }
 }

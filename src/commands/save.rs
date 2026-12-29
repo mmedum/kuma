@@ -10,12 +10,13 @@ use crate::check;
 use crate::check::answers::{self, Notes};
 use crate::check::change::{Checked, DEAD_LINK, check_change, edits, look_again, rumdl_failed};
 use crate::check::health;
-use crate::check::rumdl::{linted, rumdl};
-use crate::commands::from_store_root;
+use crate::check::rumdl::{is_own_file, linted, rumdl};
 use crate::commands::output::{fail, name_undone, print_checked, print_pull, sync_code, sync_note};
+use crate::commands::{from_store_root, now, stamp};
 use crate::page::files::{self, normalize};
 use crate::page::finding::{Finding, Rule};
-use crate::page::{kinds, parts};
+use crate::page::kinds::{self, Kinds};
+use crate::page::parts;
 use crate::store::commit::{make_commit, move_with_index, tidy};
 use crate::store::files::Files;
 use crate::store::folder::{self, begin};
@@ -68,6 +69,7 @@ pub(crate) fn save(
     paths: &[PathBuf],
     loosen: bool,
     notes: &Notes,
+    now: &str,
 ) -> Result<Outcome, Error> {
     let begun = begin(store)?;
     let root = normalize(store);
@@ -123,6 +125,7 @@ pub(crate) fn save(
         }
         sort_lines(store, &files, &markdown)?;
     }
+    stamp_items(store, &files, now)?;
     let head = git_ok(store, ["rev-parse", "HEAD"])?.trim().to_owned();
     let snapshot = Snapshot::of_save(store, &head, &files)?;
     let differing = snapshot.named(store, &head, &files)?;
@@ -178,18 +181,7 @@ pub(crate) fn save(
 /// commit will hold: the last ones, with the kind files among the named `files`. Another session can
 /// have an unsaved edit in any other file.
 fn sort_lines(store: &Path, files: &[PathBuf], pages: &[PathBuf]) -> Result<(), Error> {
-    let mut held: BTreeMap<PathBuf, Vec<u8>> = files_at(store, "HEAD", files::is_kind_file)?
-        .into_iter()
-        .collect();
-    for file in files.iter().filter(|file| files::is_kind_file(file)) {
-        // The save deletes a named file that is gone.
-        match fs::read(store.join(file)) {
-            Ok(content) => held.insert(file.clone(), content),
-            Err(_) => held.remove(file),
-        };
-    }
-    let texts = held.iter();
-    let kinds = kinds::load(texts.map(|(path, text)| (path.as_path(), str::from_utf8(text).ok())));
+    let kinds = kinds_of_save(store, files)?;
     for page in pages {
         let full = store.join(page);
         let error = |error| Error::Io(page.clone(), error);
@@ -201,6 +193,51 @@ fn sort_lines(store: &Path, files: &[PathBuf], pages: &[PathBuf]) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Writes into each named item when its text changed and when the owner confirmed it.
+fn stamp_items(store: &Path, files: &[PathBuf], now: &str) -> Result<(), Error> {
+    let is_named = |path: &Path| files::is_markdown(path) && files.iter().any(|file| file == path);
+    let items: Vec<&PathBuf> = files
+        .iter()
+        .filter(|file| files::is_markdown(file) && is_own_file(store, file))
+        .collect();
+    if items.is_empty() {
+        return Ok(());
+    }
+    let kinds = kinds_of_save(store, files)?;
+    let last: BTreeMap<PathBuf, Vec<u8>> = files_at(store, "HEAD", is_named)?.into_iter().collect();
+    for item in items {
+        let full = store.join(item);
+        let error = |error| Error::Io(item.clone(), error);
+        // The check names an item that is no UTF-8 text.
+        let Ok(text) = String::from_utf8(fs::read(&full).map_err(error)?) else {
+            continue;
+        };
+        let last = last.get(item).and_then(|last| str::from_utf8(last).ok());
+        if let Some(stamped) = stamp::stamped(item, &text, last, &kinds, now) {
+            fs::write(&full, stamped).map_err(error)?;
+        }
+    }
+    Ok(())
+}
+
+/// The kinds that the commit of these named files will hold.
+fn kinds_of_save(store: &Path, files: &[PathBuf]) -> Result<Kinds, Error> {
+    let mut held: BTreeMap<PathBuf, Vec<u8>> = files_at(store, "HEAD", files::is_kind_file)?
+        .into_iter()
+        .collect();
+    for file in files.iter().filter(|file| files::is_kind_file(file)) {
+        // The save deletes a named file that is gone.
+        match fs::read(store.join(file)) {
+            Ok(content) => held.insert(file.clone(), content),
+            Err(_) => held.remove(file),
+        };
+    }
+    let texts = held.iter();
+    Ok(kinds::load(texts.map(|(path, text)| {
+        (path.as_path(), str::from_utf8(text).ok())
+    })))
 }
 
 /// A refused save. When a finding misses a file, the new files that the save does not name are listed,
@@ -392,7 +429,11 @@ pub(crate) fn run(
         Ok(notes) => notes,
         Err(message) => return fail("kuma save", &message),
     };
-    let code = match save(&store, paths, loosen, &notes) {
+    let now = match now() {
+        Ok(now) => now,
+        Err(message) => return fail("kuma save", &message),
+    };
+    let code = match save(&store, paths, loosen, &notes, &now) {
         Ok(Outcome::Refused(checked)) => {
             print_checked(&checked);
             eprintln!("kuma save: refused, so nothing was committed");

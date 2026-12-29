@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use crate::check;
 use crate::commands::output::fail;
 use crate::page::defaults::{self, State};
+use crate::page::front_matter;
 use crate::page::kinds::{FieldType, Kind, Lines, Relations, Target};
 use crate::store::files::Files;
 use crate::store::location::{self, Env};
@@ -52,7 +53,11 @@ pub(crate) fn describe(kind: &Kind) -> String {
         if field.field_type == FieldType::Path {
             parts.push(target_of(kind, &field.target));
         }
-        fields.push(format!("`{key}` ({})", parts.join("; ")));
+        fields.push(format!(
+            "`{}` ({})",
+            front_matter::written(key),
+            parts.join("; ")
+        ));
     }
     let _ = writeln!(
         out,

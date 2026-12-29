@@ -2,10 +2,10 @@
 type:
 title:
 description:
-aliases: []
-created:
-updated:
-origin:
+x-kuma-aliases: []
+x-kuma-created:
+generated:
+x-kuma-origin:
 status:
 superseded_by:
 ---

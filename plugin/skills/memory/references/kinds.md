@@ -8,4 +8,6 @@ When the owner declines and the wish was a check, save it as an ordinary dated l
 3. Show the owner what changes and what goes away, and wait for the yes.
 4. Replace the two files, and save them. When `kuma save` names pages that break the new form, change those pages and save them together with the kind.
 
+For a new kind, add a line with its folder to `index.md`, so that another reader knows what the folder holds.
+
 When the owner uses the store on several machines, `kuma` must be new on each of them first.

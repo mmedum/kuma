@@ -2,15 +2,14 @@
 type:
 title:
 description:
-created:
-updated:
-origin:
-author:
-published:
-location:
+x-kuma-created:
+generated:
+x-kuma-origin:
+sources: []
+x-kuma-published:
 resource:
-sha256:
+x-kuma-sha256:
 status:
 superseded_by:
-body: notes
+x-kuma-body: notes
 ---

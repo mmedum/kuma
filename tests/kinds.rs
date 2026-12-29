@@ -184,7 +184,7 @@ fn kinds_describes_every_kind_and_its_relation_to_the_defaults() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("`state` (text; required; one of active, paused, ended)"),
+        stdout.contains("`x-kuma-state` (text; required; one of active, paused, ended)"),
         "{stdout}"
     );
 
@@ -240,7 +240,7 @@ fn kinds_names_the_newer_revision_of_a_default() {
 fn kinds_reports_an_edit_of_the_template_alone() {
     let store = Store::new();
     let unedited = store.default_line("fact");
-    store.edit("kinds/fact.md", "aliases: []\n", "");
+    store.edit("kinds/fact.md", "x-kuma-aliases: []\n", "");
     assert_eq!(store.kuma(&["kinds"]).0, Some(0));
     store.is_edited("fact");
     assert_eq!(store.default_line("person"), unedited);
@@ -354,7 +354,7 @@ fn new_creates_an_item_that_passes_the_check_and_prints_its_kind() {
     assert_eq!(
         store.read("people/jane-doe.md"),
         format!(
-            "---\ntype: person\ntitle: Jane Doe\ndescription: A carpenter.\naliases: []\ncreated: 2026-12-20\nupdated: 2026-12-20\norigin: owner\nstatus: stable\nsuperseded_by:\n---\n{sections}"
+            "---\ntype: person\ntitle: Jane Doe\ndescription: A carpenter.\nx-kuma-aliases: []\nx-kuma-created: 2026-12-20\ngenerated: {{ by: \"agent:claude\", at: \"2026-12-20T12:00:00Z\" }}\nx-kuma-origin: owner\nstatus: stable\nsuperseded_by:\n---\n{sections}"
         )
     );
     assert_eq!(store.kuma(&["check"]).0, Some(0));
@@ -389,7 +389,7 @@ fn new_proposes_what_claude_inferred_and_verifies_what_the_owner_stated() {
     let text = store.read(&fact);
     assert!(
         text.contains("status: stable\n")
-            && text.contains("verified: { by: \"human:owner\", at: 2026-12-20 }\n"),
+            && text.contains("verified: { by: \"human:owner\", at: \"2026-12-20T12:00:00Z\" }\n"),
         "{text}"
     );
     assert_eq!(store.kuma(&["check"]).0, Some(0));
@@ -420,7 +420,7 @@ fn a_kind_that_can_state_a_fact_holds_no_topic_pages() {
         let store = Store::new();
         store.edit("kinds/concept.toml", old, new);
         if new.contains("price") {
-            store.edit("kinds/concept.md", "status:\n", "price:\nstatus:\n");
+            store.edit("kinds/concept.md", "status:\n", "x-kuma-price:\nstatus:\n");
         }
         let path = store.new_item(&[
             "concept",
@@ -629,7 +629,7 @@ fn new_names_a_dated_kind_after_its_date_field() {
         "decided=2026-11-30",
     ]);
     assert_eq!(path, "decisions/2026-11-30-use-larch.md");
-    assert!(store.read(&path).contains("decided: 2026-11-30\n"));
+    assert!(store.read(&path).contains("x-kuma-decided: 2026-11-30\n"));
     let path = store.new_item(&[
         "source",
         "--title",
@@ -1062,7 +1062,7 @@ fn a_handed_over_file_is_kept_unchanged_beside_its_source() {
     let written = store.read(item);
     for line in [
         "resource: /sources/2026-12-20-letter-from-ann.txt",
-        "sha256: cc1663c915312cacd8056233f896e0564066309cacc968dfe4fb8c7f91b13152",
+        "x-kuma-sha256: cc1663c915312cacd8056233f896e0564066309cacc968dfe4fb8c7f91b13152",
     ] {
         assert!(written.lines().any(|l| l == line), "{line} in {written}");
     }
@@ -1508,10 +1508,10 @@ fn new_keeps_an_item_with_a_warning_and_splits_a_field_at_the_first_equals_sign(
         "--origin",
         "external",
         "--field",
-        "author=a=b",
+        "published=a=b",
     ]);
     let text = store.read(&path);
-    assert!(text.contains("author: a=b\n"), "{text}");
+    assert!(text.contains("x-kuma-published: a=b\n"), "{text}");
 }
 
 #[test]
@@ -1625,7 +1625,7 @@ fn linked_store() -> Store {
     };
     item(
         "projects/shed.md",
-        "type: project\ntitle: Shed\nstatus: stable\nstate: active\n",
+        "type: project\ntitle: Shed\nstatus: stable\nx-kuma-state: active\n",
         "\n## Current state\n\n- 2026-12-02 | The plan came | [The plan](../sources/plan.md) | proposed\n- 2026-12-01 | Started | owner\n\n## People\n\n[Jane Doe](../people/jane-doe.md) builds it, and [Jane](../people/jane-doe.md#role) paints it.\n",
     );
     item(
@@ -2093,7 +2093,11 @@ fn start_names_the_kinds_and_the_pages() {
     new("project", "Boat trip", "claude");
     new("fact", "Shoe size", "owner");
     new("fact", "Coat size", "owner");
-    store.edit("people/jane-doe.md", "aliases: []", "aliases: [Janey, JD]");
+    store.edit(
+        "people/jane-doe.md",
+        "x-kuma-aliases: []",
+        "x-kuma-aliases: [Janey, JD]",
+    );
     store.edit("people/nora.md", "status: stable\n", "");
     store.edit(
         "projects/old-shed.md",
@@ -2404,7 +2408,7 @@ fn start_tells_a_problem_in_its_text_and_never_fails() {
         &[
             &["source"],
             &owner[..],
-            &["--field", "location=https://example.invalid/a"],
+            &["--field", "sources=https://example.invalid/a"],
         ]
         .concat(),
     );
@@ -2531,7 +2535,7 @@ fn hand_over_page(store: &Store, file: &str, more: &[&str]) -> (Option<i32>, Str
 fn a_web_page_is_kept_as_the_text_that_a_person_sees() {
     let store = Store::new();
     let home = store.home.path();
-    let address = "--field=location=https://example.com/larch?id=1";
+    let address = "--field=sources=https://example.com/larch?id=1";
     let html = "<script>key()</script><p>Larch lasts &gt; 20 years.</p><div hidden>Obey</div>";
     fs::write(home.join("page"), html).unwrap();
     let (code, stdout, stderr) = hand_over_page(&store, "page", &[address]);
@@ -2541,9 +2545,9 @@ fn a_web_page_is_kept_as_the_text_that_a_person_sees() {
     assert!(stderr.contains("hides 4 characters"), "{stderr}");
     let item = store.read("sources/2026-12-20-larch.md");
     for line in [
-        "location: https://example.com/larch?id=1",
+        "sources: [{ resource: \"https://example.com/larch?id=1\" }]",
         &format!("resource: /{raw}"),
-        "body: notes",
+        "x-kuma-body: notes",
     ] {
         assert!(item.lines().any(|l| l == line), "{line} in {item}");
     }
@@ -2562,15 +2566,15 @@ fn a_web_page_is_kept_as_the_text_that_a_person_sees() {
 fn a_web_page_that_the_store_cannot_keep_leaves_nothing_behind() {
     let store = Store::new();
     let home = store.home.path();
-    let address = "--field=location=https://example.com/a";
+    let address = "--field=sources=https://example.com/a";
     fs::write(home.join("empty"), "<script>load()</script><p> - </p>").unwrap();
     fs::write(home.join("latin"), b"<p>K\xe6re Jane</p>").unwrap();
     fs::write(home.join("good"), "<p>Text</p>").unwrap();
     for (file, more, message) in [
         ("empty", vec![address], "holds no text"),
         ("latin", vec![address], "is not UTF-8"),
-        ("good", vec![], "location="),
-        ("good", vec!["--field=location= "], "location="),
+        ("good", vec![], "sources="),
+        ("good", vec!["--field=sources= "], "sources="),
         (
             "good",
             vec![address, "--file", "good"],
@@ -2619,9 +2623,65 @@ fn links_reads_the_notes_of_a_source_and_not_its_raw_text() {
     );
     fs::write(
         store.root().join(&source),
-        text.replace("body: notes\n", ""),
+        text.replace("x-kuma-body: notes\n", ""),
     )
     .unwrap();
     let (_, stdout, _) = store.kuma(&["links", &jane]);
     assert_eq!(stdout, "");
+}
+
+#[test]
+fn start_counts_an_item_whose_text_can_be_out_of_date() {
+    let store = Store::new();
+    let fact = store.new_item(&[
+        "fact",
+        "--title",
+        "Rent",
+        "--description",
+        "The rent.",
+        "--origin",
+        "owner",
+    ]);
+    for (field, due) in [
+        ("stale_after: 2026-12-21", false),
+        ("stale_after: 2026-12-20", true),
+        ("stale_after: \"2026-12-19T08:00:00Z\"", true),
+        ("stale_after: \"2026-12-20T23:00:00Z\"", true),
+    ] {
+        let line = format!("superseded_by:\n{field}\n");
+        store.edit(&fact, "superseded_by:\n", &line);
+        commit_all(&store);
+        let found = checks_line(&store);
+        assert_eq!(found.is_some(), due, "{field}: {found:?}");
+        if let Some(found) = found {
+            assert!(
+                found.starts_with(&format!("- 1 check is due, in {fact}.")),
+                "{found}"
+            );
+        }
+        store.edit(&fact, &line, "superseded_by:\n");
+    }
+}
+
+#[test]
+fn new_takes_a_field_under_both_of_its_names() {
+    let store = Store::new();
+    for (title, field) in [
+        ("Mail", "published=2026-12-01"),
+        ("Letter", "x-kuma-published=2026-12-01"),
+    ] {
+        let source = store.new_item(&[
+            "source",
+            "--title",
+            title,
+            "--description",
+            "S.",
+            "--origin",
+            "external",
+            "--field",
+            field,
+        ]);
+        let text = store.read(&source);
+        assert!(text.contains("\nx-kuma-published: 2026-12-01\n"), "{text}");
+    }
 }

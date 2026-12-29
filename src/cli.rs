@@ -89,7 +89,7 @@ Examples:
   kuma new person --title \"Jane Doe\" --description \"The carpenter.\" --origin owner
   kuma new decision --title \"Use larch\" --description \"Larch for the shed.\" --origin owner --field decided=2026-12-20 --field project=projects/shed.md
   kuma new source --title \"Shed plan\" --description \"The drawing.\" --origin external --file ~/plan.pdf
-  kuma new source --title \"Larch\" --description \"How long it lasts.\" --origin external --field location=https://example.com/larch --web-page page.html")]
+  kuma new source --title \"Larch\" --description \"How long it lasts.\" --origin external --field sources=https://example.com/larch --web-page page.html")]
     New {
         /// The kind, such as `person`. `kuma kinds` prints them.
         kind: String,
@@ -108,10 +108,10 @@ Examples:
         /// The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
         #[arg(long)]
         name: Option<String>,
-        /// A file that a source keeps unchanged. kuma copies it beside the item and fills `resource` and `sha256`. A markdown file is kept as `.txt`.
+        /// A file that a source keeps unchanged. kuma copies it beside the item and fills `resource` and `x-kuma-sha256`. A markdown file is kept as `.txt`.
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
-        /// An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field location=<address>`, and does not go together with `--file`.
+        /// An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field sources=<address>`, and does not go together with `--file`.
         #[arg(long, value_name = "PATH", conflicts_with = "file")]
         web_page: Option<PathBuf>,
     },

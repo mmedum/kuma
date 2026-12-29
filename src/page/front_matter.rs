@@ -1,9 +1,9 @@
 //! The field block at the top of a file: a strict subset of YAML.
 //!
 //! A field is `key: value` on one line. A value is empty, a plain scalar, a double-quoted
-//! scalar, or a flow list such as `[a, b]`. The field `verified` holds a flow map, such as
-//! `{ by: "human:owner", at: 2026-12-20 }`. Anything else is rejected, because a YAML reader
-//! may read it differently: `title: Rust: a note` is not valid YAML.
+//! scalar, or a flow list such as `[a, b]`. The fields of the Open Knowledge Format that say who did
+//! what and when hold flow maps, such as `{ by: "human:owner", at: 2026-12-20 }`. Anything else is
+//! rejected, because a YAML reader may read it differently: `title: Rust: a note` is not valid YAML.
 
 use std::fmt;
 use std::sync::LazyLock;
@@ -12,8 +12,63 @@ use regex::Regex;
 
 use crate::page::kind::{Status, is_date};
 
-/// The field that says who confirmed an item and when, and the only one that holds a map.
+/// The field that says who confirmed an item and when.
 pub(crate) const VERIFIED: &str = "verified";
+/// The field that says who wrote the text of an item, and when it last changed.
+pub(crate) const GENERATED: &str = "generated";
+/// The field that lists what an item comes from, one map for each source.
+pub(crate) const SOURCES: &str = "sources";
+/// The field that says over which time the uses of the sources were counted.
+pub(crate) const USAGE_WINDOW: &str = "usage_window";
+/// The number of uses of a source, the only number that a field holds without quotes.
+const USAGE_COUNT: &str = "usage_count";
+
+/// The start of the name of each field that Kuma defines itself, as the Open Knowledge Format asks
+/// a program to name them.
+const OWN: &str = "x-kuma-";
+/// The start of the name of a field that some program defines.
+const EXTENSION: &str = "x-";
+/// The fields that the Open Knowledge Format defines.
+const OKF_FIELDS: [&str; 19] = [
+    "type",
+    "title",
+    "description",
+    "resource",
+    "tags",
+    SOURCES,
+    USAGE_WINDOW,
+    GENERATED,
+    VERIFIED,
+    "status",
+    "superseded_by",
+    "stale_after",
+    "runtime",
+    "parameters",
+    "computation",
+    "executor",
+    "attester",
+    "okf_version",
+    "license",
+];
+
+/// The name of the field `key` in a file.
+pub(crate) fn written(key: &str) -> String {
+    if OKF_FIELDS.contains(&key) || is_foreign(key) {
+        key.to_owned()
+    } else {
+        format!("{OWN}{key}")
+    }
+}
+
+/// The name of a field without the start that marks it as one of Kuma.
+pub(crate) fn short(name: &str) -> &str {
+    name.strip_prefix(OWN).unwrap_or(name)
+}
+
+/// Whether another program defines the field `key`.
+pub(crate) fn is_foreign(key: &str) -> bool {
+    key.starts_with(EXTENSION)
+}
 
 /// The value of one field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,16 +80,35 @@ pub(crate) enum Value {
     /// A flow list, such as `[]` or `[people/a.md, facts/b.md]`.
     List(Vec<String>),
     /// A flow map, such as `{ by: "human:owner", at: 2026-12-20 }`, in the order of the file.
-    Map(Vec<(String, String)>),
+    Map(Vec<(String, Value)>),
+    /// A flow list of flow maps, each a [`Value::Map`].
+    Maps(Vec<Value>),
 }
 
 impl Value {
     /// The scalars of a value: one, or each item of a list. A map holds none of its own.
     pub(crate) fn texts(&self) -> &[String] {
         match self {
-            Value::Empty | Value::Map(_) => &[],
+            Value::Empty | Value::Map(_) | Value::Maps(_) => &[],
             Value::Text(text) => std::slice::from_ref(text),
             Value::List(items) => items,
+        }
+    }
+
+    /// The value with this name in a map.
+    pub(crate) fn entry(&self, name: &str) -> Option<&Value> {
+        let Value::Map(entries) = self else {
+            return None;
+        };
+        let mut entries = entries.iter();
+        entries.find(|(key, _)| key == name).map(|(_, value)| value)
+    }
+
+    /// The text with this name in a map.
+    pub(crate) fn entry_text(&self, name: &str) -> Option<&str> {
+        match self.entry(name)? {
+            Value::Text(text) => Some(text),
+            _ => None,
         }
     }
 }
@@ -42,8 +116,10 @@ impl Value {
 /// One field and the line that it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Field {
-    /// The name before the colon.
+    /// The name before the colon, without the start that marks a field of Kuma.
     pub key: String,
+    /// Whether the name in the file has that start.
+    pub own: bool,
     /// The value after the colon.
     pub value: Value,
     /// The line, counted from 1.
@@ -57,6 +133,23 @@ pub(crate) struct FrontMatter {
     pub fields: Vec<Field>,
     /// The first line after the closing `---`, counted from 1.
     pub body_line: usize,
+}
+
+impl Field {
+    /// The name as it stands in the file.
+    pub(crate) fn name(&self) -> String {
+        if self.own {
+            format!("{OWN}{}", self.key)
+        } else {
+            self.key.clone()
+        }
+    }
+
+    /// The name that the field should have in the file, when it has another one.
+    pub(crate) fn right_name(&self) -> Option<String> {
+        let name = written(&self.key);
+        (name.starts_with(OWN) != self.own).then_some(name)
+    }
 }
 
 impl FrontMatter {
@@ -79,28 +172,70 @@ impl FrontMatter {
     }
 }
 
-/// The value of [`VERIFIED`], as written, for an item that the owner confirmed on the day `date`.
-pub(crate) fn confirmed_on(date: &str) -> String {
-    format!("{{ by: \"human:owner\", at: {date} }}")
+/// A map that says who did something and at which time, as written.
+fn done(by: &str, time: &str) -> String {
+    // A YAML reader of version 1.1 turns a time without quotes into another form.
+    let quote = if is_date(time) { "" } else { "\"" };
+    format!("{{ by: \"{by}\", at: {quote}{time}{quote} }}")
 }
 
-/// The date in a value of [`VERIFIED`], when the value has exactly the form of [`confirmed_on`] and
-/// the date exists.
-pub(crate) fn confirmation_date(value: &Value) -> Option<&str> {
+/// The value of [`VERIFIED`], as written, for an item that the owner confirmed at this time.
+pub(crate) fn confirmed_at(time: &str) -> String {
+    done("human:owner", time)
+}
+
+/// The value of [`GENERATED`], as written, for an item whose text Claude wrote at this time.
+pub(crate) fn written_at(time: &str) -> String {
+    done("agent:claude", time)
+}
+
+/// The time in a value that says who did something and when, if it has that form.
+pub(crate) fn time_of(value: &Value) -> Option<&str> {
     let Value::Map(entries) = value else {
         return None;
     };
-    let date = entries.iter().find(|(key, _)| key == "at")?.1.as_str();
-    let expected = parse_value(VERIFIED, &confirmed_on(date));
-    (is_date(date) && expected.as_ref() == Ok(value)).then_some(date)
+    let time = value.entry_text("at").filter(|time| is_time(time))?;
+    let is_whole = entries.len() == 2 && value.entry_text("by").is_some_and(is_actor);
+    is_whole.then_some(time)
 }
 
-/// The date that one line of a field block holds: a plain one, or the one of a confirmation.
-pub(crate) fn date_in(line: &str) -> Option<String> {
+/// The time in a value of [`VERIFIED`]. Only the owner confirms an item.
+pub(crate) fn confirmation_time(value: &Value) -> Option<&str> {
+    time_of(value).filter(|_| value.entry_text("by") == Some("human:owner"))
+}
+
+/// Whether `name` names a person, a group or a program as the Open Knowledge Format does:
+/// `human:ann-lee`, or a program and its version, such as `scanner/2.1`.
+pub(crate) fn is_actor(name: &str) -> bool {
+    [':', '/'].into_iter().any(|mark| {
+        name.split_once(mark)
+            .is_some_and(|(kind, id)| !kind.is_empty() && !id.is_empty())
+    }) && !name.contains(char::is_whitespace)
+}
+
+/// Whether `text` is a date as YYYY-MM-DD or a time as YYYY-MM-DDTHH:MM:SSZ that exists. Two of
+/// them compare as text, because each time is in UTC.
+pub(crate) fn is_time(text: &str) -> bool {
+    let Some((date, time)) = text.split_once('T') else {
+        return is_date(text);
+    };
+    let parts: Vec<&str> = time.strip_suffix('Z').unwrap_or("").split(':').collect();
+    let is_below = |part: &str, limit: u8| {
+        part.len() == 2
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+            && part.parse::<u8>().is_ok_and(|number| number < limit)
+    };
+    is_date(date)
+        && matches!(parts[..], [hour, minute, second]
+            if is_below(hour, 24) && is_below(minute, 60) && is_below(second, 60))
+}
+
+/// The time that one line of a field block holds: a plain one, or the one of an act.
+pub(crate) fn time_in(line: &str) -> Option<String> {
     let value = parse_line(line, 1).ok()?.value;
     match &value {
-        Value::Text(text) => is_date(text).then(|| text.clone()),
-        _ => confirmation_date(&value).map(str::to_owned),
+        Value::Text(text) => is_time(text).then(|| text.clone()),
+        _ => time_of(&value).map(str::to_owned),
     }
 }
 
@@ -181,7 +316,10 @@ fn parse_line(line: &str, number: usize) -> Result<Field, ParseError> {
     let Some((key, rest)) = line.split_once(':') else {
         return Err(error("the line is not a `key: value` line".to_owned()));
     };
-    if !is_key(key) {
+    let name = short(key);
+    let own = name != key;
+    let is_foreign = !own && is_foreign_name(name);
+    if !is_foreign && !is_key(name) {
         return Err(error(
             "a field name is lowercase letters and `_`, followed by `: `".to_owned(),
         ));
@@ -195,7 +333,8 @@ fn parse_line(line: &str, number: usize) -> Result<Field, ParseError> {
         return Err(error(format!("put a space after `{key}:`")));
     };
     Ok(Field {
-        key: key.to_owned(),
+        key: name.to_owned(),
+        own,
         value,
         line: number,
     })
@@ -221,6 +360,14 @@ pub(crate) fn is_key(key: &str) -> bool {
         && !SPECIAL.contains(&key)
 }
 
+/// Whether `key` is the name of a field of another program, such as `x-acme-owner`.
+fn is_foreign_name(key: &str) -> bool {
+    key.strip_prefix(EXTENSION).is_some_and(|rest| {
+        let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+        !rest.is_empty() && rest.chars().all(is_part)
+    })
+}
+
 fn parse_value(key: &str, raw: &str) -> Result<Value, String> {
     if raw.is_empty() {
         return Ok(Value::Empty);
@@ -233,6 +380,11 @@ fn parse_value(key: &str, raw: &str) -> Result<Value, String> {
         if inner.is_empty() {
             return Ok(Value::List(Vec::new()));
         }
+        if key == SOURCES {
+            let maps = list_items(inner).into_iter();
+            let maps = maps.map(|item| map(key, item.trim_matches(' ')));
+            return maps.collect::<Result<Vec<_>, _>>().map(Value::Maps);
+        }
         return list_items(inner)
             .into_iter()
             .map(|item| item.trim_matches(' '))
@@ -240,7 +392,7 @@ fn parse_value(key: &str, raw: &str) -> Result<Value, String> {
             .collect::<Result<Vec<_>, _>>()
             .map(Value::List);
     }
-    if key == VERIFIED && raw.starts_with('{') {
+    if [VERIFIED, GENERATED, USAGE_WINDOW].contains(&key) && raw.starts_with('{') {
         return map(key, raw);
     }
     if raw.starts_with('"') {
@@ -265,18 +417,21 @@ fn parse_value(key: &str, raw: &str) -> Result<Value, String> {
     }
 }
 
-/// Reads a flow map of scalars, which is no block of several lines, so that a field stays one line.
+/// Reads a flow map, which is no block of several lines, so that a field stays one line.
 fn map(key: &str, raw: &str) -> Result<Value, String> {
     let Some(inner) = raw
         .strip_prefix('{')
         .and_then(|rest| rest.strip_suffix('}'))
     else {
-        return Err(format!("the map in `{key}` has no closing `}}`"));
+        return Err(format!(
+            "`{key}` holds no map, such as `{{ name: value }}`, or one without its closing `}}`"
+        ));
     };
-    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut entries: Vec<(String, Value)> = Vec::new();
     for item in list_items(inner) {
         let entry = item.trim_matches(' ').split_once(": ");
-        let Some((name, value)) = entry.filter(|(name, _)| is_key(name)) else {
+        let Some((name, value)) = entry.filter(|(name, _)| is_key(name) || is_foreign_name(name))
+        else {
             return Err(format!(
                 "the map in `{key}` holds something else than `name: value` parts with commas between them"
             ));
@@ -284,23 +439,33 @@ fn map(key: &str, raw: &str) -> Result<Value, String> {
         if entries.iter().any(|(known, _)| known == name) {
             return Err(format!("the map in `{key}` holds a name twice"));
         }
-        entries.push((name.to_owned(), list_item(key, value.trim_matches(' '))?));
+        let value = value.trim_matches(' ');
+        let is_number = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit());
+        let value = if name == USAGE_WINDOW {
+            map(name, value)?
+        } else if name == USAGE_COUNT && is_number {
+            Value::Text(value.to_owned())
+        } else {
+            Value::Text(list_item(key, value)?)
+        };
+        entries.push((name.to_owned(), value));
     }
     Ok(Value::Map(entries))
 }
 
-/// The items of a flow list or map, split at each comma outside double quotes, so `["Doe, Jane", Jane]`
-/// holds two items. A quote opens only at the start of an item, as in YAML.
+/// The items of a flow list or map, split at each comma outside double quotes and inner maps, so
+/// `["Doe, Jane", Jane]` holds two items. A quote opens only at the start of a value, as in YAML.
 fn list_items(inner: &str) -> Vec<&str> {
     let mut items = Vec::new();
     let mut start = 0;
     let mut in_quote = false;
+    let mut depth = 0_usize;
     for (index, c) in inner.char_indices() {
         match c {
-            '"' if in_quote || inner[start..index].trim_matches(' ').is_empty() => {
-                in_quote = !in_quote;
-            }
-            ',' if !in_quote => {
+            '"' if in_quote || starts_value(&inner[start..index]) => in_quote = !in_quote,
+            '{' if !in_quote => depth += 1,
+            '}' if !in_quote => depth = depth.saturating_sub(1),
+            ',' if !in_quote && depth == 0 => {
                 items.push(&inner[start..index]);
                 start = index + 1;
             }
@@ -309,6 +474,12 @@ fn list_items(inner: &str) -> Vec<&str> {
     }
     items.push(&inner[start..]);
     items
+}
+
+/// Whether a value starts after this part of a flow list or map.
+fn starts_value(before: &str) -> bool {
+    let before = before.trim_end_matches(' ');
+    before.is_empty() || before.ends_with([':', ',', '{'])
 }
 
 fn list_item(key: &str, item: &str) -> Result<String, String> {
@@ -439,6 +610,7 @@ mod tests {
     fn field(key: &str, value: Value, line: usize) -> Field {
         Field {
             key: key.to_owned(),
+            own: false,
             value,
             line,
         }

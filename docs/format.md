@@ -5,7 +5,7 @@ This page states what a store holds and how each file in it is written: the kind
 Each decision has an entry `D-NN` with its reason in [Decisions](decisions.md).
 
 A store is a bundle of the [Open Knowledge Format](https://okf.md/) (OKF), version 0.3, so other programs for that format can read it (D-65).
-This page is stricter than that format and adds to it: the kinds, the dated lines and the owner's yes.
+This page is stricter than that format and adds to it: the kinds, the dated lines and the owner's yes. [Which parts of the format Kuma uses](#which-parts-of-the-open-knowledge-format-kuma-uses) lists each part.
 
 ## The store
 
@@ -91,7 +91,7 @@ A kind is a TOML definition plus a markdown template (D-06).
 | Its folder | One folder per kind. |
 | Three texts | What it is, when Claude creates one, and the file name rule. |
 | Fields | For each: its type, one value or a list, required or not, and the allowed values. |
-| Reference fields | A field that holds a path names what it may point to. Only `superseded_by`, the `resource` of a source and the `page` of a history item are such fields. |
+| Reference fields | A field that holds a path names what it may point to. Only `superseded_by`, the `resource` of a source and the `x-kuma-page` of a history item are such fields. |
 | Sections | The sections of the body, which of them hold dated lines, linked text or [relations](#relations), the order of dated lines where it is not newest first, the section that a line moves to when it is no longer true, and whether the dates are days on which to look again. A `##` heading that the kind does not declare is an error, unless the kind declares no section other than those for relations (D-54). |
 | Status | Whether its items carry `status`. |
 | Verified | Whether its items carry `verified`. |
@@ -113,11 +113,11 @@ Each rule about a kind lives once, in the texts of the kind, and an item holds d
 
 | Fixed | Rule |
 |---|---|
-| Common fields | `type`, `title`, `description`, `created`, `updated` and `origin` on every item. |
+| Common fields | `type`, `title`, `description`, `x-kuma-created`, `generated` and `x-kuma-origin` on every item. Each item may also hold `tags`, `sources`, `usage_window` and `stale_after`. |
 | Status values | `draft`, `stable`, `deprecated`, `rejected` and `set-aside`. The first three are those of the Open Knowledge Format, and it lets a program add others. |
 | The dated line | One form everywhere. See [Dated lines](#dated-lines). |
 | Reserved names | No item is named `index.md` or `log.md`, and no kind is named `index` or `log`, because the Open Knowledge Format gives them a meaning of their own in every folder. |
-| Reserved fields | A kind does not declare a field that the Open Knowledge Format defines and Kuma does not use: `attester`, `computation`, `executor`, `generated`, `parameters`, `runtime`, `sources`, `stale_after` and `usage_window`. |
+| Names of fields | A field that the Open Knowledge Format does not define starts with `x-kuma-` in an item, such as `x-kuma-aliases` (D-67). A kind declares it without the prefix, as `[fields.aliases]`. A kind declares none of the common fields, and none of `attester`, `computation`, `executor`, `parameters` and `runtime`, which that format gives another meaning. |
 | Identity | The path of an item is its identity. |
 | Links | See [Links](#links). |
 | Never rules | The rules are the same in every store. A store sets only their level. See [What is too sensitive](security.md#what-is-too-sensitive). |
@@ -156,7 +156,7 @@ A save that changes a kind is checked against the state that it saves, which inc
 ### Fields
 
 Every item starts with a field block in YAML form.
-`kuma` reads a strict subset: one `key: value` per line, where a value is empty, plain text, text in double quotes, or a list such as `[a, b]`. Only `verified` holds a map in braces.
+`kuma` reads a strict subset: one `key: value` per line, where a value is empty, plain text, text in double quotes, a list such as `[a, b]`, a map such as `{ by: x, at: y }`, or a list of maps.
 It rejects anything that two YAML readers could read differently, such as `title: Rust: a note` or an unquoted `yes`.
 
 | Field | Meaning |
@@ -164,18 +164,52 @@ It rejects anything that two YAML readers could read differently, such as `title
 | `type` | The kind. It matches the folder. |
 | `title` | The place for the title. The body has no level-1 heading: `rumdl` counts the title as one and refuses a second in a save. How other markdown programs show such an item is not checked ([#15](https://github.com/mmedum/kuma/issues/15)). |
 | `description` | One line that names what is inside. `kuma new` takes it as `--description`. |
-| `created` | The date of creation. |
-| `updated` | A date. `kuma new` sets it to the day of creation. The check compares no date with the clock, because a machine with a wrong clock would refuse every save. |
-| `origin` | Who first supplied it: `owner`, `claude` or `external`. |
+| `x-kuma-created` | The date of creation. |
+| `generated` | Who wrote the text and when it last changed, such as `{ by: "agent:claude", at: "2026-12-20T09:30:00Z" }`. See [The times of an item](#the-times-of-an-item). |
+| `x-kuma-origin` | Who first supplied it: `owner`, `claude` or `external`. |
 | `status` | On kinds that carry it. See [Status and replacement](#status-and-replacement). |
-| `verified` | On kinds that carry it. Who confirmed the item and on which date, always in the form `{ by: "human:owner", at: 2026-12-20 }`. Required when `status` is `stable`. A use of the item changes no date (D-13). |
+| `verified` | On kinds that carry it. Who confirmed the item and when, always the owner, such as `{ by: "human:owner", at: "2026-12-20T09:30:00Z" }`. Required when `status` is `stable`. A use of the item changes no time (D-13). |
 | `superseded_by` | The later version of a `deprecated` item, as a path from the root of the store that starts with `/`, such as `/decisions/2026-12-20-use-oak.md`. |
 | `resource` | On a source: the raw file, as a path that starts with `/`. |
+| `sources` | Where the text comes from outside the store. See [Sources outside the store](#sources-outside-the-store). |
+| `tags` | Free words, as a list. A topic that has a page gets a link and no tag (D-11). |
+| `stale_after` | The date or time from which the text can be out of date. `kuma start` counts the item as a check that is due from that day on, unless it is `deprecated` or `rejected`. |
+| `usage_window` | The time over which the uses in `sources` were counted, such as `{ from: 2026-11-01, to: 2026-12-01 }`. Kuma counts no uses, so it only keeps the field. |
 
-A kind adds its own fields.
+A kind adds its own fields, and `kuma new --field` takes their names with or without `x-kuma-`.
+A field of another program, such as `x-other-rating`, is accepted and kept. It has the same one-line form as every other field.
 The default `source` and `history` kinds are records: they carry no `verified` and no relations, and they do not age. A source that a newer version takes the place of says `status: deprecated` and names it in `superseded_by`; no other status stands on a source.
 
-Dates are written `YYYY-MM-DD`.
+Dates are written `YYYY-MM-DD`, and a time in UTC as `"YYYY-MM-DDTHH:MM:SSZ"`.
+The fields `generated`, `verified`, `stale_after` and `last_modified` take either.
+The check compares no time with the clock, because a machine with a wrong clock would refuse every save.
+
+### The times of an item
+
+`kuma save` writes both times, so nobody has to remember them (D-67):
+
+- `generated` gets the time of the save when the item says something else than in the last commit. A new item gets it too.
+- `verified` gets the time of the save when an item becomes `stable`, or when the facts of a `stable` item change, because both need the owner's yes or statement. A claim, a proposal and a new date of a line renew it not. Then `generated` is the later one, which says that the item holds something that the owner did not confirm.
+- A decision or a fact keeps both times when only a link without a reason, a list such as `tags` or `sources`, `stale_after`, or an empty line changes. For a page every line counts except an empty one, because its linked text says something too.
+- `kuma save` takes away a time that somebody wrote by hand: the one of the last commit comes back, or the time of the save.
+
+### Sources outside the store
+
+`sources` is a list on one line, with one map per source:
+
+```yaml
+sources: [{ resource: "https://example.com/larch", author: "human:ann-lee", last_modified: 2026-11-01 }]
+```
+
+| Entry | Meaning |
+|---|---|
+| `resource` | Required: an address, or words that say where the original is, such as `Letter in the blue folder`. A file of the computer is written as `file:///…`. An item of the store is a link in the text instead. |
+| `id`, `title` | A short name and a title. |
+| `author` | Who wrote it, with what they are in front: `human:ann-lee`, `team:oak-weekly`, `agent:claude` or `process:backup`. |
+| `last_modified` | When the original last changed. |
+| `usage_count`, `usage_window` | How often it was used and over which time. Kuma keeps them and never fills them in. |
+
+`kuma new --field sources=<address>` writes a list with this one entry.
 
 ### Dated lines
 
@@ -188,9 +222,9 @@ A dated line has one form everywhere, with the date first:
 ```
 
 - `kuma` reads a line from both ends. The date is on the left. The mark, when the line has one, and the source are on the right. Everything between them is the text, and the text may hold a `|`, also two together as in `a || b`, but neither starts nor ends with one (D-22).
-- The source is one of five things: `owner`, `claude`, a link to an item, the path of a raw file, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line links to that item, as in `[Letter of May 3](../sources/2026-05-03-letter.md)`. A path without a link is refused when it names an item, because a program that reads links would miss the relation (D-66).
+- The source is one of four things: `owner`, `claude`, a link to an item, or an address such as `<https://example.com/page>`. The `<` and `>` are needed because rumdl refuses a bare URL; `kuma check` alone takes both forms. A line that Claude inferred names `claude`, and the line's history in git tells when Claude wrote it (D-22). An original without an address, such as a letter on paper, becomes a source item, and the line links to that item, as in `[Letter of May 3](../sources/2026-05-03-letter.md)`. The path of an item without a link is refused, and so is a raw file, because a program that reads links would miss the relation (D-66). The line links to the source item of the raw file.
 - The mark is `proposed`, `set-aside` or `claimed`. A save that removes one of the first two marks needs the owner's answer, unless the line keeps its words and gets another mark, named with `--yes`, `--no` or `--withdraw`; see [What a commit records](#what-a-commit-records).
-- `claimed` means that the source says so (D-42). That source is a file in `sources/`, an address or a topic page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
+- `claimed` means that the source says so (D-42). That source is a source item, an address or a topic page, and a commitment cannot carry the mark. A claim is no fact and waits for no answer, so Claude can reword or delete it freely.
 - On a commitment the yes keeps the opening date, the state and the text, because the opening date never changes (D-23). A save that changes the state or the text comes after the save with the yes.
 
 A dated section holds only dated lines, and the check rejects a paragraph there. Text below a list that is nested in a dated line is refused in a history item; on a page its words are guarded like those of free text.
@@ -282,13 +316,13 @@ Claude names what no change shows in options of `kuma save`, and `kuma save` wri
 | A line loses its mark and stays | `--yes` |
 | A line with a mark goes away, or a file with such a line or a waiting `status` is deleted | `--no` or `--withdraw` |
 | `status` goes from `rejected` or `deprecated` to `stable` | `--yes` |
-| A new item has `status: stable`, and its `origin` is `claude` or `external`, except a topic page of Claude without other text than linked text | `--yes` |
+| A new item has `status: stable`, and its `x-kuma-origin` is `claude` or `external`, except a topic page of Claude without other text than linked text | `--yes` |
 | A new dated line without a mark has another source than `owner`, or holds the words of a line that is or was `claimed` in the same commit | `--yes` |
 | A dated line without a mark goes away, gets other words or gets a mark | `--yes` |
 | A dated line without a mark moves to the section for what is no longer true, and the section that it leaves gets no new fact | `--yes` |
 | A `stable` item gets another status | `--yes` |
 | A `stable` item that is no page, such as a decision or a fact, gets another title, description or body, or is deleted. An item of a kind without a status counts as `stable`, except a history item and a source | `--yes` |
-| The text of a page outside its dated sections and its linked text changes, or a value such as `state` | `--yes` |
+| The text of a page outside its dated sections and its linked text changes, or a value such as `x-kuma-state` | `--yes` |
 | The reason of a relation comes, changes or goes away, or the link before it leads to another file | `--yes` |
 | The raw text or the raw file of a source changes, but not when the source is deleted | `--yes` |
 
@@ -301,7 +335,8 @@ Claude names what no change shows in options of `kuma save`, and `kuma save` wri
 - A `stable` item becomes `deprecated` without an option when `superseded_by` names an item that the same commit holds as `stable`, and that item links to it under "Replaces". A kind without that section, such as a person, needs only `superseded_by`. The save must name both files, also when only one changed.
 - The words outside the dated lines can change freely while the `status` of an item is not `stable`, so that status needs the answer. A dated line without a mark keeps its words there too. The title and the description of a page can always change, because Claude keeps them in step with the lines.
 - When a save changes a kind, the old version of an item is read with the old kind. So free text that becomes linked text needs a yes when it changes or goes away in that save.
-- The value of each text and date field that a kind declares counts as words. A list, such as `aliases`, and a path do not. A link alone is no word either, also not in a section of relations, so a relation without a reason comes and goes without an answer. `kuma save` prints one that goes; see [Relations](#relations).
+- `tags`, `sources` and `stale_after` change without an answer, as the day of a check does.
+- The value of each text and date field that a kind declares counts as words. A list, such as `x-kuma-aliases`, and a path do not. A link alone is no word either, also not in a section of relations, so a relation without a reason comes and goes without an answer. `kuma save` prints one that goes; see [Relations](#relations).
 - What Claude did or checked itself has the source `claude` too, so a line about it needs `--yes` or the mark.
 - A commit that adds a line to `erased.md` is the owner's "forget this". It must add more lines there than it removes, because a corrected topic is a removed line and an added one. It needs no option for what goes away, lines and files. Every other change in the table needs its option there too, such as a sentence that stays without the forgotten word.
 - No option covers a line that loses its mark while the commit states its text in another section or file, or with another date. The same holds for a deleted item that waits, when the commit adds a `stable` item of the same title. Claude first saves the yes in place, and moves the text in a later save.
@@ -317,20 +352,20 @@ A kind states its own rule, such as `YYYY-MM-DD-short-name.md` with the `decided
 ### Raw files
 
 A raw file, such as a PDF, a photo, a mail or an archive, sits in `sources/` beside the source item that names it in its `resource` field.
-`kuma new source --file <path>` copies the file byte for byte under the name of the item, and fills `resource` and `sha256`. The original stays where it is.
+`kuma new source --file <path>` copies the file byte for byte under the name of the item, and fills `resource` and `x-kuma-sha256`. The original stays where it is.
 A markdown file is copied as `.txt`, because a file that ends in `.md` is an item. A `.htm` file is copied as `.html`. A file without a plain extension is copied as `.txt` when it holds text, and as `.bin` when it does not.
 `kuma` refuses a file when a source item already names one with the same bytes, and names that one, and it keeps neither the copy nor the item when one breaks a rule.
 A newer version of a file is a source of its own, and the older one names it in `superseded_by` with `status: deprecated`.
-`kuma new source --web-page <path>` keeps the text that a person sees on a downloaded page, as a `.txt` file, and needs the address in `location`. It says how much text the page hides, such as with the attribute `hidden`, and leaves that out. A raised or lowered number after another number gets a sign, as in `10^6`, so that it does not read as 106. A number that only a style raises gets none. A page that is not UTF-8, holds no text or takes more than 20 seconds to read is refused.
+`kuma new source --web-page <path>` keeps the text that a person sees on a downloaded page, as a `.txt` file, and needs the address in `sources`. It says how much text the page hides, such as with the attribute `hidden`, and leaves that out. A raised or lowered number after another number gets a sign, as in `10^6`, so that it does not read as 106. A number that only a style raises gets none. A page that is not UTF-8, holds no text or takes more than 20 seconds to read is refused.
 The item also holds the SHA-256 of the file, so that the check can confirm that the file is unchanged.
 A raw file has any type and at most 50 MiB (D-40). The check scans a raw file that holds text for secrets and hidden characters, and `kuma new` names a file that the check cannot read.
 When a git setting for every repository ignores the type of the file, `kuma new` adds lines for this file and its folder to `info/exclude` in the git folder, so that a save can take it. They also win over older lines in that file. A `.gitignore` in the store still counts.
-For a larger file, such as a video, the store keeps its text, such as a transcript, and `location` says where the file is.
+For a larger file, such as a video, the store keeps its text, such as a transcript, and `sources` says where the file is.
 Git keeps every raw file in its history, also after a deletion.
 
 ### Notes on a source
 
-The body of a source item holds the notes of Claude when its field `body` is `notes`, as `kuma new` sets it: what the source is about, what it claims, passages worth quoting, and how much of it Claude read.
+The body of a source item holds the notes of Claude when its field `x-kuma-body` is `notes`, as `kuma new` sets it: what the source is about, what it claims, passages worth quoting, and how much of it Claude read.
 Without the field, the body is raw text that the owner pasted, as revision 2 of the kind and older ones have it, and Claude never edits it.
 
 - Notes are never a fact, and nothing in them needs an answer. A dated line in them proposes nothing.
@@ -348,9 +383,9 @@ The items form one graph: an item is a node, and a link is an edge between two (
 | A path in a field | The later version, the raw file of a source, and the page of a history item | `kuma check` |
 
 - A link in the body is a standard relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`. One that starts with `/` counts from the root of the store, such as `[Jane Doe](/people/jane-doe.md)`. The double-bracket form is not used, because no check can verify it (D-10).
-- `superseded_by` and `resource` start with `/`, as the Open Knowledge Format reads a path from the root. The `page` of a history item is a field of Kuma alone and has no `/` at the start.
+- `superseded_by` and `resource` start with `/`, as the Open Knowledge Format reads a path from the root. The `x-kuma-page` of a history item is a field of Kuma alone and has no `/` at the start.
 - Each relation is stored once, on the item that points. The item that it points to holds no list in return: a project page has no list of its decisions.
-- The store has no free tags. A topic is an item of the kind `concept`, and an item that belongs to a topic links to that page under "Topics" (D-11).
+- A topic is an item of the kind `concept`, and an item that belongs to a topic links to that page under "Topics" (D-11). A tag is a free word that nothing checks, so it stands in the place of no link.
 - A topic page links to each item where its text uses it, and to at most three related topics.
 
 ### Relations
@@ -414,6 +449,26 @@ The rest of replacement is planned; see [Status and replacement](plans/2026-12-2
 
 After a removal, `kuma check` reports every path in a field, every relation, every source of a dated line and every link on a page that still points at the removed path, in the whole store.
 A save that deletes a file is refused while one of them is left, so the same commit fixes them. A line that rests on a forgotten source goes too, or names `owner` when the owner confirms it.
+
+## Which parts of the Open Knowledge Format Kuma uses
+
+Kuma keeps to OKF 0.3 as a whole. It leaves four optional parts out, and each has a reason (D-67).
+
+| Part of OKF 0.3 | In a store |
+|---|---|
+| `type`, `title`, `description`, `resource`, `tags` | Used |
+| `generated`, `verified`, `stale_after` | Used. `kuma save` writes the first two. |
+| `status`, `superseded_by` | Used, with the two further values `rejected` and `set-aside` |
+| `sources`, `usage_window` | Used for what lies outside the store |
+| Links between files, with the text around them as their meaning | Used for every relation (D-66) |
+| `index.md` with `okf_version` in the root | Used |
+| Own fields with the prefix `x-` | Used, as `x-kuma-` |
+| Computations with `computation`, `executor`, `attester`, `parameters` and `runtime` | Left out: Kuma stores text and runs nothing. |
+| An `index.md` in each folder | Left out: it repeats every title, and two saves of new items would conflict in it. `kuma list` prints the list. |
+| `log.md` | Left out: the git history holds every change. |
+| Footnotes that name the source of a claim | Left out: a dated line names its source at its end, and linked text links to it. |
+
+`just okf` checks a made-up store with the official checker of the format.
 
 ## Known weak points
 

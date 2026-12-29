@@ -76,6 +76,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-64 | [The skill holds what most sessions need, and a file beside it each rarer task](#d-64-the-skill-holds-what-most-sessions-need-and-a-file-beside-it-each-rarer-task) | accepted |
 | D-65 | [A store is a bundle of the Open Knowledge Format](#d-65-a-store-is-a-bundle-of-the-open-knowledge-format) | accepted |
 | D-66 | [Every relation is a link in the text](#d-66-every-relation-is-a-link-in-the-text) | accepted |
+| D-67 | [A store uses the whole Open Knowledge Format](#d-67-a-store-uses-the-whole-open-knowledge-format) | accepted |
 
 ## Entries
 
@@ -174,6 +175,8 @@ One preprint, not peer reviewed, compares shapes of agent memory: a hierarchy th
 It reports that "organized stores roughly halve retrieval cost where material is large", that "organization erodes for all but the strongest management agent", and that "no agent we measure converts organization itself into better answers".
 The first finding supports the cost argument, and the second supports checking every commit.
 The preprint does not study tags.
+
+D-67 changes a part of this: an item may hold `tags`. A topic is still a link.
 
 ### D-12: No recall on every message
 
@@ -1054,6 +1057,8 @@ Rejected:
 
 Cost: a store of format 1 has to be converted, and `kuma` refuses it until then. OKF is young, so a later version of it can ask for another format of the store. Another program sees a dated line as plain text, and not that its mark makes it a guess.
 
+D-67 changes a part of this: a field of Kuma alone starts with `x-kuma-`, and `generated`, `sources`, `tags` and `stale_after` are in use.
+
 ### D-66: Every relation is a link in the text
 
 Status: accepted
@@ -1080,3 +1085,31 @@ Rejected:
 - A required reason: Claude would invent one when nobody gave it.
 
 Cost: an item is longer, a relation can be broken by an edit of its line, and `kuma check` needs a rule for the form (K033).
+
+### D-67: A store uses the whole Open Knowledge Format
+
+Status: accepted
+
+D-65 took over the required parts of the Open Knowledge Format (OKF) 0.3 and left most optional ones out.
+So another program could not tell when a text last changed, where a source comes from, or which fields belong to Kuma alone.
+A store now uses every part of the format that fits stored knowledge:
+
+- `generated` says who wrote the text and when, and takes the place of `updated`. `kuma save` writes it, and the time in `verified`, because Claude forgot to set a date by hand.
+- `sources` takes the place of `location` and `author`. It names only what lies outside the store, because an item of the store is a link (D-66).
+- `tags` and `stale_after` may stand on every item, and `kuma start` counts an item whose `stale_after` has come.
+- A field that OKF does not define starts with `x-kuma-`, as OKF asks. A kind declares the plain name, and `kuma` accepts it on the command line. Fields of other programs with their own `x-` prefix stay.
+- The source of a dated line is a link to the source item, not the path of its raw file, because the item says what the file is.
+- A link without a reason moves only within its page in a join. OKF lets many pages link to one item, so equal links on two pages are two relations.
+
+This changes D-11, which allowed no tags, and the names of fields in D-65.
+
+Rejected:
+
+- The plain names that D-65 kept: a later version of OKF can take such a name, and then an old store says something else.
+- Times that Claude writes: a save knows the time and whether the words changed, and Claude has to remember both.
+- `computation` and the fields that belong to it: Kuma runs nothing.
+- An `index.md` in each folder: it repeats every title, and two saves of new items would conflict in it.
+- `log.md`: the git history holds every change.
+- Footnotes for the source of a claim: the dated line names it at its end, and two places can disagree.
+
+Cost: the names of fields are longer, and every save of a changed item changes a line more. A time by hand is overwritten. Two saves of one page on two machines always differ in `generated`, so a join has to take the later one.

@@ -55,7 +55,16 @@ description: What one person told Claude or handed over, kept to be found again 
 
 # How to read an item
 
-A folder holds the items of one kind, and `kinds/` describes each kind.
+A folder holds the items of one kind, and `kinds/` describes each kind:
+
+- `people/` - one page per person
+- `projects/` - one page per project
+- `concepts/` - one page per topic
+- `decisions/` - one item per decision, with its reason
+- `facts/` - one item per fact about the owner
+- `sources/` - what the owner handed over, unchanged, with notes beside it
+- `history/` - older lines of long pages
+
 A heading such as "Rests on" says how the items below it belong together, and each link there can give a reason.
 
 - A dated line reads `date | what is true | who or what says it`.
@@ -63,6 +72,8 @@ A heading such as "Rests on" says how the items below it belong together, and ea
 - A line that ends in `| set-aside` is such a guess that nobody answered.
 - A line that ends in `| claimed` is only what its source says.
 - An item with `status: draft` waits for the owner, so nothing in it is a fact yet.
+- `generated` says when the text last changed, and `verified` when the owner confirmed it.
+- A field that starts with `x-kuma-` is one of Kuma. `x-kuma-origin` says who first supplied the item.
 "#;
 
 /// The store file of a new store: its format and the default level of the never rules (D-18).

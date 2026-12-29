@@ -19,9 +19,13 @@ use crate::page::document::{
 };
 use crate::page::files::{self, OKF_VERSION, Place, RESERVED_NAMES};
 use crate::page::finding::{Finding, Rule, finding_at};
-use crate::page::front_matter::{self, FrontMatter, VERIFIED, Value};
+use crate::page::front_matter::{
+    self, Field, FrontMatter, GENERATED, SOURCES, USAGE_WINDOW, VERIFIED, Value,
+};
 use crate::page::kind::{CommitmentState, Origin, Status, is_date};
-use crate::page::kinds::{FieldType, FileName, Kind, Lines, RESOURCE, ROOTED_PATHS, SUPERSEDED_BY};
+use crate::page::kinds::{
+    self, FieldType, FileName, Kind, Lines, RESOURCE, ROOTED_PATHS, SUPERSEDED_BY,
+};
 use crate::page::line::{self, Line};
 use crate::page::link;
 use crate::page::relation::{self, REPLACES};
@@ -34,7 +38,7 @@ pub const PAGE_CHARS: usize = 40_000;
 pub(crate) const CORE_LINES: usize = 200;
 
 /// The date fields that the program defines; a kind adds its own.
-const DATE_FIELDS: [&str; 2] = ["created", "updated"];
+const DATE_FIELDS: [&str; 1] = ["created"];
 
 /// K001: the field block is missing or cannot be read.
 pub(crate) fn field_block(doc: &Document) -> Vec<Finding> {
@@ -75,7 +79,7 @@ pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
                 "title",
                 "description",
                 "created",
-                "updated",
+                GENERATED,
                 "origin",
             ];
             if kind.status {
@@ -102,7 +106,7 @@ pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
         .filter(|key| match fm.get(key).map(|field| &field.value) {
             Some(Value::Text(_)) => fm.text(key).is_none(),
             Some(Value::List(items)) => items.is_empty(),
-            Some(Value::Map(_)) => false,
+            Some(Value::Map(_) | Value::Maps(_)) => false,
             _ => true,
         })
         .map(|key| {
@@ -114,8 +118,13 @@ pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
                         confirmed_form()
                     )
                 }
-                "sha256" => "`sha256` is required when `resource` names a raw file".to_owned(),
-                _ => format!("the field `{key}` is missing or empty"),
+                "sha256" => {
+                    "`x-kuma-sha256` is required when `resource` names a raw file".to_owned()
+                }
+                _ => format!(
+                    "the field `{}` is missing or empty",
+                    front_matter::written(key)
+                ),
             };
             doc.finding(line, Rule::MissingField, message)
         })
@@ -124,7 +133,7 @@ pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
 
 /// The form of `verified`, for messages.
 fn confirmed_form() -> String {
-    let example = front_matter::confirmed_on("2026-12-20");
+    let example = front_matter::confirmed_at("2026-12-20T09:30:00Z");
     format!("write who confirmed it and when, as `{example}`")
 }
 
@@ -149,22 +158,13 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
         let key = field.key.as_str();
         let declared = kind.field(key);
         let list = declared.is_some_and(|declared| declared.list);
-        if key == VERIFIED && kind.verified {
-            let is_empty = field.value == Value::Empty;
-            if !is_empty && front_matter::confirmation_date(&field.value).is_none() {
-                findings.push(doc.finding(
-                    field.line,
-                    Rule::UnknownValue,
-                    format!(
-                        "the value of `verified` is not allowed; {}, with a date that exists",
-                        confirmed_form()
-                    ),
-                ));
-            }
+        if let Some(problem) = okf_problem(field) {
+            findings.push(doc.finding(field.line, Rule::UnknownValue, problem));
             continue;
         }
+        let list = list || [kinds::TAGS, SOURCES].contains(&key);
         let shape = match (&field.value, list) {
-            _ if !kind.allows(key) => None,
+            _ if !kind.allows(key) || front_matter::is_foreign(key) => None,
             (Value::Text(_), true) => Some("a list, such as `[a, b]`"),
             (Value::List(_), false) => Some("one value, not a list"),
             _ => None,
@@ -173,7 +173,7 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
             findings.push(doc.finding(
                 field.line,
                 Rule::UnknownValue,
-                format!("`{key}` holds {shape}"),
+                format!("`{}` holds {shape}", front_matter::written(key)),
             ));
         }
         if let (Value::List(items), Some(declared)) = (&field.value, declared)
@@ -184,7 +184,8 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
                 field.line,
                 Rule::UnknownValue,
                 format!(
-                    "the list item `{item}` in `{key}` is not allowed; use {}",
+                    "the list item `{item}` in `{}` is not allowed; use {}",
+                    front_matter::written(key),
                     quoted(&declared.values)
                 ),
             ));
@@ -196,7 +197,7 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
             findings.push(doc.finding(
                 field.line,
                 Rule::UnknownValue,
-                "`sha256` has a value only when `resource` names a raw file".to_owned(),
+                "`x-kuma-sha256` has a value only when `resource` names a raw file".to_owned(),
             ));
         }
         let field_type = declared.map(|declared| declared.field_type);
@@ -226,11 +227,87 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
             findings.push(doc.finding(
                 field.line,
                 Rule::UnknownValue,
-                format!("the value of `{key}` is not allowed; use {allowed}"),
+                format!(
+                    "the value of `{}` is not allowed; use {allowed}",
+                    front_matter::written(key)
+                ),
             ));
         }
     }
     findings
+}
+
+/// What is wrong with a field whose form the Open Knowledge Format gives.
+fn okf_problem(field: &Field) -> Option<String> {
+    const TIME: &str = "a time that exists, such as `\"2026-12-20T09:30:00Z\"`, or a date";
+    if field.value == Value::Empty {
+        return None;
+    }
+    let key = field.key.as_str();
+    match (key, &field.value) {
+        (VERIFIED, value) => front_matter::confirmation_time(value).is_none().then(|| {
+            format!(
+                "the value of `{key}` is not allowed; {}, with a time that exists",
+                confirmed_form()
+            )
+        }),
+        (GENERATED, value) => front_matter::time_of(value).is_none().then(|| {
+            let example = front_matter::written_at("2026-12-20T09:30:00Z");
+            format!("`{key}` says who wrote the text and when, as `{example}`")
+        }),
+        (kinds::STALE_AFTER, Value::Text(text)) if front_matter::is_time(text) => None,
+        (kinds::STALE_AFTER, _) => Some(format!("`{key}` holds {TIME}")),
+        (USAGE_WINDOW, value) => window_problem(value),
+        (SOURCES, Value::List(items)) if items.is_empty() => None,
+        (SOURCES, Value::Maps(sources)) => sources.iter().find_map(source_problem),
+        (SOURCES, _) => Some(format!(
+            "`{key}` is a list of maps, such as `[{{ resource: \"https://example.com/larch\" }}]`"
+        )),
+        _ => None,
+    }
+}
+
+/// What is wrong with one entry of `sources`.
+fn source_problem(source: &Value) -> Option<String> {
+    let Value::Map(entries) = source else {
+        return Some("each entry of `sources` is a map".to_owned());
+    };
+    let Some(resource) = source.entry_text("resource") else {
+        return Some("each entry of `sources` names its `resource`, such as an address".to_owned());
+    };
+    if resource.starts_with('/') || line::is_store_path(resource) {
+        return Some(
+            "`sources` names what lies outside the store; write a link to an item of the store in the text, such as under \"Rests on\", and a file of the computer as `file:///…`".to_owned(),
+        );
+    }
+    entries.iter().find_map(|(name, value)| {
+        let text = source.entry_text(name).unwrap_or("");
+        match name.as_str() {
+            "resource" | "id" | "title" => None,
+            "author" => (!front_matter::is_actor(text)).then(|| {
+                "the `author` in `sources` says what it is, such as `human:ann-lee` or `team:oak-weekly`"
+                    .to_owned()
+            }),
+            "last_modified" => (!front_matter::is_time(text))
+                .then(|| "the `last_modified` in `sources` is a date or a time that exists".to_owned()),
+            "usage_count" => text
+                .parse::<u64>()
+                .is_err()
+                .then(|| "the `usage_count` in `sources` is a whole number".to_owned()),
+            USAGE_WINDOW => window_problem(value),
+            _ if front_matter::is_foreign(name) => None,
+            _ => Some(format!(
+                "an entry of `sources` has no `{name}`; it holds resource, id, title, author, last_modified, usage_count and {USAGE_WINDOW}"
+            )),
+        }
+    })
+}
+
+/// What is wrong with the time over which uses were counted.
+fn window_problem(value: &Value) -> Option<String> {
+    let is_time = |name| value.entry_text(name).is_some_and(front_matter::is_time);
+    (!is_time("from") || !is_time("to"))
+        .then(|| format!("`{USAGE_WINDOW}` is a map with the times `from` and `to`"))
 }
 
 /// The field of the front page with the version of the Open Knowledge Format.
@@ -290,16 +367,15 @@ pub(crate) fn unknown_fields(doc: &Document) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };
+    let problem = |field: &Field| {
+        if !kind.allows(&field.key) {
+            return Some(format!("a {} has no field `{}`", kind.name, field.name()));
+        }
+        field.right_name().map(|name| kinds::wrong_name(&name))
+    };
     fm.fields
         .iter()
-        .filter(|field| !kind.allows(&field.key))
-        .map(|field| {
-            doc.finding(
-                field.line,
-                Rule::UnknownField,
-                format!("a {} has no field `{}`", kind.name, field.key),
-            )
-        })
+        .filter_map(|field| Some(doc.finding(field.line, Rule::UnknownField, problem(field)?)))
         .collect()
 }
 
@@ -637,23 +713,25 @@ pub(crate) fn claims_without_source(doc: &Document, index: &Index) -> Vec<Findin
         .collect()
 }
 
-/// K009: the source of a dated line is an item, and the line names it by a plain path, which no other
-/// reader of the store takes for a link.
+/// K009: the source of a dated line is a raw file, or an item that the line names by a plain path. No
+/// other reader of the store takes that path for a link, and the item says what a raw file is.
 pub(crate) fn unlinked_sources(doc: &Document, index: &Index) -> Vec<Finding> {
     let Some(body) = doc.readable_body() else {
         return Vec::new();
     };
     let items = body.items.iter().filter(|item| {
         let source = valid_line(doc, item).map(|line| PathBuf::from(line.source()));
-        source.is_some_and(|source| index.kind_of(&source).is_some())
-            && !line::has_linked_source(item)
+        source.is_some_and(|source| {
+            let is_item = index.kind_of(&source).is_some();
+            index.raws.contains(&source) || (is_item && !line::has_linked_source(item))
+        })
     });
     items
         .map(|item| {
             doc.finding(
                 item.line,
                 Rule::InvalidDatedLine,
-                "the source of this line is an item, so write it as a link, such as `[Larch article](../sources/2026-12-01-larch-article.md)`".to_owned(),
+                "the source of this line is an item or its raw file, so link to the item, such as `[Larch article](../sources/2026-12-01-larch-article.md)`".to_owned(),
             )
         })
         .collect()
@@ -746,7 +824,7 @@ pub(crate) fn raw_file(raw: &RawFile) -> Vec<Finding> {
     if !NAME.is_match(stem) || dated_name(stem).is_none() {
         findings.push(at(
             Rule::FileName,
-            "name a raw file `YYYY-MM-DD-short-name` in lowercase, with the `created` date of its item".to_owned(),
+            "name a raw file `YYYY-MM-DD-short-name` in lowercase, with the date in `x-kuma-created` of its item".to_owned(),
         ));
     }
     findings
@@ -791,7 +869,7 @@ pub(crate) fn raw_links(docs: &[Document], raws: &[RawFile]) -> Vec<Finding> {
                 &raw.path,
                 1,
                 Rule::FileName,
-                "the date in the file name differs from `created` in the source item that names it"
+                "the date in the file name differs from `x-kuma-created` in the source item that names it"
                     .to_owned(),
             ));
         }
@@ -938,8 +1016,8 @@ pub(crate) fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
         };
         let target = &declared.target;
         // A message names the field, not the value, because a value may hold a secret.
-        let key = &field.key;
-        let is_rooted = ROOTED_PATHS.contains(&key.as_str());
+        let key = field.name();
+        let is_rooted = ROOTED_PATHS.contains(&field.key.as_str());
         for value in field.value.texts() {
             let path = link::in_field(value).unwrap_or_default();
             let found = index.kind_of(&path);
@@ -1080,7 +1158,9 @@ pub(crate) fn history_origin(doc: &Document, index: &Index) -> Vec<Finding> {
             vec![doc.finding(
                 field.line,
                 Rule::UnknownValue,
-                format!("a history item takes `origin` from its page, which has `{page_origin}`"),
+                format!(
+                    "a history item takes `x-kuma-origin` from its page, which has `{page_origin}`"
+                ),
             )]
         }
         _ => Vec::new(),

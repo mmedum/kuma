@@ -21,7 +21,7 @@ fn item(kind: &str, title: &str, fields: &str, body: &str) -> String {
         "status: stable\n"
     };
     format!(
-        "---\ntype: {kind}\ntitle: {title}\ndescription: About {title}\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\norigin: owner\n{status}{fields}---\n\n{body}"
+        "---\ntype: {kind}\ntitle: {title}\ndescription: About {title}\nx-kuma-aliases: []\nx-kuma-created: 2026-01-01\ngenerated: {{ by: \"agent:claude\", at: 2026-01-01 }}\nx-kuma-origin: owner\n{status}{fields}---\n\n{body}"
     )
 }
 
@@ -32,11 +32,11 @@ fn topic(text: &str) -> String {
         "",
         &format!("## What is known\n\n{text}\n"),
     )
-    .replace("origin: owner", "origin: claude")
+    .replace("x-kuma-origin: owner", "x-kuma-origin: claude")
 }
 
 fn decision(title: &str, fields: &str) -> String {
-    let fields = format!("decided: 2026-01-01\n{fields}");
+    let fields = format!("x-kuma-decided: 2026-01-01\n{fields}");
     item("decision", title, &fields, "## Decision\n\nWe do it.\n")
 }
 
@@ -46,7 +46,7 @@ fn person(title: &str, fields: &str, lines: &str) -> String {
 
 /// A source whose text stands in its body.
 fn source(title: &str, fields: &str, text: &str) -> String {
-    let fields = format!("author:\npublished:\nlocation:\nresource:\nsha256:\n{fields}");
+    let fields = format!("sources: []\nx-kuma-published:\nresource:\nx-kuma-sha256:\n{fields}");
     item("source", title, &fields, &format!("{text}\n")).replace("status: stable\n", "")
 }
 
@@ -448,7 +448,7 @@ fn health_names_the_pages_of_one_kind_that_share_a_name() {
     fixture.write(JANE, &person("Jane Doe", "", ""));
     fixture.write(
         "people/jd.md",
-        &person("JD", "", "").replace("aliases: []", "aliases: [jane  DOE]"),
+        &person("JD", "", "").replace("x-kuma-aliases: []", "x-kuma-aliases: [jane  DOE]"),
     );
     fixture.write(
         "people/old.md",
@@ -460,7 +460,7 @@ fn health_names_the_pages_of_one_kind_that_share_a_name() {
     );
     fixture.write(
         "projects/jane.md",
-        &item("project", "Jane Doe", "state: active\n", ""),
+        &item("project", "Jane Doe", "x-kuma-state: active\n", ""),
     );
     fixture.commit("2026-02-01");
     assert_eq!(
@@ -486,7 +486,11 @@ fn health_counts_the_sources_that_no_other_item_uses() {
     let old = format!("superseded_by: /{}\n", path("linked"));
     fixture.write(&path("old"), &source("old", &old, "Text."));
     // One source that points to another is no use of it.
-    let note = source("note", "body: notes\n", "See [it](2026-01-01-between.md).");
+    let note = source(
+        "note",
+        "x-kuma-body: notes\n",
+        "See [it](2026-01-01-between.md).",
+    );
     fixture.write(&path("note"), &note);
     fixture.write(
         TOPIC,

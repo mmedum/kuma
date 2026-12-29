@@ -84,8 +84,13 @@ pub(crate) struct Change {
 }
 
 /// The fields that hold no words of an item whose kind is not known.
-const NO_WORDS: [&str; 7] = [
-    "created", "origin", "status", "type", "updated", "verified", "sha256",
+const NO_WORDS: [&str; 6] = [
+    "created",
+    "origin",
+    "status",
+    "type",
+    "stale_after",
+    "sha256",
 ];
 
 impl Words {
@@ -225,6 +230,11 @@ impl Words {
                             && (!new.names_replaced || new.replaces.iter().any(|old| old == path))
                     })
             })
+    }
+
+    /// Whether both versions hold the same words.
+    pub(crate) fn are_same(&self, other: &Words) -> bool {
+        self.fields == other.fields && self.texts == other.texts
     }
 
     /// Whether no text of the version needs a yes.

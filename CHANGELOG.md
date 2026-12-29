@@ -74,6 +74,12 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma new` takes `--description` where it took `--summary`.
 - Relations such as "Rests on", "Replaces" and "Project" are links in the text, each with room for its reason (K033). A reason needs your yes, also when its link leads to another file.
 - `kuma save` prints each relation that it takes away.
+- `kuma save` writes when the text of an item last changed (`generated`) and when you confirmed it (`verified`).
+- An item can hold `tags`, `sources` and `stale_after`. `kuma start` counts an item as due from the day in `stale_after`.
+- A field that only Kuma knows starts with `x-kuma-`, such as `x-kuma-aliases` (K014). A field of another program stays.
+- `sources` takes the place of `location` and `author` on a source. Write `kuma new source --field sources=<address>`.
+- The source of a dated line is a link to the source item, and no longer the path of its raw file (K009).
+- Joining two saves keeps a link on one page when the other side removes the same link from another page.
 - `kuma links` also prints the text around each link, which says why two items belong together.
 - `kuma new --field rests_on=[facts/size.md]` writes such links with the title of each item.
 - A dated line links to an item that is its source, as in `[Letter](../sources/2026-12-20-letter.md)` (K009).

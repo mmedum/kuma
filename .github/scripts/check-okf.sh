@@ -46,7 +46,8 @@ export KUMA_STORE="$store"
 echo "Larch lasts 25 years." >"$dir/larch.txt"
 new project --name shed --title Shed --description "A shed for tools." --origin owner
 new person --name jane-doe --title "Jane Doe" --description "The carpenter." --origin owner
-new source --name larch --title Larch --description "How long it lasts." --origin external --file "$dir/larch.txt"
+new source --name larch --title Larch --description "How long it lasts." --origin external --file "$dir/larch.txt" \
+    --field sources=https://example.com/larch
 source=$(cd "$store" && ls sources/*.md)
 new concept --name timber --title Timber --description "Timber for walls." --origin claude
 new fact --name height --title Height --description "The height of the wall." --origin claude --field "rests_on=[people/jane-doe.md]"
@@ -65,10 +66,10 @@ cat >"$store/history/projects-shed-1.md" <<'END'
 type: history
 title: Shed, older lines
 description: The older lines of the shed.
-created: 2026-12-20
-updated: 2026-12-20
-origin: owner
-page: projects/shed.md
+x-kuma-created: 2026-12-20
+generated: { by: "agent:claude", at: "2026-12-20T09:30:00Z" }
+x-kuma-origin: owner
+x-kuma-page: projects/shed.md
 ---
 
 Older lines of [Shed](../projects/shed.md).
@@ -78,16 +79,26 @@ Older lines of [Shed](../projects/shed.md).
 - 2026-12-02 | The floor is done | owner
 END
 
+fact=$store/facts/height.md
+# Every optional field that a store takes over from the format.
+sed 's|^superseded_by:$|&\ntags: [wall, wood]\nstale_after: 2027-06-01\nsources: [{ resource: "https://example.com/wall", id: wall, title: "Walls, and wood", author: "human:ann-lee", usage_count: 3, last_modified: 2026-11-01, usage_window: { from: 2026-11-01, to: 2026-12-01 } }]\nusage_window: { from: 2026-11-01, to: 2026-12-01 }\nx-other-rating: high|' "$fact" >"$dir/fact.md"
+cp "$dir/fact.md" "$fact"
+
 (cd "$store" && git add --all && git commit --quiet --message "Made-up items")
 kuma check
 okf >"$dir/report" || { cat "$dir/report"; exit 1; }
+# Only the core, the topics to forget and the templates have no type, on purpose.
+if grep ': warning ' "$dir/report" | grep -v ' W120 '; then
+    echo "check-okf: the checker of the format warns of the lines above" >&2
+    exit 1
+fi
 tail -n 1 "$dir/report"
 
-# Each file that the checker calls an error must be one for kuma too.
+# Each file that the checker calls an error, or warns of, must be one for kuma too.
 page=$store/projects/shed.md
 cp "$page" "$dir/page.md"
 refused() {
-    if okf >"$dir/report"; then
+    if okf >"$dir/report" && ! grep ': warning ' "$dir/report" | grep -qv ' W120 '; then
         echo "check-okf: the checker of the format accepts this case: $1" >&2
         exit 1
     fi
@@ -101,10 +112,18 @@ refused() {
     cp "$dir/page.md" "$page"
     rm -f "$store/people/index.md" "$store/people/log.md"
 }
-sed 's/^state: active$/&\nstate: paused/' "$dir/page.md" >"$page"
+sed 's/^x-kuma-state: active$/&\nx-kuma-state: paused/' "$dir/page.md" >"$page"
 refused "a field that appears twice"
 sed 's/^title: Shed$/title: Shed: the "plan/' "$dir/page.md" >"$page"
 refused "fields that are no YAML"
+sed 's/^generated: .*$/generated: { at: 2026-12-20 }/' "$dir/page.md" >"$page"
+refused "a generated without its writer"
+sed 's|^superseded_by:.*$|&\nsources: [{ resource: "https://example.com/a", author: "human:Ann Lee" }]|' "$dir/page.md" >"$page"
+refused "an author that is no actor"
+sed 's|^superseded_by:.*$|&\nstale_after: soon|' "$dir/page.md" >"$page"
+refused "a stale_after that is no time"
+sed 's|^superseded_by:.*$|&\nsources: [{ title: Larch }]|' "$dir/page.md" >"$page"
+refused "a source without its resource"
 cp "$store/people/jane-doe.md" "$store/people/index.md"
 refused "an index.md in a folder, with fields"
 cp "$store/people/jane-doe.md" "$store/people/log.md"
@@ -112,4 +131,4 @@ refused "a log.md with fields"
 printf '# Log\n\n## Yesterday\n' >"$store/people/log.md"
 refused "a log.md with a heading that is no date"
 kuma check >/dev/null
-echo "check-okf: kuma refuses each of the 5 cases that the checker of the format refuses"
+echo "check-okf: kuma refuses each of the 9 cases that the checker of the format refuses"

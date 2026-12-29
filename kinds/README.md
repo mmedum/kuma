@@ -41,15 +41,17 @@ kuma rejects a key that this table does not list.
 | `links`, `lists_rests_on` | Nothing reads these two. A kind can hold them, because older defaults did (D-63). |
 | `about` | What goes in the section, for Claude. |
 
-The common fields `type`, `title`, `description`, `created`, `updated` and `origin` are on every item, and no kind declares them.
+The common fields `type`, `title`, `description`, `created`, `generated` and `origin` are on every item, and each item may hold `tags`, `sources`, `usage_window` and `stale_after`. No kind declares any of them.
+
+The definition uses the plain name of a field, such as `[fields.aliases]`. In an item and in the template, a field that the Open Knowledge Format does not define starts with `x-kuma-`, such as `x-kuma-aliases` (D-67).
 
 A field of the type `path` is only for `superseded_by`, which points to one item of the same kind and starts with `/`, for the `resource` of a source, and for the `page` of a history item.
 Every other relation is a link in a section of relations, so that each program that reads links finds it (D-66).
-A kind declares no field that the Open Knowledge Format defines and Kuma does not use, such as `sources` or `stale_after`; [the format](../docs/format.md#what-is-the-same-in-every-store) lists them.
+A kind declares no field that the Open Knowledge Format gives a form of its own, such as `computation`; [the format](../docs/format.md#what-is-the-same-in-every-store) lists them.
 
 `history` and `source` keep the form of their default, because the size limit of a page and the raw files depend on them.
 They may add fields.
-In `source`, the field `body` with the value `notes` says that the body holds notes and not the raw text.
+In `source`, the field `x-kuma-body` with the value `notes` says that the body holds notes and not the raw text.
 Only `source` names raw files and holds a SHA-256.
 
 ## The template

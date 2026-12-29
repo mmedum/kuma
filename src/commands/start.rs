@@ -18,7 +18,7 @@ use crate::commands::today;
 use crate::page::files::{self, Place, STORE_FILE};
 use crate::page::front_matter::{self, FrontMatter, Value};
 use crate::page::kind::Status;
-use crate::page::kinds::{self, Kind, Kinds};
+use crate::page::kinds::{self, Kind, Kinds, STALE_AFTER};
 use crate::release;
 use crate::store::git;
 use crate::store::location::{self, Env};
@@ -228,8 +228,8 @@ impl Start<'_> {
         )
     }
 
-    /// One line per thing that needs attention.
-    fn notes(&self, today: Option<&str>) -> Vec<String> {
+    /// The proposals and the checks that wait for the owner, and the files that cannot be read.
+    fn waiting(&self, today: Option<&str>) -> (Waiting<'_>, Waiting<'_>, Vec<&PathBuf>) {
         let mut proposals = Waiting::default();
         let mut checks = Waiting::default();
         let mut unreadable = Vec::new();
@@ -250,18 +250,27 @@ impl Start<'_> {
             let is_source = kind.is_some_and(|kind| kind.is_source());
             // An answer about a page that is out of use changes nothing.
             let is_out = matches!(fields.status(), Some(Status::Deprecated | Status::Rejected));
-            if is_source || is_out {
+            if is_out {
+                continue;
+            }
+            let hidden = is_unconfirmed_outside(&fields, kind.map(Rc::as_ref));
+            let stale = usize::from(today.is_some_and(|today| is_stale(&fields, today)));
+            if is_source {
+                checks.add(stale, path, hidden);
                 continue;
             }
             let version = Version::read(path, text);
-            let due = kind
-                .zip(today)
-                .map_or(0, |(kind, today)| version.checks_due(kind, today));
-            let hidden = is_unconfirmed_outside(&fields, kind.map(Rc::as_ref));
+            let due = kind.zip(today);
+            let due = due.map_or(0, |(kind, today)| version.checks_due(kind, today)) + stale;
             proposals.add(version.proposals(), path, hidden);
             checks.add(due, path, hidden);
         }
+        (proposals, checks, unreadable)
+    }
 
+    /// One line per thing that needs attention.
+    fn notes(&self, today: Option<&str>) -> Vec<String> {
+        let (proposals, checks, unreadable) = self.waiting(today);
         let mut notes = Vec::new();
         if checks.number > 0 {
             notes.push(format!(
@@ -394,6 +403,14 @@ fn is_unconfirmed_outside(fields: &FrontMatter, kind: Option<&Kind>) -> bool {
     kind.is_none_or(|kind| kind.status)
         && fields.text("origin") == Some("external")
         && fields.status() != Some(Status::Stable)
+}
+
+/// Whether the day has come from which the item has to be looked at again.
+fn is_stale(fields: &FrontMatter, today: &str) -> bool {
+    let time = fields
+        .text(STALE_AFTER)
+        .filter(|time| front_matter::is_time(time));
+    time.is_some_and(|time| time.split('T').next() <= Some(today))
 }
 
 /// The description, cut at [`DESCRIPTION_LIMIT`].

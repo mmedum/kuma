@@ -15,11 +15,7 @@ verified = false
 file_name = "dated"
 date_field = "created"
 
-[fields.author]
-
 [fields.published]
-
-[fields.location]
 
 [fields.resource]
 type = "path"
