@@ -10,6 +10,7 @@ pub(crate) mod never;
 pub(crate) mod relations;
 pub mod rules;
 pub(crate) mod rumdl;
+pub(crate) mod waiting;
 pub(crate) mod words;
 
 use std::collections::BTreeSet;

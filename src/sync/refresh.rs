@@ -65,8 +65,8 @@ impl Refreshed {
 }
 
 /// Brings the store folder to the newest save of the other machines when this one has no save of its
-/// own to join. The part of `kuma start` that does not print the text passes `tells` as false, and
-/// the news then wait for the other one.
+/// own to join. A command that does not tell Claude the news passes `tells` as false. The news then
+/// wait for `kuma start`, and the text holds only why newer saves can be missing.
 pub(crate) fn refresh(store: &Path, tells: bool) -> Refreshed {
     // The text of a session start names a missing upstream or branch itself.
     if !git::has_upstream(store) {
@@ -122,7 +122,10 @@ fn look(store: &Path, tells: bool) -> Result<Refreshed, Error> {
         problem
     };
     if !tells {
-        return Ok(Refreshed::default());
+        return Ok(Refreshed {
+            text: Some(problem).filter(|problem| !problem.is_empty()),
+            news: None,
+        });
     }
     let path = begun.git_dir.join(NEWS);
     let content = fs::read_to_string(&path).unwrap_or_default();

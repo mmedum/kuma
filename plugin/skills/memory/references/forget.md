@@ -8,7 +8,7 @@ When it is about one line and not the whole item, only that line goes.
 4. Delete every line, link, field and mention that is left in other items, and its hash in `allowed` of `.kuma.toml` when it was a secret.
 5. Add `- YYYY-MM-DD | topic | owner` to `erased.md`, with the topic and not the content.
 6. Save all of these files together, the deleted ones too. What goes away needs no answer. A sentence that stays without the forgotten word needs `--yes <path>`, and the yes of step 2 covers it.
-7. Tell the owner that the git history still holds the text.
+7. Tell the owner that the git history still holds the text, and that a browser tab of `kuma view` which is open does too until it is closed.
 
 - When `kuma save` names linked text that used it, rewrite that text without what it took from there, also in other words.
 - When `kuma save` names a line whose source is gone, delete that line too, or name `owner` as its source when the owner confirms it.

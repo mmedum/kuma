@@ -121,25 +121,21 @@ impl Version {
         facts(self) == facts(other) && self.words.are_same(&other.words)
     }
 
-    /// How many proposals wait for the owner: a `status` of `draft`, and each line
-    /// with the mark `proposed`.
-    pub(crate) fn proposals(&self) -> usize {
-        let lines = self
-            .lines
+    /// The lines with the mark `proposed`.
+    pub(crate) fn proposed(&self) -> impl Iterator<Item = &Line> {
+        self.lines
             .iter()
-            .filter(|line| line.mark && line.parts.last().is_some_and(|mark| mark == "proposed"));
-        lines.count() + usize::from(self.status == Some(Status::Draft))
+            .filter(|line| line.mark && line.parts.last().is_some_and(|mark| mark == "proposed"))
     }
 
-    /// How many checks are due on the day `today`, a date as YYYY-MM-DD: the lines without a mark, in
+    /// The checks that are due on the day `today`, a date as YYYY-MM-DD: the lines without a mark, in
     /// the sections of `kind` for them, whose day has come.
-    pub(crate) fn checks_due(&self, kind: &Kind, today: &str) -> usize {
-        let checks = self.lines.iter().filter(|line| {
+    pub(crate) fn due(&self, kind: &Kind, today: &str) -> impl Iterator<Item = &Line> {
+        self.lines.iter().filter(move |line| {
             line.is_fact()
                 && line.date() <= today
                 && kind.section(&line.section).is_some_and(|found| found.due)
-        });
-        checks.count()
+        })
     }
 
     /// Each line that states a fact.

@@ -186,6 +186,17 @@ pub(crate) fn owner(store: &Path) -> Option<String> {
     name.strip_suffix(OWNER.1).map(str::to_owned)
 }
 
+/// The name of the owner in the text of a core page, when one line of it says only that, as
+/// `kuma init --name` writes it. A longer sentence can say anything after the name.
+pub(crate) fn owner_in(core: &str) -> Option<&str> {
+    core.lines().find_map(|line| {
+        let name = line.strip_prefix(OWNER.0.trim_start())?;
+        let name = name.strip_suffix(OWNER.1.trim_end())?;
+        let is_name = !name.starts_with(char::is_lowercase) && !name.contains([',', ';', ':']);
+        (is_name && !name.trim().is_empty()).then_some(name)
+    })
+}
+
 /// The settings file, when kuma would not find `store` without a new line in it.
 fn settings_to_change(store: &Path, env: &Env) -> Result<Option<PathBuf>, Error> {
     let file = env.settings_file()?;

@@ -197,6 +197,12 @@ pub(crate) fn visible(part: &str) -> String {
     texts.join(" ")
 }
 
+/// The same without the mark in front, for a part that a person reads.
+pub(crate) fn seen(part: &str) -> String {
+    let text = visible(part);
+    text.strip_prefix('|').unwrap_or(&text).trim().to_owned()
+}
+
 /// The text without its comments. What looks like one inside code is text.
 pub(crate) fn without_comments(text: &str) -> String {
     if !text.contains("<!--") {

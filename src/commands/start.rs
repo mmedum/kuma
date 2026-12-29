@@ -10,15 +10,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use crate::check::compare::Version;
 use crate::check::health;
 use crate::check::never;
+use crate::check::waiting;
 use crate::commands::items;
 use crate::commands::today;
 use crate::page::files::{self, Place, STORE_FILE};
-use crate::page::front_matter::{self, FrontMatter, Value};
-use crate::page::kind::Status;
-use crate::page::kinds::{self, Kind, Kinds, STALE_AFTER};
+use crate::page::front_matter::{self, Value};
+use crate::page::kinds::{self, Kinds};
 use crate::release;
 use crate::store::git;
 use crate::store::location::{self, Env};
@@ -164,7 +163,7 @@ impl Start<'_> {
                 "" => ", no status".to_owned(),
                 status => format!(", {status}"),
             };
-            if is_unconfirmed_outside(&fields, Some(kind)) {
+            if waiting::is_unconfirmed_outside(&fields, Some(kind)) {
                 outside += 1;
                 continue;
             }
@@ -245,25 +244,11 @@ impl Start<'_> {
                 unreadable.push(path);
                 continue;
             };
-            // The text of a source item is raw material, so a line in it proposes nothing.
-            let kind = files::kind_of(path, &self.kinds);
-            let is_source = kind.is_some_and(|kind| kind.is_source());
-            // An answer about a page that is out of use changes nothing.
-            let is_out = matches!(fields.status(), Some(Status::Deprecated | Status::Rejected));
-            if is_out {
-                continue;
-            }
-            let hidden = is_unconfirmed_outside(&fields, kind.map(Rc::as_ref));
-            let stale = usize::from(today.is_some_and(|today| is_stale(&fields, today)));
-            if is_source {
-                checks.add(stale, path, hidden);
-                continue;
-            }
-            let version = Version::read(path, text);
-            let due = kind.zip(today);
-            let due = due.map_or(0, |(kind, today)| version.checks_due(kind, today)) + stale;
-            proposals.add(version.proposals(), path, hidden);
-            checks.add(due, path, hidden);
+            let kind = files::kind_of(path, &self.kinds).map(Rc::as_ref);
+            let hidden = waiting::is_unconfirmed_outside(&fields, kind);
+            let asks = waiting::Waiting::read(path, text, &fields, kind, today);
+            proposals.add(asks.proposals(), path, hidden);
+            checks.add(asks.checks(), path, hidden);
         }
         (proposals, checks, unreadable)
     }
@@ -395,22 +380,6 @@ impl<'a> Waiting<'a> {
         }
         places.join(" and ")
     }
-}
-
-/// Whether an item came from outside and the owner has not confirmed it. An item of a kind without
-/// a status cannot be confirmed, so it never waits.
-fn is_unconfirmed_outside(fields: &FrontMatter, kind: Option<&Kind>) -> bool {
-    kind.is_none_or(|kind| kind.status)
-        && fields.text("origin") == Some("external")
-        && fields.status() != Some(Status::Stable)
-}
-
-/// Whether the day has come from which the item has to be looked at again.
-fn is_stale(fields: &FrontMatter, today: &str) -> bool {
-    let time = fields
-        .text(STALE_AFTER)
-        .filter(|time| front_matter::is_time(time));
-    time.is_some_and(|time| time.split('T').next() <= Some(today))
 }
 
 /// The description, cut at [`DESCRIPTION_LIMIT`].

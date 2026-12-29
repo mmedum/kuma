@@ -28,6 +28,7 @@ mod stamp;
 mod start;
 mod sync;
 mod version;
+mod view;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -108,6 +109,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Health => health::run(flag, &env),
         Command::Start { part } => start::run(flag, &env, part.as_deref()),
         Command::Version => version::run(),
+        Command::View => view::run(flag, &env),
         Command::Hook { name: _ } => hook::run(&env),
     }
 }
