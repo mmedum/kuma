@@ -1122,6 +1122,7 @@ Status: accepted
 The owner reads the pages too, and "the owner walks the dog" sounds as if it is about somebody else.
 So Claude writes the first name that the core page `hot.md` gives, as in "Sam walks the dog".
 Without a name there, it writes "the owner".
+`kuma start` tells Claude to ask for the name while the core is empty, because `kuma init` does not know it.
 The source of a dated line stays `owner`, because `kuma` reads that word to tell who stated the line.
 
 Rejected:

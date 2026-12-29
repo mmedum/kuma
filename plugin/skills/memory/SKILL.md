@@ -75,7 +75,7 @@ A later session has only the page, not this conversation.
 ## Save
 
 1. Search the store for the pages that the new thing matters for, also with other words, and read them. When a page about the person, project or topic exists, add to it.
-2. Otherwise run `kuma new <kind> --title "…" --description "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision, and for each [relation](#relations), such as `--field project=projects/shed.md`. It prints the path and what each section holds. The origin is `owner`, `claude` or `external`. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead.
+2. Otherwise run `kuma new <kind> --title "…" --description "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision, and for each [relation](#relations), such as `--field project=projects/shed.md`. It prints the path and what each section holds. The origin is `owner`, `claude` or, for a claim, `external`. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead.
 3. Edit the file with your edit tool. Leave a section empty when you know nothing for it. `kuma save` writes the times in `generated` and `verified`.
 4. Change the other pages that the new thing touches, as [Work it into the pages](#work-it-into-the-pages) says.
 5. Run `kuma save <path> <path>…` with exactly the files that you changed, after the edits succeeded. It sorts dated lines, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.

@@ -114,7 +114,9 @@ impl Start<'_> {
         // The core comes last, because the end is cut when the text is too long.
         match self.body("hot.md") {
             Some(core) if core.is_empty() => {
-                out.push_str("\nThe core page, `hot.md`, is empty.\n");
+                out.push_str(
+                    "\nThe core page, `hot.md`, is empty. When you save something, ask the owner once for their name too, and write it there after the answer, such as `The owner is Sam Reed.`\n",
+                );
             }
             Some(core) => {
                 let _ = writeln!(out, "\n## Core\n\n{core}");
