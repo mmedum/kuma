@@ -1,14 +1,13 @@
 ---
-type: person
+type:
 title:
-summary:
+description:
 aliases: []
 created:
 updated:
 origin:
-rests_on: []
 status:
-replaced_by:
+superseded_by:
 ---
 
 ## Role
@@ -22,6 +21,8 @@ replaced_by:
 ## Check again
 
 ## Topics
+
+## Rests on
 
 ## Entries
 

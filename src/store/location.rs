@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::page::defaults;
-use crate::page::files::{STORE_FILE, STORE_FORMAT, normalize};
+use crate::page::files::{FRONT_PAGE, STORE_FILE, STORE_FORMAT, normalize};
 use crate::page::kinds;
 use crate::store::git;
 use crate::store::setup;
@@ -36,10 +36,37 @@ style = "fenced"
 
 [MD048]
 style = "backtick"
+
+[per-file-ignores]
+# The Open Knowledge Format gives the front page both a title and level-1 headings.
+"index.md" = ["MD025"]
 "##;
 
+/// The front page of a new store, for a reader that does not know Kuma.
+const FRONT_PAGE_TEXT: &str = r#"---
+okf_version: "0.3"
+title: Kuma
+description: What one person told Claude or handed over, kept to be found again in a later session
+---
+
+# Start here
+
+- [Core](hot.md) - what Claude reads at the start of every session
+
+# How to read an item
+
+A folder holds the items of one kind, and `kinds/` describes each kind.
+A heading such as "Rests on" says how the items below it belong together, and each link there can give a reason.
+
+- A dated line reads `date | what is true | who or what says it`.
+- A line that ends in `| proposed` is a guess of Claude that the owner has not confirmed.
+- A line that ends in `| set-aside` is such a guess that nobody answered.
+- A line that ends in `| claimed` is only what its source says.
+- An item with `status: draft` waits for the owner, so nothing in it is a fact yet.
+"#;
+
 /// The store file of a new store: its format and the default level of the never rules (D-18).
-const STORE_FILE_TEXT: &str = r#"store_format = 1
+const STORE_FILE_TEXT: &str = r#"store_format = 2
 
 # The never rules: the level of secrets is "block", "warn" or "off".
 [never]
@@ -54,10 +81,11 @@ allowed = []
 const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text -filter -ident -working-tree-encoding\nsources/*.md text eol=lf\n";
 
 /// The files that `kuma init` writes into a new store, as paths from the store root.
-const STORE_FILES: [(&str, &str); 5] = [
+const STORE_FILES: [(&str, &str); 6] = [
     (STORE_FILE, STORE_FILE_TEXT),
     (".rumdl.toml", STORE_RUMDL),
     (".gitattributes", STORE_ATTRIBUTES),
+    (FRONT_PAGE, FRONT_PAGE_TEXT),
     ("hot.md", "---\ntitle: Core\n---\n"),
     ("erased.md", "---\ntitle: Erased\n---\n"),
 ];
@@ -445,13 +473,7 @@ pub(crate) fn check_store(folder: &Path) -> Result<(), Error> {
     let table: toml::Table = text
         .parse()
         .map_err(|error: toml::de::Error| bad(error.to_string()))?;
-    // The check reads `[never]`, so that a broken table stops a save but not a read (D-31).
-    if let Some(key) = table
-        .keys()
-        .find(|key| !["store_format", "never"].contains(&key.as_str()))
-    {
-        return Err(bad(format!("unknown key `{key}`")));
-    }
+    // The format comes first, because another one can have other keys.
     match table.get("store_format") {
         None => Err(bad("`store_format` is missing".to_owned())),
         Some(toml::Value::Integer(format)) if *format > STORE_FORMAT => {
@@ -462,6 +484,12 @@ pub(crate) fn check_store(folder: &Path) -> Result<(), Error> {
         }
         Some(toml::Value::Integer(_)) => Ok(()),
         Some(_) => Err(bad("`store_format` must be a whole number".to_owned())),
+    }?;
+    // The check reads `[never]`, so that a broken table stops a save but not a read (D-31).
+    let is_known = |key: &str| ["store_format", "never"].contains(&key);
+    match table.keys().find(|key| !is_known(key)) {
+        Some(key) => Err(bad(format!("unknown key `{key}`"))),
+        None => Ok(()),
     }
 }
 

@@ -1,16 +1,17 @@
 //! A file of the store as it was read once, and what its fields, lines and links say.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::page::body::{self, Body, LinkForm};
-use crate::page::files::{self, Place, normalize};
+use crate::page::blocks;
+use crate::page::body::{self, Body, Item, Link, LinkForm};
+use crate::page::files::{self, Place};
 use crate::page::finding::{Finding, Rule, finding_at};
 use crate::page::front_matter::{self, FrontMatter, ParseError, Value};
 use crate::page::kinds::{FieldType, Kind, Kinds, Lines};
 use crate::page::line;
+use crate::page::link;
 use crate::text::{self, is_text};
 
 /// The largest raw file, in bytes: 50 MiB, above which GitHub warns.
@@ -95,7 +96,7 @@ impl Document {
     /// except a source that holds its raw text.
     pub(crate) fn readable_body(&self) -> Option<&Body> {
         match (self.place, self.kind()) {
-            (Place::Core | Place::Erased, _) => self.body.as_ref(),
+            (Place::Core | Place::Erased | Place::Front, _) => self.body.as_ref(),
             (Place::Item(_), Some(kind)) if !kind.is_source() || self.holds_notes() => {
                 self.body.as_ref()
             }
@@ -199,61 +200,6 @@ impl Index {
     }
 }
 
-/// The path from the store root that a relative link in a file of `folder` names, if it names
-/// one; a URL, an absolute path, a link above the store root or one with a `\` names none.
-pub(crate) fn resolve_link(folder: &Path, target: &str) -> Option<PathBuf> {
-    let target = target.split(['#', '?']).next().unwrap_or_default();
-    if target.is_empty() || target.starts_with('/') || target.contains(':') {
-        return None;
-    }
-    let mut parts: Vec<String> = folder
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    for part in target.split('/').map(percent_decoded) {
-        match part.as_ref() {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            // Only Windows reads it as a separator, so the link would name a file there only.
-            part if part.contains('\\') => return None,
-            _ => parts.push(part.into_owned()),
-        }
-    }
-    Some(PathBuf::from(parts.join("/")))
-}
-
-/// The text with each `%2D` and the like as its character, or as written when that is no UTF-8.
-pub(crate) fn percent_decoded(text: &str) -> Cow<'_, str> {
-    if !text.contains('%') {
-        return Cow::Borrowed(text);
-    }
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&first, tail)) = rest.split_first() {
-        let hex = tail
-            .get(..2)
-            .filter(|hex| first == b'%' && hex.iter().all(u8::is_ascii_hexdigit))
-            .and_then(|hex| std::str::from_utf8(hex).ok())
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        bytes.push(hex.unwrap_or(first));
-        rest = if hex.is_some() { &tail[2..] } else { tail };
-    }
-    String::from_utf8(bytes).map_or(Cow::Borrowed(text), Cow::Owned)
-}
-
-/// Whether `value` is written plainly: no empty part, `.` or `..`, no `/` at either end and no `\`,
-/// which separates folders on Windows only.
-///
-/// It reads the text, not `Path::components`, which drops a `.` inside a path.
-pub(crate) fn is_plain_path(value: &str) -> bool {
-    !value.contains('\\')
-        && value
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..")
-}
-
 /// Whether the body is the raw text of a source, which is no writing of Claude, so a link in it is
 /// no relation.
 pub(crate) fn holds_raw_text(doc: &Document) -> bool {
@@ -261,8 +207,72 @@ pub(crate) fn holds_raw_text(doc: &Document) -> bool {
         && (doc.kind().is_some_and(Kind::is_source) || files::is_raw_place(&doc.path))
 }
 
-/// Every file that `doc` points to, with the place where it does.
-pub(crate) fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
+/// The links of a body, without the ones that name what a field or a source names, because each
+/// relation counts once: the sources of `items`, and the line of a history item for its page.
+pub(crate) fn links_in_text<'a>(
+    doc: &Document,
+    body: &'a Body,
+    items: impl IntoIterator<Item = &'a Item>,
+) -> Vec<&'a Link> {
+    let folder = link::folder_of(&doc.path);
+    let mut links: Vec<&Link> = body.links.iter().collect();
+    if doc.kind().is_some_and(Kind::is_history) {
+        let page = doc.front_matter.as_ref().ok();
+        let page = page.and_then(|fields| link::in_field(fields.text("page")?));
+        let is_opening =
+            |link: &Link| link.section.is_empty() && link::resolve(folder, &link.target) == page;
+        if page.is_some() && links.first().is_some_and(|link| is_opening(link)) {
+            links.remove(0);
+        }
+    }
+    for item in items {
+        let Some(source) = line::source_of(folder, item) else {
+            continue;
+        };
+        // The source stands at the end, so an earlier link to the same file is part of the text.
+        let found = links.iter().rposition(|link| {
+            (item.line..=item.last_line).contains(&link.line)
+                && link::resolve(folder, &link.target).as_ref() == Some(&source)
+        });
+        if let Some(index) = found {
+            links.remove(index);
+        }
+    }
+    links
+}
+
+/// One place where a file points to another one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Pointer {
+    /// The name of a field, `## ` and the section of a link, `link` for a link outside every
+    /// section, or `source` for the source of a dated line.
+    pub(crate) place: String,
+    /// The file that it names, as a path from the store root.
+    pub(crate) path: PathBuf,
+    /// The list item or the line around a link as a reader sees it, which says what the relation
+    /// is; empty for a field.
+    pub(crate) text: String,
+}
+
+/// The list item that starts or goes on at this line, or else the line, as a reader sees it.
+fn text_around(doc: &Document, body: &Body, line: usize) -> String {
+    let mut items = body.items.iter().rev();
+    let item = items.find(|item| (item.line..=item.last_line).contains(&line));
+    let text = if let Some(item) = item {
+        let text = item.text.strip_prefix(['-', '*', '+']);
+        text.unwrap_or(&item.text)
+    } else {
+        let line = doc.text.lines().nth(line - 1).unwrap_or("");
+        line.trim_start_matches('#')
+    };
+    let text = blocks::visible(&blocks::without_comments(text));
+    // `visible` reads the text as a part of a dated line, with a `|` before it.
+    let text = text.strip_prefix('|').unwrap_or(&text);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every place where `doc` points to a file.
+pub(crate) fn targets(doc: &Document) -> Vec<Pointer> {
     let mut targets = Vec::new();
     if let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) {
         for field in &fm.fields {
@@ -272,26 +282,22 @@ pub(crate) fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
             {
                 continue;
             }
-            let values = match &field.value {
-                Value::Empty => &[],
-                Value::Text(value) => std::slice::from_ref(value),
-                Value::List(values) => values.as_slice(),
-            };
-            targets.extend(values.iter().map(|value| {
-                (
-                    field.key.clone(),
-                    files::portable(&normalize(Path::new(value))),
-                )
+            let paths = field.value.texts().iter();
+            let paths = paths.filter_map(|value| link::in_field(value));
+            targets.extend(paths.map(|path| Pointer {
+                place: field.key.clone(),
+                path,
+                text: String::new(),
             }));
         }
     }
     if let Some(body) = doc.body.as_ref().filter(|_| !holds_raw_text(doc)) {
-        let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
-        for link in &body.links {
+        let folder = link::folder_of(&doc.path);
+        for link in links_in_text(doc, body, &body.items) {
             if link.form == LinkForm::DoubleBracket {
                 continue;
             }
-            if let Some(target) = resolve_link(folder, &link.target) {
+            if let Some(target) = link::resolve(folder, &link.target) {
                 let place = if link.section.is_empty() {
                     "link".to_owned()
                 } else {
@@ -299,13 +305,21 @@ pub(crate) fn targets(doc: &Document) -> Vec<(String, PathBuf)> {
                     let words: Vec<&str> = link.section.split_whitespace().collect();
                     format!("## {}", words.join(" "))
                 };
-                targets.push((place, target));
+                targets.push(Pointer {
+                    place,
+                    path: target,
+                    text: text_around(doc, body, link.line),
+                });
             }
         }
         targets.extend(
-            line::sources(body)
+            line::sources(folder, body)
                 .into_iter()
-                .map(|path| ("source".to_owned(), path)),
+                .map(|(line, path)| Pointer {
+                    place: "source".to_owned(),
+                    path,
+                    text: text_around(doc, body, line),
+                }),
         );
     }
     targets

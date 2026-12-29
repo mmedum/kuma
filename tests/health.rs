@@ -18,10 +18,10 @@ fn item(kind: &str, title: &str, fields: &str, body: &str) -> String {
     let status = if fields.contains("status:") {
         ""
     } else {
-        "status: current\n"
+        "status: stable\n"
     };
     format!(
-        "---\ntype: {kind}\ntitle: {title}\nsummary: About {title}\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\norigin: owner\n{status}{fields}---\n\n{body}"
+        "---\ntype: {kind}\ntitle: {title}\ndescription: About {title}\naliases: []\ncreated: 2026-01-01\nupdated: 2026-01-01\norigin: owner\n{status}{fields}---\n\n{body}"
     )
 }
 
@@ -36,7 +36,7 @@ fn topic(text: &str) -> String {
 }
 
 fn decision(title: &str, fields: &str) -> String {
-    let fields = format!("rests_on: []\ndecided: 2026-01-01\n{fields}");
+    let fields = format!("decided: 2026-01-01\n{fields}");
     item("decision", title, &fields, "## Decision\n\nWe do it.\n")
 }
 
@@ -46,8 +46,8 @@ fn person(title: &str, fields: &str, lines: &str) -> String {
 
 /// A source whose text stands in its body.
 fn source(title: &str, fields: &str, text: &str) -> String {
-    let fields = format!("author:\npublished:\nlocation:\nfile:\nsha256:\n{fields}");
-    item("source", title, &fields, &format!("{text}\n")).replace("status: current\n", "")
+    let fields = format!("author:\npublished:\nlocation:\nresource:\nsha256:\n{fields}");
+    item("source", title, &fields, &format!("{text}\n")).replace("status: stable\n", "")
 }
 
 impl Fixture {
@@ -340,7 +340,7 @@ fn health_names_linked_text_that_rests_on_a_replaced_item() {
         "decisions/2026-01-01-gas.md",
         &decision(
             "Gas",
-            "status: replaced\nreplaced_by: decisions/2026-01-01-pump.md\n",
+            "status: deprecated\nsuperseded_by: /decisions/2026-01-01-pump.md\n",
         ),
     );
     fixture.write("decisions/2026-01-01-pump.md", &decision("Pump", ""));
@@ -349,14 +349,18 @@ fn health_names_linked_text_that_rests_on_a_replaced_item() {
         &item(
             "fact",
             "Size",
-            "rests_on: []\nstatus: replaced\nreplaced_by: no path\n",
+            "status: deprecated\nsuperseded_by: no path\n",
             "## Fact\n\nBig.\n",
         ),
     );
     fixture.write(
         "sources/2026-01-01-price.md",
-        &source("Price", "replaced_by: sources/2026-01-02-price.md\n", "")
-            .replace("file:\n", "file: sources/2026-01-01-price.txt\n"),
+        &source(
+            "Price",
+            "status: deprecated\nsuperseded_by: /sources/2026-01-02-price.md\n",
+            "",
+        )
+        .replace("resource:\n", "resource: /sources/2026-01-01-price.txt\n"),
     );
     fixture.write("sources/2026-01-01-price.txt", "Cheap.\n");
     fixture.write(
@@ -415,8 +419,11 @@ fn health_names_a_proposal_that_waited_for_thirty_days() {
     let fixture = Fixture::new();
     let line = "- 2020-01-01 | Moved to Aston | claude | proposed\n";
     fixture.write(JANE, &person("Jane Doe", "", line));
-    fixture.write("people/max.md", &person("Max", "status: proposed\n", ""));
-    fixture.write("people/out.md", &person("Out", "status: replaced\n", line));
+    fixture.write("people/max.md", &person("Max", "status: draft\n", ""));
+    fixture.write(
+        "people/out.md",
+        &person("Out", "status: deprecated\n", line),
+    );
     // A source proposes nothing, whatever its text looks like.
     fixture.write("sources/2026-01-01-mail.md", &source("Mail", "", line));
     fixture.commit("2026-02-01");
@@ -445,7 +452,7 @@ fn health_names_the_pages_of_one_kind_that_share_a_name() {
     );
     fixture.write(
         "people/old.md",
-        &person("Jane Doe", "status: replaced\n", ""),
+        &person("Jane Doe", "status: deprecated\n", ""),
     );
     fixture.write(
         "people/no.md",
@@ -472,10 +479,11 @@ fn health_counts_the_sources_that_no_other_item_uses() {
         fixture.write(&path(name), &source(name, "", "Text."));
     }
     // A link to the raw file uses the source too.
-    let raw = source("raw", "", "").replace("file:\n", "file: sources/2026-01-01-raw.txt\n");
+    let raw =
+        source("raw", "", "").replace("resource:\n", "resource: /sources/2026-01-01-raw.txt\n");
     fixture.write(&path("raw"), &raw);
     fixture.write("sources/2026-01-01-raw.txt", "Text.\n");
-    let old = format!("replaced_by: {}\n", path("linked"));
+    let old = format!("superseded_by: /{}\n", path("linked"));
     fixture.write(&path("old"), &source("old", &old, "Text."));
     // One source that points to another is no use of it.
     let note = source("note", "body: notes\n", "See [it](2026-01-01-between.md).");
@@ -484,7 +492,10 @@ fn health_counts_the_sources_that_no_other_item_uses() {
         TOPIC,
         &topic("It is so, say [it](../sources/2026-01-01-linked.md) and [it](../sources/2026-01-01-raw.txt)."),
     );
-    let line = format!("- 2026-01-01 | It is so | {} | claimed\n", path("named"));
+    let line = format!(
+        "- 2026-01-01 | It is so | [It](../{}) | claimed\n",
+        path("named")
+    );
     fixture.write(JANE, &person("Jane Doe", "", &line));
     fixture.commit("2026-02-01");
     let (_, stderr) = fixture.ok("2026-02-01", &["health"]);

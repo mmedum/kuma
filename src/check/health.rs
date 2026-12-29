@@ -15,9 +15,11 @@ use crate::check::answers;
 use crate::check::linked;
 use crate::page::blocks;
 use crate::page::document::{self, Document};
-use crate::page::files::{self, normalize};
+use crate::page::files;
 use crate::page::front_matter::FrontMatter;
-use crate::page::kinds::{Kind, Kinds};
+use crate::page::kind::Status;
+use crate::page::kinds::{Kind, Kinds, RESOURCE, SUPERSEDED_BY};
+use crate::page::link;
 use crate::store::files::Files;
 use crate::store::git::{self, Error};
 
@@ -255,32 +257,28 @@ fn documents(files: &Files, kinds: &Kinds) -> Vec<Document> {
 /// The kind and the fields of an item that is in use.
 fn in_use(doc: &Document) -> Option<(&Kind, &FrontMatter)> {
     let (kind, fields) = (doc.kind()?, doc.front_matter.as_ref().ok()?);
-    // A source has no status, and only this field says that another one replaced it.
-    let replaced = fields.text("replaced_by").is_some_and(|by| !by.is_empty());
-    let out = replaced || matches!(fields.text("status"), Some("replaced" | "rejected"));
+    let replaced = fields.text(SUPERSEDED_BY).is_some();
+    let status = fields.status();
+    let out = replaced || matches!(status, Some(Status::Deprecated | Status::Rejected));
     (!out).then_some((kind, fields))
 }
 
 /// The linked text that rests on an item which another one replaced. A text that also links to the
 /// other one tells the story of both.
 fn outdated_links(docs: &[Document]) -> Vec<String> {
-    let replaced: BTreeMap<&Path, Option<PathBuf>> = docs
+    let replaced: BTreeMap<PathBuf, Option<PathBuf>> = docs
         .iter()
         .filter_map(|doc| {
             let fields = doc.front_matter.as_ref().ok()?;
-            let raw = fields.text("file");
-            let by = fields
-                .text("replaced_by")
-                .filter(|by| !by.is_empty())
-                .map(|by| files::portable(&normalize(Path::new(by))));
-            (by.is_some() || fields.text("status") == Some("replaced")).then_some((
-                doc.path.as_path(),
+            let raw = fields.text(RESOURCE).and_then(link::in_field);
+            let by = fields.text(SUPERSEDED_BY).and_then(link::in_field);
+            (by.is_some() || fields.status() == Some(Status::Deprecated)).then_some((
+                doc.path.clone(),
                 raw,
                 by,
             ))
         })
         .flat_map(|(path, raw, by)| {
-            let raw = raw.filter(|raw| !raw.is_empty()).map(Path::new);
             [Some(path), raw]
                 .into_iter()
                 .flatten()
@@ -341,7 +339,7 @@ fn old_proposals(
         if in_use(doc).is_none_or(|(kind, _)| kind.is_source()) {
             continue;
         }
-        let lines = answers::waiting_lines(&doc.text);
+        let lines = answers::waiting_lines(&doc.path, &doc.text);
         if lines.is_empty() {
             continue;
         }
@@ -429,14 +427,14 @@ fn unused_sources(docs: &[Document]) -> usize {
         .iter()
         .filter(|doc| !is_source(doc))
         .flat_map(document::targets)
-        .map(|(_, target)| target)
+        .map(|target| target.path)
         .collect();
     docs.iter()
         .filter(is_source)
         .filter_map(|doc| Some((doc, in_use(doc)?.1)))
         .filter(|(doc, fields)| {
-            let raw = fields.text("file").map(Path::new);
-            !used.contains(&doc.path) && raw.is_none_or(|raw| !used.contains(raw))
+            let raw = fields.text(RESOURCE).and_then(link::in_field);
+            !used.contains(&doc.path) && raw.is_none_or(|raw| !used.contains(&raw))
         })
         .count()
 }

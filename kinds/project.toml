@@ -1,6 +1,6 @@
 [stamp]
 default = "project"
-revision = 3
+revision = 4
 
 [texts]
 what = "One page per project: its purpose, its current state, its commitments, and what was tried. Not a single decision in it; use `decision`."
@@ -17,15 +17,11 @@ file_name = "short-name"
 [fields.aliases]
 list = true
 
-[fields.rests_on]
-type = "path"
-list = true
-
 [fields.state]
 values = ["active", "paused", "ended"]
 required = true
 
-[fields.replaced_by]
+[fields.superseded_by]
 type = "path"
 target = "same"
 
@@ -67,6 +63,12 @@ about = "Where the files, accounts and places of the project are."
 [[sections]]
 name = "Topics"
 about = "One link per concept page that this item belongs to."
+
+[[sections]]
+name = "Rests on"
+lines = "relation"
+list = true
+about = "One link per item that this one is based on: - [Title](../folder/name.md): what comes from it"
 
 [[sections]]
 name = "Entries"

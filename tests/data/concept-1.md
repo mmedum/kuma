@@ -1,14 +1,13 @@
 ---
-type: concept
+type:
 title:
-summary:
+description:
 aliases: []
 created:
 updated:
 origin:
-rests_on: []
 status:
-replaced_by:
+superseded_by:
 ---
 
 ## What it is

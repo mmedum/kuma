@@ -1,20 +1,22 @@
 ---
-type: fact
+type:
 title:
-summary:
+description:
 aliases: []
 created:
 updated:
 verified:
 origin:
-rests_on: []
 status:
-replaces:
-replaced_by:
+superseded_by:
 ---
 
 ## Fact
 
 ## Basis
+
+## Rests on
+
+## Replaces
 
 ## Topics

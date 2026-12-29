@@ -22,7 +22,7 @@ hooks:
     @if [ "$(git config --get core.hooksPath)" != ".githooks" ]; then echo "warning: the pre-commit hook is off; run 'just setup'" >&2; fi
 
 # Run every gate, as the code workflow does.
-ci: check typos workflows deny
+ci: check okf typos workflows deny
 
 # Check the formatting of the Rust code.
 fmt:
@@ -53,6 +53,11 @@ markdown:
 toml:
     tombi format --check --error-on-warnings
     tombi lint --error-on-warnings
+
+# Check a made-up store with the official checker of the Open Knowledge Format. Needs uv and the network.
+okf:
+    cargo build --locked
+    .github/scripts/check-okf.sh target/debug/kuma
 
 # Check the spelling in the program and its setup.
 typos:

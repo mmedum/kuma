@@ -61,7 +61,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::New {
             kind,
             title,
-            summary,
+            description,
             origin,
             fields,
             name,
@@ -72,7 +72,7 @@ pub fn run(cli: Cli) -> ExitCode {
             &env,
             &kind,
             &title,
-            &summary,
+            &description,
             &origin,
             &fields,
             name.as_deref(),

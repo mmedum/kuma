@@ -65,10 +65,13 @@ pub enum Rule {
     UnlinkedText,
     /// K029: a `##` heading names no section that the kind declares.
     UnknownSection,
-    /// K030: `status`, `replaces` and `replaced_by` contradict each other.
+    /// K030: `status`, `superseded_by` and the section "Replaces" contradict each other.
     Replacement,
     /// K032: a link on a page names a file that the store does not hold.
     MissingLink,
+    /// K033: a line under a heading for relations, or the first line of a history item, is not the
+    /// link that belongs there.
+    InvalidRelation,
 }
 
 impl Rule {
@@ -100,6 +103,7 @@ impl Rule {
             Rule::UnknownSection => "K029",
             Rule::Replacement => "K030",
             Rule::MissingLink => "K032",
+            Rule::InvalidRelation => "K033",
         }
     }
 }

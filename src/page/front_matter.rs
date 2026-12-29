@@ -1,7 +1,8 @@
 //! The field block at the top of a file: a strict subset of YAML.
 //!
 //! A field is `key: value` on one line. A value is empty, a plain scalar, a double-quoted
-//! scalar, or a flow list such as `[a, b]`. Anything else is rejected, because a YAML reader
+//! scalar, or a flow list such as `[a, b]`. The field `verified` holds a flow map, such as
+//! `{ by: "human:owner", at: 2026-12-20 }`. Anything else is rejected, because a YAML reader
 //! may read it differently: `title: Rust: a note` is not valid YAML.
 
 use std::fmt;
@@ -9,7 +10,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::page::kind::is_date;
+use crate::page::kind::{Status, is_date};
+
+/// The field that says who confirmed an item and when, and the only one that holds a map.
+pub(crate) const VERIFIED: &str = "verified";
 
 /// The value of one field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +24,19 @@ pub(crate) enum Value {
     Text(String),
     /// A flow list, such as `[]` or `[people/a.md, facts/b.md]`.
     List(Vec<String>),
+    /// A flow map, such as `{ by: "human:owner", at: 2026-12-20 }`, in the order of the file.
+    Map(Vec<(String, String)>),
+}
+
+impl Value {
+    /// The scalars of a value: one, or each item of a list. A map holds none of its own.
+    pub(crate) fn texts(&self) -> &[String] {
+        match self {
+            Value::Empty | Value::Map(_) => &[],
+            Value::Text(text) => std::slice::from_ref(text),
+            Value::List(items) => items,
+        }
+    }
 }
 
 /// One field and the line that it is on.
@@ -54,6 +71,36 @@ impl FrontMatter {
             Some(Value::Text(text)) => Some(text),
             _ => None,
         }
+    }
+
+    /// The status of an item. `None` when the field is missing or names no status that exists.
+    pub(crate) fn status(&self) -> Option<Status> {
+        Status::parse(self.text("status")?)
+    }
+}
+
+/// The value of [`VERIFIED`], as written, for an item that the owner confirmed on the day `date`.
+pub(crate) fn confirmed_on(date: &str) -> String {
+    format!("{{ by: \"human:owner\", at: {date} }}")
+}
+
+/// The date in a value of [`VERIFIED`], when the value has exactly the form of [`confirmed_on`] and
+/// the date exists.
+pub(crate) fn confirmation_date(value: &Value) -> Option<&str> {
+    let Value::Map(entries) = value else {
+        return None;
+    };
+    let date = entries.iter().find(|(key, _)| key == "at")?.1.as_str();
+    let expected = parse_value(VERIFIED, &confirmed_on(date));
+    (is_date(date) && expected.as_ref() == Ok(value)).then_some(date)
+}
+
+/// The date that one line of a field block holds: a plain one, or the one of a confirmation.
+pub(crate) fn date_in(line: &str) -> Option<String> {
+    let value = parse_line(line, 1).ok()?.value;
+    match &value {
+        Value::Text(text) => is_date(text).then(|| text.clone()),
+        _ => confirmation_date(&value).map(str::to_owned),
     }
 }
 
@@ -193,6 +240,9 @@ fn parse_value(key: &str, raw: &str) -> Result<Value, String> {
             .collect::<Result<Vec<_>, _>>()
             .map(Value::List);
     }
+    if key == VERIFIED && raw.starts_with('{') {
+        return map(key, raw);
+    }
     if raw.starts_with('"') {
         let inner = quoted(key, raw)?;
         // The README counts a field with no value as missing, and quotes add no value.
@@ -215,7 +265,31 @@ fn parse_value(key: &str, raw: &str) -> Result<Value, String> {
     }
 }
 
-/// The items of a flow list, split at each comma outside double quotes, so `["Doe, Jane", Jane]`
+/// Reads a flow map of scalars, which is no block of several lines, so that a field stays one line.
+fn map(key: &str, raw: &str) -> Result<Value, String> {
+    let Some(inner) = raw
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        return Err(format!("the map in `{key}` has no closing `}}`"));
+    };
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for item in list_items(inner) {
+        let entry = item.trim_matches(' ').split_once(": ");
+        let Some((name, value)) = entry.filter(|(name, _)| is_key(name)) else {
+            return Err(format!(
+                "the map in `{key}` holds something else than `name: value` parts with commas between them"
+            ));
+        };
+        if entries.iter().any(|(known, _)| known == name) {
+            return Err(format!("the map in `{key}` holds a name twice"));
+        }
+        entries.push((name.to_owned(), list_item(key, value.trim_matches(' '))?));
+    }
+    Ok(Value::Map(entries))
+}
+
+/// The items of a flow list or map, split at each comma outside double quotes, so `["Doe, Jane", Jane]`
 /// holds two items. A quote opens only at the start of an item, as in YAML.
 fn list_items(inner: &str) -> Vec<&str> {
     let mut items = Vec::new();

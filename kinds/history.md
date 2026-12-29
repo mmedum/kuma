@@ -1,7 +1,7 @@
 ---
-type: history
+type:
 title:
-summary:
+description:
 created:
 updated:
 origin:

@@ -85,6 +85,9 @@ impl Block {
     }
 }
 
+/// What a message calls a paragraph.
+pub(crate) const PARAGRAPH: &str = "a paragraph";
+
 /// What the rules read in a body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Body {
@@ -322,7 +325,7 @@ fn address_after(rest: &str) -> Option<&str> {
 /// What a block that starts with `tag` is, for a message, if the rules count it.
 fn block_name(tag: &Tag<'_>, source: &str) -> Option<&'static str> {
     match tag {
-        Tag::Paragraph => Some("a paragraph"),
+        Tag::Paragraph => Some(PARAGRAPH),
         Tag::BlockQuote(_) => Some("a quote"),
         Tag::CodeBlock(_) => Some("a code block"),
         Tag::Table(_) => Some("a table"),

@@ -96,7 +96,7 @@ fn init_creates_a_checked_git_store_at_the_default_place() {
     );
     assert_eq!(
         text(&store.join(".kuma.toml")),
-        "store_format = 1\n\n# The never rules: the level of secrets is \"block\", \"warn\" or \"off\".\n[never]\nsecrets = \"block\"\n# The SHA-256 of each matched text that the owner allowed as a false alarm.\nallowed = []\n"
+        "store_format = 2\n\n# The never rules: the level of secrets is \"block\", \"warn\" or \"off\".\n[never]\nsecrets = \"block\"\n# The SHA-256 of each matched text that the owner allowed as a false alarm.\nallowed = []\n"
     );
     assert!(store.join(".git").is_dir());
     assert!(store.join(".rumdl.toml").is_file());
@@ -297,17 +297,26 @@ fn a_store_file_of_another_format_or_a_broken_one_is_refused() {
     let file = home.default_store().join(".kuma.toml");
     for (content, expected) in [
         (
-            "store_format = 2\n",
-            "has format 2, and this kuma reads format 1; install a newer kuma",
+            "store_format = 3\n",
+            "has format 3, and this kuma reads format 2; install a newer kuma",
         ),
         (
-            "store_format = 0\n",
-            "has format 0, which is older than format 1",
+            "store_format = 1\n",
+            "has format 1, which is older than format 2",
+        ),
+        // Another format may have keys that this one lacks, so the format is read first.
+        (
+            "store_format = 3\nextra = true\n",
+            "has format 3, and this kuma reads format 2; install a newer kuma",
+        ),
+        (
+            "store_format = 1\nextra = true\n",
+            "has format 1, which is older than format 2",
         ),
         ("\n", "`store_format` is missing"),
         ("store_format = \"1\"\n", "must be a whole number"),
-        ("store_format = 1\nextra = true\n", "unknown key `extra`"),
-        ("store_format = 1\n[never\n", "line 2"),
+        ("store_format = 2\nextra = true\n", "unknown key `extra`"),
+        ("store_format = 2\n[never\n", "line 2"),
     ] {
         fs::write(&file, content).unwrap();
         for command in ["check", "path"] {
@@ -604,7 +613,7 @@ fn check_refuses_a_nested_hidden_path_and_an_existing_file_outside_the_store() {
 fn a_store_format_of_another_type_is_refused() {
     let home = Home::new();
     assert_eq!(home.kuma(&["init"]).0, Some(0));
-    for content in ["store_format = 1.0\n", "store_format = true\n"] {
+    for content in ["store_format = 2.0\n", "store_format = true\n"] {
         fs::write(home.default_store().join(".kuma.toml"), content).unwrap();
         let (code, _, stderr) = home.kuma(&["path"]);
         assert_eq!(code, Some(2), "{content}");

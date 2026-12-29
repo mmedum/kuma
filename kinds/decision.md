@@ -1,18 +1,15 @@
 ---
-type: decision
+type:
 title:
-summary:
+description:
 aliases: []
 created:
 updated:
 verified:
 origin:
-rests_on: []
 status:
 decided:
-project:
-replaces:
-replaced_by:
+superseded_by:
 ---
 
 ## Decision
@@ -22,6 +19,12 @@ replaced_by:
 ## Options rejected
 
 ## Evidence
+
+## Project
+
+## Rests on
+
+## Replaces
 
 ## People
 

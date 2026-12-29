@@ -12,17 +12,19 @@ use std::sync::LazyLock;
 use pulldown_cmark::HeadingLevel;
 use regex::Regex;
 
+use crate::check::relations;
 use crate::page::body::{Item, Link, LinkForm};
 use crate::page::document::{
-    self, Document, EXTENSION_CHARS, Index, RAW_BYTES, RawFile, history_stem, is_plain_path,
-    is_raw_extension, resolve_link,
+    self, Document, EXTENSION_CHARS, Index, RAW_BYTES, RawFile, history_stem, is_raw_extension,
 };
-use crate::page::files::{self, Place};
+use crate::page::files::{self, OKF_VERSION, Place, RESERVED_NAMES};
 use crate::page::finding::{Finding, Rule, finding_at};
-use crate::page::front_matter::{FrontMatter, Value};
+use crate::page::front_matter::{self, FrontMatter, VERIFIED, Value};
 use crate::page::kind::{CommitmentState, Origin, Status, is_date};
-use crate::page::kinds::{FieldType, FileName, Kind, Lines, Target};
+use crate::page::kinds::{FieldType, FileName, Kind, Lines, RESOURCE, ROOTED_PATHS, SUPERSEDED_BY};
 use crate::page::line::{self, Line};
+use crate::page::link;
+use crate::page::relation::{self, REPLACES};
 
 /// The most lines that a page may hold, the field block included.
 pub(crate) const PAGE_LINES: usize = 500;
@@ -32,7 +34,7 @@ pub const PAGE_CHARS: usize = 40_000;
 pub(crate) const CORE_LINES: usize = 200;
 
 /// The date fields that the program defines; a kind adds its own.
-const DATE_FIELDS: [&str; 3] = ["created", "updated", "verified"];
+const DATE_FIELDS: [&str; 2] = ["created", "updated"];
 
 /// K001: the field block is missing or cannot be read.
 pub(crate) fn field_block(doc: &Document) -> Vec<Finding> {
@@ -66,13 +68,21 @@ pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
     };
     let required: Vec<&str> = match (doc.place, doc.kind()) {
         (Place::Core | Place::Erased | Place::Unsettled, _) => vec!["title"],
+        (Place::Front, _) => vec!["title", OKF_KEY],
         (Place::Item(_), Some(kind)) => {
-            let mut fields = vec!["type", "title", "summary", "created", "updated", "origin"];
+            let mut fields = vec![
+                "type",
+                "title",
+                "description",
+                "created",
+                "updated",
+                "origin",
+            ];
             if kind.status {
                 fields.push("status");
             }
-            if kind.verified && fm.text("status") == Some("current") {
-                fields.push("verified");
+            if kind.verified && fm.status() == Some(Status::Stable) {
+                fields.push(VERIFIED);
             }
             fields.extend(
                 kind.fields
@@ -80,7 +90,7 @@ pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
                     .filter(|(_, field)| field.required)
                     .map(|(key, _)| key.as_str()),
             );
-            if kind.is_source() && fm.text("file").is_some() {
+            if kind.is_source() && fm.text(RESOURCE).is_some() {
                 fields.push("sha256");
             }
             fields
@@ -92,18 +102,30 @@ pub(crate) fn missing_fields(doc: &Document) -> Vec<Finding> {
         .filter(|key| match fm.get(key).map(|field| &field.value) {
             Some(Value::Text(_)) => fm.text(key).is_none(),
             Some(Value::List(items)) => items.is_empty(),
+            Some(Value::Map(_)) => false,
             _ => true,
         })
         .map(|key| {
             let line = fm.get(key).map_or(1, |field| field.line);
             let message = match key {
-                "verified" => "`verified` is required when `status` is `current`".to_owned(),
-                "sha256" => "`sha256` is required when `file` names a raw file".to_owned(),
+                VERIFIED => {
+                    format!(
+                        "`verified` is required when `status` is `stable`: {}",
+                        confirmed_form()
+                    )
+                }
+                "sha256" => "`sha256` is required when `resource` names a raw file".to_owned(),
                 _ => format!("the field `{key}` is missing or empty"),
             };
             doc.finding(line, Rule::MissingField, message)
         })
         .collect()
+}
+
+/// The form of `verified`, for messages.
+fn confirmed_form() -> String {
+    let example = front_matter::confirmed_on("2026-12-20");
+    format!("write who confirmed it and when, as `{example}`")
 }
 
 /// Whether `value` is a SHA-256 written as 64 lowercase hexadecimal digits.
@@ -116,6 +138,9 @@ fn is_sha256(value: &str) -> bool {
 
 /// K004: a field holds a value outside its fixed set, or a date that does not exist.
 pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
+    if doc.place == Place::Front {
+        return unknown_version(doc);
+    }
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
     };
@@ -124,6 +149,20 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
         let key = field.key.as_str();
         let declared = kind.field(key);
         let list = declared.is_some_and(|declared| declared.list);
+        if key == VERIFIED && kind.verified {
+            let is_empty = field.value == Value::Empty;
+            if !is_empty && front_matter::confirmation_date(&field.value).is_none() {
+                findings.push(doc.finding(
+                    field.line,
+                    Rule::UnknownValue,
+                    format!(
+                        "the value of `verified` is not allowed; {}, with a date that exists",
+                        confirmed_form()
+                    ),
+                ));
+            }
+            continue;
+        }
         let shape = match (&field.value, list) {
             _ if !kind.allows(key) => None,
             (Value::Text(_), true) => Some("a list, such as `[a, b]`"),
@@ -153,19 +192,21 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
         let Value::Text(value) = &field.value else {
             continue;
         };
-        if kind.is_source() && key == "sha256" && fm.text("file").is_none() {
+        if kind.is_source() && key == "sha256" && fm.text(RESOURCE).is_none() {
             findings.push(doc.finding(
                 field.line,
                 Rule::UnknownValue,
-                "`sha256` has a value only when `file` names a raw file".to_owned(),
+                "`sha256` has a value only when `resource` names a raw file".to_owned(),
             ));
         }
         let field_type = declared.map(|declared| declared.field_type);
         let values = declared.map_or(&[][..], |declared| declared.values.as_slice());
         let allowed: Option<String> = match key {
             "type" if !doc.kind_names.contains(value) => Some(doc.kind_names.join(", ")),
-            "status" if Status::parse(value).is_none() => {
-                Some("proposed, current, replaced, rejected or set-aside".to_owned())
+            "status" if kind.is_source() => (fm.status() != Some(Status::Deprecated))
+                .then(|| "deprecated, or leave the field out".to_owned()),
+            "status" if fm.status().is_none() => {
+                Some("draft, stable, deprecated, rejected or set-aside".to_owned())
             }
             "origin" if Origin::parse(value).is_none() => {
                 Some("owner, claude or external".to_owned())
@@ -190,6 +231,27 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
         }
     }
     findings
+}
+
+/// The field of the front page with the version of the Open Knowledge Format.
+const OKF_KEY: &str = "okf_version";
+
+/// K004: the front page names another version than the one that the store format follows.
+fn unknown_version(doc: &Document) -> Vec<Finding> {
+    let fields = doc.front_matter.as_ref().ok();
+    let field = fields.and_then(|fields| fields.get(OKF_KEY));
+    let is_other = |value: &Value| !matches!(value, Value::Empty) && value.texts() != [OKF_VERSION];
+    field
+        .filter(|field| is_other(&field.value))
+        .map(|field| {
+            doc.finding(
+                field.line,
+                Rule::UnknownValue,
+                format!("the value of `{OKF_KEY}` is not allowed; use \"{OKF_VERSION}\""),
+            )
+        })
+        .into_iter()
+        .collect()
 }
 
 /// The values of a field for a message, each in backticks, so that no comma joins a value.
@@ -263,6 +325,11 @@ fn name_problem(
 ) -> Option<String> {
     if !NAME.is_match(stem) {
         return Some("a file name is lowercase letters, digits and hyphens".to_owned());
+    }
+    if RESERVED_NAMES.contains(&stem) {
+        return Some(format!(
+            "the Open Knowledge Format keeps the name `{stem}.md` for a file that is no item; choose another"
+        ));
     }
     let field = |key: &str| fm.and_then(|fm| fm.text(key));
     let dated = |field_name: &str| -> Option<String> {
@@ -400,7 +467,7 @@ pub(crate) fn invalid_dated_lines(doc: &Document) -> Vec<Finding> {
         .iter()
         .filter_map(|item| {
             let form = line_form(doc, &item.section)?;
-            dated_line_error(&item.text, form)
+            dated_line_error(link::folder_of(&doc.path), &item.text, form)
                 .map(|message| doc.finding(item.line, Rule::InvalidDatedLine, message))
         })
         .collect()
@@ -413,6 +480,7 @@ pub(crate) fn dated_section_content(doc: &Document) -> Vec<Finding> {
         return Vec::new();
     };
     let whole_file = doc.kind().is_some_and(Kind::is_history);
+    let opening = relations::opening_line(doc);
     // On a page, the words of such a text are guarded like those of free text.
     let below = body.items.iter().filter_map(|item| item.below);
     let below = below.filter(|_| whole_file).map(|line| {
@@ -423,6 +491,12 @@ pub(crate) fn dated_section_content(doc: &Document) -> Vec<Finding> {
         )
     });
     let blocks = body.blocks.iter().filter_map(|block| {
+        if opening
+            .as_ref()
+            .is_some_and(|(line, _)| *line == block.line)
+        {
+            return None;
+        }
         let message = if whole_file {
             format!("this file holds only dated lines; remove {}", block.what)
         } else if doc.place != Place::Erased && line_form(doc, &block.section).is_some() {
@@ -441,13 +515,18 @@ pub(crate) fn dated_section_content(doc: &Document) -> Vec<Finding> {
 /// K029: a `##` heading names no section that the kind declares.
 ///
 /// The rules for dated lines and linked text find their section by its name, so a misspelled
-/// heading would turn them off. A kind without sections, such as `history`, allows every heading.
+/// heading would turn them off. A kind without sections, such as `history`, or with
+/// sections for relations only, allows every heading.
 pub(crate) fn unknown_sections(doc: &Document) -> Vec<Finding> {
     let (Some(body), Some(kind), Place::Item(_)) = (doc.readable_body(), doc.kind(), doc.place)
     else {
         return Vec::new();
     };
-    if kind.sections.is_empty() {
+    if kind
+        .sections
+        .iter()
+        .all(|section| section.relations.is_some())
+    {
         return Vec::new();
     }
     let names: Vec<String> = kind.sections.iter().map(|s| s.name.clone()).collect();
@@ -469,7 +548,7 @@ pub(crate) fn unknown_sections(doc: &Document) -> Vec<Finding> {
 }
 
 /// Why `text`, a list item, is not a valid dated line of this form, if it is not.
-fn dated_line_error(text: &str, form: LineForm) -> Option<String> {
+fn dated_line_error(folder: &Path, text: &str, form: LineForm) -> Option<String> {
     let expected = match form {
         LineForm::Plain => "`- YYYY-MM-DD | text | source`",
         LineForm::Commitment => {
@@ -488,13 +567,13 @@ fn dated_line_error(text: &str, form: LineForm) -> Option<String> {
         ));
     }
     let write = Some(format!("write the line as {expected}"));
-    let Some(line) = Line::read("", text) else {
+    let Some(line) = Line::read(folder, "", text) else {
         return write;
     };
     let source = line.source();
     if !line::is_source(source) {
         return Some(format!(
-            "the source is `owner`, `claude`, the path of a file in the store, or an address such as `<https://example.com/page>`: {expected}"
+            "the source is `owner`, `claude`, a link to an item such as `[Larch article](../sources/2026-12-01-larch-article.md)`, the path of another file in the store, or an address such as `<https://example.com/page>`: {expected}"
         ));
     }
     if line.claims_nothing() {
@@ -523,10 +602,11 @@ fn dated_line_error(text: &str, form: LineForm) -> Option<String> {
 /// The item as a dated line, when its place asks for one and K009 finds nothing wrong with it.
 fn valid_line(doc: &Document, item: &Item) -> Option<Line> {
     let form = line_form(doc, &item.section)?;
-    if dated_line_error(&item.text, form).is_some() {
+    let folder = link::folder_of(&doc.path);
+    if dated_line_error(folder, &item.text, form).is_some() {
         return None;
     }
-    Line::read(&item.section, &item.text)
+    Line::read(folder, &item.section, &item.text)
 }
 
 /// The message for a claim whose source is nothing that claims.
@@ -553,6 +633,28 @@ pub(crate) fn claims_without_source(doc: &Document, index: &Index) -> Vec<Findin
                 && !is_topic(source);
             (line.claimed && wrong)
                 .then(|| doc.finding(item.line, Rule::InvalidDatedLine, CLAIM.to_owned()))
+        })
+        .collect()
+}
+
+/// K009: the source of a dated line is an item, and the line names it by a plain path, which no other
+/// reader of the store takes for a link.
+pub(crate) fn unlinked_sources(doc: &Document, index: &Index) -> Vec<Finding> {
+    let Some(body) = doc.readable_body() else {
+        return Vec::new();
+    };
+    let items = body.items.iter().filter(|item| {
+        let source = valid_line(doc, item).map(|line| PathBuf::from(line.source()));
+        source.is_some_and(|source| index.kind_of(&source).is_some())
+            && !line::has_linked_source(item)
+    });
+    items
+        .map(|item| {
+            doc.finding(
+                item.line,
+                Rule::InvalidDatedLine,
+                "the source of this line is an item, so write it as a link, such as `[Larch article](../sources/2026-12-01-larch-article.md)`".to_owned(),
+            )
         })
         .collect()
 }
@@ -672,12 +774,11 @@ pub(crate) fn raw_links(docs: &[Document], raws: &[RawFile]) -> Vec<Finding> {
         if !kind.is_source() {
             continue;
         }
-        let Some(file) = fm.text("file") else {
+        let Some(file) = fm.text(RESOURCE).and_then(link::in_field) else {
             continue;
         };
-        // `Path` compares by components, so `sources/./x.pdf` counts as `sources/x.pdf`.
-        *named.entry(PathBuf::from(file)).or_default() += 1;
-        let raw = raws.iter().find(|raw| raw.path == Path::new(file));
+        let raw = raws.iter().find(|raw| raw.path == file);
+        *named.entry(file).or_default() += 1;
         let raw_date = raw
             .and_then(|raw| raw.path.file_stem())
             .and_then(|stem| stem.to_str())
@@ -710,60 +811,32 @@ pub(crate) fn raw_links(docs: &[Document], raws: &[RawFile]) -> Vec<Finding> {
     for raw in raws.iter().filter(|raw| raw.in_sources) {
         let count = named.get(&raw.path).copied().unwrap_or(0);
         let message = match count {
-            0 => "no source item names this file in its `file` field",
+            0 => "no source item names this file in its `resource` field",
             1 => continue,
-            _ => "more than one source item names this file in its `file` field",
+            _ => "more than one source item names this file in its `resource` field",
         };
         findings.push(finding_at(&raw.path, 1, Rule::RawFile, message.to_owned()));
     }
     findings
 }
 
-/// Whether a path in a field of an item of kind `own` may name `found`, the kind of the item
-/// that it names, or a raw file when `raw`.
-fn accepts(target: &Target, own: &Kind, found: Option<&Kind>, raw: bool) -> bool {
-    match target {
-        Target::Raw => raw,
-        Target::Item => found.is_some(),
-        Target::Same => found.is_some_and(|found| found.name == own.name),
-        Target::Page => found.is_some_and(|found| found.page),
-        Target::Kind(name) => found.is_some_and(|found| found.name == *name),
-    }
-}
-
-fn describe(target: &Target, own: &Kind) -> String {
-    match target {
-        Target::Item => "an item".to_owned(),
-        Target::Same => format!("a {} item", own.name),
-        Target::Page => "a page".to_owned(),
-        Target::Raw => "a raw file in `sources/`".to_owned(),
-        Target::Kind(name) => format!("a {name}"),
-    }
-}
-
 /// The status of `doc`, when its kind carries one.
-fn status(doc: &Document) -> Option<&str> {
-    doc.kind().filter(|kind| kind.status)?;
-    doc.front_matter.as_ref().ok()?.text("status")
+fn status(doc: &Document) -> Option<Status> {
+    doc.kind().filter(|kind| kind.allows("status"))?;
+    doc.front_matter.as_ref().ok()?.status()
 }
 
-/// The paths in the field `key` of `doc`, when its kind declares it as a path.
-fn paths_in<'a>(doc: &'a Document, key: &str) -> Vec<&'a Path> {
-    let declared = doc.kind().and_then(|kind| kind.field(key));
-    let (Some(FieldType::Path), Ok(fm)) =
-        (declared.map(|field| field.field_type), &doc.front_matter)
-    else {
-        return Vec::new();
-    };
-    match fm.get(key).map(|field| &field.value) {
-        Some(Value::Text(path)) => vec![Path::new(path)],
-        Some(Value::List(paths)) => paths.iter().map(Path::new).collect(),
-        _ => Vec::new(),
+/// The items that `doc` replaces, when its kind has a section for them.
+fn replaced_by(doc: &Document) -> Vec<PathBuf> {
+    let relations = doc.kind().and_then(|kind| kind.relations(REPLACES));
+    match doc.body.as_ref().filter(|_| relations.is_some()) {
+        Some(body) => relation::targets(&doc.path, body, REPLACES),
+        None => Vec::new(),
     }
 }
 
-/// K030: an item names itself in `replaces` or `replaced_by`, or is `replaced` and names no item
-/// that took its place.
+/// K030: an item names itself as the one that it replaces or that takes its place, or it has only one
+/// of the status `deprecated` and the item that took its place.
 pub(crate) fn half_replacement(doc: &Document) -> Vec<Finding> {
     let (Some(kind), Ok(fm)) = (doc.kind(), &doc.front_matter) else {
         return Vec::new();
@@ -772,45 +845,64 @@ pub(crate) fn half_replacement(doc: &Document) -> Vec<Finding> {
         let line = fm.get(key).map_or(1, |field| field.line);
         doc.finding(line, Rule::Replacement, message)
     };
-    let mut findings: Vec<Finding> = ["replaces", "replaced_by"]
-        .into_iter()
-        .filter(|key| paths_in(doc, key).contains(&doc.path.as_path()))
-        .map(|key| finding(key, format!("`{key}` names the item itself")))
-        .collect();
-    let names_new = kind
-        .field("replaced_by")
-        .is_some_and(|field| field.field_type == FieldType::Path);
-    if status(doc) == Some("replaced") && names_new && paths_in(doc, "replaced_by").is_empty() {
+    let mut findings = Vec::new();
+    if replaced_by(doc).contains(&doc.path) {
+        let body = doc.body.as_ref();
+        let item = body.and_then(|body| relation::items(body, REPLACES).next());
+        findings.push(doc.finding(
+            item.map_or(1, |item| item.line),
+            Rule::Replacement,
+            format!("the section \"{REPLACES}\" names the item itself"),
+        ));
+    }
+    if kind.field(SUPERSEDED_BY).is_none() {
+        return findings;
+    }
+    let newer = fm.text(SUPERSEDED_BY).and_then(link::in_field);
+    let is_not_deprecated = kind.allows("status") && fm.status() != Some(Status::Deprecated);
+    if newer.as_ref() == Some(&doc.path) {
+        findings.push(finding(
+            SUPERSEDED_BY,
+            format!("`{SUPERSEDED_BY}` names the item itself"),
+        ));
+    } else if newer.is_some() && is_not_deprecated {
+        findings.push(finding(
+            SUPERSEDED_BY,
+            format!("an item with `{SUPERSEDED_BY}` also has `status: deprecated`, because other readers follow the one only with the other; set the status, or take the path out while this item still holds"),
+        ));
+    }
+    // A value that is no path in the store is K006's.
+    if status(doc) == Some(Status::Deprecated) && fm.text(SUPERSEDED_BY).is_none() {
         findings.push(finding(
             "status",
-            "a replaced item names the item that took its place in `replaced_by`; when there is none, delete this item, or ask the owner which status it takes"
+            "a deprecated item names the item that took its place in `superseded_by`; when there is none, delete this item, or ask the owner which status it takes"
                 .to_owned(),
         ));
     }
     findings
 }
 
-/// K030: an item is `current` although another `current` item names it in `replaces`.
+/// K030: an item is `stable` although another `stable` item names it under "Replaces".
 ///
-/// The finding stands in the old item, so that `kuma new` can create the new one first. A proposed
-/// item may name a current one, because the old one holds until the owner's yes.
-pub(crate) fn two_current(docs: &[Document]) -> Vec<Finding> {
-    let current: BTreeMap<&Path, &Document> = docs
+/// The finding stands in the old item, so that `kuma new` can create the new one first. A draft may
+/// name a stable one, because the old one holds until the owner's yes.
+pub(crate) fn two_stable(docs: &[Document]) -> Vec<Finding> {
+    let stable: BTreeMap<&Path, &Document> = docs
         .iter()
-        .filter(|doc| status(doc) == Some("current"))
+        .filter(|doc| status(doc) == Some(Status::Stable))
         .map(|doc| (doc.path.as_path(), doc))
         .collect();
     let mut findings = Vec::new();
-    for new in current.values() {
-        for old in paths_in(new, "replaces") {
-            let Some(old) = current.get(old).filter(|old| old.path != new.path) else {
+    for new in stable.values() {
+        for old in replaced_by(new) {
+            let Some(old) = stable.get(old.as_path()).filter(|old| old.path != new.path) else {
                 continue;
             };
             // A target of another kind is K006's.
             let accepted = match (new.kind(), old.kind()) {
                 (Some(kind), found) => kind
-                    .field("replaces")
-                    .is_some_and(|field| accepts(&field.target, kind, found, false)),
+                    .relations(REPLACES)
+                    .is_some_and(|section| section.target.accepts(kind, found, false)),
                 _ => false,
             };
             if !accepted {
@@ -822,7 +914,7 @@ pub(crate) fn two_current(docs: &[Document]) -> Vec<Finding> {
                 line.map_or(1, |field| field.line),
                 Rule::Replacement,
                 format!(
-                    "this item and `{}`, which replaces it, are both `current`; one of them takes another status",
+                    "this item and `{}`, which replaces it, are both `stable`; one of them takes another status",
                     files::portable(&new.path).display()
                 ),
             ));
@@ -845,26 +937,29 @@ pub(crate) fn missing_paths(doc: &Document, index: &Index) -> Vec<Finding> {
             continue;
         };
         let target = &declared.target;
-        let values: Vec<&String> = match &field.value {
-            Value::Empty => Vec::new(),
-            Value::Text(value) => vec![value],
-            Value::List(values) => values.iter().collect(),
-        };
-        for value in values {
-            let path = Path::new(value.as_str());
-            let found = index.kind_of(path);
-            let raw = index.raws.contains(path);
-            let plain = is_plain_path(value);
-            // A message names the field, not the value, because a value may hold a secret.
-            let key = &field.key;
-            let message = if !plain {
+        // A message names the field, not the value, because a value may hold a secret.
+        let key = &field.key;
+        let is_rooted = ROOTED_PATHS.contains(&key.as_str());
+        for value in field.value.texts() {
+            let path = link::in_field(value).unwrap_or_default();
+            let found = index.kind_of(&path);
+            let raw = index.raws.contains(&path);
+            let message = if is_rooted && !value.starts_with('/') {
+                Some(format!(
+                    "write the path in `{key}` from the root of the store, with a `/` in front, as in `/decisions/2026-12-20-example.md`"
+                ))
+            } else if is_rooted && !link::is_plain_path(&value[1..]) {
+                Some(format!(
+                    "write the path in `{key}` plainly, without `.`, `..`, `\\` or a `/` at the end"
+                ))
+            } else if !is_rooted && !link::is_plain_path(value) {
                 Some(format!(
                     "write the path in `{key}` plainly, without `.`, `..`, `\\` or a `/` at either end"
                 ))
-            } else if !index.places.contains_key(path) && !raw {
+            } else if !index.places.contains_key(&path) && !raw {
                 Some(format!("a path in `{key}` names no file in the store"))
-            } else if !accepts(target, kind, found, raw) {
-                Some(format!("`{key}` names {}", describe(target, kind)))
+            } else if !target.accepts(kind, found, raw) {
+                Some(format!("`{key}` names {}", target.describe(kind)))
             } else {
                 None
             };
@@ -893,7 +988,7 @@ pub(crate) fn missing_sources(doc: &Document, index: &Index) -> Vec<Finding> {
                 doc.finding(
                     item.line,
                     Rule::MissingSource,
-                    "the source of this line is a path that names no file in the store; correct the path, and write an address as `<https://example.com/page>`. When the file was deleted, delete the line too, or name `owner` as the source when the owner confirms it".to_owned(),
+                    "the source of this line is a path that names no file in the store; correct the path or the link, and write an address as `<https://example.com/page>`. When the file was deleted, delete the line too, or name `owner` as the source when the owner confirms it".to_owned(),
                 )
             })
         })
@@ -926,22 +1021,33 @@ pub(crate) fn missing_links(
             "a link on this page names no file in the store; correct it, such as `[Jane Doe](../people/jane-doe.md)`, write an address as `<https://example.com/page>`, or delete the link when the file was deleted",
         )
     };
-    let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
+    let folder = link::folder_of(&doc.path);
     let others = links_of.filter(|paths| !in_notes && !paths.contains(&doc.path));
     let is_linked_text = |link: &Link| {
         doc.kind()
             .is_some_and(|kind| document::is_linked(kind, &link.section))
     };
+    // K025 reports the source of a valid line, and the rules for relations their links.
+    let read_elsewhere = body
+        .items
+        .iter()
+        .filter(|item| valid_line(doc, item).is_some());
+    let relations = relations::links(doc, body);
     let is_missing = |target: &PathBuf| {
         // A link can name a folder of the store, and its files come next in the order of paths.
         let next = index.files.range::<PathBuf, _>(target..).next();
         !next.is_some_and(|file| file.starts_with(target))
             && others.is_none_or(|paths| paths.iter().any(|path| path.starts_with(target)))
     };
-    body.links
-        .iter()
+    document::links_in_text(doc, body, read_elsewhere)
+        .into_iter()
         .filter(|link| link.form != LinkForm::DoubleBracket && !is_linked_text(link))
-        .filter(|link| match resolve_link(folder, &link.target) {
+        .filter(|link| {
+            !relations
+                .iter()
+                .any(|relation| std::ptr::eq(*relation, *link))
+        })
+        .filter(|link| match link::resolve(folder, &link.target) {
             Some(path) => is_missing(&path),
             // An address and a place on the page name no file. An HTML link has an empty target, and
             // notes take none, because nothing else says that it leads nowhere.
@@ -965,10 +1071,11 @@ pub(crate) fn history_origin(doc: &Document, index: &Index) -> Vec<Finding> {
     if !kind.is_history() {
         return Vec::new();
     }
-    let (Some(field), Some(page)) = (fm.get("origin"), fm.text("page")) else {
+    let (Some(field), Some(page)) = (fm.get("origin"), fm.text("page").and_then(link::in_field))
+    else {
         return Vec::new();
     };
-    match (&field.value, index.origins.get(Path::new(page))) {
+    match (&field.value, index.origins.get(&page)) {
         (Value::Text(origin), Some(page_origin)) if origin != page_origin => {
             vec![doc.finding(
                 field.line,
@@ -982,10 +1089,12 @@ pub(crate) fn history_origin(doc: &Document, index: &Index) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{LineForm, dated_line_error};
 
     /// Lines with their form and whether they are valid, from "Dated lines" in docs/format.md.
-    const DATED_LINES: [(&str, LineForm, bool); 58] = [
+    const DATED_LINES: [(&str, LineForm, bool); 61] = [
         ("- 2026-12-01 | a || b | owner", LineForm::Plain, true),
         (
             "- 2026-12-01 | open | run a || b | owner | proposed",
@@ -1055,6 +1164,21 @@ mod tests {
             "- 2026-12-01 | text | sources/2026-12-20-letter.md",
             LineForm::Plain,
             true,
+        ),
+        (
+            "- 2026-12-01 | text | [Letter](../sources/2026-12-20-letter.md)",
+            LineForm::Plain,
+            true,
+        ),
+        (
+            "- 2026-12-01 | text | [Letter](../../2026-12-20-letter.md)",
+            LineForm::Plain,
+            false,
+        ),
+        (
+            "- 2026-12-01 | text | see [Letter](../sources/2026-12-20-letter.md)",
+            LineForm::Plain,
+            false,
         ),
         ("- 2026-12-01 | text | session", LineForm::Plain, false),
         ("- 2026-12-01 | text | claude", LineForm::Plain, true),
@@ -1182,12 +1306,8 @@ mod tests {
     fn dated_lines_follow_their_form() {
         let cases = DATED_LINES;
         for (line, form, valid) in cases {
-            assert_eq!(
-                dated_line_error(line, form).is_none(),
-                valid,
-                "{line:?} as {form:?}: {:?}",
-                dated_line_error(line, form)
-            );
+            let error = dated_line_error(Path::new("people"), line, form);
+            assert_eq!(error.is_none(), valid, "{line:?} as {form:?}: {error:?}");
         }
     }
 }

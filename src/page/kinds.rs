@@ -14,15 +14,52 @@ use serde::de::IgnoredAny;
 use toml::Spanned;
 
 use crate::page::body;
+use crate::page::files::RESERVED_NAMES;
 use crate::page::finding::{Finding, Rule, Severity};
-use crate::page::front_matter::{self, Value};
+use crate::page::front_matter::{self, VERIFIED, Value};
 use crate::page::kind::{Origin, Status, is_date};
 
 /// The folder of the kind files, at the store root.
 pub(crate) const FOLDER: &str = "kinds";
 /// The fields of every item, which no kind declares.
-pub(crate) const COMMON_FIELDS: [&str; 6] =
-    ["type", "title", "summary", "created", "updated", "origin"];
+pub(crate) const COMMON_FIELDS: [&str; 6] = [
+    "type",
+    "title",
+    "description",
+    "created",
+    "updated",
+    "origin",
+];
+/// The fields that `kuma new` fills itself, which its option `--field` may not set.
+pub(crate) const SET_BY_NEW: [&str; 8] = [
+    "type",
+    "title",
+    "description",
+    "created",
+    "updated",
+    "origin",
+    "status",
+    VERIFIED,
+];
+/// The field that names the item which takes the place of this one.
+pub(crate) const SUPERSEDED_BY: &str = "superseded_by";
+/// The field of a source item that names its raw file.
+pub(crate) const RESOURCE: &str = "resource";
+/// The path fields that the Open Knowledge Format defines. They start with `/`, because another
+/// reader takes a path without one from the folder of the item.
+pub(crate) const ROOTED_PATHS: [&str; 2] = [SUPERSEDED_BY, RESOURCE];
+/// The fields that the Open Knowledge Format gives a form which Kuma does not write.
+const OKF_FIELDS: [&str; 9] = [
+    "attester",
+    "computation",
+    "executor",
+    "generated",
+    "parameters",
+    "runtime",
+    "sources",
+    "stale_after",
+    "usage_window",
+];
 /// The folders that the store uses itself, which no kind may take.
 const RESERVED_FOLDERS: [&str; 1] = [FOLDER];
 /// The kinds that every store needs.
@@ -61,6 +98,8 @@ pub(crate) enum Lines {
     Dated,
     /// Only commitments.
     Commitments,
+    /// Only relations: each line starts with a link, and can say after it what the link is for.
+    Relation,
 }
 
 /// The order of the lines in a dated section.
@@ -95,7 +134,7 @@ pub(crate) enum FileName {
     Numbered,
 }
 
-/// What a path in a field may name.
+/// What a path in a field or a relation may name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     /// Any item.
@@ -108,6 +147,31 @@ pub(crate) enum Target {
     Raw,
     /// An item of the named kind.
     Kind(String),
+}
+
+impl Target {
+    /// Whether an item of kind `own` may name `found`, the kind of the item that its path or link
+    /// leads to, or a raw file when `raw`.
+    pub(crate) fn accepts(&self, own: &Kind, found: Option<&Kind>, raw: bool) -> bool {
+        match self {
+            Target::Raw => raw,
+            Target::Item => found.is_some(),
+            Target::Same => found.is_some_and(|found| found.name == own.name),
+            Target::Page => found.is_some_and(|found| found.page),
+            Target::Kind(name) => found.is_some_and(|found| found.name == *name),
+        }
+    }
+
+    /// What an item of kind `own` may name, for messages.
+    pub(crate) fn describe(&self, own: &Kind) -> String {
+        match self {
+            Target::Item => "an item".to_owned(),
+            Target::Same => format!("a {} item", own.name),
+            Target::Page => "a page".to_owned(),
+            Target::Raw => "a raw file in `sources/`".to_owned(),
+            Target::Kind(name) => format!("a {name}"),
+        }
+    }
 }
 
 /// The stamp of a kind that was copied from a default.
@@ -136,6 +200,17 @@ pub(crate) struct Field {
     pub target: Target,
 }
 
+/// What the lines of a section of relations point to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Relations {
+    /// What a link may name.
+    pub target: Target,
+    /// Whether the section holds any number of links, rather than one.
+    pub list: bool,
+    /// Whether an item must have a link here.
+    pub required: bool,
+}
+
 /// One section that a kind declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Section {
@@ -151,6 +226,15 @@ pub(crate) struct Section {
     pub moves_to: Option<String>,
     /// Whether the date of a line is the day on which to look at something again.
     pub due: bool,
+    /// What its links point to; only a section of relations has it.
+    pub relations: Option<Relations>,
+}
+
+impl Section {
+    /// The name of the section as a key of `kuma new --field`, such as `rests_on`.
+    pub(crate) fn key(&self) -> String {
+        self.name.to_lowercase().replace(' ', "_")
+    }
 }
 
 /// One kind of item, read from its files.
@@ -192,8 +276,9 @@ impl Kind {
     /// Whether an item of this kind may hold the field `key`.
     pub(crate) fn allows(&self, key: &str) -> bool {
         COMMON_FIELDS.contains(&key)
-            || (key == "status" && self.status)
-            || (key == "verified" && self.verified)
+            // A source that something newer replaces says so.
+            || (key == "status" && (self.status || self.is_source()))
+            || (key == VERIFIED && self.verified)
             || self.fields.contains_key(key)
     }
 
@@ -205,6 +290,11 @@ impl Kind {
     /// The section with this heading, if the kind declares one.
     pub(crate) fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|section| section.name == name)
+    }
+
+    /// What the links in the section with this heading point to, if it holds relations.
+    pub(crate) fn relations(&self, name: &str) -> Option<&Relations> {
+        self.section(name)?.relations.as_ref()
     }
 
     /// Whether a section holds linked text.
@@ -340,6 +430,9 @@ struct RawSection {
     moves_to: Option<String>,
     #[serde(default)]
     due: bool,
+    target: Option<String>,
+    list: Option<bool>,
+    required: Option<bool>,
 }
 
 fn free() -> Lines {
@@ -381,6 +474,12 @@ pub(crate) fn load<'a>(files: impl IntoIterator<Item = KindFile<'a>>) -> Kinds {
         };
         if !NAME.is_match(stem) {
             findings.push(at("a kind name is lowercase letters, digits and hyphens"));
+            continue;
+        }
+        if RESERVED_NAMES.contains(&stem) {
+            findings.push(at(
+                "the Open Knowledge Format keeps this name for a file that is no template; choose another name for the kind",
+            ));
             continue;
         }
         let entry = pairs.entry(stem.to_owned()).or_default();
@@ -500,6 +599,26 @@ fn check_across(
                 ));
             }
         }
+        for section in &kind.sections {
+            if let Some(Relations {
+                target: Target::Kind(target),
+                ..
+            }) = &section.relations
+                && !known.contains(target.as_str())
+            {
+                findings.push(finding(
+                    &definition_path(&kind.name),
+                    line_of_section(&kind.definition, &section.name),
+                    Rule::KindFile,
+                    format!(
+                        "the section `{}` points to the kind `{target}`, which the store does not have",
+                        section.name
+                    ),
+                ));
+            }
+        }
+        findings.extend(path_fields(kind));
+        findings.extend(taken_names(kind));
         findings.extend(fixed_form(kind));
         findings.extend(template_findings(kind));
     }
@@ -543,6 +662,19 @@ fn line_of_key(definition: &str, key: &str) -> usize {
     definition
         .lines()
         .position(|line| line.trim() == header)
+        .map_or(1, |index| index + 1)
+}
+
+/// The line that names the section, or 1.
+fn line_of_section(definition: &str, name: &str) -> usize {
+    let is_name = |line: &str| {
+        let value = line.trim().strip_prefix("name");
+        let value = value.and_then(|rest| rest.trim_start().strip_prefix('='));
+        value.is_some_and(|value| value.trim().trim_matches('"') == name)
+    };
+    definition
+        .lines()
+        .position(is_name)
         .map_or(1, |index| index + 1)
 }
 
@@ -650,7 +782,7 @@ fn read_sections(
             problems.push((at, format!("the section `{}` appears twice", section.name)));
         }
         let order = match (section.lines, section.order) {
-            (Lines::Free | Lines::Linked, Some(_)) => {
+            (Lines::Free | Lines::Linked | Lines::Relation, Some(_)) => {
                 problems.push((
                     at,
                     "`order` applies only to a section of dated lines or commitments".to_owned(),
@@ -666,6 +798,8 @@ fn read_sections(
                 "`due` applies only to a section of dated lines".to_owned(),
             ));
         }
+        let (relations, problem) = read_relations(section);
+        problems.extend(problem.map(|message| (at, message)));
         sections.push(Section {
             name: section.name.clone(),
             lines: section.lines,
@@ -673,6 +807,7 @@ fn read_sections(
             about: section.about.clone(),
             moves_to: section.moves_to.clone(),
             due: section.due,
+            relations,
         });
     }
     for (spanned, section) in raw.iter().zip(&sections) {
@@ -694,6 +829,41 @@ fn read_sections(
     sections
 }
 
+/// Reads what the links of a section point to, with the problem in its declaration.
+fn read_relations(section: &RawSection) -> (Option<Relations>, Option<String>) {
+    if section.lines != Lines::Relation {
+        let has_key =
+            section.target.is_some() || section.list.is_some() || section.required.is_some();
+        let problem =
+            "`target`, `list` and `required` apply only to a section with `lines = \"relation\"`";
+        return (None, has_key.then(|| problem.to_owned()));
+    }
+    let target = read_target(section.target.as_deref()).filter(|target| *target != Target::Raw);
+    let problem = target.is_none().then(|| {
+        format!(
+            "`target` of the section `{}` is `item`, `same`, `page` or the name of a kind",
+            section.name
+        )
+    });
+    let relations = Relations {
+        target: target.unwrap_or(Target::Item),
+        list: section.list.unwrap_or(false),
+        required: section.required.unwrap_or(false),
+    };
+    (Some(relations), problem)
+}
+
+/// What the key `target` of a field or a section names; `None` for a text that names nothing.
+fn read_target(name: Option<&str>) -> Option<Target> {
+    match name {
+        None | Some("item") => Some(Target::Item),
+        Some("same") => Some(Target::Same),
+        Some("page") => Some(Target::Page),
+        Some("raw") => Some(Target::Raw),
+        Some(other) => NAME.is_match(other).then(|| Target::Kind(other.to_owned())),
+    }
+}
+
 /// Reads one declared field, with the problems in its declaration.
 fn read_field(key: &str, field: &RawField) -> (Field, Vec<String>) {
     let mut problems = Vec::new();
@@ -702,10 +872,18 @@ fn read_field(key: &str, field: &RawField) -> (Field, Vec<String>) {
             "the field name `{key}` is lowercase letters, digits and `_`, starting with a letter"
         ));
     }
-    if COMMON_FIELDS.contains(&key) || key == "status" || key == "verified" {
+    if COMMON_FIELDS.contains(&key) || key == "status" || key == VERIFIED {
         problems.push(format!(
             "`{key}` is a field that the program defines; a kind does not declare it"
         ));
+    }
+    if OKF_FIELDS.contains(&key) {
+        problems.push(format!(
+            "the Open Knowledge Format gives `{key}` a form of its own; choose another name"
+        ));
+    }
+    if key == SUPERSEDED_BY && (field.field_type != FieldType::Path || field.list) {
+        problems.push(format!("`{key}` holds one path"));
     }
     if field.values.is_some() && field.field_type != FieldType::Text {
         problems.push(format!(
@@ -723,19 +901,12 @@ fn read_field(key: &str, field: &RawField) -> (Field, Vec<String>) {
     if field.list && matches!(field.field_type, FieldType::Date | FieldType::Sha256) {
         problems.push(format!("`{key}` holds one value, not a list"));
     }
-    let target = match field.target.as_deref() {
-        None | Some("item") => Target::Item,
-        Some("same") => Target::Same,
-        Some("page") => Target::Page,
-        Some("raw") => Target::Raw,
-        Some(other) if NAME.is_match(other) => Target::Kind(other.to_owned()),
-        Some(_) => {
-            problems.push(format!(
-                "`target` of `{key}` is `item`, `same`, `page`, `raw` or the name of a kind"
-            ));
-            Target::Item
-        }
-    };
+    let target = read_target(field.target.as_deref()).unwrap_or_else(|| {
+        problems.push(format!(
+            "`target` of `{key}` is `item`, `same`, `page`, `raw` or the name of a kind"
+        ));
+        Target::Item
+    });
     let declared = Field {
         field_type: field.field_type,
         list: field.list,
@@ -777,6 +948,53 @@ fn file_name_problem(
     }
 }
 
+/// The findings on the path fields of a kind. Every relation is a link in the text, so a field names
+/// a file only where the Open Knowledge Format defines it, and in a history item, which holds no text.
+fn path_fields(kind: &Kind) -> Vec<Finding> {
+    let is_allowed = |key: &str| key == SUPERSEDED_BY || (kind.is_history() && key == "page");
+    let fields = kind.fields.iter();
+    let paths = fields.filter(|(key, field)| {
+        field.field_type == FieldType::Path && field.target != Target::Raw && !is_allowed(key)
+    });
+    paths
+        .map(|(key, _)| {
+            finding(
+                &definition_path(&kind.name),
+                line_of_key(&kind.definition, key),
+                Rule::KindFile,
+                format!(
+                    "a relation is a link in the text, so replace the field `{key}` by a section with `lines = \"relation\"`"
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The findings on the sections of relations whose key names a field, because `kuma new --field`
+/// would then set the field, or nothing, and never fill the section.
+fn taken_names(kind: &Kind) -> Vec<Finding> {
+    let sections = kind.sections.iter();
+    let taken = sections.filter(|section| {
+        let key = section.key();
+        section.relations.is_some()
+            && (SET_BY_NEW.contains(&key.as_str()) || kind.field(&key).is_some())
+    });
+    taken
+        .map(|section| {
+            finding(
+                &definition_path(&kind.name),
+                line_of_section(&kind.definition, &section.name),
+                Rule::KindFile,
+                format!(
+                    "the section `{}` has the name of the field `{}`, so `kuma new` cannot fill it; give the section another name",
+                    section.name,
+                    section.key()
+                ),
+            )
+        })
+        .collect()
+}
+
 /// The findings on a kind whose form the program fixes: `history` and `source`. No other kind
 /// may name raw files or hold a SHA-256.
 fn fixed_form(kind: &Kind) -> Vec<Finding> {
@@ -802,7 +1020,7 @@ fn fixed_form(kind: &Kind) -> Vec<Finding> {
             FileName::Dated,
             Some("created"),
             vec![
-                ("file", field(FieldType::Path, false, Target::Raw)),
+                (RESOURCE, field(FieldType::Path, false, Target::Raw)),
                 ("sha256", field(FieldType::Sha256, false, Target::Item)),
             ],
         ),
@@ -865,9 +1083,13 @@ fn template_findings(kind: &Kind) -> Vec<Finding> {
         Ok(fm) => fm,
         Err(error) => return vec![at(error.line, error.message)],
     };
-    if fm.text("type") != Some(kind.name.as_str()) {
-        let line = fm.get("type").map_or(1, |field| field.line);
-        findings.push(at(line, format!("the template sets `type: {}`", kind.name)));
+    // A file with a type is an item to every reader of the Open Knowledge Format.
+    let type_field = fm.get("type");
+    if type_field.is_none_or(|field| field.value != Value::Empty) {
+        findings.push(at(
+            type_field.map_or(1, |field| field.line),
+            "the template holds `type:` without a value, which `kuma new` fills in".to_owned(),
+        ));
     }
     for field in &fm.fields {
         let key = field.key.as_str();
@@ -914,22 +1136,23 @@ fn template_findings(kind: &Kind) -> Vec<Finding> {
 /// Why a value that a template fills in would break the check in every item, if it would.
 fn template_value_problem(kind: &Kind, key: &str, value: &Value) -> Option<String> {
     let declared = kind.field(key);
-    let values: Vec<&String> = match value {
-        Value::Empty => return None,
-        Value::Text(text) => vec![text],
-        Value::List(items) => items.iter().collect(),
-    };
+    if key == VERIFIED && *value != Value::Empty {
+        return front_matter::confirmation_date(value).is_none().then(|| {
+            format!("the template fills `{key}` with a value that the kind does not allow")
+        });
+    }
     let fits = |text: &str| match key {
-        "type" | "title" | "summary" => true,
+        "type" | "title" | "description" => true,
         "status" => Status::parse(text).is_some(),
         "origin" => Origin::parse(text).is_some(),
-        "created" | "updated" | "verified" => is_date(text),
+        "created" | "updated" => is_date(text),
         _ => declared.is_none_or(|declared| {
             (declared.field_type != FieldType::Date || is_date(text))
                 && (declared.values.is_empty() || declared.values.iter().any(|v| v == text))
         }),
     };
-    values.into_iter().find(|text| !fits(text)).map(|text| {
+    let mut values = value.texts().iter();
+    values.find(|text| !fits(text)).map(|text| {
         format!("the template fills `{key}` with `{text}`, which the kind does not allow")
     })
 }

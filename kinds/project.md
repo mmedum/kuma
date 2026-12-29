@@ -1,15 +1,14 @@
 ---
-type: project
+type:
 title:
-summary:
+description:
 aliases: []
 created:
 updated:
 origin:
-rests_on: []
 status:
 state: active
-replaced_by:
+superseded_by:
 ---
 
 ## Purpose
@@ -27,6 +26,8 @@ replaced_by:
 ## Where things live
 
 ## Topics
+
+## Rests on
 
 ## Entries
 

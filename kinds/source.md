@@ -1,15 +1,16 @@
 ---
-type: source
+type:
 title:
-summary:
+description:
 created:
 updated:
 origin:
 author:
 published:
 location:
-file:
+resource:
 sha256:
-replaced_by:
+status:
+superseded_by:
 body: notes
 ---

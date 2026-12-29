@@ -56,7 +56,7 @@ fn a_store_works_from_init_to_an_answer() {
     assert!(store.join(".kuma.toml").is_file());
 
     let new = |args: &[&str]| {
-        let common = ["--summary", "S.", "--origin", "owner"];
+        let common = ["--description", "S.", "--origin", "owner"];
         let (stdout, _) = kuma(home, &[&["new"], args, &common].concat());
         stdout.lines().next().unwrap().to_owned()
     };
@@ -91,12 +91,12 @@ fn a_store_works_from_init_to_an_answer() {
     assert!(stderr.contains("0 errors, 0 warnings"), "{stderr}");
     assert_eq!(
         kuma(home, &["links", "projects/shed.md"]).0,
-        "in\tproject\tdecisions/2026-12-20-use-larch.md\tdecision\tcurrent\tUse larch\n"
+        "in\t## Project\tdecisions/2026-12-20-use-larch.md\tdecision\tstable\tUse larch\tShed\n"
     );
     assert_eq!(
         kuma(home, &["list"]).0,
-        "decisions/2026-12-20-use-larch.md\tdecision\tcurrent\tUse larch\tS.\n\
-         projects/shed.md\tproject\tcurrent\tShed\tS.\n"
+        "decisions/2026-12-20-use-larch.md\tdecision\tstable\tUse larch\tS.\n\
+         projects/shed.md\tproject\tstable\tShed\tS.\n"
     );
     let (start, _) = kuma(home, &["start"]);
     assert!(
@@ -306,12 +306,12 @@ fn a_raw_file_keeps_its_bytes_between_machines_with_other_line_ends() {
                     "source",
                     "--title",
                     "Note",
-                    "--summary",
+                    "--description",
                     "S.",
                     "--origin",
                     "owner",
                     "--field",
-                    &format!("file={file}"),
+                    &format!("resource=/{file}"),
                     "--field",
                     &format!("sha256={digest}"),
                 ],
@@ -346,7 +346,7 @@ fn a_backslash_separates_no_folders_in_an_item() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     kuma(home, &["init"]);
-    let common = ["--summary", "S.", "--origin", "owner"];
+    let common = ["--description", "S.", "--origin", "owner"];
     kuma(
         home,
         &[&["new", "project", "--title", "Shed"][..], &common].concat(),
@@ -368,8 +368,8 @@ fn a_backslash_separates_no_folders_in_an_item() {
         ]
         .concat(),
     );
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("[K006]"));
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("takes paths from the store root"));
 }
 
 #[test]
@@ -381,14 +381,15 @@ fn links_print_a_missing_file_with_the_same_path_on_every_system() {
     fs::create_dir_all(&folder).unwrap();
     fs::write(
         folder.join("2026-12-20-d.md"),
-        "---\ntype: decision\nproject: projects/gone.md\n---\n\n## Notes\n\n\
-         [Gone](../people/gone.md) and [Windows only](..\\hot.md)\n",
+        "---\ntype: decision\n---\n\n## Notes\n\n\
+         [Gone](../people/gone.md) and [Windows only](..\\hot.md)\n\n\
+         ## Project\n\n- [Shed](../projects/gone.md): its roof\n",
     )
     .unwrap();
     assert_eq!(
         kuma(home, &["links", "decisions/2026-12-20-d.md"]).0,
-        "out\t## Notes\tpeople/gone.md\t-\tmissing\t\n\
-         out\tproject\tprojects/gone.md\t-\tmissing\t\n"
+        "out\t## Notes\tpeople/gone.md\t-\tmissing\t\tGone and Windows only\n\
+         out\t## Project\tprojects/gone.md\t-\tmissing\t\tShed: its roof\n"
     );
 }
 
@@ -496,7 +497,7 @@ fn a_handed_over_file_keeps_its_bytes_through_a_save() {
             "source",
             "--title",
             "Letter",
-            "--summary",
+            "--description",
             "S.",
             "--origin",
             "external",
@@ -515,7 +516,7 @@ fn a_handed_over_file_keeps_its_bytes_through_a_save() {
     let store = home.join(".local").join("share").join("kuma");
     let item = fs::read_to_string(store.join("sources").join("2026-12-20-letter.md")).unwrap();
     assert!(
-        item.contains("\nfile: sources/2026-12-20-letter.txt\n"),
+        item.contains("\nresource: /sources/2026-12-20-letter.txt\n"),
         "{item}"
     );
     assert!(item.contains(CRLF_SHA), "{item}");

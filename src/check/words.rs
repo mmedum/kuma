@@ -5,12 +5,15 @@ use std::path::{Path, PathBuf};
 
 use pulldown_cmark::HeadingLevel;
 
-use crate::page::blocks::sections;
-use crate::page::body::after_fields;
+use crate::page::blocks::{sections, visible};
+use crate::page::body::{Body, after_fields};
 use crate::page::document;
 use crate::page::files::{self, Place};
 use crate::page::front_matter::{FrontMatter, Value};
-use crate::page::kinds::{FieldType, Kind, Kinds, Lines};
+use crate::page::kind::Status;
+use crate::page::kinds::{FieldType, Kind, Kinds, Lines, SUPERSEDED_BY};
+use crate::page::link;
+use crate::page::relation::{self, REPLACES, Relation};
 
 /// What tells which words of a file are facts.
 #[derive(Debug, Clone, Copy)]
@@ -59,11 +62,11 @@ enum Guard {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Words {
     guard: Guard,
-    status: Option<String>,
+    status: Option<Status>,
     replaced_by: Option<PathBuf>,
     /// What the item replaces.
-    replaces: Option<PathBuf>,
-    /// Whether its kind has a field for what the item replaces, or is not known.
+    replaces: Vec<PathBuf>,
+    /// Whether its kind has a section for what the item replaces, or is not known.
     names_replaced: bool,
     /// The values of the fields, each with its key.
     fields: BTreeSet<(String, String)>,
@@ -76,7 +79,7 @@ pub(crate) struct Words {
 pub(crate) struct Change {
     /// Words that went away.
     pub(crate) gone: usize,
-    /// Words that are new or changed, and a `status` that stops being `current`.
+    /// Words that are new or changed, and a `status` that stops being `stable`.
     pub(crate) changed: usize,
 }
 
@@ -86,10 +89,13 @@ const NO_WORDS: [&str; 7] = [
 ];
 
 impl Words {
-    /// Reads the words of a file, in which `dated` holds the line that each dated line starts on.
+    /// Reads the words of the file at `path`, in which `dated` holds the line that each dated line
+    /// starts on.
     pub(crate) fn read(
+        path: &Path,
         text: &str,
         front_matter: &FrontMatter,
+        body: &Body,
         dated: &[usize],
         reader: Reader,
     ) -> Words {
@@ -101,13 +107,12 @@ impl Words {
             Reader::Kind(_) | Reader::Nothing => (Guard::Nothing, None),
             Reader::Unknown => (Guard::Statement, None),
         };
-        let path = |key: &str| front_matter.text(key).map(PathBuf::from);
         let mut words = Words {
             guard,
-            status: front_matter.text("status").map(str::to_owned),
-            replaced_by: path("replaced_by"),
-            replaces: path("replaces"),
-            names_replaced: kind.is_none_or(|kind| kind.field("replaces").is_some()),
+            status: front_matter.status(),
+            replaced_by: front_matter.text(SUPERSEDED_BY).and_then(link::in_field),
+            replaces: relation::targets(path, body, REPLACES),
+            names_replaced: kind.is_none_or(|kind| kind.relations(REPLACES).is_some()),
             ..Words::default()
         };
         match guard {
@@ -115,7 +120,8 @@ impl Words {
             Guard::Source => words.read_source(text, front_matter),
             Guard::Statement | Guard::Page => {
                 words.read_fields(front_matter, kind);
-                words.read_texts(text, front_matter.body_line, dated, kind);
+                let relations = kind.map_or_else(BTreeMap::new, |kind| relations(kind, path, body));
+                words.read_texts(text, front_matter.body_line, dated, &relations, kind);
             }
         }
         words
@@ -144,9 +150,9 @@ impl Words {
                 (_, Some(declared)) => {
                     matches!(declared.field_type, FieldType::Text | FieldType::Date)
                 }
-                // Claude keeps the title and the summary of a page in step with its lines.
+                // Claude keeps the title and the description of a page in step with its lines.
                 (Some(_), None) => {
-                    self.guard == Guard::Statement && matches!(key, "title" | "summary")
+                    self.guard == Guard::Statement && matches!(key, "title" | "description")
                 }
                 (None, None) => {
                     !NO_WORDS.contains(&key)
@@ -160,7 +166,15 @@ impl Words {
         }
     }
 
-    fn read_texts(&mut self, text: &str, body_line: usize, dated: &[usize], kind: Option<&Kind>) {
+    /// Reads the texts of the sections, in which `relations` holds what each relation says.
+    fn read_texts(
+        &mut self,
+        text: &str,
+        body_line: usize,
+        dated: &[usize],
+        relations: &BTreeMap<usize, Relation>,
+        kind: Option<&Kind>,
+    ) {
         for (section, block) in sections(text, body_line) {
             let declared = kind.and_then(|kind| kind.section(&section));
             if block.heading == Some(HeadingLevel::H2) {
@@ -172,6 +186,14 @@ impl Words {
             }
             // Linked text says what the linked items say, and is no fact itself.
             if declared.is_some_and(|section| section.lines == Lines::Linked) {
+                continue;
+            }
+            // A relation names a file, which needs no yes, and only its reason says something.
+            if let Some(relation) = relations.get(&block.line) {
+                if !relation.reason.is_empty() {
+                    let reason = visible(&relation.reason);
+                    self.add_text(&section, format!("{}: {reason}", relation.target.display()));
+                }
                 continue;
             }
             // The dated lines have their own rules, and a link alone is no statement.
@@ -187,20 +209,20 @@ impl Words {
         self.texts.entry(section.to_owned()).or_default().push(text);
     }
 
-    /// A `status` that is missing counts as `current`, because nothing says that the item waits.
+    /// A `status` that is missing counts as `stable`, because nothing says that the item waits.
     fn is_current(&self) -> bool {
-        matches!(self.status.as_deref(), None | Some("current"))
+        matches!(self.status, None | Some(Status::Stable))
     }
 
-    /// Whether this version, which is `replaced`, names a `current` item of the commit that
+    /// Whether this version, which is `deprecated`, names a `stable` item of the commit that
     /// replaces the item at `path`.
     fn is_replaced(&self, path: &Path, files: &[Pair]) -> bool {
-        self.status.as_deref() == Some("replaced")
+        self.status == Some(Status::Deprecated)
             && files.iter().any(|(other, _, new)| {
-                self.replaced_by.as_deref() == Some(other)
+                self.replaced_by.as_deref() == Some(*other)
                     && new.is_some_and(|new| {
                         new.is_current()
-                            && (!new.names_replaced || new.replaces.as_deref() == Some(path))
+                            && (!new.names_replaced || new.replaces.iter().any(|old| old == path))
                     })
             })
     }
@@ -214,6 +236,16 @@ impl Words {
         let texts = self.texts.get(section);
         texts.is_some_and(|texts| texts.iter().any(|other| other == text))
     }
+}
+
+/// The relations of the file at `path`, each with the line that it starts on.
+fn relations(kind: &Kind, path: &Path, body: &Body) -> BTreeMap<usize, Relation> {
+    let folder = link::folder_of(path);
+    let items = body.items.iter();
+    items
+        .filter(|item| kind.relations(&item.section).is_some())
+        .filter_map(|item| Some((item.line, relation::read(folder, &item.text)?)))
+        .collect()
 }
 
 /// The texts of `a` that `b` lacks, each counted as often as it stands there, and the other ones.

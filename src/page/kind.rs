@@ -4,11 +4,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {
     /// Waits for the owner's answer.
-    Proposed,
+    Draft,
     /// Confirmed; Claude uses it as a fact.
-    Current,
+    Stable,
     /// A newer item replaces it.
-    Replaced,
+    Deprecated,
     /// The owner said no.
     Rejected,
     /// Nobody answered within a month.
@@ -19,13 +19,18 @@ impl Status {
     /// The status that this field value names.
     pub(crate) fn parse(value: &str) -> Option<Status> {
         match value {
-            "proposed" => Some(Status::Proposed),
-            "current" => Some(Status::Current),
-            "replaced" => Some(Status::Replaced),
+            "draft" => Some(Status::Draft),
+            "stable" => Some(Status::Stable),
+            "deprecated" => Some(Status::Deprecated),
             "rejected" => Some(Status::Rejected),
             "set-aside" => Some(Status::SetAside),
             _ => None,
         }
+    }
+
+    /// Whether an item with this status waits for the owner's answer.
+    pub(crate) fn waits(self) -> bool {
+        matches!(self, Status::Draft | Status::SetAside)
     }
 }
 

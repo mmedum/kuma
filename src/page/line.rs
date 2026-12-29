@@ -1,7 +1,7 @@
 //! The dated line: `- YYYY-MM-DD | text | source`, with a state in front of the text of a
 //! commitment and a mark at the end of a line that is no fact.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -9,12 +9,14 @@ use regex::Regex;
 use crate::page::blocks;
 use crate::page::body::{Body, Item};
 use crate::page::kind::{CommitmentState, is_date};
+use crate::page::link;
 
 /// The mark of a line that only says what its source says, and waits for no answer.
 const CLAIMED: &str = "claimed";
 
-/// The marks of a line and the values of `status` that wait for an answer.
-pub(crate) const WAITING: [&str; 2] = ["proposed", "set-aside"];
+/// The marks of a line that wait for an answer. An item waits by its `status`, which has names of
+/// its own.
+const WAITING: [&str; 2] = ["proposed", "set-aside"];
 
 #[expect(
     clippy::expect_used,
@@ -29,7 +31,8 @@ static DATE_SHAPE: LazyLock<Regex> =
 pub(crate) struct Line {
     pub(crate) section: String,
     /// The parts between the `|` separators with comments removed and runs of whitespace read
-    /// as one, the mark included. An address as the source has no `<` and `>` around it.
+    /// as one, the mark included. An address as the source has no `<` and `>` around it, and a
+    /// link as the source is the path of its file from the store root, so its title never counts.
     pub(crate) parts: Vec<String>,
     /// Whether the line has a mark that waits for an answer.
     pub(crate) mark: bool,
@@ -38,9 +41,9 @@ pub(crate) struct Line {
 }
 
 impl Line {
-    /// Reads the text of a list item in `section`. `None` when it has no text and source beside its
-    /// date.
-    pub(crate) fn read(section: &str, text: &str) -> Option<Line> {
+    /// Reads the text of a list item in `section` of a file in `folder`. `None` when it has no text
+    /// and source beside its date.
+    pub(crate) fn read(folder: &Path, section: &str, text: &str) -> Option<Line> {
         let mut parts = split(text);
         if parts.len() < 3 {
             return None;
@@ -51,9 +54,11 @@ impl Line {
             return None;
         }
         let source = parts.len() - 1 - usize::from(mark || claimed);
-        let address = address(&parts[source]).map(str::to_owned);
-        if let Some(address) = address {
-            parts[source] = address;
+        let plain = address(&parts[source])
+            .map(str::to_owned)
+            .or_else(|| Some(linked(folder, &parts[source])?.to_str()?.to_owned()));
+        if let Some(plain) = plain {
+            parts[source] = plain;
         }
         Some(Line {
             section: section.to_owned(),
@@ -149,6 +154,17 @@ fn split(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The file that `source` names when it is a link and nothing else.
+fn linked(folder: &Path, source: &str) -> Option<PathBuf> {
+    let (target, _) = link::at_start(source).filter(|(_, rest)| rest.is_empty())?;
+    link::resolve(folder, target)
+}
+
+/// Whether the source of a dated line is written as a link.
+pub(crate) fn has_linked_source(item: &Item) -> bool {
+    written_source(item).is_some_and(|source| link::at_start(&source).is_some())
+}
+
 fn is_mark(part: &str) -> bool {
     part == CLAIMED || WAITING.contains(&part)
 }
@@ -172,21 +188,21 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^([a-z][a-z0-9+.-]*://|mailto:)[^\s|]+$").expect("a valid pattern")
 });
 
-/// Whether `value` is a plain path from the store root to a file, such as `people/jane-doe.md`.
+/// Whether `value` is a plain path from the store root to a file, such as `people/jane-doe.md`. Other
+/// text has a space or no extension.
 pub(crate) fn is_store_path(value: &str) -> bool {
-    let parts: Vec<&str> = value.split('/').collect();
-    parts.iter().all(|part| {
-        !part.is_empty() && *part != "." && *part != ".." && !part.contains(char::is_whitespace)
-    }) && parts
-        .last()
-        .and_then(|name| name.rsplit_once('.'))
-        .is_some_and(|(stem, extension)| {
-            !stem.is_empty()
-                && !extension.is_empty()
-                && extension
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        })
+    let name = value.rsplit('/').next();
+    link::is_plain_path(value)
+        && !value.contains(char::is_whitespace)
+        && name
+            .and_then(|name| name.rsplit_once('.'))
+            .is_some_and(|(stem, extension)| {
+                !stem.is_empty()
+                    && !extension.is_empty()
+                    && extension
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            })
 }
 
 /// The address that the source of a dated line gives, without the `<` and `>` that markdown needs
@@ -228,25 +244,35 @@ pub(crate) fn read_state(text: &str) -> Option<Result<CommitmentState, ()>> {
     })
 }
 
-/// The files of the store that the dated lines of `body` name as their source.
+/// The files of the store that the dated lines of `body` name as their source, each with the line
+/// that its item starts on.
 ///
 /// A line counts in every section and also when K009 rejects it, because a relation that is left
 /// out looks like none.
-pub(crate) fn sources(body: &Body) -> Vec<PathBuf> {
-    body.items.iter().filter_map(source_of).collect()
+pub(crate) fn sources(folder: &Path, body: &Body) -> Vec<(usize, PathBuf)> {
+    let items = body.items.iter();
+    items
+        .filter_map(|item| Some((item.line, source_of(folder, item)?)))
+        .collect()
 }
 
-/// The path in the store that a dated line names as its source.
-pub(crate) fn source_of(item: &Item) -> Option<PathBuf> {
+/// The path in the store that a dated line names as its source, as a link or as a plain path.
+pub(crate) fn source_of(folder: &Path, item: &Item) -> Option<PathBuf> {
+    let source = written_source(item)?;
+    linked(folder, &source).or_else(|| {
+        (!source.contains(':') && is_store_path(&source)).then(|| PathBuf::from(source))
+    })
+}
+
+/// The source of a dated line as it is written.
+fn written_source(item: &Item) -> Option<String> {
     let mut parts = split(&item.text);
     while parts.last().is_some_and(|last| is_mark(last)) {
         parts.pop();
     }
     let (_, date) = parts.first()?.split_once(' ')?;
-    let source = parts.last()?;
-    (parts.len() >= 3
-        && DATE_SHAPE.is_match(date)
-        && !source.contains(':')
-        && is_store_path(source))
-    .then(|| PathBuf::from(source))
+    if parts.len() < 3 || !DATE_SHAPE.is_match(date) {
+        return None;
+    }
+    parts.pop()
 }

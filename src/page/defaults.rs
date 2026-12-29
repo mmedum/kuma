@@ -30,13 +30,13 @@ macro_rules! default {
 
 /// The default kinds. A change to one raises its revision, so that `kuma kinds` can name an older copy.
 pub(crate) const KINDS: [DefaultKind; 7] = [
-    default!("concept", 3),
-    default!("decision", 1),
-    default!("fact", 1),
-    default!("history", 2),
-    default!("person", 3),
-    default!("project", 3),
-    default!("source", 3),
+    default!("concept", 4),
+    default!("decision", 2),
+    default!("fact", 2),
+    default!("history", 3),
+    default!("person", 4),
+    default!("project", 4),
+    default!("source", 4),
 ];
 
 /// The default kinds, as a store without changes holds them.

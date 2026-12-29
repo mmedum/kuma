@@ -29,7 +29,7 @@ impl fmt::Display for ListError {
             ListError::Kind(error) => write!(f, "{error}"),
             ListError::Status(status) => write!(
                 f,
-                "no item has the status `{status}`; the statuses are proposed, current, replaced, rejected and set-aside"
+                "no item has the status `{status}`; the statuses are draft, stable, deprecated, rejected and set-aside"
             ),
         }
     }
@@ -79,7 +79,7 @@ pub(crate) fn run(
     match listed {
         Ok(listed) => {
             for item in listed {
-                println!("{item}\t{}", item.summary);
+                println!("{item}\t{}", item.description);
             }
             ExitCode::SUCCESS
         }

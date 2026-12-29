@@ -8,6 +8,7 @@ use std::rc::Rc;
 use crate::check::answers::{self, Edit, Version};
 use crate::check::linked;
 use crate::check::never;
+use crate::check::relations;
 use crate::check::rumdl;
 use crate::check::{self, Found};
 use crate::page::files::{self, STORE_FILE};
@@ -184,8 +185,8 @@ pub(crate) fn edits(
     Ok(edits)
 }
 
-/// What Claude looks at again after the save: the sources that a topic page no longer links to, and
-/// the lines beside a new one.
+/// What Claude looks at again after the save: the relations that it takes away, the sources that a
+/// topic page no longer links to, and the lines beside a new one.
 pub(crate) fn look_again(
     last: &Files,
     files: &Files,
@@ -196,7 +197,18 @@ pub(crate) fn look_again(
     let strictest = never::of(files).is_ok_and(|settings| {
         settings.secrets == never::Level::Block && settings.allowed.is_empty()
     });
-    let mut notes = Vec::new();
+    let relations = relations::left(last, files, changed);
+    let mut notes: Vec<String> = relations
+        .iter()
+        .map(|left| {
+            format!(
+                "{}: the section `{}` no longer links to {}",
+                left.path.display(),
+                left.section,
+                left.target.display()
+            )
+        })
+        .collect();
     let kinds = files.kinds();
     for file in changed {
         let kind = files::kind_of(file, &kinds);
@@ -205,7 +217,12 @@ pub(crate) fn look_again(
             (kind.is_some_and(|kind| kind.has_linked_text()), texts)
         {
             let left = linked::sources_left(file, old, new);
-            let left = left.iter().filter(|source| files.file(source).is_some());
+            let is_named = |source: &PathBuf| {
+                let mut relations = relations.iter();
+                relations.any(|left| left.path == *file && left.target == *source)
+            };
+            let left = left.iter();
+            let left = left.filter(|source| files.file(source).is_some() && !is_named(source));
             notes.extend(left.map(|source| {
                 format!(
                     "{}: no longer links to {}",
@@ -228,7 +245,9 @@ pub(crate) fn earlier_versions(store: &Path, file: &Path) -> Result<Vec<Version>
         .map(|commit| format!("{commit}:{}", file.display()))
         .collect();
     let versions = blobs(store, &objects)?.into_iter().flatten();
-    Ok(versions.map(|bytes| Version::read(&text(&bytes))).collect())
+    Ok(versions
+        .map(|bytes| Version::read(file, &text(&bytes)))
+        .collect())
 }
 
 /// The findings of `rumdl check`; it exits 1 when it finds any. Rumdl quotes the text of a file, so

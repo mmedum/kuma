@@ -6,6 +6,7 @@ pub(crate) mod change;
 pub(crate) mod health;
 pub(crate) mod linked;
 pub(crate) mod never;
+pub(crate) mod relations;
 pub mod rules;
 pub(crate) mod rumdl;
 pub(crate) mod words;
@@ -20,7 +21,9 @@ use std::rc::Rc;
 use crate::page::document::{Document, Index, RawFile};
 use crate::page::files::{self, STORE_FILE, normalize};
 use crate::page::finding::{Finding, Severity};
+use crate::page::front_matter::FrontMatter;
 use crate::page::hidden;
+use crate::page::kind::Status;
 use crate::page::kinds::{self, Kinds};
 use crate::store::files::{Files, Unreadable};
 
@@ -87,7 +90,7 @@ impl From<Unreadable> for Error {
 /// `selected` names the files for the rules that read one file, as paths from the store root;
 /// `None` means every file. A hidden file is read for the never rules only. Paths in fields, the
 /// sources of dated lines, the links of linked text, the links between source items and raw files,
-/// and two current versions of one item are always checked in the whole store. So are links to a
+/// and two stable versions of one item are always checked in the whole store. So are links to a
 /// selected file.
 pub fn run(store_dir: &Path, selected: Option<&[PathBuf]>) -> Result<Report, Error> {
     run_on(&Files::in_folder(store_dir, |_| true)?, selected)
@@ -133,14 +136,19 @@ impl<'a> Found<'a> {
                 for rule in rules::DOCUMENT_RULES {
                     found.findings.extend(rule(doc));
                 }
+                found.findings.extend(relations::form(doc));
                 let no_kind = rules::no_kind(doc, &kinds.unreadable);
                 found.findings.extend(no_kind);
             }
             found.findings.extend(rules::missing_paths(doc, &index));
+            let relations = relations::missing_targets(doc, &index);
+            found.findings.extend(relations);
             found.findings.extend(rules::missing_sources(doc, &index));
             found
                 .findings
                 .extend(rules::claims_without_source(doc, &index));
+            found.findings.extend(rules::unlinked_sources(doc, &index));
+            found.findings.extend(relations::link_to_page(doc, &index));
             found
                 .findings
                 .extend(rules::missing_links(doc, &index, links_of));
@@ -153,7 +161,7 @@ impl<'a> Found<'a> {
             }
         }
         found.findings.extend(rules::raw_links(&documents, &raws));
-        found.findings.extend(rules::two_current(&documents));
+        found.findings.extend(rules::two_stable(&documents));
         found
     }
 
@@ -257,8 +265,8 @@ fn index(files: &Files, documents: &[Document], raws: &[RawFile], kinds: &Kinds)
             .iter()
             .filter(|doc| {
                 let fields = doc.front_matter.as_ref().ok();
-                let status = fields.and_then(|fields| fields.text("status"));
-                matches!(status, Some("proposed" | "set-aside" | "rejected"))
+                let status = fields.and_then(FrontMatter::status);
+                status.is_some_and(|status| status.waits() || status == Status::Rejected)
             })
             .map(|doc| doc.path.clone())
             .collect(),

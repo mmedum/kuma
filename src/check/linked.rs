@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 
 use crate::page::blocks::{self, Block, Part};
 use crate::page::body::LinkForm;
-use crate::page::document::{self, Document, Index, is_linked};
+use crate::page::document::{Document, Index, is_linked};
 use crate::page::files::Place;
 use crate::page::finding::{Finding, Rule};
 use crate::page::front_matter;
+use crate::page::link;
 
 /// What a paragraph starts with that has no source: general knowledge of Claude, or a gap.
 const NO_SOURCE: &str = "No source:";
@@ -46,10 +47,10 @@ pub(crate) fn unlinked_text(doc: &Document, index: &Index) -> Vec<Finding> {
 
 /// The files that a block of the item at `path` links to.
 pub(crate) fn targets(path: &Path, block: &Block) -> BTreeSet<PathBuf> {
-    let folder = path.parent().unwrap_or_else(|| Path::new(""));
+    let folder = link::folder_of(path);
     let links = block.links.iter();
     links
-        .filter_map(|(_, target)| document::resolve_link(folder, target))
+        .filter_map(|(_, target)| link::resolve(folder, target))
         .collect()
 }
 
@@ -61,10 +62,10 @@ fn problem(
     links: &[(LinkForm, String)],
     needs_no_link: bool,
 ) -> Option<&'static str> {
-    let folder = doc.path.parent().unwrap_or_else(|| Path::new(""));
+    let folder = link::folder_of(&doc.path);
     let mut supported = needs_no_link;
     for (form, target) in links {
-        match document::resolve_link(folder, target) {
+        match link::resolve(folder, target) {
             Some(path) if !index.files.contains(&path) => {
                 return Some(
                     "this text links to a file that the store does not hold; correct the link, or rewrite the text without what it took from that file",

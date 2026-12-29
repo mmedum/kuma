@@ -9,7 +9,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 - `kuma init` creates a store with the default kinds, and `kuma use` points the settings at an existing one. Both install a pre-commit hook.
 - `kuma path` prints the path of the store.
-- `kuma kinds` prints the kinds, `kuma new` creates an item from its template and names a page that has the same title or alias, and `kuma list` prints all items with their summaries.
+- `kuma kinds` prints the kinds, `kuma new` creates an item from its template and names a page that has the same title or alias, and `kuma list` prints all items with their descriptions.
 - `kuma new source --file <path>` copies a file of any type, up to 50 MiB, unchanged into the store, beside an item that names it.
 - `kuma new source --web-page <path>` keeps the text of a web page that Claude downloaded, without its code. A raised number stays apart, as in `10^6`.
 - A source item holds notes of Claude beside its raw file, and names the source that replaces it. A store made earlier needs revision 3 of the kind `source`, which `kuma kinds` reports.
@@ -29,10 +29,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` is not refused for an old fault in a file that the save leaves alone.
 - `kuma save` records your answers to proposals. It refuses to turn a proposal into a fact, or to delete one, without an answer; "forget this" needs none.
 - `kuma save` asks for your yes to a new fact that Claude inferred or took from outside.
-- `kuma save` asks for your yes before a rejected or replaced item is current again.
+- `kuma save` asks for your yes before a rejected or deprecated item is stable again.
 - A dated line takes an address such as `<https://example.com/page>` as its source.
 - `kuma check` refuses a `##` heading that the kind does not declare (K029). Correct the heading, or add the section to the kind.
-- `kuma check` refuses a replaced item that does not name its replacement, and two current versions of one item (K030).
+- `kuma check` refuses a deprecated item that does not name its replacement, and two stable versions of one item (K030).
+- `kuma check` refuses `superseded_by` in an item without `status: deprecated` (K030).
 - `kuma check` finds a link on a page that names no file (K032). Correct such links in an existing store; the next save of the page needs it.
 - `kuma save` refuses to delete a file while a page links to it. Update `kuma` on every machine, because an older one can still push such a page.
 - A refused save that misses a file names the new files that you did not save.
@@ -56,7 +57,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A line that is no longer true moves to "Earlier" on the page of a person or a project. A store made earlier needs revision 2 of both kinds.
 - `kuma save` prints the lines beside a new one, and each source that left a topic page.
 - `kuma links` prints what points to an item and what it points to.
-- `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages with their summaries. It only counts items from outside that you have not confirmed.
+- `kuma start` prints what Claude reads when a session starts: the core, what needs attention, the kinds and the pages with their descriptions. It only counts items from outside that you have not confirmed.
 - A session starts with the newest saves of your other machines, or says why they can be missing.
 - A Claude Code plugin gives every session the memory and tells Claude how to use it. The README lists the permissions to add.
 - `kuma start` says when a check is due that you asked for, such as a price in March. A store made earlier needs revision 3 of `person`, `project` and `concept`, and every machine this `kuma` first.
@@ -68,5 +69,16 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - Claude says at the start of a session when a newer release exists, and offers the update. `look_for_releases = false` in the settings turns it off.
 - Each release has finished programs for Linux, macOS and Windows, so an installation needs no Rust.
 - `kuma` runs on Linux, macOS and Windows. A store made earlier needs the `.gitattributes` that `kuma init` writes.
+- A store follows the [Open Knowledge Format](https://okf.md/) 0.3, so other programs can read it. This `kuma` refuses a store of format 1; keep the older `kuma` for such a store.
+- Fields and statuses have other names: `description`, `resource` and `superseded_by`, and `draft`, `stable` and `deprecated`. `verified` says who confirmed an item.
+- `kuma new` takes `--description` where it took `--summary`.
+- Relations such as "Rests on", "Replaces" and "Project" are links in the text, each with room for its reason (K033). A reason needs your yes, also when its link leads to another file.
+- `kuma save` prints each relation that it takes away.
+- `kuma links` also prints the text around each link, which says why two items belong together.
+- `kuma new --field rests_on=[facts/size.md]` writes such links with the title of each item.
+- A dated line links to an item that is its source, as in `[Letter](../sources/2026-12-20-letter.md)` (K009).
+- A relation or a reason that you add on one machine takes back no yes that you gave on another.
+- When two machines each write a link in a section for one, `unsettled.md` names it.
+- `kuma init` writes `index.md`, which tells another reader what the store holds. No item is named `index.md` or `log.md`, and no kind `index` or `log`.
 
 [Unreleased]: https://github.com/mmedum/kuma/commits/main

@@ -74,6 +74,8 @@ A new entry also names the options that it rejects, and its cost.
 | D-62 | [A join keeps both versions and pushes at once](#d-62-a-join-keeps-both-versions-and-pushes-at-once) | accepted |
 | D-63 | [A rule stays when something is lost without it](#d-63-a-rule-stays-when-something-is-lost-without-it) | accepted |
 | D-64 | [The skill holds what most sessions need, and a file beside it each rarer task](#d-64-the-skill-holds-what-most-sessions-need-and-a-file-beside-it-each-rarer-task) | accepted |
+| D-65 | [A store is a bundle of the Open Knowledge Format](#d-65-a-store-is-a-bundle-of-the-open-knowledge-format) | accepted |
+| D-66 | [Every relation is a link in the text](#d-66-every-relation-is-a-link-in-the-text) | accepted |
 
 ## Entries
 
@@ -186,6 +188,8 @@ Status: accepted
 
 Reading an item does not make it true.
 Only a confirmation by the owner or a check against a live source does.
+
+D-65 changes a part of this: the date in `verified` is always that of a confirmation by the owner.
 
 ### D-14: "Forget this" is an ordinary commit
 
@@ -329,6 +333,8 @@ A relation that is written on both items needs a check that the two agree, and e
 The reference field is the one home, and `kuma` computes the reverse direction on request.
 Nothing generated is stored, so nothing generated can be stale; a cache that git ignores is added only if a store gets slow.
 A topic page has no `rests_on`, because its text links each item where it uses it (D-43).
+
+D-66 changes the home of a relation from a field to a link in the text. Each one is still stored once.
 
 Rejected: reverse lists on pages; a stored index.
 
@@ -1023,3 +1029,54 @@ Rejected:
 - Shorter wording in one file: the rules for rarer tasks still fill every session.
 
 Cost: Claude reads one more file for a rarer task, and does it wrong when it skips that file.
+
+### D-65: A store is a bundle of the Open Knowledge Format
+
+Status: accepted
+
+Only `kuma` knew the fields of a store, so another program could not tell which item is a fact, what replaced it or who confirmed it.
+The [Open Knowledge Format](https://okf.md/) (OKF) is an open format for knowledge in markdown files with fields, and it is close to what a store holds.
+So `store_format` 2 follows OKF 0.3, and `index.md` in the root of the store names that version.
+
+- `summary` is `description`, and `file` of a source is `resource`.
+- An item is `draft`, `stable` or `deprecated` where format 1 said `proposed`, `current` or `replaced`. `rejected` and `set-aside` stay, and the marks of a dated line do not change.
+- `superseded_by` names the later version, with a path that starts with `/`. An item that has one says `status: deprecated`, also a source, because OKF counts an item without a status as valid.
+- `verified` says who confirmed the item and when. It always names the owner, because an item becomes `stable` only with the owner's statement or yes. This changes D-13, which also let Claude renew the date after a check against a live source.
+- The `type` in a template is empty, no item is named `index.md` or `log.md`, and no kind `index` or `log`, because OKF gives those a meaning.
+
+What OKF does not define keeps its form: kinds, dated lines, `origin`, `aliases` and the owner's yes.
+
+Rejected:
+
+- An export to OKF beside the store: the two differ after the next save, and an export that nobody runs helps nobody.
+- The prefix `x-` for the fields of Kuma, as OKF suggests: plain names read better, and a later format of the store can rename a field that OKF takes.
+- One list of words for the status of an item and the mark of a line: a mistake in one place would turn a draft into a fact.
+
+Cost: a store of format 1 has to be converted, and `kuma` refuses it until then. OKF is young, so a later version of it can ask for another format of the store. Another program sees a dated line as plain text, and not that its mark makes it a guess.
+
+### D-66: Every relation is a link in the text
+
+Status: accepted
+
+Format 1 kept relations such as `rests_on` and `project` as paths in fields.
+A program that reads OKF finds relations only as links in the text, so it would miss them, and a path cannot say why two items belong together.
+So each relation is a list item with a link, in a section whose heading names the relation, and the reason can stand after a colon.
+A kind declares such a section with `lines = "relation"`, and with the target, the number and the requirement that a path field had.
+Only `superseded_by`, `resource` and the `page` of a history item stay in fields.
+The source of a dated line is a link too when it is an item.
+
+- A link without a reason needs no yes, as the path in a field needed none. `kuma save` prints each one that it takes away.
+- The reason is a statement about the file that the link names. So it needs a yes, and so does another file in a link that has a reason.
+- In a join, a new relation or a first reason takes back no yes that the owner gave on another machine. `kuma` names the page when it brings a reason, because the owner has not seen it. When the owner confirmed a draft on both machines, each time with another first reason, the draft waits again. A `stable` item stays `stable`, and both reasons stay.
+- When two machines change one relation, both versions stay, as for any other text, because a program that joins them can lose one without a word.
+- Every link, field and source goes through one function that gives the path from the root of the store.
+
+This changes the home that D-26 names. Each relation is still stored once.
+
+Rejected:
+
+- Both a field and a link: two places that can disagree, which D-26 avoids.
+- The field `sources` of OKF for "Rests on": it needs nested fields, and has no place for a reason.
+- A required reason: Claude would invent one when nobody gave it.
+
+Cost: an item is longer, a relation can be broken by an edit of its line, and `kuma check` needs a rule for the form (K033).
