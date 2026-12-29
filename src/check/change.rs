@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::rc::Rc;
 
-use crate::check::answers::{self, Edit, Version};
+use crate::check::compare::{self, Edit, Version};
 use crate::check::linked;
 use crate::check::never;
 use crate::check::relations;
@@ -176,7 +176,7 @@ pub(crate) fn edits(
             earlier: Vec::new(),
         })
         .collect();
-    let found = answers::changes(&edits);
+    let found = compare::changes(&edits);
     for (edit, (_, change)) in edits.iter_mut().zip(&found) {
         if change.altered > 0 {
             edit.earlier = earlier_versions(store, &edit.path)?;
@@ -232,7 +232,7 @@ pub(crate) fn look_again(
             }));
         }
     }
-    notes.extend(answers::beside(edits, !strictest));
+    notes.extend(compare::beside(edits, !strictest));
     notes
 }
 

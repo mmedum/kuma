@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::commands::output::fail;
+use crate::store::create;
 use crate::store::location::{self, Env};
 
 /// Creates a store.
@@ -11,7 +12,7 @@ pub(crate) fn init(flag: Option<&Path>, env: &Env, path: Option<&Path>) -> ExitC
     report(
         "kuma init",
         env,
-        location::init(path, flag, env),
+        create::init(path, flag, env),
         "Created the Kuma store at",
     )
 }

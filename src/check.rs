@@ -3,6 +3,7 @@
 pub(crate) mod answers;
 pub(crate) mod betterleaks;
 pub(crate) mod change;
+pub(crate) mod compare;
 pub(crate) mod health;
 pub(crate) mod linked;
 pub(crate) mod never;

@@ -1,0 +1,1104 @@
+//! Reads a version of a file, and compares two: which proposals the change answers, and which facts
+//! it states or changes.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use crate::check::words::{self, Reader, Words};
+use crate::page::body;
+use crate::page::front_matter;
+use crate::page::kind::Status;
+use crate::page::kinds::{Kind, Kinds};
+use crate::page::line::{Fact, Line};
+use crate::page::link;
+
+/// The words of `facts`.
+fn words_of(facts: &BTreeSet<Fact>) -> BTreeSet<Vec<String>> {
+    facts.iter().map(|(words, _)| words.clone()).collect()
+}
+
+/// One version of a file: its dated lines, its status and its words.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Version {
+    lines: Vec<Line>,
+    /// `None` when the file names no status that exists, which counts as `stable`, because
+    /// nothing says that the item waits.
+    status: Option<Status>,
+    title: Option<String>,
+    /// Whether `origin` is `claude` or `external`, so that the owner did not state the item.
+    inferred: bool,
+    /// Whether it is a topic page of Claude that states nothing outside its dated lines, so that
+    /// it can be `stable` without an answer.
+    topic: bool,
+    /// The sections that take the lines which are no longer true; `None` when the kind of the item
+    /// is not known, and any section can be one.
+    earlier: Option<BTreeSet<String>>,
+    /// The sections whose lines move to one of those.
+    replaced: BTreeSet<String>,
+    words: Words,
+}
+
+impl Version {
+    /// Reads the dated lines and the `status` of the markdown file at `path`.
+    pub(crate) fn read(path: &Path, text: &str) -> Version {
+        Version::read_as(path, text, Reader::Nothing)
+    }
+
+    /// Reads the file and the words that `reader` finds in it.
+    fn read_as(path: &Path, text: &str, reader: Reader) -> Version {
+        let Ok(front_matter) = front_matter::parse(text) else {
+            return Version::default();
+        };
+        let body = body::below(text, &front_matter);
+        let mut lines = Vec::new();
+        let mut dated = Vec::new();
+        let folder = link::folder_of(path);
+        for item in &body.items {
+            if let Some(line) = Line::read(folder, &item.section, &item.text) {
+                // A line that waits has an answer of its own, also without a valid source.
+                if line.mark || line.is_dated() {
+                    dated.push(item.line);
+                }
+                lines.push(line);
+            }
+        }
+        let words = Words::read(path, text, &front_matter, &body, &dated, reader);
+        let kind = match reader {
+            Reader::Kind(kind) => Some(kind),
+            _ => None,
+        };
+        let replaced = kind.map_or_else(BTreeSet::new, |kind| {
+            let sections = kind.sections.iter();
+            let moves = sections.filter(|section| section.moves_to.is_some());
+            moves.map(|section| section.name.clone()).collect()
+        });
+        Version {
+            lines,
+            topic: kind.is_some_and(Kind::is_topic)
+                && front_matter.text("origin") == Some("claude")
+                && words.has_no_text(),
+            earlier: match reader {
+                Reader::Unknown => None,
+                _ => Some(kind.map_or_else(BTreeSet::new, Kind::earlier)),
+            },
+            replaced,
+            status: front_matter.status(),
+            title: front_matter.text("title").map(str::to_owned),
+            inferred: matches!(front_matter.text("origin"), Some("claude" | "external")),
+            words,
+        }
+    }
+
+    /// Reads the file at this path from the store root, with the words that are facts in its kind.
+    /// Without the kinds, all words count.
+    pub(crate) fn of_file(path: &Path, text: &str, kinds: Option<&Kinds>) -> Version {
+        let version = Version::read_as(path, text, Reader::of(path, kinds));
+        // The text of a source item proposes and states nothing.
+        if path.starts_with("sources") {
+            return Version {
+                words: version.words,
+                ..Version::default()
+            };
+        }
+        version
+    }
+
+    /// Whether both versions say the same, whatever their status, their times and their links are.
+    pub(crate) fn says_same(&self, other: &Version) -> bool {
+        self.lines == other.lines && self.words.are_same(&other.words)
+    }
+
+    /// Whether both versions state the same facts, whatever their claims, their proposals and the
+    /// dates of their lines are.
+    pub(crate) fn states_same(&self, other: &Version) -> bool {
+        // Each line counts, because the owner can confirm a thing twice in the same words.
+        let facts = |version: &Version| -> Vec<Vec<String>> {
+            let facts = version.lines.iter().filter(|line| line.is_fact());
+            let mut facts: Vec<Vec<String>> = facts.map(|line| line.says().to_vec()).collect();
+            facts.sort_unstable();
+            facts
+        };
+        facts(self) == facts(other) && self.words.are_same(&other.words)
+    }
+
+    /// How many proposals wait for the owner: a `status` of `draft`, and each line
+    /// with the mark `proposed`.
+    pub(crate) fn proposals(&self) -> usize {
+        let lines = self
+            .lines
+            .iter()
+            .filter(|line| line.mark && line.parts.last().is_some_and(|mark| mark == "proposed"));
+        lines.count() + usize::from(self.status == Some(Status::Draft))
+    }
+
+    /// How many checks are due on the day `today`, a date as YYYY-MM-DD: the lines without a mark, in
+    /// the sections of `kind` for them, whose day has come.
+    pub(crate) fn checks_due(&self, kind: &Kind, today: &str) -> usize {
+        let checks = self.lines.iter().filter(|line| {
+            line.is_fact()
+                && line.date() <= today
+                && kind.section(&line.section).is_some_and(|found| found.due)
+        });
+        checks.count()
+    }
+
+    /// Each line that states a fact.
+    pub(crate) fn facts(&self) -> BTreeSet<Fact> {
+        let facts = self.lines.iter().filter(|line| line.is_fact());
+        facts.map(Line::fact).collect()
+    }
+
+    fn status_waits(&self) -> bool {
+        self.status.is_some_and(Status::waits)
+    }
+}
+
+/// One file of a commit: its version before and after, where it has one.
+#[derive(Debug)]
+pub(crate) struct Edit {
+    /// The path from the store root.
+    pub path: PathBuf,
+    /// The version before the commit; `None` for a new file.
+    pub old: Option<Version>,
+    /// The version that the commit stores; `None` for a deleted file.
+    pub new: Option<Version>,
+    /// The versions that the store held, newest first. Only a change with
+    /// [`Change::altered`] depends on them.
+    pub earlier: Vec<Version>,
+}
+
+/// What the other files of a commit do, as far as it changes the meaning of one file's change.
+#[derive(Debug, Default)]
+struct Others {
+    /// The lines with a mark that they add, as their parts, mark included.
+    moved: BTreeSet<Vec<String>>,
+    /// What the lines without a mark say that they add.
+    said: BTreeSet<Vec<String>>,
+    /// The words of the facts that the file holds on as many dates as before, or that another file
+    /// of the commit holds after it.
+    present: BTreeSet<Vec<String>>,
+    /// The words of the lines with the mark `claimed` that any file held before or holds after.
+    claims: BTreeSet<Vec<String>>,
+    /// The titles of the new items with the status `stable`.
+    titles: BTreeSet<String>,
+    /// The words of the facts that the file held before, on as many dates or more, or that another
+    /// file of the commit lost.
+    known: BTreeSet<Vec<String>>,
+    /// The facts that the file held before.
+    held: BTreeSet<Fact>,
+}
+
+impl Others {
+    /// Whether a fact of the commit had the words of `line` before.
+    fn knows(&self, line: &Line) -> bool {
+        self.known.contains(&line.words()) || self.held.contains(&line.fact())
+    }
+}
+
+/// The lines of `a` that `b` lacks, each counted as often as it appears.
+fn minus(a: &[Line], b: &[Line]) -> Vec<Line> {
+    let mut rest: Vec<&Line> = b.iter().collect();
+    a.iter()
+        .filter(|line| match rest.iter().position(|other| other == line) {
+            Some(index) => {
+                rest.remove(index);
+                false
+            }
+            None => true,
+        })
+        .cloned()
+        .collect()
+}
+
+/// What the change of one file does to its proposals, and what it states without a yes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Change {
+    /// Proposed or set-aside lines that lost their mark.
+    pub confirmed: usize,
+    /// Proposed or set-aside lines that went away, commitments put back to the line that the store
+    /// held before the proposal, and the `status` of a deleted item that waited.
+    pub dropped: usize,
+    /// Commitments that lost their mark and stay with a state that is neither the proposed one nor
+    /// the one before it. This is no yes and no no, so no answer covers it.
+    pub altered: usize,
+    /// Whether a commitment went away while its section got another one without a mark, which can
+    /// be its corrected text.
+    pub reworded: bool,
+    /// The ones among `dropped` whose text the commit states without a mark elsewhere: in another
+    /// section or file, or with another date.
+    pub kept: usize,
+    /// What the change states as a fact that no proposal held: new lines without a mark that name
+    /// another source than the owner or that a claim held, a new `stable` item that Claude
+    /// inferred or took from outside, and a `rejected` or `deprecated` item that is `stable` again.
+    pub stated: usize,
+    /// Facts whose words went away: lines without a mark, and words outside the dated lines.
+    pub gone: usize,
+    /// New or changed words of a fact outside the dated lines, a `stable` statement that stops
+    /// being one, and new lines that can be the changed words of a line that went away.
+    pub changed: usize,
+    /// The sections that a fact left for the one of what is no longer true, while no new fact took
+    /// its place.
+    pub over: BTreeSet<String>,
+    /// The new `status` when it left `draft` or `set-aside`. A `status` that went away counts
+    /// as `stable`, because nothing says any more that the item waits.
+    pub status: Option<Status>,
+}
+
+/// Whether the commit is the owner's "forget this": it adds a line to `erased.md`.
+///
+/// A corrected topic is a removed line and an added one, so only more added lines than removed ones
+/// count. No comparison of words can tell a corrected topic from another one.
+pub(crate) fn forgets(edits: &[Edit]) -> bool {
+    let empty = Version::default();
+    edits
+        .iter()
+        .filter(|edit| edit.path == Path::new("erased.md"))
+        .any(|edit| {
+            let [old, new] = [&edit.old, &edit.new].map(|side| side.as_ref().unwrap_or(&empty));
+            minus(&new.lines, &old.lines).len() > minus(&old.lines, &new.lines).len()
+        })
+}
+
+/// The change of each file of one commit.
+pub(crate) fn changes(edits: &[Edit]) -> Vec<(PathBuf, Change)> {
+    let empty = Version::default();
+    let added: Vec<Vec<Line>> = edits
+        .iter()
+        .map(|edit| {
+            let [old, new] = [&edit.old, &edit.new].map(|side| side.as_ref().unwrap_or(&empty));
+            minus(&new.lines, &old.lines)
+        })
+        .collect();
+    let versions = || {
+        edits
+            .iter()
+            .flat_map(|edit| edit.old.iter().chain(&edit.new))
+    };
+    let facts = |side: &Option<Version>| side.as_ref().map_or_default(Version::facts);
+    let facts: Vec<_> = edits
+        .iter()
+        .map(|edit| (facts(&edit.old), facts(&edit.new)))
+        .collect();
+    let dates = |facts: &BTreeSet<Fact>, words: &Vec<String>| {
+        facts.iter().filter(|(other, _)| other == words).count()
+    };
+    let claims: BTreeSet<Vec<String>> = versions()
+        .flat_map(|version| version.lines.iter().filter(|line| line.claimed))
+        .map(Line::words)
+        .collect();
+    let pairs: Vec<words::Pair> = edits
+        .iter()
+        .map(|edit| {
+            let [old, new] = [&edit.old, &edit.new].map(|side| side.as_ref().map(|v| &v.words));
+            (edit.path.as_path(), old, new)
+        })
+        .collect();
+    edits
+        .iter()
+        .enumerate()
+        .map(|(index, edit)| {
+            let lines = |waits: bool| {
+                added
+                    .iter()
+                    .enumerate()
+                    .filter(move |(other, _)| *other != index)
+                    .flat_map(|(_, lines)| lines)
+                    .filter(move |line| if waits { line.mark } else { line.is_unmarked() })
+            };
+            // A fact of this file, or one that moved here because its own file lost it.
+            let (before, after) = &facts[index];
+            let mut known = words_of(before);
+            known.retain(|words| dates(after, words) <= dates(before, words));
+            let mut present = words_of(after);
+            present.retain(|words| dates(after, words) >= dates(before, words));
+            for (other, (old, new)) in facts.iter().enumerate() {
+                let lost = words_of(old).into_iter();
+                known.extend(lost.filter(|words| dates(new, words) < dates(old, words)));
+                if other != index {
+                    present.extend(words_of(new));
+                }
+            }
+            let others = Others {
+                moved: lines(true).map(|line| line.parts.clone()).collect(),
+                said: lines(false).map(|line| line.says().to_vec()).collect(),
+                titles: edits
+                    .iter()
+                    .filter(|other| other.old.is_none())
+                    .filter_map(|other| other.new.as_ref())
+                    .filter(|new| new.status == Some(Status::Stable))
+                    .filter_map(|new| new.title.clone())
+                    .collect(),
+                known,
+                held: before.clone(),
+                present,
+                claims: claims.clone(),
+            };
+            let mut change = change_of(edit, &others);
+            let words = words::change(&pairs, index);
+            change.gone += words.gone;
+            change.changed += words.changed;
+            change.over = over(edits, index);
+            (edit.path.clone(), change)
+        })
+        .collect()
+}
+
+/// The sections of the file at `index` that a fact left for the section of what is no longer true,
+/// while the commit adds no new fact in its place.
+fn over(edits: &[Edit], index: usize) -> BTreeSet<String> {
+    let (Some(old), new) = (&edits[index].old, &edits[index].new) else {
+        return BTreeSet::new();
+    };
+    // The old kinds count too, so that a save that changes a kind frees no line.
+    let is_earlier = |section: &str| {
+        let mut versions = edits
+            .iter()
+            .flat_map(|edit| edit.old.iter().chain(&edit.new));
+        versions.any(|version| {
+            let sections = version.earlier.as_ref();
+            sections.is_none_or(|sections| sections.contains(section))
+        })
+    };
+    let states = |version: &Version, section: &str, words: &[String]| {
+        let mut lines = version.lines.iter();
+        lines.any(|line| line.section == section && line.is_fact() && line.words() == words)
+    };
+    // The sections where the commit states words that did not stand there before.
+    let arrives = |words: &[String]| -> BTreeSet<&str> {
+        let sections = edits.iter().flat_map(|edit| {
+            let lines = edit.new.iter().flat_map(|version| &version.lines);
+            lines
+                .filter(|line| line.is_fact() && line.words() == words)
+                .map(|line| line.section.as_str())
+                .filter(|section| {
+                    let old = edit.old.as_ref();
+                    old.is_none_or(|old| !states(old, section, words))
+                })
+        });
+        sections.collect()
+    };
+    // A fact that stood anywhere before is not new, such as one that comes back to the top. The
+    // record reads only the files that a commit changed, so the others do not count here.
+    let before: BTreeSet<Vec<String>> = edits
+        .iter()
+        .filter_map(|edit| {
+            let old = edit.old.as_ref()?;
+            let same = edit.new.as_ref().is_some_and(|new| new.lines == old.lines);
+            (!same).then(|| words_of(&old.facts()))
+        })
+        .flatten()
+        .collect();
+    let empty = Version::default();
+    let new = new.as_ref().unwrap_or(&empty);
+    let gets_new = |section: &str| {
+        let mut lines = new.lines.iter();
+        lines.any(|line| {
+            line.section == section && line.is_fact() && !before.contains(&line.words())
+        })
+    };
+    let is_over = |line: &Line| {
+        let words = line.words();
+        let arrives = arrives(&words);
+        // A line that also goes to another section, or to the same one of another file, moved.
+        let moved = arrives
+            .iter()
+            .any(|section| *section == line.section || !is_earlier(section));
+        let mut own = new.lines.iter().filter(|other| is_earlier(&other.section));
+        let is_earlier_here = own.any(|other| other.is_fact() && other.words() == words);
+        !moved && (is_earlier_here || !arrives.is_empty())
+    };
+    minus(&old.lines, &new.lines)
+        .into_iter()
+        .filter(|line| line.is_fact() && !states(new, &line.section, &line.words()))
+        .filter(|line| !gets_new(&line.section) && is_over(line))
+        .map(|line| line.section)
+        .collect()
+}
+
+/// The lines beside each new fact in a section whose lines move away when they are no longer true,
+/// so that Claude sees which of them the new one replaces. With `quiet`, only their number.
+pub(crate) fn beside(edits: &[Edit], quiet: bool) -> Vec<String> {
+    let mut messages = Vec::new();
+    for edit in edits {
+        let (Some(old), Some(new)) = (&edit.old, &edit.new) else {
+            continue;
+        };
+        for section in &new.replaced {
+            let here = |version: &Version| -> Vec<Line> {
+                let lines = version.lines.iter();
+                let here = lines.filter(|line| line.section == *section);
+                here.cloned().collect()
+            };
+            let before = here(old);
+            let is_new = |line: &Line| {
+                let mut before = before.iter().filter(|other| other.is_fact());
+                line.is_fact() && !before.any(|other| other.words() == line.words())
+            };
+            let (added, stayed): (Vec<Line>, Vec<Line>) = here(new).into_iter().partition(is_new);
+            if added.is_empty() || stayed.is_empty() {
+                continue;
+            }
+            let lines = if quiet {
+                format!("holds {} other lines", stayed.len())
+            } else {
+                let lines = stayed
+                    .iter()
+                    .map(|line| format!("\n  {}", line.parts.join(" | ")));
+                format!("also holds:{}", lines.collect::<String>())
+            };
+            messages.push(format!(
+                "{}: the section `{section}` got a new line and {lines}",
+                edit.path.display()
+            ));
+        }
+    }
+    messages
+}
+
+fn change_of(edit: &Edit, others: &Others) -> Change {
+    let empty = Version::default();
+    let old = edit.old.as_ref().unwrap_or(&empty);
+    let new = edit.new.as_ref().unwrap_or(&empty);
+    let mut result = change(old, new, &edit.earlier, others);
+    if edit.new.is_none() && old.status_waits() {
+        result.status = None;
+        result.dropped += 1;
+        // A rename that loses the mark on the way.
+        if old
+            .title
+            .as_ref()
+            .is_some_and(|title| others.titles.contains(title))
+        {
+            result.kept += 1;
+        }
+    }
+    if edit.old.is_none() && new.inferred && !new.topic && new.status == Some(Status::Stable) {
+        result.stated += 1;
+    }
+    let refused = matches!(old.status, Some(Status::Rejected | Status::Deprecated));
+    // As for a proposal, a `status` that went away counts as `stable`.
+    if edit.new.is_some() && refused && matches!(new.status, None | Some(Status::Stable)) {
+        result.stated += 1;
+    }
+    result
+}
+
+/// The change from `old` to `new` of one file.
+fn change(old: &Version, new: &Version, earlier: &[Version], others: &Others) -> Change {
+    let mut added = minus(&new.lines, &old.lines);
+    let mut result = Change::default();
+    let mut plain = Vec::new();
+    let mut gone = Vec::new();
+    let removed = minus(&old.lines, &new.lines);
+    let (moved, stayed): (Vec<&Line>, Vec<&Line>) = removed
+        .iter()
+        .filter(|line| line.mark)
+        .partition(|line| others.moved.contains(&line.parts));
+    for line in stayed {
+        // The same line with a mark, in any section, is no answer: it was set aside, it became a
+        // claim of its source, or a fix to fit a kind moved it.
+        if let Some(index) = added
+            .iter()
+            .position(|other| !other.is_unmarked() && other.unmarked() == line.unmarked())
+        {
+            added.remove(index);
+            continue;
+        }
+        if line.commitment().is_none() {
+            plain.push(line);
+            continue;
+        }
+        match take_commitment(&mut added, line, earlier) {
+            Some(Stays::Confirmed) => result.confirmed += 1,
+            Some(Stays::PutBack) => result.dropped += 1,
+            Some(Stays::Altered) => result.altered += 1,
+            None => gone.push(line),
+        }
+    }
+    count_words(&added, &removed, others, &mut result);
+    gone.extend(confirm(plain, &mut added, others, &mut result));
+    // A line that another file takes over with its mark waits there, unless it also stays here
+    // without the mark.
+    let (commitments, plain): (Vec<&Line>, Vec<&Line>) = moved
+        .into_iter()
+        .partition(|line| line.commitment().is_some());
+    for line in commitments {
+        match take_commitment(&mut added, line, earlier) {
+            Some(Stays::Confirmed) => result.confirmed += 1,
+            Some(Stays::Altered) => result.altered += 1,
+            // The proposal waits in the other file, and the fact is back.
+            Some(Stays::PutBack) | None => {}
+        }
+    }
+    confirm(plain, &mut added, others, &mut result);
+
+    for line in gone {
+        result.dropped += 1;
+        let here = added
+            .iter()
+            .position(|other| other.is_unmarked() && other.says() == line.says());
+        if let Some(index) = here {
+            added.remove(index);
+        }
+        if here.is_some() || others.said.contains(line.says()) {
+            result.kept += 1;
+        }
+        result.reworded |= line.commitment().is_some()
+            && added.iter().any(|other| {
+                other.is_unmarked() && other.section == line.section && other.commitment().is_some()
+            });
+    }
+    // A line is not new when a fact of the commit had its words before, as for a new date, a new
+    // state of a commitment or a move.
+    let news = added.iter().filter(|line| {
+        line.is_fact()
+            && !others.knows(line)
+            && (line.source() != "owner" || others.claims.contains(&line.words()))
+    });
+    result.stated = news.count();
+    if old.status_waits() && !new.status_waits() {
+        result.status = Some(new.status.unwrap_or(Status::Stable));
+    }
+    result
+}
+
+/// How a commitment stays that lost its mark.
+enum Stays {
+    /// With the proposed state, which is a yes.
+    Confirmed,
+    /// As the line without a mark that the store held last, which is a no.
+    PutBack,
+    /// With any other state.
+    Altered,
+}
+
+/// Takes the line of the same commitment without a mark, in the same section, out of `added`, and
+/// tells how it stays.
+fn take_commitment(added: &mut Vec<Line>, line: &Line, earlier: &[Version]) -> Option<Stays> {
+    let (date, state, what) = line.commitment()?;
+    let same = |other: &Line| {
+        other.is_unmarked()
+            && other.section == line.section
+            && other
+                .commitment()
+                .is_some_and(|(d, _, w)| d == date && w == what)
+    };
+    let index = added.iter().position(same)?;
+    let taken = added.remove(index);
+    if taken.commitment().is_some_and(|(_, s, _)| s == state) {
+        return Some(Stays::Confirmed);
+    }
+    // An older state than the last one is no way back, because a later fact replaced it.
+    let last = earlier
+        .iter()
+        .find(|version| version.lines.iter().any(same));
+    let held = last.is_some_and(|version| version.lines.contains(&taken));
+    Some(if held { Stays::PutBack } else { Stays::Altered })
+}
+
+/// Pairs each of `lines`, which lost their mark, with the added line that states it as a fact, and
+/// returns the ones without one.
+///
+/// A confirmed line keeps its date and text when the owner restated it, or keeps its source when it
+/// was edited. All restated lines pair first, so an edit cannot take a restated line. A fact that
+/// got another date or form is no edited proposal.
+fn confirm<'a>(
+    mut lines: Vec<&'a Line>,
+    added: &mut Vec<Line>,
+    others: &Others,
+    result: &mut Change,
+) -> Vec<&'a Line> {
+    let without_source = |line: &Line| {
+        let parts = line.unmarked();
+        parts[..parts.len() - 1].to_vec()
+    };
+    for restated in [true, false] {
+        let mut unpaired = Vec::new();
+        for line in lines {
+            let found = added.iter().position(|other| {
+                other.is_unmarked()
+                    && other.section == line.section
+                    && other.commitment().is_none()
+                    && if restated {
+                        without_source(other) == without_source(line)
+                    } else {
+                        other.source() == line.source() && !others.knows(other)
+                    }
+            });
+            let Some(index) = found else {
+                unpaired.push(line);
+                continue;
+            };
+            added.remove(index);
+            result.confirmed += 1;
+        }
+        lines = unpaired;
+    }
+    lines
+}
+
+/// Counts the facts among the `removed` lines whose words no fact of the commit holds any more, and
+/// the new facts of the same section, which can be their changed words.
+fn count_words(added: &[Line], removed: &[Line], others: &Others, result: &mut Change) {
+    let gone: Vec<&Line> = removed
+        .iter()
+        .filter(|line| line.is_fact() && !others.present.contains(&line.words()))
+        .collect();
+    result.gone = gone.len();
+    let new = added
+        .iter()
+        .filter(|line| line.is_fact() && !others.knows(line));
+    let changed = new.filter(|line| gone.iter().any(|other| other.section == line.section));
+    result.changed = changed.count();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use crate::page::kind::Status;
+
+    use super::{Change, Edit, Others, Version, change, changes};
+
+    const P: &str = "- 2026-12-20 | Builds the shed. | claude | proposed";
+    const T: &str = "- 2026-12-01 | Tea. | claude | proposed";
+    const C: &str = "- 2026-12-01 | done 2026-12-20 | Order boards | claude | proposed";
+
+    fn version(body: &str, status: &str) -> Version {
+        let text = format!("---\nstatus: {status}\n---\n\n{body}");
+        Version::read(Path::new("people/jane-doe.md"), &text)
+    }
+
+    #[test]
+    fn a_change_counts_the_answers_to_its_proposals() {
+        let in_a = |line: &str| format!("## A\n\n{line}\n");
+        let cases: [(String, String, (usize, usize, usize)); 20] = [
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | Builds the shed. | claude"),
+                (1, 0, 0),
+            ),
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | Builds the barn. | claude"),
+                (1, 0, 0),
+            ),
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | Builds the shed. | owner"),
+                (1, 0, 0),
+            ),
+            (in_a(P), "## A\n".to_owned(), (0, 1, 0)),
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | Builds the shed. | claude | set-aside"),
+                (0, 0, 0),
+            ),
+            (in_a(P), format!("## A\n\n## B\n\n{P}\n"), (0, 0, 0)),
+            (
+                in_a(P),
+                in_a("- 2026-12-21 | Pays in March. | claude | proposed"),
+                (0, 1, 0),
+            ),
+            (
+                in_a("- 2026-12-20 | Builds the shed. | claude"),
+                "## A\n".to_owned(),
+                (0, 0, 0),
+            ),
+            (
+                in_a(P),
+                "## A\n\n## B\n\n- 2026-12-20 | Builds the shed. | claude\n".to_owned(),
+                (0, 1, 0),
+            ),
+            (
+                in_a("- 2026-12-20 | Builds <!-- c --> the shed. | claude | proposed"),
+                in_a(P),
+                (0, 0, 0),
+            ),
+            (
+                in_a("- 2026-12-20 | proposed"),
+                "## A\n".to_owned(),
+                (0, 0, 0),
+            ),
+            (
+                in_a("- 2026-12-20 | x | proposed"),
+                "## A\n".to_owned(),
+                (0, 0, 0),
+            ),
+            (in_a(P), in_a("- 2026-12-20 | claude"), (0, 1, 0)),
+            (
+                in_a(&format!("{T}\n{P}")),
+                in_a("- 2026-12-20 | Builds the barn. | claude\n- 2026-12-01 | Tea. | owner"),
+                (2, 0, 0),
+            ),
+            (
+                in_a(P),
+                in_a("- 2026-12-20 | open | Builds the shed. | claude"),
+                (0, 1, 1),
+            ),
+            (
+                in_a(C),
+                in_a("- 2026-12-01 | done 2026-12-20 | Order boards | claude"),
+                (1, 0, 0),
+            ),
+            (
+                in_a(C),
+                in_a("- 2026-12-01 | open | Order boards | owner"),
+                (0, 0, 0),
+            ),
+            (in_a(C), "## A\n".to_owned(), (0, 1, 0)),
+            (
+                in_a(C),
+                in_a("- 2026-12-02 | done 2026-12-20 | Order boards | claude"),
+                (0, 1, 0),
+            ),
+            (
+                in_a(C),
+                in_a("- 2026-12-01 | done 2026-12-20 | Order planks | claude"),
+                (0, 1, 1),
+            ),
+        ];
+        for (old, new, expected) in cases {
+            let result = change(
+                &version(&old, "stable"),
+                &version(&new, "stable"),
+                &[],
+                &Others::default(),
+            );
+            let found = (result.confirmed, result.dropped, result.stated);
+            assert_eq!(found, expected, "{old:?} -> {new:?}");
+            assert_eq!(result.status, None, "{old:?}");
+        }
+    }
+
+    /// The changes of a commit, from the body of each file before and after it.
+    fn commit(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<Change> {
+        let read = |lines: &str| version(&format!("## A\n\n{lines}\n"), "stable");
+        let edits: Vec<Edit> = files
+            .iter()
+            .map(|(path, old, new)| Edit {
+                path: PathBuf::from(path),
+                old: old.map(read),
+                new: new.map(read),
+                earlier: Vec::new(),
+            })
+            .collect();
+        changes(&edits)
+            .into_iter()
+            .map(|(_, change)| change)
+            .collect()
+    }
+
+    #[test]
+    fn a_line_that_another_file_adds_moved_unless_it_also_stays_without_its_mark() {
+        let fact = "- 2026-12-20 | Builds the shed. | claude";
+        let edited = "- 2026-12-20 | Builds the shed soon. | claude";
+        let done = C.trim_end_matches(" | proposed");
+        let moved = Change::default();
+        let confirmed = Change {
+            confirmed: 1,
+            ..Change::default()
+        };
+        let altered = Change {
+            altered: 1,
+            ..Change::default()
+        };
+        for (line, left, expected) in [
+            (P, "", &moved),
+            (P, fact, &confirmed),
+            (P, edited, &confirmed),
+            (C, "", &moved),
+            (C, "- 2026-12-01 | open | Order boards | owner", &altered),
+            (C, done, &confirmed),
+        ] {
+            let result = commit(&[("a.md", Some(line), Some(left)), ("b.md", None, Some(line))]);
+            assert_eq!(&result[0], expected, "{line} -> {left}");
+        }
+        // The whole file can go when its line arrives elsewhere.
+        let result = commit(&[("a.md", Some(P), None), ("b.md", Some(""), Some(P))]);
+        assert_eq!(result, [Change::default(), Change::default()]);
+    }
+
+    #[test]
+    fn a_line_whose_text_stays_elsewhere_without_its_mark_did_not_go_away() {
+        let fact = "- 2026-12-20 | Builds the shed. | claude";
+        let renewed = "- 2026-12-21 | Builds the shed. | owner";
+        let kept = |files: &[(&str, Option<&str>, Option<&str>)]| {
+            let first = commit(files).remove(0);
+            (first.dropped, first.kept)
+        };
+        let in_b = |line: &str| format!("\n\n## B\n\n{line}");
+        for (new, expected) in [
+            (in_b(fact), (1, 1)),
+            (in_b(renewed), (1, 1)),
+            (in_b("- 2026-12-20 | Sells the shed. | claude"), (1, 0)),
+        ] {
+            assert_eq!(kept(&[("a.md", Some(P), Some(&new))]), expected, "{new}");
+        }
+        let done = in_b(C.trim_end_matches(" | proposed"));
+        assert_eq!(kept(&[("a.md", Some(C), Some(&done))]), (1, 1));
+        let redated = "- 2026-12-02 | done 2026-12-20 | Order boards | claude";
+        assert_eq!(kept(&[("a.md", Some(C), Some(redated))]), (1, 1));
+        for new in [Some(""), None] {
+            let files = [("a.md", Some(P), new), ("b.md", None, Some(renewed))];
+            assert_eq!(kept(&files), (1, 1), "{new:?}");
+            let files = [
+                ("a.md", Some(P), new),
+                ("b.md", Some(renewed), Some(renewed)),
+            ];
+            assert_eq!(kept(&files), (1, 0), "{new:?}");
+            // Another proposal of the same text states nothing.
+            let waits = P.replace("12-20", "12-21");
+            let files = [("a.md", Some(P), new), ("b.md", None, Some(&*waits))];
+            assert_eq!(kept(&files), (1, 0), "{new:?}");
+        }
+    }
+
+    #[test]
+    fn a_fact_keeps_its_words_until_a_yes() {
+        let tea = "- 2026-12-10 | Likes [tea](../a.md). | owner";
+        let coffee = "- 2026-12-10 | Likes coffee. | owner";
+        let open = "- 2026-12-10 | open | Pay Ann | owner";
+        let of = |old: &str, new: &str| {
+            let result = commit(&[("a.md", Some(old), Some(new))]).remove(0);
+            (result.gone, result.changed)
+        };
+        for (old, new, expected) in [
+            (tea, coffee, (1, 1)),
+            (tea, "", (1, 0)),
+            (tea, "- 2026-12-10 | Likes tea. | owner | proposed", (1, 0)),
+            (
+                tea,
+                "- 2026-12-10 | Likes tea. | sources/a.md | claimed",
+                (1, 0),
+            ),
+            (&format!("{tea}\n{coffee}"), tea, (1, 0)),
+            (
+                tea,
+                "- 2026-12-11 | Likes [coffee](../a.md). | owner",
+                (1, 1),
+            ),
+            (open, &open.replace("Ann", "Bo"), (1, 1)),
+            // The line that is new stands in another section.
+            (tea, &format!("\n\n## B\n\n{coffee}"), (1, 0)),
+            // The same words: another date, state, source, link, place, or one of two copies.
+            (tea, &tea.replace("12-10", "12-12"), (0, 0)),
+            (tea, "- 2026-12-10 | Likes tea. | claude", (0, 0)),
+            (tea, &format!("\n\n## B\n\n{tea}"), (0, 0)),
+            (&format!("{tea}\n{tea}"), tea, (0, 0)),
+            (open, &open.replace("open", "done 2026-12-12"), (0, 0)),
+            // A line beside it, and a line with a mark or without a date.
+            (tea, &format!("{coffee}\n{tea}"), (0, 0)),
+            (P, T, (0, 0)),
+            ("- Ann | Likes tea. | owner", "", (0, 0)),
+        ] {
+            assert_eq!(of(old, new), expected, "{old:?} -> {new:?}");
+        }
+        // A "forget this" that takes one line away and renews the date of another.
+        let both = format!("{tea}\n{coffee}");
+        assert_eq!(of(&both, &tea.replace("12-10", "12-12")), (1, 0));
+        // The words move to another file, or stay in one of two.
+        for (old, new) in [(None, Some(tea)), (Some(tea), Some(tea))] {
+            let result = commit(&[("a.md", Some(tea), None), ("b.md", old, new)]);
+            assert_eq!((result[0].gone, result[0].changed), (0, 0));
+        }
+    }
+
+    #[test]
+    fn a_claim_becomes_a_fact_only_with_a_yes() {
+        let claim = "- 2026-12-10 | Prices rise. | sources/a.md | claimed";
+        let fact = "- 2026-12-10 | Prices rise. | sources/a.md";
+        let owner = "- 2026-12-11 | Prices rise. | owner";
+        let none = Change::default();
+        let stated = Change {
+            stated: 1,
+            ..Change::default()
+        };
+        for (old, new, expected) in [
+            ("", claim, &none),
+            (claim, "", &none),
+            (
+                claim,
+                "- 2026-12-10 | Prices may rise. | sources/a.md | claimed",
+                &none,
+            ),
+            (
+                claim,
+                "- 2026-12-10 | Prices rise. | claude | proposed",
+                &none,
+            ),
+            (claim, fact, &stated),
+            (claim, owner, &stated),
+            (claim, &format!("{claim}\n{owner}"), &stated),
+            (fact, &format!("{claim}\n{fact}"), &none),
+            // An address reads the same with and without `<` and `>`, under each mark.
+            (
+                "- 2026-12-10 | Prices rise. | https://example.org/a | proposed",
+                "- 2026-12-10 | Prices rise. | <https://example.org/a> | claimed",
+                &none,
+            ),
+            // A proposal that turns out to be a claim of its source stays open to the owner's yes.
+            (&format!("{fact} | proposed"), claim, &none),
+        ] {
+            let result = commit(&[("a.md", Some(old), Some(new))]).remove(0);
+            assert_eq!(&result, expected, "{old:?} -> {new:?}");
+        }
+        let result = commit(&[
+            ("a.md", Some(claim), Some(claim)),
+            ("b.md", None, Some(owner)),
+        ]);
+        assert_eq!((&result[0], &result[1]), (&none, &stated));
+        // The claim is as new as the fact that repeats it.
+        let result = commit(&[("a.md", None, Some(claim)), ("b.md", None, Some(owner))]);
+        assert_eq!((&result[0], &result[1]), (&none, &stated));
+        // A proposal goes away when only a claim says the same, here or on another page.
+        let dropped = Change {
+            dropped: 1,
+            ..Change::default()
+        };
+        let proposed = "- 2026-12-10 | Prices rise. | claude | proposed";
+        let result = commit(&[
+            ("a.md", Some(proposed), Some("")),
+            ("b.md", None, Some(claim)),
+        ]);
+        assert_eq!((&result[0], &result[1]), (&dropped, &none));
+        for new in [
+            claim.to_owned(),
+            claim
+                .replace("rise", "may rise")
+                .replace("sources/a.md", "claude"),
+        ] {
+            let result = commit(&[("a.md", Some(proposed), Some(&new))]).remove(0);
+            assert_eq!(result, dropped, "{new}");
+        }
+    }
+
+    #[test]
+    fn only_a_new_fact_that_the_owner_did_not_state_needs_a_yes() {
+        let mail = "- 2026-12-10 | Pay 10 euro. | <https://example.org/a>";
+        let bill = "- 2026-12-10 | open | Pay Ann | <https://example.org/a>";
+        let file = "- 2026-12-10 | Pay 10 euro. | sources/2026-12-01-bill.md";
+        let guess = "- 2026-12-10 | Pay 10 euro. | claude";
+        let count = |old: &str, new: &str| commit(&[("a.md", Some(old), Some(new))])[0].stated;
+        let other = "- 2026-12-11 | Ann called. | <https://example.org/a>";
+        for (old, new, expected) in [
+            ("", mail, 1),
+            ("", bill, 1),
+            ("", file, 1),
+            ("", "- 2026-12-10 | Pay. | mailto:ann@example.org", 1),
+            ("", guess, 1),
+            ("", "- 2026-12-10 | open | Pay Ann | claude", 1),
+            (
+                guess,
+                &format!("{guess}\n- 2026-12-11 | Ann called. | claude"),
+                1,
+            ),
+            (mail, &format!("{other}\n{mail}"), 1),
+            (
+                mail,
+                &format!("{other}\n{}", mail.replace("12-10", "12-12")),
+                1,
+            ),
+            // A line without a valid date stated nothing before, and is no fact that was edited.
+            ("- **2026-12-10** | Pay 10 euro. | claude", guess, 1),
+            ("- Ann | Called. | claude", guess, 1),
+            // From the owner, or not stated as a fact.
+            ("", &format!("{guess} | proposed"), 0),
+            ("", "- 2026-12-10 | Pay 10 euro. | owner", 0),
+            ("", "- 2026-12-10 | Pay 10 euro. | people/ann.md", 1),
+            ("", &format!("{mail} | proposed"), 0),
+            ("", "- a note | with bars | https://example.org/a", 0),
+            // Other words, also with the source of the line that they take the place of.
+            (guess, &guess.replace("10 euro", "12 euro"), 1),
+            (mail, &mail.replace("10 euro", "10 euro in May"), 1),
+            (
+                mail,
+                &mail.replace(['<', '>'], "").replace("10 euro", "12 euro"),
+                1,
+            ),
+            // A line that exists: renewed, reordered, or with another source.
+            (mail, &mail.replace("12-10", "12-12"), 0),
+            (guess, &guess.replace("12-10", "12-12"), 0),
+            ("- 2026-12-10 | Pay 10 euro. | owner", guess, 0),
+            (&format!("{mail}\n{other}"), &format!("{other}\n{mail}"), 0),
+            ("- 2026-12-10 | Pay 10 euro. | owner", mail, 0),
+            (mail, &mail.replace(['<', '>'], ""), 0),
+            // A commitment that changes its state, also with another source.
+            (bill, &bill.replace("open", "done 2026-12-12"), 0),
+            (
+                "- 2026-12-10 | open | Pay Ann | owner",
+                &bill.replace("open", "done 2026-12-12"),
+                0,
+            ),
+            (mail, &format!("{other}\n{other}"), 2),
+        ] {
+            assert_eq!(count(old, new), expected, "{old:?} -> {new:?}");
+        }
+        // A fact that moves from one file to another, also when the first one gets a new line.
+        for (left, expected) in [("", 0), (other, 1)] {
+            let result = commit(&[("a.md", Some(mail), Some(left)), ("b.md", None, Some(mail))]);
+            assert_eq!((result[0].stated, result[1].stated), (expected, 0));
+        }
+        // A copy of a proposal that still waits.
+        let waits = format!("{mail} | proposed");
+        let result = commit(&[
+            ("a.md", Some(&waits), Some(&waits)),
+            ("b.md", None, Some(mail)),
+        ]);
+        assert_eq!((result[0].stated, result[1].stated), (0, 1));
+    }
+
+    #[test]
+    fn every_status_that_stops_waiting_is_an_answer() {
+        let cases = [
+            ("draft", "stable", Some("stable")),
+            ("set-aside", "rejected", Some("rejected")),
+            ("draft", "deprecated", Some("deprecated")),
+            ("draft", "", Some("stable")),
+            ("draft", "set-aside", None),
+            ("set-aside", "draft", None),
+            ("stable", "rejected", None),
+        ];
+        for (before, after, expected) in cases {
+            let result = change(
+                &version("", before),
+                &version("", after),
+                &[],
+                &Others::default(),
+            );
+            assert_eq!(
+                result.status,
+                expected.and_then(Status::parse),
+                "{before} -> {after}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_or_deprecated_item_that_is_stable_again_needs_a_yes() {
+        let item = |status: &str| Some(version("", status));
+        for (before, after, expected) in [
+            ("rejected", item("stable"), 1),
+            ("deprecated", item("stable"), 1),
+            ("rejected", item(""), 1),
+            ("deprecated", item("draft"), 0),
+            ("rejected", item("deprecated"), 0),
+            ("stable", item("stable"), 0),
+            ("rejected", None, 0),
+        ] {
+            let case = format!("{before} -> {after:?}");
+            let edit = Edit {
+                path: PathBuf::from("people/jane-doe.md"),
+                old: item(before),
+                new: after,
+                earlier: Vec::new(),
+            };
+            let found = changes(&[edit]).remove(0).1;
+            let expected = Change {
+                stated: expected,
+                ..Change::default()
+            };
+            assert_eq!(found, expected, "{case}");
+        }
+    }
+}
