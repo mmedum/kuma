@@ -1,5 +1,5 @@
-//! `kuma save` and the pre-commit hook of a store: format, check, commit, then pull and push
-//! (D-15), with the guard on the never rules (D-32).
+//! `kuma save`: format, check, commit, then pull and push (D-15), with the guard on the never rules
+//! (D-32).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -19,20 +19,15 @@ use crate::page::kinds::{self, Kinds};
 use crate::page::parts;
 use crate::store::commit::{make_commit, move_with_index, tidy};
 use crate::store::files::Files;
-use crate::store::folder::{self, begin};
-use crate::store::git::{
-    Error, args, files_at, git, git_command, git_ok, ignored, one_line, path_of, text, unsaved,
-};
+use crate::store::folder::{self, Begun, begin};
+use crate::store::git::{Error, args, files_at, git_ok, ignored, text, unsaved};
 use crate::store::location::{self, Env};
 use crate::store::snapshot::Snapshot;
 use crate::sync::pull::{self, Pull};
 
-/// The variable with which the hook lets a plain `git commit` loosen the never rules (D-32). Anyone can set it, so the guard stops mistakes, not a determined agent.
-pub(crate) const LOOSEN: &str = "KUMA_SAVE_LOOSEN";
-
 /// What a save did.
 #[derive(Debug)]
-pub(crate) enum Outcome {
+enum Outcome {
     /// None of the files changed.
     Nothing(Pull),
     /// The files and the notes were committed.
@@ -64,7 +59,7 @@ pub(crate) enum Outcome {
 /// too. A deleted file is named like any other. Only these files go into the commit, so another
 /// session's unsaved edits stay out of it. The answers in `notes` must agree with the change of
 /// their items, and a change that answers a proposal must be named (D-24).
-pub(crate) fn save(
+fn save(
     store: &Path,
     paths: &[PathBuf],
     loosen: bool,
@@ -72,33 +67,11 @@ pub(crate) fn save(
     now: &str,
 ) -> Result<Outcome, Error> {
     let begun = begin(store)?;
-    let root = normalize(store);
-    let named: BTreeSet<PathBuf> = paths
-        .iter()
-        .filter_map(|path| relative(&root, path).ok())
-        .collect();
-    let of = |files: &BTreeSet<PathBuf>| -> Vec<PathBuf> {
-        named.intersection(files).cloned().collect()
-    };
-    let (aside, mut missing) = (of(&begun.aside), of(&begun.missing));
-    if !missing.is_empty() {
-        // The list can come from a killed command, and somebody can have changed the file since.
-        let changed = folder::unlike(store, &begun.missing, "HEAD")?;
-        missing.retain(|file| !changed.contains(file));
-    }
-    if !aside.is_empty() || !missing.is_empty() {
-        return Ok(Outcome::PutBack { aside, missing });
+    if let Some(outcome) = put_back(store, &begun, paths)? {
+        return Ok(outcome);
     }
     let files = resolve(store, paths)?;
-    // The commit takes a whole index, which would end the merge without the files that wait in it.
-    if ["MERGE_HEAD", "CHERRY_PICK_HEAD"]
-        .iter()
-        .any(|open| begun.git_dir.join(open).exists())
-    {
-        return Err(Error::Git(
-            "a merge or a cherry-pick of a plain git command is open in the store; finish or abort it, and save again".to_owned(),
-        ));
-    }
+    refuse_open_merge(&begun)?;
     let status = if files.is_empty() {
         String::new()
     } else {
@@ -116,29 +89,10 @@ pub(crate) fn save(
     folder::free_index(&begun.git_dir).map_err(Error::Git)?;
     // Git can skip the changes of a file, and the commit then stores the text of the last one.
     let files = if status.is_empty() { Vec::new() } else { files };
-    let markdown = linted(store, &files);
-    if !markdown.is_empty() {
-        let output = rumdl(store, "fmt", &markdown)?;
-        if !output.status.success() {
-            let message = text(&output.stderr);
-            return Err(rumdl_failed("fmt", &message, check::run(store, None)));
-        }
-        sort_lines(store, &files, &markdown)?;
-    }
-    stamp_items(store, &files, now)?;
+    format_files(store, &files, now)?;
     let head = git_ok(store, ["rev-parse", "HEAD"])?.trim().to_owned();
     let snapshot = Snapshot::of_save(store, &head, &files)?;
-    let differing = snapshot.named(store, &head, &files)?;
-    if let Some(other) = snapshot
-        .differing(store, &head, &[])?
-        .difference(&differing)
-        .next()
-    {
-        return Err(Error::BadPath(
-            other.clone(),
-            "would go too, because a named file takes its place; move that one out of the store, save the deletion alone, and move it back",
-        ));
-    }
+    let differing = differing_files(store, &snapshot, &head, &files)?;
     // The formatting can undo the only change, and git refuses a commit that changes nothing.
     let changed = !differing.is_empty();
     // Another staged version would stop the pull, or go into a later commit.
@@ -175,6 +129,77 @@ pub(crate) fn save(
         checked,
         pull: pull::sync(store, &begun),
     })
+}
+
+/// The outcome of a save that names files which the undo of a stopped pull put back.
+fn put_back(store: &Path, begun: &Begun, paths: &[PathBuf]) -> Result<Option<Outcome>, Error> {
+    let root = normalize(store);
+    let named: BTreeSet<PathBuf> = paths
+        .iter()
+        .filter_map(|path| relative(&root, path).ok())
+        .collect();
+    let of = |files: &BTreeSet<PathBuf>| -> Vec<PathBuf> {
+        named.intersection(files).cloned().collect()
+    };
+    let (aside, mut missing) = (of(&begun.aside), of(&begun.missing));
+    if !missing.is_empty() {
+        // The list can come from a killed command, and somebody can have changed the file since.
+        let changed = folder::unlike(store, &begun.missing, "HEAD")?;
+        missing.retain(|file| !changed.contains(file));
+    }
+    if !aside.is_empty() || !missing.is_empty() {
+        return Ok(Some(Outcome::PutBack { aside, missing }));
+    }
+    Ok(None)
+}
+
+/// Refuses a save during a merge of plain git.
+fn refuse_open_merge(begun: &Begun) -> Result<(), Error> {
+    // The commit takes a whole index, which would end the merge without the files that wait in it.
+    if ["MERGE_HEAD", "CHERRY_PICK_HEAD"]
+        .iter()
+        .any(|open| begun.git_dir.join(open).exists())
+    {
+        return Err(Error::Git(
+            "a merge or a cherry-pick of a plain git command is open in the store; finish or abort it, and save again".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Formats the named files, sorts their dated lines and writes their times.
+fn format_files(store: &Path, files: &[PathBuf], now: &str) -> Result<(), Error> {
+    let markdown = linted(store, files);
+    if !markdown.is_empty() {
+        let output = rumdl(store, "fmt", &markdown)?;
+        if !output.status.success() {
+            let message = text(&output.stderr);
+            return Err(rumdl_failed("fmt", &message, check::run(store, None)));
+        }
+        sort_lines(store, files, &markdown)?;
+    }
+    stamp_items(store, files, now)
+}
+
+/// The named files that differ from the last commit. A file that would go with them is refused.
+fn differing_files(
+    store: &Path,
+    snapshot: &Snapshot,
+    head: &str,
+    files: &[PathBuf],
+) -> Result<BTreeSet<PathBuf>, Error> {
+    let differing = snapshot.named(store, head, files)?;
+    if let Some(other) = snapshot
+        .differing(store, head, &[])?
+        .difference(&differing)
+        .next()
+    {
+        return Err(Error::BadPath(
+            other.clone(),
+            "would go too, because a named file takes its place; move that one out of the store, save the deletion alone, and move it back",
+        ));
+    }
+    Ok(differing)
 }
 
 /// Puts the dated lines of `pages` in the order that their kinds declare. The kinds are those that the
@@ -272,44 +297,6 @@ fn refused(store: &Path, new: &Files, mut checked: Checked) -> Result<Outcome, E
     Ok(Outcome::Refused(checked))
 }
 
-/// The checks of the pre-commit hook: what the commit stores, as the index holds it, against
-/// Kuma's rules, rumdl and the guard on the never rules.
-pub(crate) fn pre_commit(store: &Path, loosen: bool) -> Result<Checked, Error> {
-    // For a commit of named files, git writes an index of its own and names it here.
-    let index = std::env::var_os("GIT_INDEX_FILE").map(PathBuf::from);
-    let mut diff = git_command(store);
-    if let Some(index) = &index {
-        diff.env("GIT_INDEX_FILE", index);
-    }
-    let staged = diff
-        .args(["diff", "--cached", "--name-only", "-z", "--no-renames"])
-        .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    if !staged.status.success() {
-        return Err(Error::Git(format!(
-            "git diff failed: {}",
-            one_line(&staged.stderr)
-        )));
-    }
-    let changed: Vec<PathBuf> = staged
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|name| !name.is_empty())
-        .map(path_of)
-        .collect();
-    let new = Files::of_index(store, index.as_deref())?;
-    // The first commit of a store has none before it.
-    let has_commit = git(store, ["rev-parse", "--verify", "--quiet", "HEAD"])?
-        .status
-        .success();
-    let last = if has_commit {
-        Files::of_tree(store, "HEAD", Some(&new))?
-    } else {
-        Files::default()
-    };
-    check_change(&new, &last, &changed, loosen)
-}
-
 /// The path given to a save as a path from `root`, the store root.
 fn relative(root: &Path, path: &Path) -> Result<PathBuf, Error> {
     let Some(relative) = files::from_root(root, path) else {
@@ -386,7 +373,7 @@ fn resolve(store: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
 
 /// `Save <path>`, or `Save N files` with the list, then the trailers of the notes; a commit of
 /// notes alone is `Save the record`.
-pub(crate) fn message(files: &[PathBuf], notes: &Notes) -> String {
+fn message(files: &[PathBuf], notes: &Notes) -> String {
     let mut message = match files {
         [] => "Save the record".to_owned(),
         [file] => format!("Save {}", file.display()),
@@ -434,12 +421,22 @@ pub(crate) fn run(
         Err(message) => return fail("kuma save", &message),
     };
     let code = match save(&store, paths, loosen, &notes, &now) {
-        Ok(Outcome::Refused(checked)) => {
+        Ok(outcome) => print_outcome(&store, outcome),
+        Err(error) => fail("kuma save", &error.to_string()),
+    };
+    name_undone("kuma save", &store);
+    code
+}
+
+/// Prints what a save did, and returns its exit code.
+fn print_outcome(store: &Path, outcome: Outcome) -> ExitCode {
+    match outcome {
+        Outcome::Refused(checked) => {
             print_checked(&checked);
             eprintln!("kuma save: refused, so nothing was committed");
             ExitCode::from(1)
         }
-        Ok(Outcome::PutBack { aside, missing }) => {
+        Outcome::PutBack { aside, missing } => {
             for file in &missing {
                 let next = if store.join(file).exists() {
                     "it is back at the last commit; if it should go, delete it again and save"
@@ -459,17 +456,17 @@ pub(crate) fn run(
             }
             ExitCode::from(1)
         }
-        Ok(Outcome::Nothing(pull)) => {
+        Outcome::Nothing(pull) => {
             print_pull(&pull);
             eprintln!("kuma save: nothing to do{}", sync_note(&pull.sync));
             sync_code(&pull.sync)
         }
-        Ok(Outcome::Saved {
+        Outcome::Saved {
             commit,
             files,
             checked,
             pull,
-        }) => {
+        } => {
             print_checked(&checked);
             print_pull(&pull);
             let what = match files.len() {
@@ -483,10 +480,7 @@ pub(crate) fn run(
             );
             sync_code(&pull.sync)
         }
-        Err(error) => fail("kuma save", &error.to_string()),
-    };
-    name_undone("kuma save", &store);
-    code
+    }
 }
 
 /// The items of the notes as paths from the store root, as the paths of a save are read.
