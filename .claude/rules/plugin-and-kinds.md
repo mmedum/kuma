@@ -3,7 +3,6 @@ paths:
   - "plugin/**"
   - ".claude-plugin/**"
   - "kinds/**"
-  - "src/cli.rs"
   - "src/page/defaults.rs"
 ---
 
