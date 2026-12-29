@@ -54,7 +54,7 @@ pub fn run(cli: Cli) -> ExitCode {
     let flag = cli.store.as_deref();
     match cli.command {
         Command::Check { paths } => check::run(flag, &env, &paths),
-        Command::Init { path } => init::init(flag, &env, path.as_deref()),
+        Command::Init { path, name } => init::init(flag, &env, path.as_deref(), name.as_deref()),
         Command::Use { path } => init::use_store(&env, &path),
         Command::Path => init::path(flag, &env),
         Command::Sync => sync::run(flag, &env),

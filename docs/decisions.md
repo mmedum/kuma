@@ -1122,13 +1122,14 @@ Status: accepted
 The owner reads the pages too, and "the owner walks the dog" sounds as if it is about somebody else.
 So Claude writes the first name that the core page `hot.md` gives, as in "Sam walks the dog".
 Without a name there, it writes "the owner".
-`kuma start` tells Claude to ask for the name while the core is empty, because `kuma init` does not know it.
+`kuma init --name Sam` puts the name there, and an owner who leaves it out can tell Claude a name later.
 The source of a dated line stays `owner`, because `kuma` reads that word to tell who stated the line.
 
 Rejected:
 
 - "You": Claude reads the pages too, and can take the word for itself.
 - "I": Claude writes on the same pages, so the word does not say whose it is.
+- A question by Claude at the first save: an owner who wants to give no name gets it again in later sessions.
 - "The owner" on the pages, with the name put in when a person looks at them: changing words needs the grammar of each language.
 
-Cost: a new name in the core changes no page that holds the old one. Claude can write "the owner" once more, and nothing checks it.
+Cost: a new name in the core changes no page that holds the old one. Claude can write "the owner" once more, and nothing checks it. A person with the same first name needs a family name on the pages.

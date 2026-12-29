@@ -11,7 +11,7 @@ kuma [OPTIONS] <COMMAND>
 ```
 
 ```sh
-kuma init
+kuma init --name Sam
 kuma new person --title "Jane Doe" --description "The carpenter." --origin owner
 kuma save people/jane-doe.md
 kuma list
@@ -47,10 +47,11 @@ kuma init [OPTIONS] [PATH]
 ```
 
 - `[PATH]`: The folder of the new store.
+- `--name <NAME>`: What Claude calls you on the pages, such as your first name. It goes into the core page, `hot.md`. Without it, Claude writes "the owner".
 
 ```sh
-kuma init
-kuma init ~/brain
+kuma init --name Sam
+kuma init --name Sam ~/brain
 ```
 
 ### `kuma use`

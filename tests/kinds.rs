@@ -1894,7 +1894,7 @@ fn start_head(store: &Store) -> String {
     )
 }
 
-const EMPTY_CORE: &str = "\nThe core page, `hot.md`, is empty. When you save something, ask the owner once for their name too, and write it there after the answer, such as `The owner is Sam Reed.`\n";
+const EMPTY_CORE: &str = "\nThe core page, `hot.md`, is empty.\n";
 
 #[test]
 fn start_prints_the_saved_core_and_what_needs_attention() {

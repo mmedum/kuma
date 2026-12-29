@@ -8,13 +8,21 @@ use crate::store::create;
 use crate::store::location::{self, Env};
 
 /// Creates a store.
-pub(crate) fn init(flag: Option<&Path>, env: &Env, path: Option<&Path>) -> ExitCode {
-    report(
-        "kuma init",
-        env,
-        create::init(path, flag, env),
-        "Created the Kuma store at",
-    )
+pub(crate) fn init(
+    flag: Option<&Path>,
+    env: &Env,
+    path: Option<&Path>,
+    name: Option<&str>,
+) -> ExitCode {
+    let result = create::init(path, name, flag, env);
+    let is_unnamed = result.is_ok() && name.is_none();
+    let code = report("kuma init", env, result, "Created the Kuma store at");
+    if is_unnamed {
+        println!(
+            "Claude calls you \"the owner\" on its pages. Tell Claude your name to change that."
+        );
+    }
+    code
 }
 
 /// Uses a store that exists.
