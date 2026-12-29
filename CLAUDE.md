@@ -6,87 +6,61 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Kuma stores what a person tells Claude or hands over, and finds it again in a later session.
 This repository holds only the `kuma` Rust program, its plugin and its gates.
-What Kuma stores lies in a store: a separate private git repository that `kuma init` creates, found as `docs/architecture.md` describes.
+What Kuma stores lies in a store: a separate private git repository that `kuma init` creates.
 This repository holds nothing about any user: no names, paths, emails or items.
 
-`docs/architecture.md` is the design in short, `docs/format.md` holds the format of a store, and `docs/sync.md` how saves reach the remote and are joined. Where the code and the design differ, ask the owner which one is right.
-`docs/decisions.md` holds the decisions, D-01 and on. Add each new one there, and never rewrite the text of an accepted one. Only its status and a note about a newer entry may change.
-`docs/security.md` holds the never rules, the trust boundaries and the known limits of the protection.
-`docs/commands.md` holds the help of every command; never edit it by hand.
-`docs/release.md` holds the steps of a release. Start one only after the owner's yes, and never push a `v*` tag by hand (D-53).
-`docs/plans/` holds the plans for work that the code does not have, each named with its start date.
-Add a line under "Unreleased" in `CHANGELOG.md` for each change that a user of the program sees.
+## Docs
+
+- `docs/architecture.md` is the design in short, and says which file holds which job. Change its table when you add or move a file.
+- `docs/format.md` holds the format of a store, and `docs/sync.md` how saves reach the remote and are joined.
+- Where the code and one of these three differ, ask the owner which one is right.
+- `docs/decisions.md` holds the decisions, D-01 and on. Add each new one there, and never rewrite the text of an accepted one. Only its status and a note about a newer entry may change.
+- `docs/security.md` holds the never rules, the trust boundaries and the known limits of the protection.
+- `docs/commands.md` holds the help of every command. Write it with `just commands`, never by hand.
+- `docs/release.md` holds the steps of a release. Start one only after the owner's yes, and never push a `v*` tag by hand (D-53).
+- `docs/plans/` holds the plans for work that the code does not have, each named with its start date.
+- `CHANGELOG.md` gets a line under "Unreleased" for each change that a user of the program sees.
+- `.claude/rules/` holds the rules for tests, for tools and workflows, and for the plugin and the kinds. Each file loads when you open a file that it is about.
 
 ## Commands
 
 ```sh
 just setup             # Turn on the pre-commit hook; once per clone.
-just check             # fmt, clippy, test, doc, rumdl and tombi; needs the Rust toolchain, rumdl, tombi and betterleaks.
+just check             # fmt, clippy, test, doc, rumdl and tombi. Run it once before each push.
 just ci                # Adds okf, typos, actionlint and cargo-deny; CI runs all of it.
 just okf               # The official checker of the Open Knowledge Format on a made-up store; run it after a change to the format of a store.
-just markdown          # rumdl check of the whole repository.
 just commands          # Write docs/commands.md from the help in src/cli.rs, after each change to the help.
 cargo test <name>      # Run the tests whose name contains <name>.
 cargo run -- --store <folder> check   # Kuma's own check of a store: exit 0 when clean, 1 on an error, 2 when it cannot run.
 ```
 
-Every gate fails on a warning: the `justfile` sets `CARGO_BUILD_WARNINGS=deny`.
-Run a cargo command outside `just` with that variable too, or a warning that CI rejects passes locally.
+Every gate fails on a warning. Outside `just`, set `CARGO_BUILD_WARNINGS=deny`, or a warning that CI rejects passes locally.
+A release of Rust can bring a lint that fails code which nobody changed: run `rustup update stable`, and fix the code.
 
 ## Git
 
-- Every change goes through a branch and a pull request, and is merged only after the owner approves that pull request in the conversation.
+- Every change goes through a branch and a pull request, and is merged only after the owner approves that pull request in the conversation. GitHub does not enforce this.
 
-- Do code work on a branch in this checkout, and return to `main` after the merge:
+- Work on a branch in this checkout, and return to `main` after the merge:
 
   ```sh
   git switch -c <branch> main
   git switch main && git pull --ff-only && git branch -d <branch>
   ```
 
-- The repository has no branch protection, so the pull request rule is a convention that only Claude keeps.
-
 - The pre-commit hook checks a copy of the index, not the working tree.
   Do not use `--no-verify` to get past a failing check; fix the file.
 
+- The macOS tests run after a merge and once a week, not on a pull request, because GitHub can take longer than 15 minutes to start a Mac.
+  Look at the run on `main` after each merge. Run a macOS job that got no machine again with `gh run rerun <run> --failed`, and fix a failing test in a new pull request.
+
 ## The Rust program
 
-- One package at the root. `src/main.rs` only starts the command that the command line names, `src/cli.rs` holds the command line, and `src/commands/` has one file per command.
-- The folders `commands`, `sync`, `check`, `store` and `page` each use only the ones after them in this list (D-60), and only `commands` prints, apart from the help. Check both when you add a `use` line.
+- Keep the skill in `plugin/` in step with what the commands do and print.
+- The folders `commands`, `sync`, `check`, `store` and `page` in `src/` each use only the ones after them in this list (D-60), and only `commands` prints, apart from the help. Check both when you add a `use` line.
 - Keep an item `pub(crate)` or private, unless `src/main.rs` or a file in `tests/` calls it, because the compiler finds unused code only then.
-- [The architecture](docs/architecture.md#the-code) says which file holds which job. Change that table when you add or move a file.
-- `plugin/` is the Claude Code plugin, listed in `.claude-plugin/marketplace.json`. Keep its skill in step with the commands. Keep `SKILL.md` under 16,000 characters, because Claude Code keeps only the first 5,000 tokens of a skill after a compaction, and put the rules for one rarer task in a file under `references/`. Check a change with `claude plugin validate plugin` and a real session on a throwaway store.
-- Lints live in `Cargo.toml`: `unsafe` is forbidden, `clippy::pedantic` warns, and `unwrap`, `expect`, `dbg!` and `todo!` are denied.
-  `clippy.toml` allows `unwrap` and `expect` in test code: `#[test]` functions, `#[cfg(test)]` modules and the files in `tests/`.
-- `rust-toolchain.toml` names the latest stable Rust, on this machine and in CI. A new release can bring a lint that fails code which nobody changed: run `rustup update stable`, and fix the code.
-  `rust-version` in `Cargo.toml` is the oldest Rust that may build `kuma`. Raise it only when the code needs a newer one.
-- When you raise the version of an action or a tool, read its release notes first, and name in the pull request what changes for this repository.
-- `kuma` calls the `rumdl` command, not the `rumdl_lib` crate: rumdl's stability policy covers the command and excludes the Rust API.
-  Run it with `--no-cache` and `--deny-config-warnings`, and gate on `rumdl check`, because `rumdl fmt` exits 0 with findings left.
-- `kuma` drives git through the `git` command, not a git crate.
-- `kuma check` calls the `betterleaks` command at the version that `src/check/betterleaks.rs` pins (D-19).
-  Raise `VERSION` and `RULES_HASH` there together with the versions and checksums in `.github/scripts/install-checkers.sh`.
-- Each rule of `kuma check` has a code from K001 in `src/page/finding.rs`. A code never changes meaning, so a new rule gets the next free code.
-- Each rule has a test in `tests/check.rs` that breaks one valid store minimally and expects exactly one finding.
-  The valid store itself must pass with no finding, so every rule has an accepted input and a rejected one.
-- Run `just check` once before each push.
-- A change to saving, joining or the search for secrets is risky. When it is reviewed, one reviewer tries the program on a made-up store.
-- CI runs every test on Linux and macOS. On Windows it runs the unit tests and `tests/platforms.rs`, because the other test files need Unix.
-- The macOS tests run after a merge and once a week, not on a pull request, because GitHub can take longer than 15 minutes to start a Mac. Look at the run on `main` after each merge. Run a macOS job that got no machine again with `gh run rerun <run> --failed`, and fix a failing test in a new pull request.
+- Call the `git` and the `rumdl` command, not a crate. The stability policy of rumdl covers its command and excludes its Rust API.
+- Gate on `rumdl check`, because `rumdl fmt` exits 0 with findings left.
+- A code of a rule in `src/page/finding.rs`, such as K001, never changes meaning, so a new rule gets the next free code.
 - Make a path from the store root with `files::portable` or from text with `/`, so that every machine writes the same path.
-- Tests that run the `kuma` binary clear the environment or pass `--store`, so that a developer's own store and settings never take part.
-  They set `GIT_ALLOW_PROTOCOL=file:ssh`, so that no test asks GitHub for a release.
-  Tests that commit set a git identity in the environment, because the cleared environment has none; this also keeps a developer's commit signing out.
-- A workflow installs each tool at a pinned version; `.github/scripts/install-pinned.sh` also verifies a SHA-256 checksum.
-  `.github/scripts/install-checkers.sh` holds the versions of rumdl and betterleaks for every system.
-  Actions are pinned by commit hash, so a version bump changes the hash and the comment beside it.
-
-## Items
-
-- `kinds/` holds the default kinds that `kuma init` copies into a store, and `kinds/README.md` defines the keys of a kind.
-  A change to a default raises its revision, also in `src/page/defaults.rs`, because stores hold copies of the older one.
-- `docs/format.md` says how a path in a field and a relation are written. A link in a body is a relative markdown link, such as `[Jane Doe](../people/jane-doe.md)`.
-- The path of an item is its identity: never rename or move an item.
-- `sources/` in a store holds raw material byte for byte; never edit it.
-- `rumdl fmt` may rewrite only the spacing rules listed in `.rumdl.toml`.
-  Fix any other finding by hand, because some of rumdl's fixes change meaning: a line that starts with `#52` becomes a heading.
+- A change to saving, joining or the search for secrets is risky. When it is reviewed, one reviewer tries the program on a made-up store.
