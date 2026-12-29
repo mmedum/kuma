@@ -91,6 +91,8 @@ const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text -filter -id
 /// The core page of a new store.
 const CORE: &str = "hot.md";
 const CORE_TEXT: &str = "---\ntitle: Core\n---\n";
+/// What stands around the name of the owner in the core.
+const OWNER: (&str, &str) = ("\nThe owner is ", ".\n");
 
 /// The files that `kuma init` writes into a new store, as paths from the store root.
 const STORE_FILES: [(&str, &str); 6] = [
@@ -175,6 +177,13 @@ pub(crate) fn init(
         store,
         settings: settings_file,
     })
+}
+
+/// The name of the owner in the core of a store that `init` just made.
+pub(crate) fn owner(store: &Path) -> Option<String> {
+    let core = fs::read_to_string(store.join(CORE)).ok()?;
+    let name = core.strip_prefix(CORE_TEXT)?.strip_prefix(OWNER.0)?;
+    name.strip_suffix(OWNER.1).map(str::to_owned)
 }
 
 /// The settings file, when kuma would not find `store` without a new line in it.
@@ -277,7 +286,7 @@ fn fill_store(store: &Path, owner: Option<&str>) -> Result<(), Error> {
     }
     if let Some(owner) = owner {
         let file = store.join(CORE);
-        let text = format!("{CORE_TEXT}\nThe owner is {owner}.\n");
+        let text = [CORE_TEXT, OWNER.0, owner, OWNER.1].concat();
         fs::write(&file, text).map_err(|error| Error::Io(file, error))?;
     }
     let kinds_folder = store.join(kinds::FOLDER);

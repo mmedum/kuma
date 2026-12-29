@@ -15,12 +15,12 @@ pub(crate) fn init(
     name: Option<&str>,
 ) -> ExitCode {
     let result = create::init(path, name, flag, env);
-    let is_unnamed = result.is_ok() && name.is_none();
+    // A run that finishes a stopped one keeps the name of the first, so the store tells the name.
+    let named = result.as_ref().ok().map(|made| create::owner(&made.store));
     let code = report("kuma init", env, result, "Created the Kuma store at");
-    if is_unnamed {
-        println!(
-            "Claude calls you \"the owner\" on its pages. Tell Claude your name to change that."
-        );
+    if let Some(named) = named {
+        let named = named.as_deref().unwrap_or("the owner");
+        println!("Claude calls you \"{named}\" on its pages. Tell Claude to change that.");
     }
     code
 }
