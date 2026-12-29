@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use crate::check;
 use crate::check::answers::{self, Notes};
 use crate::check::change::{Checked, DEAD_LINK, check_change, edits, look_again, rumdl_failed};
+use crate::check::compare;
 use crate::check::health;
 use crate::check::rumdl::{is_own_file, linted, rumdl};
 use crate::commands::output::{fail, name_undone, print_checked, print_pull, sync_code, sync_note};
@@ -106,7 +107,7 @@ fn save(
     let mut checked = check_change(&new, &last, &files, loosen)?;
     let edits = edits(store, &last, &new, &files)?;
     checked.answers =
-        answers::disagreements(notes, &answers::changes(&edits), answers::forgets(&edits));
+        answers::disagreements(notes, &compare::changes(&edits), compare::forgets(&edits));
     if checked.refuses() {
         return refused(store, &new, checked);
     }

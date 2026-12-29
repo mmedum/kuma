@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use crate::check::answers::Version;
+use crate::check::compare::Version;
 use crate::check::health;
 use crate::check::never;
 use crate::commands::items;

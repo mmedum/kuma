@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::check::answers::Version;
+use crate::check::compare::Version;
 use crate::page::files;
 use crate::page::front_matter::{self, FrontMatter, GENERATED, VERIFIED};
 use crate::page::kind::Status;
