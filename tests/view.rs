@@ -127,7 +127,7 @@ impl Place {
 
     /// What the browser holds in the main part of `page` after its script ran at this address.
     fn shown(&self, page: &Path, address: &str) -> String {
-        let browser = ["chromium", "google-chrome", "google-chrome-stable"]
+        let browser = ["google-chrome", "chromium"]
             .into_iter()
             .find(|name| self.command("which", &[name]).status.success())
             .expect("this test needs Chromium or Chrome");
@@ -149,8 +149,12 @@ impl Place {
         );
         let dom = String::from_utf8(output.stdout).unwrap();
         assert!(!dom.contains("data-ran="), "a script of the store ran");
-        let (_, main) = dom.split_once("<main id=\"main\">").unwrap();
-        main.split_once("</main>").unwrap().0.to_owned()
+        let main = dom.split_once("<main id=\"main\">");
+        let main = main.and_then(|(_, rest)| rest.split_once("</main>"));
+        let said = String::from_utf8_lossy(&output.stderr);
+        main.unwrap_or_else(|| panic!("{browser} shows no page: {said}{dom}"))
+            .0
+            .to_owned()
     }
 }
 
