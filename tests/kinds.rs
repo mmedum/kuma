@@ -473,7 +473,7 @@ fn new_writes_relations_as_links_with_the_title_of_each_target() {
 
 #[test]
 fn new_fills_a_section_of_relations_with_any_name() {
-    let names = ["Fondé sur", "出典", "Основа", "Based-on", "Seen at (place)"];
+    let names = ["Établi à", "出典", "Основа", "Based-on", "Seen at (place)"];
     let store = Store::new();
     let owner = ["--description", "S.", "--origin", "owner"];
     store.new_item(&[&["project", "--title", "Shed"][..], &owner].concat());
@@ -489,7 +489,7 @@ fn new_fills_a_section_of_relations_with_any_name() {
     ] {
         fs::write(store.root().join(file), store.read(file) + &more).unwrap();
     }
-    let keys = ["fondé_sur", "出典", "основа", "based-on", "seen_at_(place)"];
+    let keys = ["établi_à", "出典", "основа", "based-on", "seen_at_(place)"];
     let fields = keys.map(|key| format!("{key}=projects/shed.md"));
     let fields: Vec<&str> = fields
         .iter()
