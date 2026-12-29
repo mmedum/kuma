@@ -77,6 +77,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-65 | [A store is a bundle of the Open Knowledge Format](#d-65-a-store-is-a-bundle-of-the-open-knowledge-format) | accepted |
 | D-66 | [Every relation is a link in the text](#d-66-every-relation-is-a-link-in-the-text) | accepted |
 | D-67 | [A store uses the whole Open Knowledge Format](#d-67-a-store-uses-the-whole-open-knowledge-format) | accepted |
+| D-68 | [Pages call the owner by name](#d-68-pages-call-the-owner-by-name) | accepted |
 
 ## Entries
 
@@ -1113,3 +1114,22 @@ Rejected:
 - Footnotes for the source of a claim: the dated line names it at its end, and two places can disagree.
 
 Cost: the names of fields are longer, and every save of a changed item changes a line more. A time by hand is overwritten. Two saves of one page on two machines always differ in `generated`, so a join has to take the later one.
+
+### D-68: Pages call the owner by name
+
+Status: accepted
+
+The owner reads the pages too, and "the owner walks the dog" sounds as if it is about somebody else.
+So Claude writes the first name that the core page `hot.md` gives, as in "Sam walks the dog".
+Without a name there, it writes "the owner".
+`kuma init --name Sam` puts the name there, and an owner who leaves it out can tell Claude a name later.
+The source of a dated line stays `owner`, because `kuma` reads that word to tell who stated the line.
+
+Rejected:
+
+- "You": Claude reads the pages too, and can take the word for itself.
+- "I": Claude writes on the same pages, so the word does not say whose it is.
+- A question by Claude at the first save: an owner who wants to give no name gets it again in later sessions.
+- "The owner" on the pages, with the name put in when a person looks at them: changing words needs the grammar of each language.
+
+Cost: a new name in the core changes no page that holds the old one. Claude can write "the owner" once more, and nothing checks it. A person with the same first name needs a family name on the pages.

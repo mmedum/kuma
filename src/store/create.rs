@@ -88,24 +88,37 @@ allowed = []
 /// change bytes, when a setting for every repository gives them to a type of file.
 const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text -filter -ident -working-tree-encoding\nsources/*.md text eol=lf\n";
 
+/// The core page of a new store.
+const CORE: &str = "hot.md";
+const CORE_TEXT: &str = "---\ntitle: Core\n---\n";
+/// What stands around the name of the owner in the core.
+const OWNER: (&str, &str) = ("\nThe owner is ", ".\n");
+
 /// The files that `kuma init` writes into a new store, as paths from the store root.
 const STORE_FILES: [(&str, &str); 6] = [
     (STORE_FILE, STORE_FILE_TEXT),
     (".rumdl.toml", STORE_RUMDL),
     (".gitattributes", STORE_ATTRIBUTES),
     (FRONT_PAGE, FRONT_PAGE_TEXT),
-    ("hot.md", "---\ntitle: Core\n---\n"),
+    (CORE, CORE_TEXT),
     ("erased.md", "---\ntitle: Erased\n---\n"),
 ];
 
 /// Creates a store: a new git repository with a `.kuma.toml`, the markdown settings, the core
 /// and the list of erased topics.
 ///
+/// The core names the owner when `name` is given.
+///
 /// The store is `path`, else the store that kuma would use. Only a `path` is written into the
 /// settings file, when kuma would not find it otherwise, because `--store` and `KUMA_STORE`
 /// choose a store for one run. Everything that can fail before the store exists is checked
 /// first; when a later step fails, `init` removes what it created.
-pub(crate) fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Result<Outcome, Error> {
+pub(crate) fn init(
+    path: Option<&Path>,
+    name: Option<&str>,
+    flag: Option<&Path>,
+    env: &Env,
+) -> Result<Outcome, Error> {
     let store = match (path, flag) {
         (Some(_), Some(_)) => return Err(Error::TwoFolders),
         (Some(path), None) => env.absolute(path),
@@ -134,9 +147,9 @@ pub(crate) fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Resul
     git(&store, &["--version".as_ref()])?;
     let created = prepare_folder(&store)?;
     let made = if created.is_some() {
-        create_aside(&store)
+        create_aside(&store, name)
     } else {
-        fill_store(&store).and_then(|()| setup::prepare(&store).map_err(failed))
+        fill_store(&store, name).and_then(|()| setup::prepare(&store).map_err(failed))
     };
     let is_made = made.is_ok();
     if is_made {
@@ -166,6 +179,13 @@ pub(crate) fn init(path: Option<&Path>, flag: Option<&Path>, env: &Env) -> Resul
     })
 }
 
+/// The name of the owner in the core of a store that `init` just made.
+pub(crate) fn owner(store: &Path) -> Option<String> {
+    let core = fs::read_to_string(store.join(CORE)).ok()?;
+    let name = core.strip_prefix(CORE_TEXT)?.strip_prefix(OWNER.0)?;
+    name.strip_suffix(OWNER.1).map(str::to_owned)
+}
+
 /// The settings file, when kuma would not find `store` without a new line in it.
 fn settings_to_change(store: &Path, env: &Env) -> Result<Option<PathBuf>, Error> {
     let file = env.settings_file()?;
@@ -185,7 +205,7 @@ fn settings_to_change(store: &Path, env: &Env) -> Result<Option<PathBuf>, Error>
 
 /// Builds the store in a folder beside its place and moves it there when it is complete, so that a
 /// `kuma init` that is killed leaves no half store.
-fn create_aside(store: &Path) -> Result<(), Error> {
+fn create_aside(store: &Path, owner: Option<&str>) -> Result<(), Error> {
     let around = store.parent().unwrap_or(store);
     let io_error = |error| Error::Io(store.to_path_buf(), error);
     let aside = tempfile::Builder::new()
@@ -196,7 +216,7 @@ fn create_aside(store: &Path) -> Result<(), Error> {
     let build = aside.path().join("store");
     fs::create_dir(&build).map_err(io_error)?;
     let named = |message: String| Error::Git(store.to_path_buf(), message);
-    fill_store(&build).map_err(|error| match error {
+    fill_store(&build, owner).map_err(|error| match error {
         Error::Git(_, message) => named(message),
         error => error,
     })?;
@@ -250,7 +270,7 @@ fn prepare_folder(store: &Path) -> Result<Option<PathBuf>, Error> {
 
 /// Runs git init and writes the files of a new store. `.kuma.toml` comes last and only when it
 /// does not exist, so a folder is a store only once everything else is in place.
-fn fill_store(store: &Path) -> Result<(), Error> {
+fn fill_store(store: &Path, owner: Option<&str>) -> Result<(), Error> {
     git(
         store,
         &[
@@ -262,6 +282,11 @@ fn fill_store(store: &Path) -> Result<(), Error> {
     )?;
     for (name, text) in STORE_FILES.iter().filter(|(name, _)| *name != STORE_FILE) {
         let file = store.join(name);
+        fs::write(&file, text).map_err(|error| Error::Io(file, error))?;
+    }
+    if let Some(owner) = owner {
+        let file = store.join(CORE);
+        let text = [CORE_TEXT, OWNER.0, owner, OWNER.1].concat();
         fs::write(&file, text).map_err(|error| Error::Io(file, error))?;
     }
     let kinds_folder = store.join(kinds::FOLDER);

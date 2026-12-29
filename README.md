@@ -51,10 +51,10 @@ You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tel
 
 2. Install [betterleaks 2.0.3](https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3), which finds keys and tokens before they are saved. Kuma accepts only this version. [The command for your system](docs/setup.md#install-betterleaks).
 
-3. Create your store in `~/.local/share/kuma`, and check it. The check ends with "0 errors", and the last command prints a version:
+3. Create your store in `~/.local/share/kuma`, and check it. Write your own first name for `Sam`, because Claude calls you by it on the pages. Without `--name`, Claude writes "the owner". To change it later, tell Claude. The check ends with "0 errors", and the last command prints a version:
 
    ```sh
-   kuma init
+   kuma init --name Sam
    kuma check
    rumdl --version
    ```

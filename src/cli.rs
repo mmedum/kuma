@@ -11,7 +11,7 @@ use crate::release;
 #[derive(Parser)]
 #[command(version = release::VERSION, about, after_help = "\
 Examples:
-  kuma init
+  kuma init --name Sam
   kuma new person --title \"Jane Doe\" --description \"The carpenter.\" --origin owner
   kuma save people/jane-doe.md
   kuma list
@@ -49,10 +49,13 @@ pub(crate) enum Command {
     /// When neither the settings file nor the default leads to the folder given as PATH, its path is written into the settings file. A folder chosen with `--store` or `KUMA_STORE` is not written there.
     ///
     /// For a backup, or to use the store on another machine too, add an empty private repository as the remote with `git remote add origin <address>` in the store, and push once with `git push --set-upstream origin HEAD`. From then on, each save pushes.
-    #[command(after_help = "Examples:\n  kuma init\n  kuma init ~/brain")]
+    #[command(after_help = "Examples:\n  kuma init --name Sam\n  kuma init --name Sam ~/brain")]
     Init {
         /// The folder of the new store.
         path: Option<PathBuf>,
+        /// What Claude calls you on the pages, such as your first name. It goes into the core page, `hot.md`. Without it, Claude writes "the owner".
+        #[arg(long, value_parser = name)]
+        name: Option<String>,
     },
     /// Use a store that exists, such as a clone of your repository.
     ///
@@ -230,6 +233,18 @@ const GROUPS: [(&str, &[&str]); 4] = [
 
 /// Who types the commands, for the help and for its page.
 const WHO: &str = "You talk to Claude, and Claude runs most of the commands.";
+
+/// The name of the owner, as one line of the core page.
+fn name(text: &str) -> Result<String, &'static str> {
+    let name = text.trim();
+    if name.is_empty() {
+        return Err("leave --name out to give no name");
+    }
+    if name.contains(char::is_control) {
+        return Err("a name stands on one line");
+    }
+    Ok(name.to_owned())
+}
 
 /// The command line, with the commands of the help in their groups.
 fn command_line() -> clap::Command {

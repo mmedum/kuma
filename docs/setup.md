@@ -70,7 +70,7 @@ When two saves contradict each other, Claude asks you.
 
 ## Keep the store in another folder
 
-Run `kuma init ~/brain` in step 3. In the permission block, write `~/brain` for `~/.local/share/kuma`.
+Run `kuma init --name Sam ~/brain` in step 3. In the permission block, write `~/brain` for `~/.local/share/kuma`.
 Change the block in the same way when you give `kuma use` another folder.
 
 ## Install without Rust

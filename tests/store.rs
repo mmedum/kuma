@@ -92,7 +92,10 @@ fn init_creates_a_checked_git_store_at_the_default_place() {
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(
         stdout,
-        format!("Created the Kuma store at {}\n", store.display())
+        format!(
+            "Created the Kuma store at {}\nClaude calls you \"the owner\" on its pages. Tell Claude to change that.\n",
+            store.display()
+        )
     );
     assert_eq!(
         text(&store.join(".kuma.toml")),
@@ -108,6 +111,60 @@ fn init_creates_a_checked_git_store_at_the_default_place() {
     assert_eq!((code, stdout.as_str()), (Some(0), ""), "stderr: {stderr}");
     let (code, stdout, _) = home.kuma(&["path"]);
     assert_eq!((code, stdout), (Some(0), format!("{}\n", store.display())));
+}
+
+#[test]
+fn init_writes_the_name_of_the_owner_into_the_core() {
+    let home = Home::new();
+    let store = home.default_store();
+    for name in ["", "  ", "Sam\nReed"] {
+        let (code, _, stderr) = home.kuma(&["init", "--name", name]);
+        assert_eq!(code, Some(2), "{name:?}: {stderr}");
+        assert!(!store.exists(), "{name:?}");
+    }
+    // A missing folder and an empty one are filled in two ways.
+    let empty = home.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    for store in [store, empty] {
+        let folder = store.to_str().unwrap();
+        let (code, stdout, stderr) = home.kuma(&["init", "--name", " Zoë ", folder]);
+        assert_eq!(code, Some(0), "{folder}: {stderr}");
+        assert!(stdout.contains("Claude calls you \"Zoë\" "), "{stdout}");
+        assert_eq!(
+            text(&store.join("hot.md")),
+            "---\ntitle: Core\n---\n\nThe owner is Zoë.\n",
+            "{folder}"
+        );
+        let (code, stdout, stderr) = home.kuma(&["check"]);
+        assert_eq!((code, stdout.as_str()), (Some(0), ""), "stderr: {stderr}");
+        let (_, stdout, _) = home.kuma(&["start", "core"]);
+        assert!(
+            stdout.ends_with("\n## Core\n\nThe owner is Zoë.\n"),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn init_that_finishes_a_stopped_one_prints_the_name_in_the_store() {
+    for (first, then, printed) in [
+        (&["init"][..], &["init", "--name", "Sam"][..], "the owner"),
+        (&["init", "--name", "Sam"], &["init"], "Sam"),
+        (
+            &["init", "--name", "Sma"],
+            &["init", "--name", "Sam"],
+            "Sma",
+        ),
+    ] {
+        let home = Home::new();
+        let path = path_that_kills(&home, "commit-tree");
+        let (code, _, _) = home.kuma_with(home.path(), &[("PATH", &path)], first);
+        assert_eq!(code, None, "{first:?}");
+        let (code, stdout, stderr) = home.kuma(then);
+        assert_eq!(code, Some(0), "{then:?}: {stderr}");
+        let line = format!("Claude calls you \"{printed}\" ");
+        assert!(stdout.contains(&line), "{first:?}, {then:?}: {stdout}");
+    }
 }
 
 #[test]
