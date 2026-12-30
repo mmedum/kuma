@@ -32,6 +32,7 @@ Read the file before you start on its task. All of them are in `references/` bes
 
 - Name the items that you used, and say which part is your general knowledge. When Kuma holds nothing about a name, say that and do not guess.
 - Only an item with `status: stable` is a fact. A `draft` item, or a line that ends in `| proposed`, is a guess that the owner has not confirmed. A line that ends in `| claimed`, and the linked text of a topic page, is what its source says. Say so when you use one.
+- To show the store to the owner, run `kuma view`.
 - The code, the mail and the calendar win over the store. When they differ, tell the owner and propose the correction.
 
 ## Decide what to save
@@ -39,7 +40,7 @@ Read the file before you start on its task. All of them are in `references/` bes
 Save everything that the owner hands over or asks you to keep, whatever it is about.
 Save anything else unasked when all three answers are yes:
 
-1. Would a later session act or answer differently because of it? Small things count, such as where something is kept or which size fits.
+1. Would a later session act or answer differently because of it? Small things count, such as which size fits.
 2. Would a later session fail to find it in a live source, such as the code or the mail?
 3. Will it still be true in a few weeks? An open commitment counts as yes.
 
@@ -47,7 +48,7 @@ The order of a project's steps is part of its state: what comes next, what waits
 
 Save when it comes up, because a session can end at any time. Tell the owner what you saved in one line, or in a few when other pages changed, before any question.
 
-Save an answer of yours too, without asking, when it brings together two or more items, says something that no page says, and the owner could ask for it again. It goes on the topic page of its subject.
+Save an answer of yours too, unasked, when it brings together two or more items, says something that no page says, and the owner could ask for it again. It goes on the topic page of its subject.
 
 ## Say who stated it
 
@@ -66,7 +67,7 @@ When the owner already said yes to such a text, leave the mark out and save with
 A later session has only the page, not this conversation.
 
 - Keep the reason, the numbers, names, dates and places, the conditions, and the options that the owner rejected with the reason for each. Quote the owner where the wording matters.
-- Call the owner by the first name that the core gives, as in "Sam walks", because the owner reads the pages too. Without one, write "the owner". The source stays `owner`.
+- Call the owner by the first name in the core, as in "Sam walks", or else "the owner". Never write "he" or "she" for the owner. The source stays `owner`.
 - Write "the offer from Ann Lee is $4,200 and holds until January 10", not "there is an offer".
 - One message can hold a decision, a person and a commitment: save each in its place and link them.
 - When an important detail is missing, such as why, save what you have and ask one short question.

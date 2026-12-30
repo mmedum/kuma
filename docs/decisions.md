@@ -78,6 +78,8 @@ A new entry also names the options that it rejects, and its cost.
 | D-66 | [Every relation is a link in the text](#d-66-every-relation-is-a-link-in-the-text) | accepted |
 | D-67 | [A store uses the whole Open Knowledge Format](#d-67-a-store-uses-the-whole-open-knowledge-format) | accepted |
 | D-68 | [Pages call the owner by name](#d-68-pages-call-the-owner-by-name) | accepted |
+| D-69 | [Rust calculates the browser view, and a small script draws it](#d-69-rust-calculates-the-browser-view-and-a-small-script-draws-it) | accepted |
+| D-70 | [No page writes he or she for the owner](#d-70-no-page-writes-he-or-she-for-the-owner) | accepted |
 
 ## Entries
 
@@ -937,6 +939,8 @@ Cost: a number that Claude copies wrong is found only by Claude or the owner. `k
 
 Status: accepted
 
+D-69 adds the folder `view` between `sync` and `check`.
+
 Kuma worked, but 17 of its 30 parts depended on each other, directly or through another part.
 Nobody could read, test or change one of them alone, and `src/main.rs` held the work of every command.
 So the code stands in five folders: `commands`, `sync`, `check`, `store` and `page`. Each uses only the ones after it in this list.
@@ -1133,3 +1137,37 @@ Rejected:
 - "The owner" on the pages, with the name put in when a person looks at them: changing words needs the grammar of each language.
 
 Cost: a new name in the core changes no page that holds the old one. Claude can write "the owner" once more, and nothing checks it. A person with the same first name needs a family name on the pages.
+
+### D-69: Rust calculates the browser view, and a small script draws it
+
+Status: accepted
+
+D-33 says that the view is a static copy, and not how it is made.
+The page holds texts from outside, and it must open for many years without care.
+So `kuma view` finds the items, the links, the reasons and what waits, and writes them into one file.
+A script without any library finds, filters and draws. A content security policy names the hashes of that script and of the style, so nothing else runs and nothing loads.
+The code stands in a sixth folder, `view`, between `sync` and `check`: it needs what waits from `check`, and only `commands` needs it.
+The file goes into the temporary folder, because the store changes and a copy is soon old. The next one takes its place, and a save that forgets something deletes it.
+
+Rejected:
+
+- A library for the page: it needs updates, and its size and its rights in the page are far beyond what a list and cards need.
+- WebAssembly: Rust calculates before the page opens, so nothing is left for it to do there.
+- A button that writes into the store: the page would need a server, and the owner answers in the conversation.
+- A choice of colors in the page: it follows the system.
+
+Cost: the page is as old as the last run. It holds the whole store, so its size grows with it. The tests of the page need Chromium or Chrome.
+
+### D-70: No page writes he or she for the owner
+
+Status: accepted
+
+D-68 gives the owner a name on the pages, and Claude still guessed "he" or "she" from it.
+A name does not say which word fits.
+So Claude repeats the name or writes "the owner", and never "he" or "she". For other people both words stay fine when they are known.
+
+Rejected:
+
+- A field for the right word: a store would ask everyone a personal question for a small gain.
+
+Cost: some sentences repeat the name, and nothing checks the rule.

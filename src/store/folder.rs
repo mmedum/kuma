@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
+use crate::store::copy;
 use crate::store::files::walk;
 use crate::store::git::{
     self, Error, branch, changed, commit_id, feed, git, git_bytes, git_command, git_dir, git_ok,
@@ -205,7 +206,8 @@ pub(crate) fn move_to(
     target: &str,
 ) -> Result<(), Stop> {
     let git_dir = &begun.git_dir;
-    refuse_clashes(store, &changed(store, this, target)?)?;
+    let incoming = changed(store, this, target)?;
+    refuse_clashes(store, &incoming)?;
     if branch(store)? != on || commit_id(store, "HEAD")? != this {
         return Err(Stop(
             "another git command changed the branch meanwhile".to_owned(),
@@ -240,6 +242,10 @@ pub(crate) fn move_to(
         .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
     if commit_id(store, "HEAD")? == target {
         fs::remove_file(&note).map_err(|error| Error::Io(note, error))?;
+        if incoming.contains(Path::new("erased.md")) {
+            // The move is done, and the next page of `kuma view` tries again.
+            let _ = copy::delete(git_dir);
+        }
         return Ok(());
     }
     let mut message = format!("the move failed: {}", one_line(&output.stderr));

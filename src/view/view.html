@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{rule}}">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kuma</title>
+<style>{{style}}</style>
+</head>
+<body>
+<header>
+<a class="brand" href="#/">Kuma</a>
+<label class="search"><span class="hidden">Find words in the store</span>
+<input id="words" type="search" placeholder="Find words in the store…" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
+</header>
+<p id="problem" class="notice" hidden></p>
+<main id="main"></main>
+<p id="said" class="hidden" role="status"></p>
+<noscript><p class="notice">This page needs JavaScript. Everything in it stays on this computer.</p></noscript>
+<script type="application/json" id="data">{{data}}</script>
+<div id="bodies" hidden>{{bodies}}</div>
+<script>{{script}}</script>
+</body>
+</html>

@@ -19,6 +19,7 @@ use crate::page::finding::{Finding, Rule};
 use crate::page::kinds::{self, Kinds};
 use crate::page::parts;
 use crate::store::commit::{make_commit, move_with_index, tidy};
+use crate::store::copy;
 use crate::store::files::Files;
 use crate::store::folder::{self, Begun, begin};
 use crate::store::git::{Error, args, files_at, git_ok, ignored, text, unsaved};
@@ -121,6 +122,13 @@ fn save(
     let staged: &[PathBuf] = if restage || changed { &named } else { &[] };
     move_with_index(store, &begun, &snapshot, staged, (&commit, &head), &message)?;
     tidy(store)?;
+    if files.iter().any(|file| file == Path::new("erased.md"))
+        && let Err(error) = copy::delete(&begun.git_dir)
+    {
+        checked.look_again.push(format!(
+            "the page of `kuma view` can still hold what was forgotten; delete it: {error}"
+        ));
+    }
     let commit = git_ok(store, ["rev-parse", "--short", "HEAD"])?
         .trim()
         .to_owned();

@@ -22,7 +22,7 @@ hooks:
     @if [ "$(git config --get core.hooksPath)" != ".githooks" ]; then echo "warning: the pre-commit hook is off; run 'just setup'" >&2; fi
 
 # Run every gate, as the code workflow does.
-ci: check okf typos workflows deny
+ci: check browser okf typos workflows deny
 
 # Check the formatting of the Rust code.
 fmt:
@@ -35,6 +35,10 @@ lint:
 # Run the unit, integration and doc tests.
 test:
     cargo test --workspace --all-features --locked
+
+# Read the page of `kuma view` in a browser. Needs Chromium or Chrome.
+browser:
+    cargo test --test view --locked -- --ignored
 
 # Write docs/commands.md from the help of the program.
 commands:

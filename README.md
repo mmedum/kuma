@@ -35,6 +35,7 @@ The shed gets larch boards.
 - Hand Claude a file of up to 50 MiB, and Kuma keeps it unchanged beside Claude's notes. Of a web page, it keeps the text.
 - A fact or a decision that Claude only guesses, or takes from a mail or a web page, waits for your yes. Until then Claude marks it as open.
 - Claude also writes pages about a topic. Their text links to what it rests on, and counts as a summary, not as a fact.
+- Say "show me what Kuma holds", and Claude opens the whole store in your browser, with a list, a search and the links between the pages.
 - Say "remember this", "forget this" or "wrap up" when you want to be sure.
 
 ## Set up
@@ -85,7 +86,8 @@ You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tel
          "Bash(kuma save *)",
          "Bash(kuma start *)",
          "Bash(kuma sync *)",
-         "Bash(kuma version *)"
+         "Bash(kuma version *)",
+         "Bash(kuma view *)"
        ],
        "ask": ["Bash(kuma *--loosen*)"]
      }

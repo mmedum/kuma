@@ -12,7 +12,7 @@ use crate::page::kind::{CommitmentState, is_date};
 use crate::page::link;
 
 /// The mark of a line that only says what its source says, and waits for no answer.
-const CLAIMED: &str = "claimed";
+pub(crate) const CLAIMED: &str = "claimed";
 
 /// The marks of a line that wait for an answer. An item waits by its `status`, which has names of
 /// its own.
@@ -71,6 +71,12 @@ impl Line {
     /// Whether the line has no mark at all.
     pub(crate) fn is_unmarked(&self) -> bool {
         !self.mark && !self.claimed
+    }
+
+    /// The mark at the end; empty for a line without one.
+    pub(crate) fn marked(&self) -> &str {
+        let mark = self.parts.last().filter(|_| !self.is_unmarked());
+        mark.map_or("", String::as_str)
     }
 
     /// The parts without the mark.

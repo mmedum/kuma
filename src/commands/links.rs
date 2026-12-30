@@ -103,6 +103,7 @@ pub(crate) fn links(store_dir: &Path, path: &Path) -> Result<Option<Links>, Unre
             place,
             path: target,
             text,
+            line: _,
         } in targets(&doc)
         {
             if target == doc.path {

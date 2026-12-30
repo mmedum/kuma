@@ -27,7 +27,8 @@ This repository holds nothing about any user: no names, paths, emails or items.
 ```sh
 just setup             # Turn on the pre-commit hook; once per clone.
 just check             # fmt, clippy, test, doc, rumdl and tombi. Run it once before each push.
-just ci                # Adds okf, typos, actionlint and cargo-deny; CI runs all of it.
+just ci                # Adds browser, okf, typos, actionlint and cargo-deny; CI runs all of it.
+just browser           # Tests of the page of `kuma view`, in Chromium or Chrome.
 just okf               # The official checker of the Open Knowledge Format on a made-up store; run it after a change to the format of a store.
 just commands          # Write docs/commands.md from the help in src/cli.rs, after each change to the help.
 cargo test <name>      # Run the tests whose name contains <name>.
@@ -57,7 +58,7 @@ A release of Rust can bring a lint that fails code which nobody changed: run `ru
 ## The Rust program
 
 - Keep the skill in `plugin/` in step with what the commands do and print.
-- The folders `commands`, `sync`, `check`, `store` and `page` in `src/` each use only the ones after them in this list (D-60), and only `commands` prints, apart from the help. Check both when you add a `use` line.
+- The folders `commands`, `sync`, `view`, `check`, `store` and `page` in `src/` each use only the ones after them in this list (D-60, D-69), and only `commands` prints, apart from the help. Check both when you add a `use` line.
 - Keep an item `pub(crate)` or private, unless `src/main.rs` or a file in `tests/` calls it, because the compiler finds unused code only then.
 - Call the `git` and the `rumdl` command, not a crate. The stability policy of rumdl covers its command and excludes its Rust API.
 - Gate on `rumdl check`, because `rumdl fmt` exits 0 with findings left.

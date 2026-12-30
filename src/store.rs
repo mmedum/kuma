@@ -1,6 +1,7 @@
 //! The folder of the store and its git repository: finds, creates, locks, commits and moves them.
 
 pub(crate) mod commit;
+pub(crate) mod copy;
 pub(crate) mod create;
 pub(crate) mod files;
 pub(crate) mod folder;

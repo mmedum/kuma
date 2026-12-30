@@ -60,10 +60,10 @@ These points give a reason, or lead to the part that describes a command:
 - `kuma use` refuses a folder without a git repository of its own, because the hook would land in the repository around it. It also refuses a folder that `git worktree add` made, because that folder shares its git settings with the store.
 - `kuma list` refuses a kind or a status that does not exist, because an empty list would say that Kuma holds nothing.
 - `kuma new` creates an item also when a page has the same title or alias, because two people can share a name.
-- These commands have a section of their own: [`kuma sync`](sync.md#joining-saves), [`kuma links`](format.md#links), [`kuma new` with a file or a web page](format.md#raw-files), [`kuma health`](#the-health-check) and [`kuma start`](#the-start-of-a-session).
+- These commands have a section of their own: [`kuma sync`](sync.md#joining-saves), [`kuma links`](format.md#links), [`kuma new` with a file or a web page](format.md#raw-files), [`kuma health`](#the-health-check), [`kuma start`](#the-start-of-a-session) and [`kuma view`](#the-view).
 
 `kuma --help` shows the commands in groups.
-The first group is for a person who sets Kuma up or looks into it: `init`, `use`, `path` and `version`.
+The first group is for a person who looks at the store or sets Kuma up: `view`, `init`, `use`, `path` and `version`.
 Claude runs the others (D-21).
 D-55 says why the commands are flat and what an option is called.
 
@@ -76,11 +76,12 @@ Kuma is one Rust package.
 |---|---|
 | `src/commands/` | Holds one file per command, and is the only part that prints, apart from the help; `init`, `use` and `path` share `init.rs` |
 | `src/sync/` | Fetches the saves of other machines, joins them and pushes |
+| `src/view/` | Makes the page of the whole store for the browser |
 | `src/check/` | Says whether the files are valid, whether a change needs the owner's yes, and what is worth a look |
 | `src/store/` | Finds the store, runs git, locks, commits, and moves the folder to other commits |
 | `src/page/` | Reads a file of the store: its place, fields, text, dated lines and kind. It also holds the default kinds, and reads the text of a web page |
 
-Each folder uses only the ones below it in this table (D-60).
+Each folder uses only the ones below it in this table (D-60, D-69).
 `src/release.rs` looks for a newer release with the help of `store`, and `src/text.rs` holds small helpers for text.
 
 | Job | Files |
@@ -95,6 +96,7 @@ Each folder uses only the ones below it in this table (D-60).
 | Print the lines of items | `commands/items.rs`, which `list`, `links`, `start` and `new` share |
 | Print what several commands say | `commands/output.rs` |
 | Start a session | `commands/start.rs` writes the text, and `sync/refresh.rs` looks for new saves before it |
+| Show the store in the browser | `commands/view.rs` writes and opens the page; `view.rs` gathers the items, the links and what waits, `view/html.rs` turns the text of an item into safe HTML, `view/reasons.rs` finds the reason for each link, `view/answer.rs` writes the sentence that says yes, and `view/page.rs` puts the file together; `view/view.html`, `view/view.css` and `view/view.js` are the page itself; `check/waiting.rs` says what waits on an item, also for `kuma start`; `store/copy.rs` writes the file and deletes the one before |
 | Work with git and the folder | `store/git.rs` runs git and reads commits, `store/lock.rs` holds the locks, `store/snapshot.rs` holds the named files of a save as git stores them, `store/commit.rs` makes a commit, and `store/folder.rs` moves the folder to other commits and undoes a move that stopped |
 | Run other programs | `check/rumdl.rs` and `check/betterleaks.rs`; `store/unattended.rs` runs a command with a time limit |
 
@@ -146,6 +148,19 @@ The command and the check follow these rules:
 - Claude then reads the items that changed and the ones that they link to or that link to them. It corrects links and linked text by itself, and asks the owner about every fact.
 - `kuma save --health-done <commit>` records the finished check, also when nothing changed. It names the commit that `kuma health` read and printed, because another session or machine can save something while Claude reads. The next check starts from the commits that this one did not read, so it also names the pages that Claude corrected in this one.
 - `kuma start core` says that a check is due after 10 new items, or after 30 days in which an item changed, and not in the 7 days after a check. These numbers have no measured values behind them.
+
+## The view
+
+`kuma view` writes the whole store as one HTML file into the temporary folder and opens it (D-33, D-69).
+The file is a copy to look at. Nobody can change the store through it.
+
+- The page shows the last commit, after the look for saves of other machines that `kuma start` makes too. When newer saves can be missing, the page says why. The news still wait for the next `kuma start`.
+- Rust calculates everything, and one small script draws it. The page needs no server, no library and no network.
+- A list shows every item, with a search and filters. The search finds typed words only, in the title and the aliases first, then in the description and the tags, then in the text. Case and accents do not count, and the raw files of sources are not searched.
+- The page of an item stands between cards of the items that it links to and those that link to it, grouped by kind, each with [the reason for the link](format.md#links).
+- What waits for the owner's yes has one row for each note, so the number is the one of `kuma start`. On the page of the item, a button beside a line in a list of dated lines copies a sentence with the answer for Claude. The sentence leaves out hidden characters of the note and cuts it after 300. Claude reads the page again and saves the answer, because the file can be older than the store.
+- An item with `x-kuma-origin: external` that is not `stable`, and a `rejected` one, are left out of the list until a filter, or the list of what stands beside an item, asks for them. Of such an item from outside, the list and the cards show only the title, and its page has no button for a yes.
+- The next `kuma view` deletes the file before it. So does a save or a pull that adds to `erased.md`, because the file still holds the forgotten text.
 
 ## The plugin
 

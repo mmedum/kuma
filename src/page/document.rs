@@ -252,6 +252,8 @@ pub(crate) struct Pointer {
     /// The list item or the line around a link as a reader sees it, which says what the relation
     /// is; empty for a field.
     pub(crate) text: String,
+    /// The line of the link or of the field, counted from 1 in the whole file.
+    pub(crate) line: usize,
 }
 
 /// The list item that starts or goes on at this line, or else the line, as a reader sees it.
@@ -265,9 +267,7 @@ fn text_around(doc: &Document, body: &Body, line: usize) -> String {
         let line = doc.text.lines().nth(line - 1).unwrap_or("");
         line.trim_start_matches('#')
     };
-    let text = blocks::visible(&blocks::without_comments(text));
-    // `visible` reads the text as a part of a dated line, with a `|` before it.
-    let text = text.strip_prefix('|').unwrap_or(&text);
+    let text = blocks::seen(&blocks::without_comments(text));
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -288,6 +288,7 @@ pub(crate) fn targets(doc: &Document) -> Vec<Pointer> {
                 place: field.key.clone(),
                 path,
                 text: String::new(),
+                line: field.line,
             }));
         }
     }
@@ -309,6 +310,7 @@ pub(crate) fn targets(doc: &Document) -> Vec<Pointer> {
                     place,
                     path: target,
                     text: text_around(doc, body, link.line),
+                    line: link.line,
                 });
             }
         }
@@ -319,6 +321,7 @@ pub(crate) fn targets(doc: &Document) -> Vec<Pointer> {
                     place: "source".to_owned(),
                     path,
                     text: text_around(doc, body, line),
+                    line,
                 }),
         );
     }
