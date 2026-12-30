@@ -10,6 +10,7 @@ use crate::page::kind::is_date;
 use crate::page::line::Line;
 use crate::page::link;
 use crate::page::relation;
+use crate::text;
 
 /// The most characters of a reason, so that a card beside a page stays small.
 const LIMIT: usize = 160;
@@ -51,7 +52,7 @@ fn reason(document: &Document, pointer: &Pointer) -> Reason {
     // A field has its own line above the body, so no list item holds it.
     let Some(item) = item else {
         return Reason {
-            text: short(&pointer.text),
+            text: text::cut(&pointer.text, LIMIT),
             mark: String::new(),
             place,
         };
@@ -59,7 +60,7 @@ fn reason(document: &Document, pointer: &Pointer) -> Reason {
     let line = Line::read(folder, &item.section, &item.text).filter(|line| is_date(line.date()));
     if let Some(line) = line {
         return Reason {
-            text: short(&blocks::seen(&line.about().join(" | "))),
+            text: text::cut(&blocks::seen(&line.about().join(" | ")), LIMIT),
             mark: line.marked().to_owned(),
             place: item.section.clone(),
         };
@@ -68,22 +69,12 @@ fn reason(document: &Document, pointer: &Pointer) -> Reason {
     let text = relation.filter(|relation| relation.target == pointer.path);
     Reason {
         text: text.map_or_else(
-            || short(&pointer.text),
-            |relation| short(&blocks::seen(&relation.reason)),
+            || text::cut(&pointer.text, LIMIT),
+            |relation| text::cut(&blocks::seen(&relation.reason), LIMIT),
         ),
         mark: String::new(),
         place,
     }
-}
-
-/// The text, cut at a word once it passes [`LIMIT`].
-fn short(text: &str) -> String {
-    if text.chars().count() <= LIMIT {
-        return text.to_owned();
-    }
-    let start: String = text.chars().take(LIMIT).collect();
-    let end = start.rfind(' ').unwrap_or(start.len());
-    format!("{}…", start[..end].trim_end())
 }
 
 #[cfg(test)]

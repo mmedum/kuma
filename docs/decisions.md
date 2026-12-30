@@ -80,6 +80,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-68 | [Pages call the owner by name](#d-68-pages-call-the-owner-by-name) | accepted |
 | D-69 | [Rust calculates the browser view, and a small script draws it](#d-69-rust-calculates-the-browser-view-and-a-small-script-draws-it) | accepted |
 | D-70 | [No page writes he or she for the owner](#d-70-no-page-writes-he-or-she-for-the-owner) | accepted |
+| D-71 | [Kuma finds the clusters of the map with its own Leiden](#d-71-kuma-finds-the-clusters-of-the-map-with-its-own-leiden) | accepted |
 
 ## Entries
 
@@ -1154,7 +1155,7 @@ Rejected:
 - A library for the page: it needs updates, and its size and its rights in the page are far beyond what a list and cards need.
 - WebAssembly: Rust calculates before the page opens, so nothing is left for it to do there.
 - A button that writes into the store: the page would need a server, and the owner answers in the conversation.
-- A choice of colors in the page: it follows the system.
+- Light colors, or a choice of colors: the map is made of lights on a dark sky, and a second set would need its own care.
 
 Cost: the page is as old as the last run. It holds the whole store, so its size grows with it. The tests of the page need Chromium or Chrome.
 
@@ -1171,3 +1172,24 @@ Rejected:
 - A field for the right word: a store would ask everyone a personal question for a small gain.
 
 Cost: some sentences repeat the name, and nothing checks the rule.
+
+### D-71: Kuma finds the clusters of the map with its own Leiden
+
+Status: accepted
+
+The map of the view needs groups, and the groups of a store change with every save.
+A person or Claude who keeps a list of groups forgets it, so `kuma view` finds them from the links at each run and saves none.
+It uses the method Leiden (Traag, Waltman and van Eck, 2019), written after the code of its inventors, because each of its groups hangs together.
+Two things are simpler than in that code: a split always takes the best gain instead of a random one, and an item without a gain stays alone.
+It starts 20 times from fixed numbers, with at most 10 rounds each, and keeps the best result. It counts in whole numbers, so the same store gives the same groups on every machine.
+A group has at least three items. Its name is the title of an item that at least half of the others link with, a topic page first and then a project, or else the two titles with the most links.
+Links of the core page do not count, because the owner is linked with nearly everything.
+
+Rejected:
+
+- Groups that the owner or Claude names: somebody has to keep them right.
+- One group for each topic page: many items have no topic, and others have three.
+- The crates that hold Leiden: few programs use them, and the part that Kuma needs is one file with tests.
+- Louvain, the older method: it can make a group whose parts have no link between them.
+
+Cost: the code of the method is Kuma's own to keep right. A cluster can get another name or place after a save.

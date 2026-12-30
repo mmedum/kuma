@@ -1,4 +1,5 @@
-//! The copy of the store that `kuma view` writes into the temporary folder of the system (D-33).
+//! The copy of the store that `kuma view` writes into the temporary folder of the system (D-33), and
+//! the commit that it showed.
 
 use std::fs;
 use std::io::{ErrorKind, Write as _};
@@ -10,6 +11,8 @@ use crate::store::unattended;
 
 /// The file in the git folder that names the last copy.
 const PLACE: &str = "kuma/view";
+/// The file in the git folder that names the commit of the last view on this machine.
+const SEEN: &str = "kuma/seen";
 /// What the file name of each copy starts and ends with.
 const NAME: (&str, &str) = ("kuma-view-", ".html");
 
@@ -44,4 +47,17 @@ pub(crate) fn delete(git_dir: &Path) -> Result<(), Error> {
         remove(&path)?;
     }
     remove(&place)
+}
+
+/// The commit that the last view showed, if there was one.
+pub(crate) fn seen(git_dir: &Path) -> Option<String> {
+    let commit = fs::read_to_string(git_dir.join(SEEN)).ok()?;
+    let commit = commit.trim();
+    let is_id = !commit.is_empty() && commit.chars().all(|c| c.is_ascii_hexdigit());
+    is_id.then(|| commit.to_owned())
+}
+
+/// Notes the commit that a view shows.
+pub(crate) fn note_seen(git_dir: &Path, commit: &str) -> Result<(), Error> {
+    unattended::write(&git_dir.join(SEEN), commit)
 }

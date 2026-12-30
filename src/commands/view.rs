@@ -39,20 +39,32 @@ pub(crate) fn run(flag: Option<&Path>, env: &Env) -> ExitCode {
 fn write(store: &Path) -> Result<PathBuf, String> {
     let today = today()?;
     let refreshed = refresh::refresh(store, false);
+    // The commit comes first. A save between the two reads is then new again at the next view, and
+    // not missed.
+    let commit = git::last_commit(store).map_err(|error| error.to_string())?;
     let files = git::committed(store).map_err(|error| error.to_string())?;
     let kind_files = files.iter().filter(|(path, _)| files::is_kind_file(path));
     let kinds =
         kinds::load(kind_files.map(|(path, bytes)| (path.as_path(), str::from_utf8(bytes).ok())));
+    let git_dir = git::git_dir(store).map_err(|error| error.to_string())?;
+    // A commit that git no longer has, such as after a new clone, says nothing about what is new.
+    let changed = copy::seen(&git_dir)
+        .zip(commit.as_deref())
+        .and_then(|(seen, commit)| git::changed(store, &seen, commit).ok())
+        .unwrap_or_default();
     let page = view::render(&Input {
         files: &files,
         kinds: &kinds,
         today: Some(&today),
         problem: refreshed.text.as_deref(),
+        changed: &changed,
     })
     .map_err(|error| format!("cannot write the data of the page: {error}"))?;
-    git::git_dir(store)
-        .and_then(|git_dir| copy::write(&git_dir, &page))
-        .map_err(|error| error.to_string())
+    let page = copy::write(&git_dir, &page).map_err(|error| error.to_string())?;
+    if let Some(commit) = commit {
+        copy::note_seen(&git_dir, &commit).map_err(|error| error.to_string())?;
+    }
+    Ok(page)
 }
 
 /// Opens the page with the program that the system uses for it, and says whether one did.

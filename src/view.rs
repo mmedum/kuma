@@ -2,9 +2,13 @@
 //! the owner. It reads the files that it is given, and writes and prints nothing.
 
 mod answer;
+mod clusters;
 mod html;
+mod layout;
+mod map;
 mod page;
 mod reasons;
+mod word;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,6 +28,7 @@ use crate::page::link;
 use crate::store::create;
 use crate::text::shown;
 use crate::view::html::Writer;
+use crate::view::map::Cluster;
 
 /// What the page is made from.
 pub(crate) struct Input<'a> {
@@ -35,10 +40,16 @@ pub(crate) struct Input<'a> {
     pub(crate) today: Option<&'a str>,
     /// Why newer saves can be missing.
     pub(crate) problem: Option<&'a str>,
+    /// The files that changed since the last view; none at the first one.
+    pub(crate) changed: &'a BTreeSet<PathBuf>,
 }
 
 /// One item, as the script of the page reads it.
 #[derive(Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate fact that the script reads by its name"
+)]
 struct Item {
     path: String,
     title: String,
@@ -56,6 +67,15 @@ struct Item {
     outside: bool,
     /// Whether a join left two versions on it.
     unsettled: bool,
+    /// Whether it changed since the last view.
+    fresh: bool,
+    /// What a person is, for a person whose page says it.
+    word: Option<String>,
+    /// Whether the map has a line from the owner to it: the owner works on each project, and the page
+    /// of a person can name the owner.
+    near: bool,
+    /// Where it stands on the map, if it has a star.
+    place: Option<map::Place>,
     /// The answer to copy when the whole item waits for a yes; empty otherwise.
     yes: String,
 }
@@ -84,13 +104,14 @@ struct Link {
 /// Everything that the script of the page reads.
 #[derive(Serialize)]
 struct Data<'a> {
-    owner: &'a str,
     problem: Option<&'a str>,
     /// The names of the kinds, in the order of the store.
     kinds: Vec<&'a str>,
     items: Vec<Item>,
     asks: Vec<Ask>,
     links: Vec<Link>,
+    /// The clusters of the map, the largest first.
+    clusters: Vec<Cluster>,
     /// The files that cannot be read.
     unreadable: Vec<String>,
 }
@@ -127,7 +148,6 @@ pub(crate) fn render(input: &Input) -> Result<String, serde_json::Error> {
         .map(|(at, document)| (document.path.as_path(), at))
         .collect();
     let mut data = Data {
-        owner,
         problem: input.problem,
         kinds: input
             .kinds
@@ -138,6 +158,7 @@ pub(crate) fn render(input: &Input) -> Result<String, serde_json::Error> {
         items: Vec::new(),
         asks: Vec::new(),
         links: Vec::new(),
+        clusters: Vec::new(),
         unreadable,
     };
     let mut bodies = Vec::new();
@@ -147,6 +168,10 @@ pub(crate) fn render(input: &Input) -> Result<String, serde_json::Error> {
         };
         let mut item = item(document, fields, owner);
         item.unsettled = unsettled.contains(&document.path);
+        item.fresh = input.changed.contains(&document.path);
+        let word = word::of(document, owner);
+        item.near = item.kind == map::PROJECT || word.as_ref().is_some_and(|word| word.near);
+        item.word = word.map(|word| word.text);
         let can_propose = waiting::can_propose(fields, document.kind());
         let can_answer = can_propose && !item.outside;
         if can_answer && matches!(fields.status(), Some(Status::Draft | Status::SetAside)) {
@@ -174,6 +199,14 @@ pub(crate) fn render(input: &Input) -> Result<String, serde_json::Error> {
             is_item: &|path| known.contains_key(path),
         };
         bodies.push(writer.body());
+    }
+    data.clusters = map::place(&mut data.items, &data.links, input.kinds);
+    // Only a star has a line to the owner.
+    for item in &mut data.items {
+        if item.place.is_none() {
+            item.word = None;
+            item.near = false;
+        }
     }
     page::whole(&data, &bodies)
 }
@@ -222,6 +255,10 @@ fn item(document: &Document, fields: &FrontMatter, owner: &str) -> Item {
         successor: successor.map_or_default(|path| portable(&path)),
         outside: !is_core && waiting::is_unconfirmed_outside(fields, document.kind()),
         unsettled: false,
+        fresh: false,
+        word: None,
+        near: false,
+        place: None,
         yes: String::new(),
     }
 }
