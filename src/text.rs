@@ -40,6 +40,16 @@ pub(crate) fn is_text(content: &[u8]) -> bool {
     !content.contains(&0) || matches!(content, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..])
 }
 
+/// The text, cut at a word and with "…" once it has more characters than `limit`.
+pub(crate) fn cut(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(limit).collect();
+    let end = start.rfind(' ').unwrap_or(start.len());
+    format!("{}…", start[..end].trim_end())
+}
+
 pub(crate) fn count(number: usize, one: &str, more: &str) -> String {
     format!("{number} {}", if number == 1 { one } else { more })
 }

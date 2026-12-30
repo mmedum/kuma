@@ -13,8 +13,15 @@
 <a class="brand" href="#/">Kuma</a>
 <label class="search"><span class="hidden">Find words in the store</span>
 <input id="words" type="search" placeholder="Find words in the store…" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
+<nav id="menu" aria-label="Menu">
+<a href="#/">Home</a>
+<a href="#/list">List</a>
+<button type="button" id="wander" title="Go to an item that has not changed for a long time">Wander</button>
+<a href="#/history">History</a>
+</nav>
 </header>
-<p id="problem" class="notice" hidden></p>
+<div id="sky" hidden></div>
+<div id="problem" class="notice" role="alert" data-over hidden><p></p><button type="button">Close</button></div>
 <main id="main"></main>
 <p id="said" class="hidden" role="status"></p>
 <noscript><p class="notice">This page needs JavaScript. Everything in it stays on this computer.</p></noscript>

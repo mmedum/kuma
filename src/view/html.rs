@@ -106,8 +106,13 @@ impl Writer<'_> {
             let _ = write!(out, "<b class=\"label\">{}</b> ", escaped(state));
         }
         let text = self.inline(&line.about().join(" | "));
-        let source = self.source(line.source());
-        let _ = write!(out, "<span class=\"text\">{text}</span><small>{source}");
+        let _ = write!(out, "<span class=\"text\">{text}</span>");
+        // Nearly every line is the owner's, so the page says that once at its end.
+        if line.source() == "owner" && mark.is_empty() {
+            out.push_str("</div></li>");
+            return Some(out);
+        }
+        let _ = write!(out, "<small>{}", self.source(line.source()));
         if !meaning.is_empty() {
             let _ = write!(out, " <mark class=\"label\">{meaning}</mark>");
         }
@@ -407,7 +412,7 @@ mod tests {
     fn a_dated_line_shows_its_date_its_state_its_source_and_its_mark() {
         let expected = "<section><h2>Notes</h2>\n<ul class=\"lines\">\
             <li class=\"proposed\"><time>2026-12-20</time><div><b class=\"label\">open</b> <span class=\"text\"># Ask | <em>Ann</em></span><small><span class=\"label\">Claude</span> <mark class=\"label\">waits for your yes</mark> <button type=\"button\" class=\"label\" value=\"My answer is yes to the note of 2026-12-20 in “people/sam.md”: “# Ask | Ann”. Read it again first, and save my yes only when it still says the same.\">Copy a yes for Claude</button></small></div></li>\
-            <li class=\"\"><time>2026-12-19</time><div><span class=\"text\">Paid</span><small><span class=\"label\">Kim &amp; Co</span></small></div></li>\
+            <li class=\"\"><time>2026-12-19</time><div><span class=\"text\">Paid</span></div></li>\
             </ul></section>";
         let text = "## Empty\n\n## Notes\n\n- 2026-12-20 | open | # Ask | *Ann* | claude | proposed\n- 2026-12-19 | Paid | owner";
         assert_eq!(body(text), expected);

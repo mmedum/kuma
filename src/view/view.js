@@ -1,7 +1,7 @@
 "use strict";
-// Shows the list of the store and the page of one item. `kuma view` calculates everything and writes
-// it into the page; this script only finds, filters and draws. The part after "#" of the address
-// says what shows, so that the Back button works.
+// Shows the list of the store, finds words in it, and leads to the page of an item and to the stars.
+// `kuma view` calculates everything and writes it into the page; the scripts only find, filter and
+// draw. The part after "#" of the address says what shows, so that the Back button works.
 // It never turns a text into HTML: the rule at the top of the page forbids it.
 (() => {
   const data = JSON.parse(document.getElementById("data").textContent);
@@ -10,11 +10,11 @@
   const main = document.getElementById("main");
   const words = document.getElementById("words");
   const said = document.getElementById("said");
+  const core = items.findIndex((item) => item.kind === "core");
   const at = new Map(items.map((item, place) => [item.path, place]));
 
-  // How many rows and cards show at first.
+  // How many rows show at first.
   const ROWS = 200;
-  const CARDS = 4;
   // The most characters of a text beside a found word.
   const AROUND = 160;
 
@@ -24,10 +24,18 @@
     deprecated: "replaced",
     rejected: "you said no",
   };
-  const MARK = {
-    proposed: "waits for your yes",
-    "set-aside": "waits, and nobody answered",
-    claimed: "only its source says so",
+  // What the page calls the kinds that Kuma brings, for one item and for more, in the order of the
+  // list, and where the cards of a kind stand around a page. A kind of the owner keeps its name and
+  // stands below.
+  const KINDS = {
+    core: ["The owner", "People", "left"],
+    person: ["Person", "People", "left"],
+    project: ["Project", "Projects", "top"],
+    concept: ["Topic", "Topics", "top"],
+    decision: ["Decision", "Decisions", "right"],
+    fact: ["Fact", "Facts", "below"],
+    source: ["Source", "Sources", "below"],
+    history: ["Earlier lines", "Earlier lines", "below"],
   };
   const PLACE = { page: "Earlier lines of this page", superseded_by: "Replaced by", source: "Source" };
 
@@ -56,14 +64,30 @@
   const changed = (item) => item.changed || item.created;
   const titleOf = (item) => item.title || item.path;
   const pageOf = (item) => "#/page/" + item.path.split("/").map(encodeURIComponent).join("/");
-  const listOf = (filters) => "#/?" + new URLSearchParams(filters);
+  const listOf = (filters) => "#/list?" + new URLSearchParams(filters);
   /** Whether the list leaves an item out until its own filter asks for it. */
   const isApart = (item) => item.outside || item.status === "rejected";
 
-  function sign(kind) {
-    const place = data.kinds.indexOf(kind);
-    return make("i", { className: "sign s" + (place < 0 ? 9 : place % 9), ariaHidden: "true" });
+  function kindOf(kind) {
+    const name = kind[0].toUpperCase() + kind.slice(1);
+    return KINDS[kind] || [name, name, "below"];
   }
+
+  /** The number of the sign of a kind, which the style and the stars give a shape and a color. */
+  function signOf(kind) {
+    const place = data.kinds.indexOf(kind);
+    return place < 0 ? 9 : place % 9;
+  }
+
+  const sign = (kind) => make("i", { className: "sign s" + signOf(kind), ariaHidden: "true" });
+
+  // What a line says that is no fact yet.
+  const MARK = {
+    proposed: "waits for your yes",
+    "set-aside": "waits, and nobody answered",
+    claimed: "only its source says so",
+  };
+  const markOf = (mark) => (MARK[mark] ? make("mark", {}, MARK[mark]) : "");
 
   /** The words of a page, without its headings and the labels that Kuma adds. */
   function ownText(body) {
@@ -105,34 +129,36 @@
     return place;
   }
 
-  /** The line of the page that holds a wanted word, cut around the word. */
+  /** The line of the page that holds a wanted word, cut around the word, and the mark of the line. */
   function lineWith(place, wanted) {
     for (const block of bodies[place].content.querySelectorAll(".text, p, li:not(:has(.text)), td, th, h3, pre")) {
       const text = block.textContent;
       const found = wanted.map((word) => plain(text).indexOf(word)).find((start) => start >= 0);
       if (found === undefined) continue;
-      if (text.length <= AROUND) return text;
+      const mark = block.closest("li")?.querySelector("mark.label")?.textContent || "";
+      if (text.length <= AROUND) return [text, mark];
       const start = Math.max(0, placeOf(found, text) - AROUND / 2);
-      return (start > 0 ? "…" : "") + text.slice(start, start + AROUND).trim() + "…";
+      return [(start > 0 ? "…" : "") + text.slice(start, start + AROUND).trim() + "…", mark];
     }
-    return "";
+    return [];
   }
 
-  function button(label, isOn, filters) {
+  function tab(label, isOn, filters) {
     const link = make("a", { href: listOf(filters) }, label);
     if (isOn) link.setAttribute("aria-current", "true");
     return link;
   }
 
   function choice(label, value, options, choose) {
-    const select = make("select", {}, ...options.map(([name, text]) => make("option", { value: name }, text)));
+    const select = make("select", { ariaLabel: label }, ...options.map(([name, text]) => make("option", { value: name }, text)));
     select.value = value;
     select.addEventListener("change", () => choose(select.value));
-    return make("label", {}, label + " ", select);
+    return select;
   }
 
-  /** One row of the list. An item from outside shows only its title until the owner confirms it. */
-  function row(item, text, extra) {
+  /** One row of the list. An item from outside shows only its title until the owner confirms it.
+   * `mark` says that the text is no fact yet. */
+  function row(item, text, mark, extra) {
     const about = item.outside ? "" : text;
     return make(
       "li",
@@ -142,11 +168,12 @@
         { href: pageOf(item) },
         sign(item.kind),
         make("strong", { dir: "auto" }, titleOf(item)),
-        make("span", { className: "kind" }, item.kind),
-        STATUS[item.status] ? make("mark", {}, STATUS[item.status]) : "",
-        item.outside ? make("mark", {}, "from outside, not confirmed") : "",
+        make("span", { className: "hidden" }, item.kind ? kindOf(item.kind)[0] : ""),
         make("time", {}, day(extra || changed(item))),
-        about ? make("span", { className: "about", dir: "auto" }, about) : "",
+        about ? make("span", { className: "about", dir: "auto" }, about, mark ? " " : "", mark ? make("mark", {}, mark) : "") : "",
+        STATUS[item.status] || item.outside
+          ? make("span", { className: "about" }, make("mark", {}, item.outside ? "from outside, not confirmed" : STATUS[item.status]))
+          : "",
       ),
     );
   }
@@ -158,8 +185,11 @@
     const status = filters.get("status") || "";
     let places = items.map((_, place) => place).filter((place) => {
       const item = items[place];
-      if (filters.get("kind") && item.kind !== filters.get("kind")) return false;
       if (beside && !beside.has(place)) return false;
+      if (filters.get("cluster") && String(item.place?.cluster) !== filters.get("cluster")) return false;
+      if (filters.get("new") && !item.fresh) return false;
+      if (filters.get("from") && item.created < filters.get("from")) return false;
+      if (filters.get("to") && item.created > filters.get("to")) return false;
       if (status === "outside") return item.outside;
       if (status) return item.status === status && !item.outside;
       return beside !== null || !isApart(item);
@@ -178,11 +208,10 @@
   }
 
   /** The rows of what waits: one for each note, so that the number is the one of `kuma start`. */
-  function askRows(what, kind) {
-    const found = asks.filter((ask) => ask.what === what && (!kind || items[ask.item].kind === kind));
-    return found.map((ask) => () => {
+  function askRows(what) {
+    return asks.filter((ask) => ask.what === what).map((ask) => () => {
       const item = items[ask.item];
-      return row(item, ask.text || item.description, ask.date);
+      return row(item, ask.text || item.description, "", ask.date);
     });
   }
 
@@ -192,49 +221,61 @@
   function showList(filters) {
     const query = filters.get("q") || "";
     const wanted = plain(query).split(/\s+/).filter(Boolean);
-    const show = filters.get("show") || "";
-    const change = (name, value) => {
+    const [show, kind, isNew] = [filters.get("show") || "", filters.get("kind") || "", filters.has("new")];
+    // A tab shows one part of what the search and the other filters leave.
+    const base = new URLSearchParams(filters);
+    for (const name of ["show", "kind", "new"]) base.delete(name);
+    const all = chosen(base, wanted);
+    // The owner stands with the people beside a page, and so in the list of what is linked with it.
+    const kindAt = (place) => (place === core && filters.has("near") ? "person" : items[place].kind);
+    const found = show ? [] : all.filter((place) => (!kind || kindAt(place) === kind) && (!isNew || items[place].fresh));
+    const rows = show
+      ? askRows(show)
+      : found.map((place) => () => {
+          const item = items[place];
+          const isInText = wanted.length > 0 && fit(place, wanted) === 0;
+          const [text, mark] = isInText ? lineWith(place, wanted) : [];
+          return text ? row(item, text, mark) : row(item, item.description);
+        });
+    const count = (what) => asks.filter((ask) => ask.what === what).length;
+    const fresh = all.filter((place) => items[place].fresh).length;
+    const numbers = new Map(items.map((item) => [item.kind, 0]));
+    for (const place of all) numbers.set(kindAt(place), (numbers.get(kindAt(place)) || 0) + 1);
+    numbers.delete("core");
+    numbers.delete("");
+    const order = Object.keys(KINDS);
+    const rank = (one) => (order.indexOf(one) + 1 || order.length + 1);
+    const kinds = [...numbers.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+    const change = (name) => (value) => {
       const next = new URLSearchParams(filters);
       if (value) next.set(name, value);
       else next.delete(name);
       location.hash = listOf(next);
     };
-    const count = (what) => asks.filter((ask) => ask.what === what).length;
-    const near = at.get(filters.get("near"));
-    const rows = show
-      ? askRows(show, filters.get("kind"))
-      : chosen(filters, wanted).map((place) => () => {
-          const item = items[place];
-          const isInText = wanted.length > 0 && fit(place, wanted) === 0;
-          return row(item, (isInText && lineWith(place, wanted)) || item.description);
-        });
-    const kinds = [...new Set(items.map((item) => item.kind))].sort();
     const statuses = [...new Set(items.map((item) => item.status))].filter(Boolean).sort();
     const outside = items.some((item) => item.outside) ? [["outside", "from outside, not confirmed"]] : [];
-    const isPlain = !show && near === undefined;
     const top = make(
       "nav",
       { className: "filters", ariaLabel: "What the list shows" },
-      button(`Everything ${items.filter((item) => !isApart(item)).length}`, isPlain, {}),
-      button(`Waits for your yes ${count("proposal")}`, show === "proposal", { show: "proposal" }),
-      button(`To check again ${count("check")}`, show === "check", { show: "check" }),
-      choice("Kind", filters.get("kind") || "", [["", "all"], ...kinds.map((kind) => [kind, kind])], (kind) =>
-        change("kind", kind),
-      ),
+      tab(`Everything ${all.length}`, !show && !kind && !isNew, base),
+      ...kinds.map((one) => tab(`${kindOf(one)[1]} ${numbers.get(one)}`, one === kind, [...base, ["kind", one]])),
+      fresh > 0 || isNew ? tab(`New ${fresh}`, isNew, [...base, ["new", 1]]) : "",
+      tab(`Waits for your yes ${count("proposal")}`, show === "proposal", { show: "proposal" }),
+      tab(`To check again ${count("check")}`, show === "check", { show: "check" }),
+      show || data.clusters.length === 0
+        ? ""
+        : choice("Cluster", filters.get("cluster") || "", [
+            ["", "All clusters"], ...data.clusters.map((cluster, place) => [String(place), cluster.name]),
+          ], change("cluster")),
       show
         ? ""
-        : choice(
-            "Status",
-            filters.get("status") || "",
-            [["", "all but rejected"], ...statuses.map((status) => [status, status]), ...outside],
-            (status) => change("status", status),
-          ),
-      show
-        ? ""
-        : choice("Order", filters.get("order") || "", [["", "last changed"], ["title", "title"]], (order) =>
-            change("order", order),
-          ),
+        : choice("Status", filters.get("status") || "", [
+            ["", "All but rejected"], ...statuses.map((status) => [status, STATUS[status] || status]), ...outside,
+          ], change("status")),
+      show ? "" : choice("Order", filters.get("order") || "", [["", "Newest change"], ["title", "By title"]], change("order")),
     );
+    const near = at.get(filters.get("near"));
+    const period = [filters.get("from"), filters.get("to")].filter(Boolean);
     const list = make("ul", { className: "rows" });
     const more = make("button", { type: "button" });
     const add = () => {
@@ -248,8 +289,13 @@
     more.addEventListener("click", add);
     add();
     const number = `${rows.length} ${show ? "" : "item"}${show || rows.length === 1 ? "" : "s"}`.trim();
-    const heading = near === undefined ? number : `${number} beside ${titleOf(items[near])}`;
-    const parts = [top, make("p", { className: "count" }, wanted.length > 0 ? `${heading} with “${query}”` : heading)];
+    const where = near === undefined ? number : `${number} beside ${titleOf(items[near])}`;
+    const heading = period.length > 0 ? `${where} saved from ${period.map(day).join(" to ")}` : where;
+    const isPart = near !== undefined || period.length > 0;
+    const parts = [
+      // The tabs already count what they hold.
+      !isPart && wanted.length === 0 ? "" : make("p", { className: "count" }, wanted.length > 0 ? `${heading} with “${query}”` : heading, isPart ? " · " : "", isPart ? make("a", { href: "#/list" }, "show everything") : ""),
+    ];
     if (items.every((item) => item.kind === "core")) {
       parts.push(make("p", { className: "notice" }, "Nothing is saved yet. Tell Claude something worth keeping."));
     } else if (rows.length === 0 && wanted.length > 0) {
@@ -257,12 +303,14 @@
         make("p", { className: "notice" }, "No page holds these words. The search does not read the raw files of sources. Claude can look there, and for other words. ",
           copier("Copy a question for Claude", `What does Kuma know about “${query}”?`)),
       );
-    }
+    } else if (rows.length === 0) parts.push(make("p", { className: "count" }, "Nothing here."));
     if (data.unreadable.length > 0) {
       parts.push(make("p", { className: "notice" }, "Not shown, because Kuma cannot read it: " + data.unreadable.join(", ")));
     }
-    main.replaceChildren(...parts, list, more);
+    main.replaceChildren(top, make("div", { className: "found" }, ...parts, list, more));
     document.title = "Kuma";
+    const isAll = !show && found.length === items.filter((item) => !isApart(item)).length;
+    home.besideList(isAll ? null : show ? asks.filter((ask) => ask.what === show).map((ask) => ask.item) : found);
   }
 
   /** Puts a text on the clipboard. Not every browser gives a local file the newer way. */
@@ -298,135 +346,114 @@
       if (!found.has(item)) found.set(item, { item, reasons: [] });
       found.get(item).reasons.push({ ...link, isHere });
     };
+    // The page of a person or a project near the owner holds no link to the owner. A person has a word
+    // that says why, and a project is near by its kind alone, so nothing on its page points.
+    const why = (item) => ({ text: item.word || "", isByKind: !item.word });
+    if (core >= 0 && items[place].near) add(core, why(items[place]), true);
+    if (place === core) items.forEach((item, other) => item.near && add(other, why(item), false));
     for (const link of links) if (link.from === place) add(link.to, link, true);
     for (const link of links) if (link.to === place) add(link.from, link, false);
     return [...found.values()];
   }
 
-  function card(found) {
-    const item = items[found.item];
-    const reason = found.reasons.find((one) => one.text) || found.reasons[0];
-    const about = item.outside ? "" : reason.text || PLACE[reason.place] || item.description;
-    return make(
-      "a",
-      { className: "card", href: pageOf(item) },
-      make("strong", { dir: "auto" }, titleOf(item)),
-      about ? make("span", { dir: "auto" }, about) : "",
-      MARK[reason.mark] ? make("mark", {}, MARK[reason.mark]) : "",
-      reason.text && !reason.isHere ? make("small", {}, "says that page") : "",
-    );
+  const bestOf = (found) => found.reasons.find((one) => one.text) || found.reasons[0];
+
+  /** Why an item stands beside another one, in the words of the store when it has some. */
+  function reasonOf(found) {
+    const reason = bestOf(found);
+    // Of an item from outside only the title shows until the owner confirms it.
+    if (items[found.item].outside) return "";
+    return reason.text || PLACE[reason.place] || items[found.item].description;
   }
 
-  /** The cards on both sides of a page, one group for each kind. */
-  function sides(place) {
-    const groups = new Map();
-    for (const found of neighbors(place)) {
-      const kind = items[found.item].kind;
-      groups.set(kind, [...(groups.get(kind) || []), found]);
-    }
-    const both = [make("aside", { ariaLabel: "Connected" }), make("aside", { ariaLabel: "Also connected" })];
-    const size = [0, 0];
-    for (const [kind, found] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
-      const side = size[0] <= size[1] ? 0 : 1;
-      size[side] += Math.min(found.length, CARDS) + 1;
-      const rest = found.length - CARDS;
-      const more = { near: items[place].path, kind };
-      both[side].append(
-        make("h2", {}, sign(kind), kind),
-        ...found.slice(0, CARDS).map(card),
-        rest > 0 ? make("a", { className: "more", href: listOf(more) }, `and ${rest} more`) : "",
-      );
-    }
-    return both;
+  /** Goes back to where the page was opened. */
+  function leave() {
+    if (history.length > 1) history.back();
+    else location.hash = "#/";
   }
 
-  function showPage(path) {
-    const place = at.get(path);
-    if (place === undefined) {
-      main.replaceChildren(make("p", { className: "notice" }, "The store holds no such page."));
-      return;
-    }
-    const item = items[place];
-    const body = document.importNode(bodies[place].content, true);
-    for (const link of body.querySelectorAll('a[href^="http"]')) {
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-    }
-    body.querySelectorAll("button").forEach(copies);
-    const successor = items[at.get(item.successor)];
-    const inward = neighbors(place).filter((found) => found.reasons.some((reason) => !reason.isHere));
-    const title = make("h1", { tabIndex: -1, dir: "auto" }, titleOf(item));
-    const article = make(
-      "article",
-      {},
-      make("p", { className: "facts" }, sign(item.kind), item.kind, changed(item) ? " · changed " + day(changed(item)) : ""),
-      title,
-      item.names.length > 0 ? make("p", { className: "names", dir: "auto" }, "also " + item.names.join(", ")) : "",
-      item.outside ? make("p", { className: "notice" }, "This came from outside, and you have not confirmed it.") : "",
-      STATUS[item.status] && !item.outside
-        ? make(
-            "p",
-            { className: "notice" },
-            STATUS[item.status][0].toUpperCase() + STATUS[item.status].slice(1),
-            successor ? " by " : "",
-            successor ? make("a", { href: pageOf(successor) }, titleOf(successor)) : "",
-            ". ",
-            item.yes ? copier("Copy a yes for Claude", item.yes) : "",
-          )
-        : "",
-      item.unsettled
-        ? make("p", { className: "notice" }, "Two versions, not settled yet. Ask Claude to settle this page with you.")
-        : "",
-      item.description ? make("p", { className: "summary", dir: "auto" }, item.description) : "",
-      body,
-      inward.length > 0
-        ? make(
-            "section",
-            {},
-            make("h2", {}, "What points here"),
-            make("ul", { className: "inward" },
-              ...inward.map((found) =>
-                make("li", {}, make("a", { href: pageOf(items[found.item]), dir: "auto" }, titleOf(items[found.item]))),
-              )),
-          )
-        : "",
-      make("footer", {}, item.path, item.confirmed ? " · confirmed " + day(item.confirmed) : ""),
-    );
-    const [left, right] = sides(place);
-    main.replaceChildren(make("div", { className: "around" }, left, article, right));
-    document.title = titleOf(item) + " · Kuma";
-    title.focus({ preventScroll: true });
-  }
+  const home = homeScreen({
+    data, main, make, sign, signOf, titleOf, pageOf, listOf, chosen, changed, day, neighbors, bestOf, reasonOf, markOf,
+  });
+  const showItem = itemScreen({
+    data, main, bodies, at, core, make, sign, titleOf, pageOf, listOf, day, neighbors, bestOf, reasonOf, markOf, kindOf, STATUS,
+    copies, copier, starBox: home.starBox, leave,
+  });
 
-  // Where each address was scrolled to, and whether a click leads to the next one.
+  // Where each address was scrolled to, and what had the focus there.
   const places = new Map();
+  const focused = new Map();
   let shown = location.hash;
-  let isClick = false;
+
+  /** The path of the item whose page the address names, if it names one. */
+  function pagePath() {
+    const page = "#/page/";
+    if (!location.hash.startsWith(page)) return null;
+    const path = location.hash.slice(page.length);
+    try {
+      return decodeURIComponent(path);
+    } catch {
+      // A path that is not coded stands for itself.
+      return path;
+    }
+  }
+
+  /** Shows the home, also when the address names it already and only the camera is elsewhere. */
+  function goHome() {
+    if (["", "#/"].includes(location.hash)) show(false);
+    else location.hash = "#/";
+  }
 
   function show(isTyping) {
-    const page = "#/page/";
-    if (location.hash.startsWith(page)) {
-      let path = location.hash.slice(page.length);
-      try {
-        path = decodeURIComponent(path);
-      } catch {
-        // A path that is not coded stands for itself.
-      }
-      showPage(path);
-    } else {
-      const filters = new URLSearchParams(location.hash.split("?")[1] || "");
-      // While the owner types, the box is ahead of the address.
-      if (!isTyping) words.value = filters.get("q") || "";
-      showList(filters);
+    const path = pagePath();
+    const screen = path === null ? /^#\/(list|history)/.exec(location.hash)?.[1] || "home" : "page";
+    const filters = new URLSearchParams(location.hash.split("?")[1] || "");
+    // While the owner types, the box is ahead of the address.
+    if (!isTyping && screen !== "page") words.value = filters.get("q") || "";
+    // In a wide window a page and the list scroll on their own, and Back finds the place where it was.
+    const scroller = () => [...main.querySelectorAll("article, .found")].find((one) => one.scrollHeight > one.clientHeight);
+    const open = scroller();
+    if (open) places.set(shown, open.scrollTop);
+    const keyOf = (one) => one.getAttribute("href") || one.ariaLabel;
+    const held = main.contains(document.activeElement) && keyOf(document.activeElement);
+    if (held) focused.set(shown, held);
+    // Only an entry of the browser's history that showed before has a state: Back leads to it.
+    const isBack = history.state !== null;
+    if (!isBack) history.replaceState({ isShown: true }, "");
+    // The style places each screen, and the stars need its size.
+    document.body.dataset.screen = screen;
+    const down = isBack ? places.get(location.hash) || 0 : 0;
+    const place = at.get(path);
+    if (place !== undefined) {
+      showItem(place, down);
+      home.behindPage(place);
+    } else if (screen === "page") main.replaceChildren(make("p", { className: "notice" }, "The store holds no such page."));
+    else if (screen === "list" || !(screen === "home" ? home.showHome(filters) : home.showHistory(filters))) {
+      // Without stars, the list is the home.
+      document.body.dataset.screen = "list";
+      showList(screen === "list" ? filters : new URLSearchParams());
     }
-    scrollTo(0, isClick ? 0 : places.get(location.hash) || 0);
-    isClick = false;
+    for (const link of document.querySelectorAll("#menu a")) {
+      const isHere = link.hash === "#/" + (screen === "home" ? "" : screen);
+      if (isHere) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    const now = scroller();
+    if (now) now.scrollTop = down;
+    scrollTo(0, now ? 0 : down);
+    // The list is made anew, and somebody who uses the keyboard goes on from the same place.
+    const key = held || (isBack ? focused.get(location.hash) : undefined);
+    if (document.body.dataset.screen === "list" && !isTyping && key) {
+      [...main.querySelectorAll("a, select")].find((one) => keyOf(one) === key)?.focus({ preventScroll: true });
+    }
     shown = location.hash;
   }
 
   addEventListener("scroll", () => places.set(shown, scrollY), { passive: true });
   addEventListener("click", (event) => {
-    isClick = event.target.closest?.('a[href^="#"]') !== null;
+    const link = event.target.closest?.('a[href^="#"]');
+    // The address stays the same, so the browser says nothing.
+    if (link && link.hash === location.hash) show(false);
   });
   addEventListener("hashchange", () => show(false));
   let timer = 0;
@@ -434,16 +461,16 @@
     clearTimeout(timer);
     timer = setTimeout(() => {
       // The search keeps the filters of the list. The rows of what waits have no search.
-      const isPage = location.hash.startsWith("#/page/");
-      // Escape empties the box, which is no wish to leave a page.
-      if (isPage && !words.value.trim()) return;
-      const filters = new URLSearchParams(isPage ? "" : location.hash.split("?")[1] || "");
+      const isList = location.hash.startsWith("#/list");
+      // Escape empties the box, which is no wish to leave the page or the home.
+      if (!isList && !words.value.trim()) return;
+      const filters = new URLSearchParams(isList ? location.hash.split("?")[1] || "" : "");
       const isSearch = filters.has("q");
       filters.delete("show");
       if (words.value.trim()) filters.set("q", words.value.trim());
       else filters.delete("q");
       // One search is one step back, not one for each letter.
-      if (isSearch) history.replaceState(null, "", listOf(filters));
+      if (isSearch) history.replaceState(history.state, "", listOf(filters));
       else history.pushState(null, "", listOf(filters));
       show(true);
     }, 120);
@@ -453,14 +480,23 @@
       event.preventDefault();
       words.focus();
       words.select();
-    } else if (event.key === "Escape" && event.target !== words && location.hash.startsWith("#/page/")) {
-      if (history.length > 1) history.back();
-      else location.hash = "#/";
+    } else if (event.key === "Escape" && event.target !== words) {
+      if (pagePath() !== null) leave();
+      else goHome();
     }
   });
+  document.getElementById("wander").addEventListener("click", () => home.wander(at.get(pagePath())));
+  // A row or a card lights its star.
+  main.addEventListener("pointerover", (event) => {
+    const link = document.body.dataset.screen === "list" && event.target.closest('a[href^="#/page/"]');
+    home.point(link ? at.get(decodeURIComponent(link.hash.slice("#/page/".length))) ?? null : null);
+  });
+  // A window that gets wide or narrow gains or loses the stars.
+  home.isWide.addEventListener("change", () => show(false));
   if (data.problem) {
     const problem = document.getElementById("problem");
-    problem.textContent = data.problem;
+    problem.querySelector("p").textContent = data.problem;
+    problem.querySelector("button").addEventListener("click", () => (problem.hidden = true));
     problem.hidden = false;
   }
   show(false);

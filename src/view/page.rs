@@ -6,14 +6,22 @@ use std::fmt::Write as _;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-const SCRIPT: &str = include_str!("view.js");
+/// The scripts, in the order in which they build on each other.
+const SCRIPTS: [&str; 5] = [
+    include_str!("stars.js"),
+    include_str!("home.js"),
+    include_str!("ties.js"),
+    include_str!("item.js"),
+    include_str!("view.js"),
+];
 const STYLE: &str = include_str!("view.css");
 const PAGE: &str = include_str!("view.html");
 
 /// The whole file. `bodies` holds the HTML of each item, in the order of the items in `data`.
 pub(crate) fn whole(data: &impl Serialize, bodies: &[String]) -> Result<String, serde_json::Error> {
     // A browser reads CRLF as LF before it compares the hash, and git can write CRLF on Windows.
-    let [script, style, page] = [SCRIPT, STYLE, PAGE].map(|text| text.replace("\r\n", "\n"));
+    let [script, style, page] =
+        [&SCRIPTS.concat(), STYLE, PAGE].map(|text| text.replace("\r\n", "\n"));
     let rule = format!(
         "default-src 'none'; script-src 'sha256-{}'; style-src 'sha256-{}'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
         hash(&script),
