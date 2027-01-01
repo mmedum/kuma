@@ -7,7 +7,9 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 /// The scripts, in the order in which they build on each other.
-const SCRIPTS: [&str; 5] = [
+const SCRIPTS: [&str; 7] = [
+    include_str!("graph.js"),
+    include_str!("lights.js"),
     include_str!("stars.js"),
     include_str!("home.js"),
     include_str!("ties.js"),

@@ -116,31 +116,52 @@ struct Data<'a> {
     unreadable: Vec<String>,
 }
 
-/// The page as HTML.
-pub(crate) fn render(input: &Input) -> Result<String, serde_json::Error> {
-    let mut documents = Vec::new();
-    let mut unreadable = Vec::new();
-    let mut core = "";
-    let mut unsettled = BTreeSet::new();
+/// What the files of a store hold for the page.
+#[derive(Default)]
+struct Store<'a> {
+    documents: Vec<Document>,
+    /// The text of the core page.
+    core: &'a str,
+    /// The pages on which a join left two versions.
+    unsettled: BTreeSet<PathBuf>,
+    /// The files that cannot be read.
+    unreadable: Vec<String>,
+}
+
+/// Sorts the files into what the page needs.
+fn read<'a>(input: &Input<'a>) -> Store<'a> {
+    let mut store = Store::default();
     for (path, bytes) in input.files {
         let text = str::from_utf8(bytes).ok();
-        match files::place(path, input.kinds) {
-            Place::Unsettled => unsettled = pages_in(text.unwrap_or_default()),
+        let place = files::place(path, input.kinds);
+        match place {
+            Place::Unsettled => store.unsettled = pages_in(text.unwrap_or_default()),
             Place::Item(_) | Place::NoKind | Place::Core => {
                 let text = text.filter(|text| front_matter::parse(text).is_ok());
                 let Some(text) = text else {
-                    unreadable.push(shown(path));
+                    store.unreadable.push(shown(path));
                     continue;
                 };
-                if files::place(path, input.kinds) == Place::Core {
-                    core = text;
+                if place == Place::Core {
+                    store.core = text;
                 }
                 let document = Document::new(path.clone(), text.to_owned(), true, input.kinds);
-                documents.push(document);
+                store.documents.push(document);
             }
             _ => {}
         }
     }
+    store
+}
+
+/// The page as HTML.
+pub(crate) fn render(input: &Input) -> Result<String, serde_json::Error> {
+    let Store {
+        documents,
+        core,
+        unsettled,
+        unreadable,
+    } = read(input);
     let owner = create::owner_in(core).unwrap_or("the owner");
     let known: BTreeMap<&Path, usize> = documents
         .iter()
