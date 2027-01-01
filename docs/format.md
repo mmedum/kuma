@@ -480,7 +480,7 @@ Kuma keeps to OKF 0.3 as a whole. It leaves four optional parts out, and each ha
 - A fact that keeps its words can get another source, such as `owner` for `claude`, without an answer.
 - A claim that a later save states with the source `owner` passes, because `kuma` compares the files of one commit. So does a claim that one save replaces with other words of the source `owner`, because `kuma` compares no meaning.
 - Texts that move to another page can change their order there, and a dated line can move to any place, also on its own page. So either can end up below another heading or list item without an answer, or a dated line on a page that is not `stable`. A check of the order would ask about most merges of two pages.
-- The same words on another page of the save count as the same fact, whatever their date, because a merge of duplicates needs no answer. [A join](sync.md#joining-a-page) has stricter rules of its own.
+- The same words on another page of the save count as the same fact, whatever their date, because a merge of duplicates only moves them. Claude asks the owner before a merge (D-75), and the save does not check that. [A join](sync.md#joining-a-page) has stricter rules of its own.
 - A text that stands only inside a link counts as no words, and the definition of a kind decides which texts and fields count. So a save that changes only a kind file changes which texts are protected on every page of the kind.
 - `kuma` protects only the dated lines of the core. The skill tells Claude to ask before it changes other words there.
 - A commitment can get another opening date without an answer, as every dated line can get another date. The skill tells Claude to keep it (D-23).
