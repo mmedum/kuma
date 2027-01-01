@@ -122,7 +122,7 @@ Print what a session reads first: the core page, what needs attention, and the p
 
 The core page is `hot.md`, which holds what every session needs.
 
-It first brings the store to the newest save of the other machines, unless that needs a join, which the next save makes. A hook of Claude Code runs it, so it exits 0 also when the store cannot be read, because Claude sees the text of a hook only then.
+It first brings the store to the newest save of the other machines, unless that needs a join, which `kuma sync` or the next save makes. A hook of Claude Code runs it, so it exits 0 also when the store cannot be read, because Claude sees the text of a hook only then.
 
 ```text
 kuma start [OPTIONS] [PART]
@@ -239,7 +239,7 @@ Check, commit and push the named files.
 
 It formats and checks the files, commits them, pulls, joins the saves of other machines and pushes. Without a remote, the commit stays on this machine and is no backup; `kuma init --help` says how to add one.
 
-Exit 0 when saved or when nothing changed, 1 when a check refuses the change or a stopped pull put a named file back, 2 when the save cannot run, and 3 when the pull or the push failed or the changes of two machines do not fit together. After exit 3 the commit is kept, and the next save tries again.
+Exit 0 when saved or when nothing changed, 1 when a check refuses the change or a stopped pull put a named file back, 2 when the save cannot run, and 3 when the pull or the push failed or the changes of two machines do not fit together. After exit 3 the commit is kept, and `kuma sync` or the next save tries again.
 
 ```text
 kuma save [OPTIONS] [PATHS]...

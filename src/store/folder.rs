@@ -155,13 +155,9 @@ pub(crate) fn refuse_clashes(store: &Path, incoming: &BTreeSet<PathBuf>) -> Resu
     edits.retain(|file| !ignored.contains(file));
     let mut reasons = Vec::new();
     if !edits.is_empty() {
-        let (holds, them) = if edits.len() == 1 {
-            ("holds", "it")
-        } else {
-            ("hold", "them")
-        };
+        // The start of a session cuts a long reason, so the names of the files come last.
         reasons.push(format!(
-            "the remote changed {}, which {holds} edits that no save took; save {them} first",
+            "edits that no save took are in files that the remote changed; save them when they are yours, or else ask the owner, because this machine and the remote stay apart until then; the edits are in {}",
             names(&edits)
         ));
     }

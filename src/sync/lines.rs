@@ -22,6 +22,7 @@ pub(crate) type Pages = BTreeMap<PathBuf, Page>;
 pub(crate) type Notes = BTreeSet<(PathBuf, String)>;
 
 const FORGOTTEN: &str = "one side forgot something on this page, and the other changed the page; read the page, because it can hold the same thing in other words";
+const PAGE_FORGOTTEN: &str = "one side deleted this page when it forgot something, and the other changed it; it is gone, and the changed text is in the git history";
 const WAITS_AGAIN: &str = "one side answered a proposal, and the other took it away or changed its words; it waits for the owner again";
 const YES_AND_RELATION: &str = "one side answered a proposal, and the other gave it a relation that says something; the answer stays, so read what the relation says to the owner";
 const TAKEN_AND_CHANGED: &str =
@@ -397,7 +398,7 @@ impl Join<'_> {
             return None;
         }
         if self.facts.forgot[taker] {
-            self.note(path, FORGOTTEN);
+            self.note(path, PAGE_FORGOTTEN);
             return None;
         }
         self.note(path, DELETED_AND_CHANGED);

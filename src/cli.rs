@@ -134,8 +134,8 @@ Examples:
     ///
     /// Exit 0 when saved or when nothing changed, 1 when a check refuses the change or a stopped pull
     /// put a named file back, 2 when the save cannot run, and 3 when the pull or the push failed or
-    /// the changes of two machines do not fit together. After exit 3 the commit is kept, and the next
-    /// save tries again.
+    /// the changes of two machines do not fit together. After exit 3 the commit is kept, and
+    /// `kuma sync` or the next save tries again.
     #[command(after_help = "\
 Examples:
   kuma save people/jane-doe.md
@@ -198,8 +198,8 @@ Examples:
     /// The core page is `hot.md`, which holds what every session needs.
     ///
     /// It first brings the store to the newest save of the other machines, unless that needs a
-    /// join, which the next save makes. A hook of Claude Code runs it, so it exits 0 also when the
-    /// store cannot be read, because Claude sees the text of a hook only then.
+    /// join, which `kuma sync` or the next save makes. A hook of Claude Code runs it, so it exits 0
+    /// also when the store cannot be read, because Claude sees the text of a hook only then.
     #[command(after_help = "Examples:\n  kuma start\n  kuma start core")]
     Start {
         /// Only `core`, the core page and what needs attention, or only `index`, the kinds and

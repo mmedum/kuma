@@ -18,7 +18,7 @@ Claude commits and pushes in the store by itself.
 | Both sides changed one thing | The same pull joins them: both versions stay, and `unsettled.md` names the page (D-62) |
 | A push failed, or saves of another machine wait | `kuma sync`: pull, join and push without a save |
 
-- When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. The next save tries again (D-15).
+- When the pull or the push of a save fails, such as without a network, the commit stays local and `kuma` tells Claude. `kuma sync` or the next save tries again (D-15), and the start of a session names `kuma sync` while something waits.
 - The fetch and the push of a save have no time limit, so a large save gets through a slow network. They give up on an open connection that brings nothing for a minute. Opening one takes at most 30 seconds over ssh and up to five minutes over HTTPS (D-61). An ssh command of the owner keeps its own options.
 - A save with nothing to do pulls only when the last fetch or push left the store and its remote apart, so it needs no network otherwise.
 - Kuma has no background process. `kuma` runs git only inside a command that Claude or the owner runs.
@@ -45,7 +45,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 8. It makes a merge commit with this side as the first parent, and pushes it.
 9. It repeats step 4 for the files that change, and moves the store folder and the branch to the merge.
 
-- A stop in step 4 or 7 changes nothing in the store folder and pushes nothing. The saves stay on this machine, and the next save tries again. Take a secret out on the side that holds it, and save there.
+- A stop in step 4 or 7 changes nothing in the store folder and pushes nothing. The saves stay on this machine, and `kuma sync` or the next save tries again. Claude saves an edit in the way only when it is its own, and asks the owner otherwise. Take a secret out on the side that holds it, and save there.
 - A save is not refused for what the last commit already breaks in a file that the save leaves alone, so a page that a join broke stops no other save. A kind file that `kuma` cannot read still does (D-31). A secret and hidden characters in such a file count only when the save changes the rules for secrets.
 - A rejected push stops the pull, and `kuma` does not try again by itself.
 - After the push, this machine can stay behind: when a file is edited during the push, when a page with an edit that no save took links to a source that gets a new name, or when another git command changes the branch. The merge is on the remote, so the next pull goes on from there.
