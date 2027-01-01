@@ -14,6 +14,7 @@ This page is stricter than that format and adds to it: the kinds, the dated line
 | `.kuma.toml` | The format of the store and the level of the never rules. See [The store file](#the-store-file). |
 | `.rumdl.toml` | The markdown rules of the items. |
 | `.gitattributes` | The git settings for line ends: LF for text on every system, and the files in `sources/` byte for byte, because Git for Windows can change line ends, and settings for every repository can change other bytes. |
+| `.gitignore` | What git leaves out: `.obsidian/`, the settings of Obsidian, and `.DS_Store`, which macOS writes into a folder. |
 | `kinds/` | Two files per kind: `<kind>.toml`, the definition, and `<kind>.md`, the template. |
 | One folder per kind, such as `people/` | The items. One item is one file, directly in the folder of its kind. |
 | `sources/` | Source items, and the raw files beside them. |
@@ -23,7 +24,7 @@ This page is stricter than that format and adds to it: the kinds, the dated line
 | `unsettled.md` | What a join left open: one line per page with the reason. `kuma` makes it at the first such join, and Claude deletes a line when it is settled. See [What a join leaves open](sync.md#what-a-join-leaves-open). |
 
 The store holds no generated file: `kuma` computes the list of items on request (D-26).
-`kuma` reads `.kuma.toml`. A hidden file or folder holds no item, so the check applies only [the never rules](security.md#the-never-rules) to it, because git commits it like any other file. The check skips `.git`, a hidden file that holds no text, and one that it may not read.
+`kuma` reads `.kuma.toml`. A hidden file or folder holds no item, so the check applies only [the never rules](security.md#the-never-rules) to it, because git commits it like any other file that `.gitignore` does not name. `kuma check` also reads a file that git ignores. The check skips `.git`, a hidden file that holds no text, and one that it may not read.
 
 ### The store file
 

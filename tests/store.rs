@@ -96,6 +96,35 @@ fn init_creates_a_checked_git_store_at_the_default_place() {
 }
 
 #[test]
+fn a_new_store_takes_a_first_forgotten_topic_and_ignores_what_other_programs_write() {
+    let home = Home::new();
+    let store = home.default_store();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    fs::create_dir(store.join(".obsidian")).unwrap();
+    for path in [".obsidian/app.json", ".DS_Store"] {
+        fs::write(store.join(path), "{}").unwrap();
+    }
+    let erased = text(&store.join("erased.md"));
+    fs::write(
+        store.join("erased.md"),
+        erased.clone() + "- 2026-12-20 | The boat | owner\n",
+    )
+    .unwrap();
+    let status = || {
+        let mut git = command("git", &store);
+        said(git.args(["status", "--short"]).output().unwrap()).1
+    };
+    assert_eq!(status(), " M erased.md\n");
+    let (code, stdout, stderr) = home.kuma(&["save", "erased.md"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(
+        text(&store.join("erased.md")),
+        erased + "\n- 2026-12-20 | The boat | owner\n"
+    );
+    assert_eq!(status(), "");
+}
+
+#[test]
 fn init_writes_the_name_of_the_owner_into_the_core() {
     let home = Home::new();
     let store = home.default_store();
