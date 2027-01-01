@@ -2291,6 +2291,9 @@ fn decision_with(project: &str, rests_on: &str) -> String {
     decision().replace("## People\n", &sections)
 }
 
+/// What a save prints about a file that lost one statement under a yes, after the path.
+const ONE_STATEMENT: &str = "1 statement went away, got other words or got a mark; check that the owner wanted it, or put it back";
+
 #[test]
 fn a_save_prints_each_relation_that_went_away() {
     let oak = "decisions/2026-12-20-use-oak.md";
@@ -2316,7 +2319,7 @@ fn a_save_prints_each_relation_that_went_away() {
             [decision_with(&why(shed), ""), empty.clone()],
             [empty.clone(), empty.clone()],
             &["--yes", LARCH],
-            gone(LARCH, "Project", shed),
+            format!("{LARCH}: {ONE_STATEMENT}\n") + &gone(LARCH, "Project", shed),
         ),
         (
             "a link leads to another file",
@@ -2367,7 +2370,7 @@ fn a_save_prints_each_relation_that_went_away() {
             ],
             [decision_with("", &link(barn)), String::new()],
             &["--yes", oak],
-            String::new(),
+            format!("{oak}: this save deleted the file\n{oak}: {ONE_STATEMENT}\n"),
         ),
     ] {
         let fixture = Fixture::without_remote();
@@ -2471,7 +2474,10 @@ fn a_relation_follows_a_renamed_or_deleted_file_without_a_message() {
     }
     fixture.write(LARCH, &decision_with("", &link(renamed)));
     let (code, stdout, stderr) = fixture.save(&[&letter, &mail, renamed, LARCH]);
-    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+    assert_eq!(code, Some(0), "{stderr}");
+    // Under its old name, the letter is gone too.
+    let deleted = [&letter, &mail].map(|path| format!("{path}: this save deleted the file\n"));
+    assert_eq!(stdout, deleted.concat());
 }
 
 #[test]
@@ -3159,6 +3165,120 @@ fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
     fixture.write("erased.md", &with_topic(&fixture));
     let (code, stdout, stderr) = fixture.save(&[JANE, "erased.md", "--yes", JANE]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_save_says_how_much_went_away_under_one_answer() {
+    let oak = "- 2026-12-18 | She likes oak. | owner";
+    let ash = "- 2026-12-17 | She likes ash. | owner";
+    let birch = "- 2026-12-17 | She likes birch. | owner";
+    let unsure = format!("{oak} | proposed");
+    let before = [SHED, oak, ash];
+    let yes: Lines = &["--yes", JANE];
+    // Jane's page after the save, its options, and what the save prints about the page.
+    let cases: [(&str, Lines, Lines, &str); 7] = [
+        (
+            "a line and the words of another go beside the yes",
+            &[SHED_YES, birch],
+            yes,
+            "2 statements went away, got other words or got a mark; check that the owner wanted each of them, and put back the rest",
+        ),
+        (
+            "one line goes beside the yes",
+            &[SHED_YES, oak],
+            yes,
+            "1 statement went away, got other words or got a mark; check that the owner wanted it, or put it back",
+        ),
+        (
+            "one line gets a mark again",
+            &[SHED, &unsure, ash],
+            yes,
+            "1 statement went away, got other words or got a mark; check that the owner wanted it, or put it back",
+        ),
+        ("only the yes", &[SHED_YES, oak, ash], yes, ""),
+        ("a no", &[oak, ash], &["--no", JANE], ""),
+        (
+            "a forgotten proposal and a fact",
+            &[ash],
+            &["erased.md"],
+            "2 statements went away, got other words or got a mark; check that the owner wanted each of them, and put back the rest",
+        ),
+        (
+            "a forgotten page",
+            &[],
+            &["erased.md"],
+            "this save deleted the file\n3 statements went away, got other words or got a mark; check that the owner wanted each of them, and put back the rest",
+        ),
+    ];
+    for (what, after, options, expected) in cases {
+        let fixture = with_jane(&before);
+        if after.is_empty() {
+            fs::remove_file(fixture.store().join(JANE)).unwrap();
+        } else {
+            fixture.write(JANE, &jane(after, "stable"));
+        }
+        if options == ["erased.md"] {
+            fixture.write("erased.md", &with_topic(&fixture));
+        }
+        let (code, stdout, stderr) = fixture.save(&[&[JANE], options].concat());
+        assert_eq!(code, Some(0), "{what}: {stdout}{stderr}");
+        let said: Vec<&str> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix(&format!("{JANE}: ")))
+            .collect();
+        let expected: Vec<&str> = expected.lines().collect();
+        assert_eq!(said, expected, "{what}");
+    }
+}
+
+#[test]
+fn a_save_says_when_text_left_the_core_page() {
+    let fixture = Fixture::without_remote();
+    let with = |lines: &str| format!("{CORE}\n{lines}");
+    let all = "Ann Lee builds the shed.\n\nSam is allergic to walnuts.\n\nSam lives in Aston.\n";
+    let lost = "hot.md: text went away or got other words; check that the owner wanted it, or put it back\n";
+    // The text after the save, and what the save prints.
+    for (after, expected) in [
+        ("Sam lives in Aston.\n", lost),
+        (&format!("{all}\nSam has a dog.\n"), ""),
+    ] {
+        fixture.write("hot.md", &with(all));
+        assert_eq!(fixture.save(&["hot.md"]).0, Some(0));
+        fixture.write("hot.md", &with(after));
+        let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+        assert_eq!(code, Some(0), "{after}: {stdout}{stderr}");
+        assert_eq!(stdout, expected, "{after}");
+    }
+}
+
+#[test]
+fn a_save_names_a_deleted_raw_file_beside_its_item() {
+    let fixture = Fixture::without_remote();
+    let bill = fixture.home.path().join("bill.txt");
+    fs::write(&bill, "Paid.\n").unwrap();
+    let args = [
+        "new",
+        "source",
+        "--title",
+        "Bill",
+        "--description",
+        "A bill.",
+    ];
+    let file = ["--origin", "owner", "--file", bill.to_str().unwrap()];
+    let (code, stdout, stderr) = fixture.kuma(&[&args[..], &file].concat());
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let printed = PathBuf::from(stdout.lines().next().unwrap());
+    let item = printed.strip_prefix(fixture.store()).unwrap_or(&printed);
+    let item = item.to_str().unwrap().to_owned();
+    let raw = item.replace(".md", ".txt");
+    assert_eq!(fixture.save(&[&item, &raw]).0, Some(0));
+    for file in [&item, &raw] {
+        fs::remove_file(fixture.store().join(file)).unwrap();
+    }
+    let (code, stdout, stderr) = fixture.save(&[&item, &raw]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let expected = [&item, &raw].map(|file| format!("{file}: this save deleted the file\n"));
+    assert_eq!(stdout, expected.concat());
 }
 
 /// The refusal of a fact that the owner did not state, after the path of the file.
@@ -3936,6 +4056,10 @@ fn a_line_moves_to_earlier_without_a_yes_only_when_a_new_one_takes_its_place() {
             assert_eq!(fixture.save(&[JANE, "--no", JANE]).0, Some(1), "{now}");
             let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
             assert_eq!(code, Some(0), "{now}: {stdout}{stderr}");
+            let over = format!(
+                "{JANE}: something under `Role` counts as no longer true, and this save adds nothing new there; check that the owner said so\n"
+            );
+            assert!(stdout.contains(&over), "{now}: {stdout}");
             let message = last_message(&fixture.store());
             assert!(message.ends_with(&format!("\nYes: {JANE}")), "{message}");
         }
@@ -4242,7 +4366,10 @@ fn a_save_prints_each_source_that_left_a_topic_page() {
     fixture.write(JANE, &jane(""));
     let (code, stdout, stderr) = fixture.save(&[TOPIC, JANE, &third]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, format!("{TOPIC}: no longer links to {first}\n"));
+    assert_eq!(
+        stdout,
+        format!("{third}: this save deleted the file\n{TOPIC}: no longer links to {first}\n")
+    );
 }
 
 #[test]

@@ -106,12 +106,12 @@ fn save(
     let last = Files::of_tree(store, &head, Some(&new))?;
     let mut checked = check_change(&new, &last, &files, loosen)?;
     let edits = edits(store, &last, &new, &files)?;
-    checked.answers =
-        answers::disagreements(notes, &compare::changes(&edits), compare::forgets(&edits));
+    let per_file = compare::changes(&edits);
+    checked.answers = answers::disagreements(notes, &per_file, compare::forgets(&edits));
     if checked.refuses() {
         return refused(store, &new, checked);
     }
-    checked.look_again = look_again(&last, &new, &files, &edits);
+    checked.look_again = look_again(&last, &new, &files, &edits, &per_file);
     let named = files;
     let files: Vec<PathBuf> = differing.into_iter().collect();
     let tree = snapshot.written(store)?;

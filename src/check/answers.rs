@@ -74,6 +74,7 @@ impl Notes {
             .collect()
     }
 }
+
 /// The lines of the file at `path`, counted from 1, that wait for the owner's answer: its `status`, and each
 /// dated line with a mark.
 pub(crate) fn waiting_lines(path: &Path, text: &str) -> Vec<usize> {
@@ -95,16 +96,58 @@ pub(crate) fn waiting_lines(path: &Path, text: &str) -> Vec<usize> {
         .collect()
 }
 
+/// One thing that a change of a file does to its proposals and its facts.
+struct Part {
+    /// The answers that cover it; none when no answer can, and the change needs two saves.
+    answers: &'static [Answer],
+    /// Whether it only takes something away, which a "forget this" does without an answer.
+    takes_away: bool,
+}
+
 impl Change {
-    /// Whether the change needs an answer. A "forget this", which `forgets` stands for, frees only
-    /// what goes away.
-    fn needs_answer(&self, forgets: bool) -> bool {
-        let gone = if forgets {
-            self.kept > 0 || self.changed > 0 || !self.over.is_empty()
-        } else {
-            self.dropped > 0 || self.rewords()
+    /// Everything that the change does. An answer must cover each part, and a part that no answer
+    /// covers stops the save.
+    fn parts(&self) -> Vec<Part> {
+        let by_status: &[Answer] = match self.status {
+            Some(Status::Stable) => &[Answer::Yes],
+            Some(Status::Rejected) => &[Answer::No],
+            Some(Status::Deprecated) => &[Answer::Withdraw],
+            _ => &[],
         };
-        gone || self.confirmed > 0 || self.altered > 0 || self.stated > 0 || self.status.is_some()
+        let parts: [(bool, &[Answer], bool); 9] = [
+            (self.confirmed > 0, &[Answer::Yes], false),
+            (self.stated > 0, &[Answer::Yes], false),
+            (self.changed > 0, &[Answer::Yes], false),
+            (!self.over.is_empty(), &[Answer::Yes], false),
+            (self.gone > 0, &[Answer::Yes], true),
+            (self.dropped > 0, &[Answer::No, Answer::Withdraw], true),
+            (self.status.is_some(), by_status, false),
+            (self.altered > 0, &[], false),
+            (self.kept > 0, &[], false),
+        ];
+        let there = parts.into_iter().filter(|(is_there, ..)| *is_there);
+        there
+            .map(|(_, answers, takes_away)| Part {
+                answers,
+                takes_away,
+            })
+            .collect()
+    }
+
+    /// Whether the change needs an answer. `forgets` stands for a "forget this".
+    fn needs_answer(&self, forgets: bool) -> bool {
+        let mut parts = self.parts().into_iter();
+        parts.any(|part| !(forgets && part.takes_away))
+    }
+
+    /// Whether `answer` is about a part of the change and covers all of them.
+    fn agrees(&self, answer: Answer, forgets: bool) -> bool {
+        let parts = self.parts();
+        let covers = |part: &Part| part.answers.contains(&answer);
+        parts.iter().any(covers)
+            && parts
+                .iter()
+                .all(|part| covers(part) || (forgets && part.takes_away))
     }
 
     /// Whether a fact lost or changed its words, or is said to be over.
@@ -115,35 +158,6 @@ impl Change {
     /// Whether `CHANGED` says what to do about a refused change.
     fn changes_commitment(&self) -> bool {
         self.altered > 0 || (self.reworded && self.stated > 0)
-    }
-
-    /// Whether the change holds something that `answer` can be about.
-    fn shows(&self, answer: Answer) -> bool {
-        let becomes = |status: Status| self.status == Some(status);
-        match answer {
-            Answer::Yes => {
-                self.confirmed > 0 || self.stated > 0 || self.rewords() || becomes(Status::Stable)
-            }
-            Answer::No => self.dropped + self.altered > 0 || becomes(Status::Rejected),
-            Answer::Withdraw => self.dropped + self.altered > 0 || becomes(Status::Deprecated),
-        }
-    }
-
-    /// Whether `answer` covers all of the change.
-    fn agrees(&self, answer: Answer, forgets: bool) -> bool {
-        let only = |wanted: Status| self.status.is_none_or(|status| status == wanted);
-        let nothing_stated = self.confirmed == 0
-            && self.stated == 0
-            && self.changed == 0
-            && self.over.is_empty()
-            && (self.gone == 0 || forgets);
-        self.shows(answer)
-            && self.altered == 0
-            && match answer {
-                Answer::Yes => (self.dropped == 0 || forgets) && only(Status::Stable),
-                Answer::No => nothing_stated && only(Status::Rejected),
-                Answer::Withdraw => nothing_stated && only(Status::Deprecated),
-            }
     }
 }
 
@@ -183,7 +197,7 @@ pub(crate) fn disagreements(
             continue;
         }
         let change = change_of(path);
-        if change.kept == 0 && change.agrees(*answer, forgets) {
+        if change.agrees(*answer, forgets) {
             continue;
         }
         if change.kept == 0 && change.dropped > 0 && change.rewords() {

@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::page::defaults;
-use crate::page::files::{FRONT_PAGE, STORE_FILE, normalize};
+use crate::page::files::{CORE, FRONT_PAGE, STORE_FILE, normalize};
 use crate::page::kinds;
 use crate::store::git;
 use crate::store::location::{Env, Error, Outcome, locate, read_settings, write_store_setting};
@@ -88,8 +88,7 @@ allowed = []
 /// change bytes, when a setting for every repository gives them to a type of file.
 const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text -filter -ident -working-tree-encoding\nsources/*.md text eol=lf\n";
 
-/// The core page of a new store.
-const CORE: &str = "hot.md";
+/// The text of a new core page.
 const CORE_TEXT: &str = "---\ntitle: Core\n---\n";
 /// What stands around the name of the owner in the core.
 const OWNER: (&str, &str) = ("\nThe owner is ", ".\n");
@@ -223,7 +222,7 @@ fn create_aside(store: &Path, owner: Option<&str>) -> Result<(), Error> {
         .prefix(".kuma-init-")
         .tempdir_in(around)
         .map_err(io_error)?;
-    // The temporary folder itself is open to its owner alone, and a store has the usual rights.
+    // The system chooses the rights of the temporary folder, and a store has the usual ones.
     let build = aside.path().join("store");
     fs::create_dir(&build).map_err(io_error)?;
     let named = |message: String| Error::Git(store.to_path_buf(), message);
