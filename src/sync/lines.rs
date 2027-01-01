@@ -398,8 +398,6 @@ impl Join<'_> {
             return None;
         }
         if self.facts.forgot[taker] {
-            // What the join says about single lines of the page is not true of a page that is gone.
-            self.notes.retain(|(page, _)| page != path);
             self.note(path, PAGE_FORGOTTEN);
             return None;
         }
