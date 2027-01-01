@@ -75,7 +75,7 @@ fn init_creates_a_checked_git_store_at_the_default_place() {
     assert_eq!(
         stdout,
         format!(
-            "Created the Kuma store at {}\nClaude calls you \"the owner\" on its pages. Tell Claude to change that.\n",
+            "Created the Kuma store at {}\nClaude calls you \"the owner\" on its pages. To change that later, tell Claude.\n",
             store.display()
         )
     );
@@ -904,4 +904,22 @@ fn a_first_commit_that_fails_deletes_nothing() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(git(&["status", "--porcelain"]), "A  junk.txt\n");
     assert_eq!(home.kuma(&["path"]).1, format!("{}\n", brain.display()));
+}
+
+#[test]
+fn a_store_that_is_itself_a_git_folder_is_refused() {
+    let home = Home::new();
+    let store = home.path().join("inner");
+    let (code, _, stderr) = home.kuma(&["init", "inner"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(home.kuma(&["--store", "inner", "sync"]).0, Some(0));
+    // A clone never holds a folder `.git`, and it can hold the files of one, whose settings can
+    // start a program.
+    for entry in fs::read_dir(store.join(".git")).unwrap() {
+        let entry = entry.unwrap();
+        fs::rename(entry.path(), store.join(entry.file_name())).unwrap();
+    }
+    fs::remove_dir(store.join(".git")).unwrap();
+    let (code, _, stderr) = home.kuma(&["--store", "inner", "sync"]);
+    assert_eq!(code, Some(2), "stderr: {stderr}");
 }

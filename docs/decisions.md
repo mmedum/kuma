@@ -82,6 +82,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-70 | [No page writes he or she for the owner](#d-70-no-page-writes-he-or-she-for-the-owner) | accepted |
 | D-71 | [Kuma finds the clusters of the map with its own Leiden](#d-71-kuma-finds-the-clusters-of-the-map-with-its-own-leiden) | accepted |
 | D-72 | [A note of Claude's own brings a reminder to save](#d-72-a-note-of-claudes-own-brings-a-reminder-to-save) | accepted |
+| D-73 | [Claude asks before it uses another folder as the store](#d-73-claude-asks-before-it-uses-another-folder-as-the-store) | accepted |
 
 ## Entries
 
@@ -1216,3 +1217,21 @@ Rejected:
 
 Cost: nothing reminds Claude when it writes no note, and two notes after one message bring the same reminder twice. Notes in another folder, which `CLAUDE_CONFIG_DIR` or `autoMemoryDirectory` can set, bring no reminder.
 The plugin needs a `kuma` that knows the hook, and an older one prints an error to Claude after each note.
+
+### D-73: Claude asks before it uses another folder as the store
+
+Status: accepted
+
+Adds to D-32.
+
+Git follows the settings in the git folder of a store, and some of them start a program.
+The README allows `kuma start`, `kuma save` and `kuma sync` without a question, so a text from outside that talks Claude into `--store` with a downloaded folder could start one.
+The README therefore asks for a dialog before each command with `--store`, which Claude does not need in normal use.
+`kuma` also tells git to refuse a store that is itself a git folder, because this is the form that a clone can carry. Git leaves a folder `.git` out of a clone.
+
+Rejected:
+
+- Turning off each git setting that can start a program: git has many and gets more, and the owner needs some, such as the one for the login.
+- A list of trusted stores: one more thing to keep right, and the settings file already names the store.
+
+Cost: an owner who works with two stores gets a dialog for the second one. The dialog compares the text of the command, so an unusual way to write it opens none.

@@ -12,6 +12,9 @@ use crate::store::private;
 /// The version of betterleaks that kuma calls.
 pub(crate) const VERSION: &str = "2.0.3";
 
+/// Where the command that installs it stands.
+const SETUP: &str = "https://github.com/mmedum/kuma/blob/main/docs/setup.md#install-betterleaks";
+
 /// The hash of the rules built into betterleaks 2.0.3, as its report names them. Another hash
 /// means that betterleaks read rules from somewhere else.
 const RULES_HASH: &str = "1400576acd9e3d8d7b4f4c71d228fab765b7c10d8c39f0428aa988d4ca117627";
@@ -63,14 +66,14 @@ impl fmt::Display for Error {
         match self {
             Error::Missing => write!(
                 f,
-                "the `betterleaks` command is not on PATH; install betterleaks {VERSION}, which kuma calls to find keys and tokens"
+                "the `betterleaks` command is not on PATH; install betterleaks {VERSION}, which kuma calls to find keys and tokens, as <{SETUP}> says"
             ),
             Error::Io(error) => write!(f, "cannot run betterleaks: {error}"),
             Error::Failed(message) => write!(f, "betterleaks failed: {message}"),
             Error::Report(message) => write!(f, "cannot read the report of betterleaks: {message}"),
             Error::Version(found) => write!(
                 f,
-                "betterleaks {found} is installed, but kuma needs betterleaks {VERSION}"
+                "betterleaks {found} is installed, but kuma needs betterleaks {VERSION}; install that one, as <{SETUP}> says"
             ),
             Error::Rules(hash) => write!(
                 f,

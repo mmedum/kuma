@@ -49,20 +49,23 @@ When macOS blocks a file that you downloaded with a browser, allow it under Priv
 
 ## The permission block
 
-The block lets Claude read and edit the files of the store, and run the listed `kuma` commands, without a question.
+The block lets Claude read and edit the files of the store, and run the listed `kuma` commands, without a question. Claude Code still asks before Claude deletes a file.
 The `Read` line lets Claude open the guides of the plugin, such as the one for "forget this". Without it, Claude asks you before it reads one.
-The `ask` line opens a dialog before Claude loosens the rules for passwords and keys.
+The `ask` line opens a dialog before Claude loosens the rules for keys and tokens, or uses another folder as the store.
+Allow another folder only when it is yours, because the git settings of a folder can start a program.
 Do not allow `curl` there, because it can send your store to any address.
 On Windows, add each `Bash` line a second time with `PowerShell`, such as `"PowerShell(kuma check *)"`.
 
 ## Use a store that exists
 
-When your store is already in a private repository, clone it in step 3 in the place of `kuma init`:
+When your store is already in a private repository, do every step of the README, but clone the store in step 3 in the place of `kuma init`:
 
 ```sh
 git clone --branch main <address> ~/.local/share/kuma
 kuma use ~/.local/share/kuma
 ```
+
+When you already ran `kuma init` here and the new store holds nothing yet, delete its folder before the clone.
 
 Git must [remember your login](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) here too.
 A session starts with the newest saves from that repository, and each save joins them with yours.
@@ -87,7 +90,7 @@ A new store leaves the settings of Obsidian out of its saves. When your store ha
 
 This works when a [release of `kuma`](https://github.com/mmedum/kuma/releases) exists.
 
-1. Download `kuma` from its release, and rumdl 0.2.72 or later from [its releases](https://github.com/rvben/rumdl/releases).
+1. Download the file for your system: `kuma` from its release, and rumdl 0.2.72 or later from [its releases](https://github.com/rvben/rumdl/releases). Get `betterleaks` as [its section](#install-betterleaks) says.
 
 2. With the [GitHub command line](https://cli.github.com), you can check that the file of `kuma` comes from this repository. Use the name that it has as you downloaded it, before you unpack it:
 
@@ -95,9 +98,9 @@ This works when a [release of `kuma`](https://github.com/mmedum/kuma/releases) e
    gh attestation verify <file> --repo mmedum/kuma
    ```
 
-3. Unpack both, and put them and `betterleaks` in a folder on your `PATH`.
+3. Unpack both, and put them and `betterleaks` in a folder on your `PATH`. Then go on with step 3 of [the README](../README.md#set-up).
 
-macOS and Windows warn about `kuma`, because it is not signed for them.
+macOS and Windows warn about `kuma`, because it is not signed for them. On macOS, allow it under Privacy & Security in the system settings. On Windows, choose "More info" and then "Run anyway".
 
 ## Turn off the daily question to GitHub
 

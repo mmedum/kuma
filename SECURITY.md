@@ -12,11 +12,11 @@ Use a made-up store and fake tokens: never send the content of your own store or
 
 - `kuma` saves a secret that a rule at the level `block` finds.
 - `kuma` prints the text of a secret that it found.
-- A file in a store makes `kuma` run a command, or read or write outside the store. The `extends` key of `.rumdl.toml` is a known exception.
+- A file in a store makes `kuma` run a command, or read or write outside the store. Known exceptions are the `extends` key of `.rumdl.toml`, and the git settings of a folder that somebody else made.
 
 A secret in a form that no rule knows is an ordinary bug: open an issue with a fake example.
 [docs/security.md](docs/security.md) lists the known limits.
 
 ## Supported versions
 
-Kuma has no release. Fixes go to the `main` branch only.
+Only the newest release is supported. A fix goes to the `main` branch and into the next release.

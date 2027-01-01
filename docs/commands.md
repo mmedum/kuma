@@ -38,7 +38,7 @@ Open the whole store in the browser.
 
 The page has a map of your items around you, a list of all items with a search, and a page for each item.
 
-It writes one page into the temporary folder of the system, prints its path and opens it. The page shows the last commit, so run the command again after a save. Only you can read the file, and it loads nothing from the network. The next run deletes it, and so does "forget this".
+It writes one page into the temporary folder of the system, prints its path and opens it. The page shows the last commit, so run the command again after a save. On Linux and macOS, only you can read the file. It loads nothing from the network. The next run deletes it, and so does "forget this".
 
 It first brings the store to the newest save of the other machines, as `kuma start` does. When that fails, the page says so. Exit 0 also when no browser opens the page.
 

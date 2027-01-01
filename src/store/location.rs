@@ -216,7 +216,7 @@ impl fmt::Display for Error {
             ),
             Error::AlreadyAStore(path) => write!(
                 f,
-                "{} is already a Kuma store; run `kuma use {}` to point at it",
+                "{} is already a Kuma store; run `kuma use {}` to point at it, unless `kuma path` already prints it",
                 path.display(),
                 path.display()
             ),

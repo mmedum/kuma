@@ -89,30 +89,32 @@ You need [git](https://git-scm.com) with [your name and email](docs/setup.md#tel
          "Bash(kuma version *)",
          "Bash(kuma view *)"
        ],
-       "ask": ["Bash(kuma *--loosen*)"]
+       "ask": ["Bash(kuma *--loosen*)", "Bash(kuma *--store*)"]
      }
    }
    ```
 
-6. Start a new session, and tell Claude something worth keeping.
+6. Start a new session, and tell Claude something worth keeping. Claude says that it saved it. Then say "show me what Kuma holds". When Claude does not know Kuma, look for `kuma@kuma` in `claude plugin list`.
 
 ## Backup
 
 The store stays on your machine until you connect it to a repository somewhere else.
-Create an empty **private** repository, for example on GitHub, and send the store there once:
+Create an empty **private** repository, for example on GitHub, without a README, a license or a `.gitignore`.
+Git must [remember your login](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) for it, because each save goes there without a question.
+Then send the store there once:
 
 ```sh
 git -C "$(kuma path)" remote add origin <address>
 git -C "$(kuma path)" push --set-upstream origin HEAD
 ```
 
-From then on, each save goes there too. Git must [remember your login](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) for that.
+From then on, each save goes there too.
 
 ## What is private
 
 - The store holds plain text without encryption. Everyone who can read the folder or its remote can read it.
 - What Claude reads from the store goes to the provider of the model, such as Anthropic, like the rest of your session.
-- Kuma refuses the keys and tokens of known services. It does not recognize an ordinary password, so do not hand one over.
+- Kuma refuses the keys and tokens of known services in text, and cannot look into a PDF or a photo. It does not recognize an ordinary password, so do not hand one over.
 - "Forget this" deletes a text from the pages. The git history still holds it.
 - Once a day, a session asks GitHub whether a newer release exists, and sends nothing about your store. [You can turn that off](docs/setup.md#turn-off-the-daily-question-to-github).
 
