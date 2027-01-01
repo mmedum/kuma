@@ -100,7 +100,7 @@ function itemScreen(parts) {
   function showItem(place, down) {
     const item = items[place];
     const body = document.importNode(bodies[place].content, true);
-    for (const link of body.querySelectorAll('a[href^="http"]')) {
+    for (const link of body.querySelectorAll('a[href^="http"], a[href^="file:"]')) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
     }

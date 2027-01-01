@@ -40,6 +40,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 #### The view
 
 - `kuma view` opens the whole store in your browser: a map, a list with a search, a page for each item, the history, and what waits for your yes.
+- The page of a source in `kuma view` opens its PDF, picture or plain text. For any other file it copies the path.
 
 #### Installing
 

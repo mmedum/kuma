@@ -32,6 +32,8 @@ use crate::view::map::Cluster;
 
 /// What the page is made from.
 pub(crate) struct Input<'a> {
+    /// The folder of the store.
+    pub(crate) store: &'a Path,
     /// The markdown and the kind files of one commit, as paths from the store root.
     pub(crate) files: &'a [(PathBuf, Vec<u8>)],
     /// The kinds of that commit.
@@ -214,6 +216,7 @@ pub(crate) fn render(input: &Input) -> Result<String, serde_json::Error> {
         }));
         let writer = Writer {
             document,
+            store: input.store,
             owner,
             can_propose,
             can_answer,

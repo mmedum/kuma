@@ -53,6 +53,7 @@ fn write(store: &Path) -> Result<PathBuf, String> {
         .and_then(|(seen, commit)| git::changed(store, &seen, commit).ok())
         .unwrap_or_default();
     let page = view::render(&Input {
+        store,
         files: &files,
         kinds: &kinds,
         today: Some(&today),

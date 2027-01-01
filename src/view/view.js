@@ -144,7 +144,7 @@
   /** The line of the page that holds a wanted word, cut around the word, and the mark of the line. */
   function lineWith(place, wanted) {
     for (const block of bodies[place].content.querySelectorAll(".text, p, li:not(:has(.text)), td, th, h3, pre")) {
-      const text = block.textContent;
+      const text = ownText(block);
       const found = wanted.map((word) => plain(text).indexOf(word)).find((start) => start >= 0);
       if (found === undefined) continue;
       const mark = block.closest("li")?.querySelector("mark.label")?.textContent || "";
@@ -325,8 +325,9 @@
     home.besideList(isAll ? null : show ? asks.filter((ask) => ask.what === show).map((ask) => ask.item) : found);
   }
 
-  /** Puts a text on the clipboard. Not every browser gives a local file the newer way. */
-  async function copy(text) {
+  /** Puts a text on the clipboard and says whether that worked. Not every browser gives a local file the
+   * newer way. */
+  async function copy(text, next) {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -335,16 +336,22 @@
       field.select();
       const isDone = document.execCommand("copy");
       field.remove();
-      if (!isDone) return window.prompt("Copy this for Claude:", text);
+      if (!isDone) {
+        window.prompt("Copy this:", text);
+        return false;
+      }
     }
-    said.textContent = "Copied. Paste it into the conversation with Claude.";
+    said.textContent = "Copied. " + next;
+    return true;
   }
 
   /** Makes a button copy its value. */
   function copies(element) {
     element.addEventListener("click", async () => {
-      await copy(element.value);
-      element.textContent = "Copied, paste it to Claude";
+      // The path of a file is for the browser or any other program.
+      const isPath = element.classList.contains("path");
+      const isCopied = await copy(element.value, isPath ? "" : "Paste it into the conversation with Claude.");
+      if (isCopied) element.textContent = isPath ? "Copied" : "Copied, paste it to Claude";
     });
     return element;
   }
