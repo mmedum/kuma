@@ -2,11 +2,15 @@
 //! Chrome, so `just browser` runs them.
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
+
+use common::{command, said, temp_folder};
 
 /// A folder with a home, a store, a temporary folder, and a program that takes the place of the
 /// browser and notes what it was asked to open.
@@ -16,9 +20,7 @@ struct Place {
 
 impl Place {
     fn new() -> Place {
-        let place = Place {
-            dir: tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap(),
-        };
+        let place = Place { dir: temp_folder() };
         fs::create_dir_all(place.path("tmp")).unwrap();
         fs::create_dir_all(place.path("bin")).unwrap();
         fs::write(place.path("gitconfig"), "").unwrap();
@@ -46,20 +48,12 @@ impl Place {
 
     fn command(&self, program: &str, args: &[&str]) -> Output {
         let path = std::env::var("PATH").unwrap();
-        Command::new(program)
-            .current_dir(self.dir.path())
-            .env_clear()
+        command(program, self.dir.path())
             .env("PATH", format!("{}:{path}", self.path("bin").display()))
-            .env("HOME", self.dir.path())
             .env("TMPDIR", self.path("tmp"))
             .env("KUMA_TODAY", "2026-12-20")
             .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
-            .env("GIT_AUTHOR_NAME", "Kuma Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Kuma Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
             .args(args)
             .output()
             .unwrap()
@@ -68,9 +62,8 @@ impl Place {
     /// Runs kuma, which must succeed, and returns stdout and stderr.
     fn kuma(&self, args: &[&str]) -> (String, String) {
         let output = self.command(env!("CARGO_BIN_EXE_kuma"), args);
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(output.status.success(), "{args:?}: {stdout}{stderr}");
+        let (code, stdout, stderr) = said(output);
+        assert_eq!(code, Some(0), "{args:?}: {stdout}{stderr}");
         (stdout, stderr)
     }
 

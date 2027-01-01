@@ -1,10 +1,14 @@
 //! The scripts that check and publish a release, on a made-up repository and with a program in the
 //! place of `gh`.
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
+
+use common::{command, said, temp_folder};
 
 /// A changelog that is ready for the release 0.2.0.
 const READY: &str = "# Changelog
@@ -53,23 +57,6 @@ case "$*" in
 esac
 "#;
 
-fn command(program: &str, folder: &Path) -> Command {
-    let mut command = Command::new(program);
-    command
-        .current_dir(folder)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", folder)
-        .env("GIT_CONFIG_GLOBAL", folder.join("gitconfig"))
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_ALLOW_PROTOCOL", "file")
-        .env("GIT_AUTHOR_NAME", "Kuma Test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-        .env("GIT_COMMITTER_NAME", "Kuma Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.invalid");
-    command
-}
-
 fn script(name: &str, folder: &Path) -> Command {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     command(
@@ -80,7 +67,7 @@ fn script(name: &str, folder: &Path) -> Command {
 
 /// A repository with `changelog` whose remote has `tags`.
 fn repository(changelog: &str, tags: &[&str]) -> tempfile::TempDir {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = temp_folder();
     let git = |args: &[&str]| {
         let status = command("git", folder.path()).args(args).status().unwrap();
         assert!(status.success(), "git {args:?}");
@@ -106,9 +93,9 @@ fn stand_in(folder: &Path, locked: &str) -> String {
 }
 
 /// What a run printed, or `None` when it failed.
-fn printed(output: &Output) -> Option<String> {
-    let text = String::from_utf8(output.stdout.clone()).unwrap();
-    output.status.success().then_some(text)
+fn printed(output: Output) -> Option<String> {
+    let (code, stdout, _) = said(output);
+    (code == Some(0)).then_some(stdout)
 }
 
 #[test]
@@ -178,7 +165,7 @@ fn only_a_commit_that_is_ready_gets_released() {
             .output()
             .unwrap();
         let expected = ready.then(|| TWO.to_owned());
-        assert_eq!(printed(&output), expected, "{case}: {output:?}");
+        assert_eq!(printed(output.clone()), expected, "{case}: {output:?}");
     }
 }
 
@@ -200,7 +187,7 @@ fn a_run_that_publishes_nothing_takes_the_entries_that_exist() {
             .output()
             .unwrap();
         let expected = expected.map(str::to_owned);
-        assert_eq!(printed(&output), expected, "{version}: {output:?}");
+        assert_eq!(printed(output.clone()), expected, "{version}: {output:?}");
     }
 }
 

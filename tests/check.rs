@@ -1,5 +1,7 @@
 //! Tests of `kuma check`: a valid store passes, and each rule rejects one minimal break.
 
+mod common;
+
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +12,8 @@ use kuma::check::{self, Report};
 use kuma::page::document::RAW_BYTES;
 use kuma::page::finding::Severity;
 use sha2::{Digest, Sha256};
+
+use common::{command, said, temp_folder};
 
 /// A valid store: one item of each kind, a second source with its raw file, the core and the
 /// erased list.
@@ -327,7 +331,7 @@ struct Store {
 
 impl Store {
     fn valid() -> Store {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = temp_folder();
         fs::write(dir.path().join(".kuma.toml"), STORE_FILE).unwrap();
         let store = Store { dir };
         for (path, bytes) in kuma::page::defaults::files() {
@@ -435,18 +439,13 @@ impl Store {
     }
 }
 
-/// Runs the command in `cwd`, with no store variable set.
+/// Runs the command in `cwd`.
 fn run_kuma(cwd: &Path, args: &[&str]) -> (Option<i32>, String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-        .current_dir(cwd)
-        .env_remove("KUMA_STORE")
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        output.status.code(),
-        String::from_utf8(output.stdout).unwrap(),
-        String::from_utf8(output.stderr).unwrap(),
+    said(
+        command(env!("CARGO_BIN_EXE_kuma"), cwd)
+            .args(args)
+            .output()
+            .unwrap(),
     )
 }
 
@@ -840,7 +839,7 @@ fn the_command_exits_0_on_a_warning() {
 
 #[test]
 fn the_command_exits_2_on_a_folder_that_is_no_store() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_folder();
     let folder = dir.path().to_str().unwrap();
     let (code, _, stderr) = run_kuma(dir.path(), &["--store", folder, "check"]);
     assert_eq!(code, Some(2), "stderr: {stderr}");
@@ -1544,7 +1543,7 @@ fn the_never_rules_read_hidden_files_but_no_symlink_and_not_git() {
     store.write_bytes(".utf16", &utf16);
     // A raw file that holds no text, which is no hidden file.
     store.replace_plan("sources/2026-12-02-shed-plan.pdf", secret.as_bytes());
-    let outside = tempfile::tempdir().unwrap();
+    let outside = temp_folder();
     fs::write(outside.path().join("wifi"), &secret).unwrap();
     std::os::unix::fs::symlink(outside.path().join("wifi"), store.file(".link")).unwrap();
     assert_findings(
@@ -3143,27 +3142,21 @@ fn store_file(secrets: &str, allowed: &[String]) -> String {
     )
 }
 
-/// Runs the command on `store` with only PATH set, to `path`, and `vars`.
+/// Runs the command on `store` with PATH set to `path`, and with `vars`.
 fn run_kuma_with(
     store: &Store,
     path: &std::ffi::OsStr,
     vars: &[(&str, &str)],
     args: &[&str],
 ) -> (Option<i32>, String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-        .current_dir(store.root())
-        .env_clear()
-        .env("PATH", path)
-        .env("GIT_ALLOW_PROTOCOL", "file:ssh")
-        .envs(vars.iter().copied())
-        .args(["--store", store.root().to_str().unwrap()])
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        output.status.code(),
-        String::from_utf8(output.stdout).unwrap(),
-        String::from_utf8(output.stderr).unwrap(),
+    said(
+        command(env!("CARGO_BIN_EXE_kuma"), store.root())
+            .env("PATH", path)
+            .envs(vars.iter().copied())
+            .args(["--store", store.root().to_str().unwrap()])
+            .args(args)
+            .output()
+            .unwrap(),
     )
 }
 
@@ -3267,7 +3260,7 @@ fn a_card_an_account_or_an_identity_number_gives_no_finding() {
 #[test]
 fn a_store_with_secrets_off_needs_no_betterleaks() {
     let store = Store::valid();
-    let empty = tempfile::tempdir().unwrap();
+    let empty = temp_folder();
     store.write(".kuma.toml", &store_file("off", &[]));
     let (code, _, stderr) = run_kuma_with(&store, empty.path().as_os_str(), &[], &["check"]);
     assert_eq!(code, Some(0), "stderr: {stderr}");
@@ -3390,7 +3383,7 @@ fn the_check_cannot_run_when_betterleaks_misbehaves() {
         ),
     ] {
         let store = Store::valid();
-        let bin = tempfile::tempdir().unwrap();
+        let bin = temp_folder();
         let script = bin.path().join("betterleaks");
         fs::write(
             &script,

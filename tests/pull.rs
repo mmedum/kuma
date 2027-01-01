@@ -1,9 +1,13 @@
 //! Tests of the pull and the push: two machines, each with its own clone of one bare repository.
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+use common::{command, said, temp_folder};
 
 const JANE: &str = "people/jane-doe.md";
 const JOHN: &str = "people/john-roe.md";
@@ -46,7 +50,7 @@ impl Run {
 impl Machines {
     /// Both machines hold `files`, saved by the first one.
     fn with(files: &[(&str, &str)]) -> Machines {
-        let home = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
+        let home = temp_folder();
         let machines = Machines { home };
         fs::write(machines.path("gitconfig"), "").unwrap();
         machines.kuma("one", &["init"]).is(0);
@@ -65,19 +69,11 @@ impl Machines {
     }
 
     fn command(&self, program: &str, folder: &str) -> Command {
-        let mut command = Command::new(program);
+        let mut command = command(program, self.home.path());
         command
             .current_dir(self.path(folder))
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("HOME", self.home.path())
             .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
             .env("GIT_CONFIG_SYSTEM", self.path("system"))
-            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
-            .env("GIT_AUTHOR_NAME", "Kuma Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Kuma Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
             .env("KUMA_TODAY", "2030-01-10");
         command
     }
@@ -95,11 +91,8 @@ impl Machines {
             .args(args)
             .output()
             .unwrap();
-        Run {
-            code: output.status.code(),
-            out: String::from_utf8(output.stdout).unwrap(),
-            err: String::from_utf8(output.stderr).unwrap(),
-        }
+        let (code, out, err) = said(output);
+        Run { code, out, err }
     }
 
     fn try_git(&self, folder: &str, args: &[&str]) -> Output {

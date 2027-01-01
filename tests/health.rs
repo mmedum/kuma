@@ -1,9 +1,13 @@
 //! Tests of `kuma health`, of the record of a finished check, and of the reminder at the start of a
 //! session.
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
+
+use common::{command, said, temp_folder};
 
 /// A store made by `kuma init` in an empty home, on 2026-01-01.
 struct Fixture {
@@ -52,9 +56,8 @@ fn source(title: &str, fields: &str, text: &str) -> String {
 
 impl Fixture {
     fn new() -> Fixture {
-        let temp = fs::canonicalize(std::env::temp_dir()).unwrap();
         let fixture = Fixture {
-            home: tempfile::tempdir_in(temp).unwrap(),
+            home: temp_folder(),
         };
         fixture.ok("2026-01-01", &["init"]);
         fixture
@@ -65,17 +68,8 @@ impl Fixture {
     }
 
     fn run(&self, program: &str, today: &str, args: &[&str]) -> Output {
-        Command::new(program)
-            .current_dir(self.home.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("HOME", self.home.path())
+        command(program, self.home.path())
             .env("TZ", "UTC")
-            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
-            .env("GIT_AUTHOR_NAME", "Kuma Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Kuma Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
             .env("GIT_AUTHOR_DATE", format!("{today}T12:00:00Z"))
             .env("GIT_COMMITTER_DATE", format!("{today}T12:00:00Z"))
             .env("KUMA_TODAY", today)
@@ -86,16 +80,8 @@ impl Fixture {
 
     /// The output of a `kuma` command that must succeed.
     fn ok(&self, today: &str, args: &[&str]) -> (String, String) {
-        let output = self.run(env!("CARGO_BIN_EXE_kuma"), today, args);
-        let (stdout, stderr) = (
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        );
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{args:?}\n{stdout}\n{stderr}"
-        );
+        let (code, stdout, stderr) = said(self.run(env!("CARGO_BIN_EXE_kuma"), today, args));
+        assert_eq!(code, Some(0), "{args:?}\n{stdout}\n{stderr}");
         (stdout, stderr)
     }
 
