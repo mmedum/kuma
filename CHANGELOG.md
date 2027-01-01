@@ -24,6 +24,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - When Claude writes into its own notes, the plugin reminds it to save a decision in them to Kuma too.
 - What Claude guesses waits for your yes, and what an outside text says is marked as a claim. Neither counts as a fact.
 - Claude looks again at what you asked it to watch, such as a price in March, and says at the start of a session when that is due.
+- Say "forget this", and Claude deletes a text from the pages and does not bring it up again. The git history still holds it.
 - `kuma health` prints what to look at in the whole store, such as a proposal older than 30 days or a link to a replaced item.
 - Claude calls you by the name that you give to `kuma init --name`, and otherwise "the owner".
 
@@ -31,7 +32,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 - `kuma save` checks the named files, commits them, and sends them to your private repository when you have connected one.
 - `kuma save` changes or deletes no fact that you stated without your yes, and says how much went away.
-- `kuma save` refuses the keys and tokens of known services, and hidden characters, which can carry an instruction that you do not see. `kuma check` finds both in the whole store.
+- `kuma save` refuses the keys and tokens of known services. `kuma check` finds them in the whole store.
+- `kuma save` refuses hidden characters on a page, which can carry an instruction that you do not see, and warns of them in a file that you handed over.
 - `kuma save --loosen` is the only way for `kuma save` to take a change that loosens the rules for secrets. The README has the line that makes Claude Code ask you first.
 - `kuma save` and `kuma sync` join saves from several places line by line. When two saves changed one thing, both versions stay, and Claude asks you.
 

@@ -1227,7 +1227,7 @@ Adds to D-32.
 Git follows the settings in the git folder of a store, and some of them start a program.
 The README allows `kuma start`, `kuma save` and `kuma sync` without a question, so a text from outside that talks Claude into `--store` with a downloaded folder could start one.
 The README therefore asks for a dialog before each command with `--store`, which Claude does not need in normal use.
-`kuma` also tells git to refuse a store that is itself a git folder, because this is the form that a clone can carry. Git leaves a folder `.git` out of a clone.
+`kuma` also tells git to refuse a store that is itself a git folder, which git 2.38 or later does, because this is the form that a clone can carry. Git leaves a folder `.git` out of a clone.
 
 Rejected:
 
