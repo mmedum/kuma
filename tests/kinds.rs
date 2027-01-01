@@ -1069,6 +1069,7 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
         ("held.txt", "held"),
         ("again.csv", "held"),
         ("ok.txt", "ok"),
+        ("empty.pdf", ""),
     ] {
         fs::write(home.join(name), text).unwrap();
     }
@@ -1086,6 +1087,11 @@ fn a_file_that_the_store_cannot_keep_leaves_nothing_behind() {
     assert_eq!(before.len(), 4);
     for (file, more, expected) in [
         ("missing.txt", &[][..], "cannot read missing.txt"),
+        (
+            "empty.pdf",
+            &[],
+            "empty.pdf is empty; look whether its download",
+        ),
         ("folder.txt", &[], "is not a file"),
         ("/dev/null", &[], "is not a file"),
         (

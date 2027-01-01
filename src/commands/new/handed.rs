@@ -56,6 +56,12 @@ pub(crate) struct Raw {
 /// Reads the file at `path`, and refuses one that the store cannot keep or holds already.
 fn read_raw(store_dir: &Path, path: &Path) -> Result<Raw, NewError> {
     let bytes = read_bytes(path)?;
+    if bytes.is_empty() {
+        return Err(NewError::File(format!(
+            "{} is empty; look whether its download or its copy ended",
+            path.display()
+        )));
+    }
     let extension = path
         .extension()
         .map_or_default(|extension| extension.to_string_lossy().to_lowercase());
