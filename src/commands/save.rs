@@ -26,6 +26,7 @@ use crate::store::git::{Error, args, files_at, git_ok, ignored, text, unsaved};
 use crate::store::location::{self, Env};
 use crate::store::snapshot::Snapshot;
 use crate::sync::pull::{self, Pull};
+use crate::text::shown;
 
 /// What a save did.
 #[derive(Debug)]
@@ -97,8 +98,6 @@ fn save(
     let differing = differing_files(store, &snapshot, &head, &files)?;
     // The formatting can undo the only change, and git refuses a commit that changes nothing.
     let changed = !differing.is_empty();
-    // Another staged version would stop the pull, or go into a later commit.
-    let restage = !status.is_empty() && !changed;
     if !changed && notes.is_empty() {
         snapshot.stage(store, &files, &begun.lock, None)?;
         return Ok(Outcome::Nothing(pull::catch_up(store, &begun)));
@@ -119,8 +118,8 @@ fn save(
     let input = || begun.lock.share();
     let message = message(&files, notes);
     let commit = make_commit(store, &tree, Some(&head), &message, &input)?;
-    let staged: &[PathBuf] = if restage || changed { &named } else { &[] };
-    move_with_index(store, &begun, &snapshot, staged, (&commit, &head), &message)?;
+    // Another staged version of a named file would stop the pull, or go into a later commit.
+    move_with_index(store, &begun, &snapshot, &named, (&commit, &head), &message)?;
     tidy(store)?;
     if files.iter().any(|file| file == Path::new("erased.md"))
         && let Err(error) = copy::delete(&begun.git_dir)
@@ -295,7 +294,7 @@ fn refused(store: &Path, new: &Files, mut checked: Checked) -> Result<Outcome, E
         .iter()
         .filter(|file| !files::is_hidden(file))
         .filter(|file| store.join(file).exists() && new.file(file).is_none())
-        .map(|file| file.display().to_string().replace(char::is_control, " "))
+        .map(|file| shown(file))
         .collect();
     if !files.is_empty() {
         checked.look_again.push(format!(
@@ -313,9 +312,8 @@ fn relative(root: &Path, path: &Path) -> Result<PathBuf, Error> {
     };
     // A line break in a name would write a line of its own into the commit message.
     if relative.to_string_lossy().contains(char::is_control) {
-        let shown = relative.to_string_lossy().replace(char::is_control, " ");
         return Err(Error::BadPath(
-            PathBuf::from(shown),
+            PathBuf::from(shown(&relative)),
             "has a line break or another control character in its name",
         ));
     }

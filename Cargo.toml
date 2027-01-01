@@ -22,9 +22,6 @@ toml = "1.2.3"
 toml_edit = "0.25.22"
 unicode-normalization = "0.1.26"
 
-[dev-dependencies]
-tempfile = "3.27.0"
-
 [lints.cargo]
 unused_dependencies = "deny"
 

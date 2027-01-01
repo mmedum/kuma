@@ -5,9 +5,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::commands::items::{Listed, items_of};
-use crate::commands::new::{NewError, find_kind};
 use crate::commands::output::fail;
 use crate::page::kind::Status;
+use crate::page::kinds::NoKind;
 use crate::store::files::{Files, Unreadable};
 use crate::store::location::{self, Env};
 
@@ -17,7 +17,7 @@ pub(crate) enum ListError {
     /// The store could not be read.
     Check(Unreadable),
     /// The store has no readable kind of the given name.
-    Kind(NewError),
+    Kind(NoKind),
     /// The given status does not exist, and no item has it.
     Status(String),
 }
@@ -50,7 +50,7 @@ pub(crate) fn list(
     let files = Files::pages(store_dir)?;
     let kinds = files.kinds();
     if let Some(kind) = kind {
-        find_kind(&kinds, kind).map_err(ListError::Kind)?;
+        kinds.find(kind).map_err(ListError::Kind)?;
     }
     let items = items_of(&files, &kinds, kind, status);
     // The column prints the field as it stands, so an item can have a status that does not exist.

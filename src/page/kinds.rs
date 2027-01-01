@@ -9,12 +9,13 @@ mod template;
 pub(crate) use read::load;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::fmt;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use serde::Deserialize;
 
-use crate::page::finding::{Finding, Rule, Severity};
+use crate::page::finding::Finding;
 use crate::page::front_matter::{self, GENERATED, SOURCES, USAGE_WINDOW, VERIFIED};
 
 /// The folder of the kind files, at the store root.
@@ -342,10 +343,46 @@ impl Kinds {
         self.kinds.iter().find(|kind| kind.name == name)
     }
 
+    /// The same, with the reason when there is none.
+    pub(crate) fn find(&self, name: &str) -> Result<&Rc<Kind>, NoKind> {
+        if let Some(kind) = self.by_name(name) {
+            return Ok(kind);
+        }
+        let definition = definition_path(name);
+        if self.unreadable.contains(&definition) {
+            return Err(NoKind::Unreadable(definition));
+        }
+        Err(NoKind::Unknown(name.to_owned(), self.names()))
+    }
+
     /// The names of every kind, for messages.
     pub(crate) fn names(&self) -> String {
         let names: Vec<&str> = self.kinds.iter().map(|kind| kind.name.as_str()).collect();
         names.join(", ")
+    }
+}
+
+/// Why [`Kinds::find`] returns no kind.
+#[derive(Debug)]
+pub(crate) enum NoKind {
+    /// The store has no kind of this name; the second text names the ones that it has.
+    Unknown(String, String),
+    /// The kind file cannot be read.
+    Unreadable(PathBuf),
+}
+
+impl fmt::Display for NoKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NoKind::Unknown(kind, names) => {
+                write!(f, "the store has no kind `{kind}`; its kinds are {names}")
+            }
+            NoKind::Unreadable(path) => write!(
+                f,
+                "{} cannot be read; run `kuma check` to see why",
+                path.display()
+            ),
+        }
     }
 }
 
@@ -357,16 +394,6 @@ pub(crate) fn definition_path(name: &str) -> PathBuf {
 /// The path of the template of a kind, from the store root.
 pub(crate) fn template_path(name: &str) -> PathBuf {
     PathBuf::from(format!("{FOLDER}/{name}.md"))
-}
-
-fn finding(path: &Path, line: usize, rule: Rule, message: String) -> Finding {
-    Finding {
-        severity: Severity::Error,
-        path: path.to_path_buf(),
-        line,
-        rule,
-        message,
-    }
 }
 
 /// What to do about a field whose name in the file is not `name`.

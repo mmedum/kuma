@@ -14,10 +14,9 @@ use super::template::template_findings;
 use super::{
     COMMON_FIELDS, FOLDER, Field, FieldType, FileName, Kind, Kinds, Lines, OPTIONAL_FIELDS, Order,
     RESOURCE, Relations, SET_BY_NEW, SUPERSEDED_BY, Section, Stamp, Target, definition_path,
-    finding,
 };
 use crate::page::files::RESERVED_NAMES;
-use crate::page::finding::{Finding, Rule};
+use crate::page::finding::{Finding, Rule, finding_at};
 use crate::page::front_matter::{self, VERIFIED};
 
 /// The fields of the Open Knowledge Format for an item that a program computes, which Kuma, as it
@@ -140,7 +139,7 @@ pub(crate) fn load<'a>(files: impl IntoIterator<Item = KindFile<'a>>) -> Kinds {
         let (definition, template) = match *pair {
             (Some(definition), template) => (definition, template),
             (None, Some((path, _))) => {
-                findings.push(finding(
+                findings.push(finding_at(
                     path,
                     1,
                     Rule::KindFile,
@@ -152,7 +151,7 @@ pub(crate) fn load<'a>(files: impl IntoIterator<Item = KindFile<'a>>) -> Kinds {
         };
         let (path, text) = definition;
         if template.is_none() {
-            findings.push(finding(
+            findings.push(finding_at(
                 path,
                 1,
                 Rule::KindFile,
@@ -164,7 +163,7 @@ pub(crate) fn load<'a>(files: impl IntoIterator<Item = KindFile<'a>>) -> Kinds {
                 if let Some((template_path, text)) = template {
                     match text {
                         Some(text) => kind.template = Some(text.to_owned()),
-                        None => findings.push(finding(
+                        None => findings.push(finding_at(
                             template_path,
                             1,
                             Rule::Template,
@@ -179,7 +178,7 @@ pub(crate) fn load<'a>(files: impl IntoIterator<Item = KindFile<'a>>) -> Kinds {
                 findings.extend(
                     problems
                         .into_iter()
-                        .map(|(line, message)| finding(path, line, Rule::KindFile, message)),
+                        .map(|(line, message)| finding_at(path, line, Rule::KindFile, message)),
                 );
             }
         }
@@ -202,7 +201,7 @@ fn pair_files<'a>(
     let mut pairs = Pairs::new();
     for file in files {
         let path = file.0;
-        let at = |message: &str| finding(path, 1, Rule::KindFile, message.to_owned());
+        let at = |message: &str| finding_at(path, 1, Rule::KindFile, message.to_owned());
         let parts: Vec<&str> = path.iter().filter_map(|part| part.to_str()).collect();
         let split = match parts.as_slice() {
             [FOLDER, name] => match name.rsplit_once('.') {
@@ -258,7 +257,7 @@ fn check_across(
     }
     for name in REQUIRED {
         if !known.contains(name) {
-            findings.push(finding(
+            findings.push(finding_at(
                 &definition_path(name),
                 1,
                 Rule::KindFile,
@@ -286,7 +285,7 @@ fn drop_shared_folders(
     }
     for (folder, names) in by_folder.iter().filter(|(_, names)| names.len() > 1) {
         for name in names {
-            findings.push(finding(
+            findings.push(finding_at(
                 &definition_path(name),
                 1,
                 Rule::KindFile,
@@ -308,7 +307,7 @@ fn unknown_targets(kind: &Kind, known: &BTreeSet<&str>) -> Vec<Finding> {
         if let Target::Kind(target) = &field.target
             && !known.contains(target.as_str())
         {
-            findings.push(finding(
+            findings.push(finding_at(
                 &definition_path(&kind.name),
                 line_of_key(&kind.definition, key),
                 Rule::KindFile,
@@ -325,7 +324,7 @@ fn unknown_targets(kind: &Kind, known: &BTreeSet<&str>) -> Vec<Finding> {
         }) = &section.relations
             && !known.contains(target.as_str())
         {
-            findings.push(finding(
+            findings.push(finding_at(
                 &definition_path(&kind.name),
                 line_of_section(&kind.definition, &section.name),
                 Rule::KindFile,
@@ -645,7 +644,7 @@ fn path_fields(kind: &Kind) -> Vec<Finding> {
     });
     paths
         .map(|(key, _)| {
-            finding(
+            finding_at(
                 &definition_path(&kind.name),
                 line_of_key(&kind.definition, key),
                 Rule::KindFile,
@@ -668,7 +667,7 @@ fn taken_names(kind: &Kind) -> Vec<Finding> {
     });
     taken
         .map(|section| {
-            finding(
+            finding_at(
                 &definition_path(&kind.name),
                 line_of_section(&kind.definition, &section.name),
                 Rule::KindFile,
@@ -717,7 +716,7 @@ fn fixed_form(kind: &Kind) -> Vec<Finding> {
                 .iter()
                 .filter(|(_, field)| raw_like(field))
                 .map(|(key, _)| {
-                    finding(
+                    finding_at(
                         &path,
                         line_of_key(&kind.definition, key),
                         Rule::KindFile,
@@ -745,7 +744,7 @@ fn fixed_form(kind: &Kind) -> Vec<Finding> {
         return Vec::new();
     }
     let keys: Vec<&str> = fixed.iter().map(|(key, _)| *key).collect();
-    vec![finding(
+    vec![finding_at(
         &path,
         1,
         Rule::KindFile,

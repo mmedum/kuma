@@ -1,4 +1,4 @@
-//! Tests of finding, creating and opening a store: `kuma init`, `use`, `path` and `edit`.
+//! Tests of finding, creating and opening a store: `kuma init`, `use` and `path`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

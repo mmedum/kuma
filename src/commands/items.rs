@@ -8,6 +8,7 @@ use crate::page::files::{self, Place};
 use crate::page::front_matter;
 use crate::page::kinds::{Kind, Kinds};
 use crate::store::files::Files;
+use crate::text::shown;
 
 /// One item in `kuma list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,10 +33,7 @@ impl fmt::Display for Listed {
             f,
             "{}\t{}\t{}\t{}",
             // The field parser rejects tabs and line breaks in a title, but a file name can hold one.
-            self.path
-                .display()
-                .to_string()
-                .replace(char::is_control, " "),
+            shown(&self.path),
             self.kind,
             self.status,
             self.title

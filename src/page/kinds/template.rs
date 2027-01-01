@@ -1,8 +1,8 @@
 //! Checks the template of a kind.
 
-use super::{FieldType, Kind, STALE_AFTER, TAGS, finding, template_path, wrong_name};
+use super::{FieldType, Kind, STALE_AFTER, TAGS, template_path, wrong_name};
 use crate::page::body;
-use crate::page::finding::{Finding, Rule};
+use crate::page::finding::{Finding, Rule, finding_at};
 use crate::page::front_matter::{self, GENERATED, SOURCES, USAGE_WINDOW, VERIFIED, Value};
 use crate::page::kind::{Origin, Status, is_date};
 
@@ -13,7 +13,7 @@ pub(super) fn template_findings(kind: &Kind) -> Vec<Finding> {
         return Vec::new();
     };
     let path = template_path(&kind.name);
-    let at = |line: usize, message: String| finding(&path, line, Rule::Template, message);
+    let at = |line: usize, message: String| finding_at(&path, line, Rule::Template, message);
     let mut findings = Vec::new();
     let fm = match front_matter::parse(template) {
         Ok(fm) => fm,

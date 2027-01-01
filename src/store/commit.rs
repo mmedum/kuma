@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use crate::store::folder::{self, Begun};
 use crate::store::git::{
-    Error, git, git_command, git_ok_with_index, git_with_lock, last_commit, listed, one_line,
-    succeed, text, with_input,
+    self, Error, OwnIndex, git, git_command, git_with_lock, last_commit, listed, one_line, succeed,
+    text, with_input,
 };
-use crate::store::lock::{IndexLock, LOCK_WAIT, checksum};
+use crate::store::lock::{IndexLock, LOCK_WAIT};
 use crate::store::snapshot::Snapshot;
+use crate::text::sha256;
 
 impl IndexLock {
     /// Prepares the index that holds `files` as the snapshot has them, and takes the lock with it.
@@ -96,7 +97,7 @@ impl IndexLock {
             Err(error) => return Err(Error::Io(self.index.clone(), error)),
         };
         snapshot.stage(store, files, &begun.lock, Some(copy))?;
-        let sum = checksum(&fs::read(copy).map_err(io_error)?);
+        let sum = sha256(&fs::read(copy).map_err(io_error)?);
         let note = |error| Error::Io(self.note.clone(), error);
         if let Some(folder) = self.note.parent() {
             fs::create_dir_all(folder).map_err(note)?;
@@ -116,8 +117,7 @@ pub(crate) fn make_commit(
     message: &str,
     input: &dyn Fn() -> Result<Stdio, Error>,
 ) -> Result<String, Error> {
-    let failed =
-        |output: &Output| Error::Git(format!("the commit failed: {}", one_line(&output.stderr)));
+    let failed = |output: &Output| git::failed("the commit", output);
     let mut arguments = vec!["commit-tree", tree, "-m", message];
     if let Some(head) = head {
         arguments.extend(["-p", head]);
@@ -134,7 +134,7 @@ pub(crate) fn make_commit(
         .args(arguments)
         .stdin(input()?)
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+        .map_err(git::cannot_run)?;
     if commit.status.success() {
         Ok(text(&commit.stdout).trim().to_owned())
     } else {
@@ -191,7 +191,7 @@ pub(crate) fn move_branch(
         .args(["update-ref", "-m", &log, "HEAD", commit, old])
         .stdin(input()?)
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+        .map_err(git::cannot_run)?;
     // The caller changes the index next, and a git command that starts before then reads the old one.
     if moved.status.success() {
         return Ok(());
@@ -201,10 +201,7 @@ pub(crate) fn move_branch(
     if stands.as_deref() == Some(commit) {
         Ok(())
     } else if stands.as_deref() == head {
-        Err(Error::Git(format!(
-            "the commit failed: {}",
-            one_line(&moved.stderr)
-        )))
+        Err(git::failed("the commit", &moved))
     } else {
         Err(Error::Moved)
     }
@@ -243,11 +240,9 @@ pub(crate) fn write_tree(
         entries.extend_from_slice(format!("{entry}\t").as_bytes());
         entries.extend(listed([*path]));
     }
-    let dir = tempfile::TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
-    let index = dir.path().join("index");
-    git_ok_with_index(store, &index, ["read-tree", commit])?;
+    let index = OwnIndex::of_commit(store, commit)?;
     let added = with_input(
-        git_command(store).env("GIT_INDEX_FILE", &index).args([
+        git::git_with_index(store, Some(&index.path())).args([
             "update-index",
             "-z",
             "--index-info",
@@ -255,7 +250,5 @@ pub(crate) fn write_tree(
         &entries,
     )?;
     succeed("git update-index", &added)?;
-    Ok(git_ok_with_index(store, &index, ["write-tree"])?
-        .trim()
-        .to_owned())
+    index.write_tree(store)
 }

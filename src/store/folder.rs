@@ -8,14 +8,11 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tempfile::TempDir;
-
 use crate::store::copy;
 use crate::store::files::walk;
 use crate::store::git::{
-    self, Error, branch, changed, commit_id, feed, git, git_bytes, git_command, git_dir, git_ok,
-    git_ok_with_index, git_with_lock, listed, names, one_line, path_of, paths_of, succeed,
-    with_input,
+    self, Error, OwnIndex, branch, changed, commit_id, feed, git, git_bytes, git_dir, git_ok,
+    git_with_lock, listed, names, one_line, path_of, paths_of, succeed, with_input,
 };
 use crate::store::lock::{IndexLock, LOCK_WAIT, Lock};
 
@@ -96,10 +93,7 @@ pub(crate) fn ancestor(store: &Path, this: &str, other: &str) -> Result<String, 
     let output = git(store, ["merge-base", "--all", this, other])?;
     // Exit 1 means that the two share none.
     if !matches!(output.status.code(), Some(0 | 1)) {
-        return Err(Stop(format!(
-            "git merge-base failed: {}",
-            one_line(&output.stderr)
-        )));
+        return Err(git::failed("git merge-base", &output).into());
     }
     let shared = git::text(&output.stdout);
     match shared.lines().collect::<Vec<_>>()[..] {
@@ -118,16 +112,13 @@ pub(crate) fn unlike(
     files: &BTreeSet<PathBuf>,
     commit: &str,
 ) -> Result<BTreeSet<PathBuf>, Error> {
-    let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
-    let index = dir.path().join("index");
-    git_ok_with_index(store, &index, ["read-tree", commit])?;
+    let index = OwnIndex::of_commit(store, commit)?;
     // Git refuses to read a folder as a file, so a folder counts as a missing file.
     let (folders, others): (Vec<&PathBuf>, Vec<&PathBuf>) =
         files.iter().partition(|file| store.join(file).is_dir());
     for (option, files) in [("--force-remove", folders), ("--remove", others)] {
         let output = with_input(
-            git_command(store)
-                .env("GIT_INDEX_FILE", &index)
+            git::git_with_index(store, Some(&index.path()))
                 // Without --info-only, git would store the text of every unsaved edit.
                 .args(["update-index", "--info-only", "--add", option])
                 .args(["-z", "--stdin"]),
@@ -135,7 +126,7 @@ pub(crate) fn unlike(
         )?;
         succeed("git update-index", &output)?;
     }
-    staged(store, files, commit, Some(&index))
+    staged(store, files, commit, Some(&index.path()))
 }
 
 /// The files that an index holds in another version than `commit`: `index`, or the one of the store.
@@ -145,19 +136,9 @@ pub(crate) fn staged(
     commit: &str,
     index: Option<&Path>,
 ) -> Result<BTreeSet<PathBuf>, Error> {
-    let mut command = git_command(store);
-    if let Some(index) = index {
-        command.env("GIT_INDEX_FILE", index);
-    }
-    let output = command
-        .args(["diff-index", "--cached", "--name-only", "--no-renames"])
-        .args(["-z", commit, "--"])
-        .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    succeed("git diff-index", &output)?;
-    Ok(paths_of(&output.stdout)
-        .filter(|path| files.contains(path))
-        .collect())
+    let mut staged = git::staged(store, index, commit, &[])?;
+    staged.retain(|path| files.contains(path));
+    Ok(staged)
 }
 
 /// The files that hold something which the last commit does not, in the folder or in the index.
@@ -239,7 +220,7 @@ pub(crate) fn move_to(
         .arg(target)
         .stdin(begun.lock.share()?)
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+        .map_err(git::cannot_run)?;
     if commit_id(store, "HEAD")? == target {
         fs::remove_file(&note).map_err(|error| Error::Io(note, error))?;
         if incoming.contains(Path::new("erased.md")) {

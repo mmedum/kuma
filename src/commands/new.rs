@@ -11,8 +11,6 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use sha2::{Digest, Sha256};
-
 use crate::check;
 use crate::commands::items::items_of;
 use crate::commands::kinds::describe;
@@ -26,7 +24,7 @@ use crate::page::files;
 use crate::page::finding::{Finding, Severity};
 use crate::page::front_matter::{self, FrontMatter, GENERATED, VERIFIED};
 use crate::page::kind::Origin;
-use crate::page::kinds::{self, Kind, Kinds, RESOURCE, SET_BY_NEW};
+use crate::page::kinds::{Kind, NoKind, RESOURCE, SET_BY_NEW};
 use crate::store::files::{Files, Unreadable};
 use crate::store::git;
 use crate::store::location::{self, Env};
@@ -84,10 +82,8 @@ struct Created {
 pub(crate) enum NewError {
     /// The store or its kinds could not be read.
     Check(check::Error),
-    /// The store has no kind of this name.
-    UnknownKind(String, String),
-    /// The kind file cannot be read.
-    UnreadableKind(PathBuf),
+    /// The store has no readable kind of the given name.
+    Kind(NoKind),
     /// The kind has no template that can be read.
     NoTemplate(String),
     /// A history item is made only when a page is split.
@@ -112,14 +108,7 @@ impl fmt::Display for NewError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             NewError::Check(error) => write!(f, "{error}"),
-            NewError::UnknownKind(kind, names) => {
-                write!(f, "the store has no kind `{kind}`; its kinds are {names}")
-            }
-            NewError::UnreadableKind(path) => write!(
-                f,
-                "{} cannot be read; run `kuma check` to see why",
-                path.display()
-            ),
+            NewError::Kind(error) => write!(f, "{error}"),
             NewError::NoTemplate(kind) => write!(
                 f,
                 "the kind `{kind}` has no template that can be read: `kinds/{kind}.md`"
@@ -169,7 +158,7 @@ impl From<Unreadable> for NewError {
 fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewError> {
     let files = Files::pages(store_dir)?;
     let kinds = files.kinds();
-    let kind = find_kind(&kinds, request.kind)?;
+    let kind = kinds.find(request.kind).map_err(NewError::Kind)?;
     if kind.is_history() {
         return Err(NewError::History);
     }
@@ -183,7 +172,7 @@ fn new_item(store_dir: &Path, request: &NewItem<'_>) -> Result<Created, NewError
     let relations = take_fields(&files, kind, request, &mut values)?;
     let raw = handed_over(store_dir, kind, request.file, &values)?;
     if let Some(raw) = &raw {
-        values.push(("sha256".to_owned(), text::hex(&Sha256::digest(&raw.bytes))));
+        values.push(("sha256".to_owned(), text::sha256(&raw.bytes)));
     }
     let mut text = fill(template, &values)?;
     for (section, links) in relations {
@@ -407,17 +396,6 @@ fn fields_of(files: &Files, path: &Path) -> Option<FrontMatter> {
 
 fn remove(full: &Path) -> Result<(), NewError> {
     fs::remove_file(full).map_err(|error| NewError::Io(full.to_path_buf(), error))
-}
-
-pub(crate) fn find_kind<'a>(kinds: &'a Kinds, name: &str) -> Result<&'a Kind, NewError> {
-    if let Some(kind) = kinds.by_name(name) {
-        return Ok(kind);
-    }
-    let definition = kinds::definition_path(name);
-    if kinds.unreadable.contains(&definition) {
-        return Err(NewError::UnreadableKind(definition));
-    }
-    Err(NewError::UnknownKind(name.to_owned(), kinds.names()))
 }
 
 /// Creates `folder/stem.md`, or `stem-2.md` and so on when the name is taken, and never

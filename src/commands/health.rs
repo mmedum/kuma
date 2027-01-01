@@ -7,6 +7,7 @@ use crate::check::health;
 use crate::commands::output::fail;
 use crate::commands::today;
 use crate::store::location::{self, Env};
+use crate::text::shown;
 
 /// Prints what to look at.
 pub(crate) fn run(flag: Option<&Path>, env: &Env) -> ExitCode {
@@ -21,7 +22,7 @@ pub(crate) fn run(flag: Option<&Path>, env: &Env) -> ExitCode {
         println!("{line}");
     }
     for path in &health.changed {
-        let path = path.display().to_string().replace(char::is_control, " ");
+        let path = shown(path);
         match &health.last {
             Some(last) => println!("{path}: changed since the check of {last}"),
             None => println!("{path}: not checked yet"),

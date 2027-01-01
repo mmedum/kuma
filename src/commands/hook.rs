@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use crate::check::change::{Checked, check_change};
 use crate::commands::output::{fail, print_checked};
 use crate::store::files::Files;
-use crate::store::git::{Error, git, git_command, one_line, path_of};
+use crate::store::git::{self, Error, git};
 use crate::store::location::Env;
 
 /// The variable with which the hook lets a plain `git commit` loosen the never rules (D-32). Anyone can set it, so the guard stops mistakes, not a determined agent.
@@ -34,26 +34,12 @@ pub(crate) fn run(env: &Env) -> ExitCode {
 fn pre_commit(store: &Path, loosen: bool) -> Result<Checked, Error> {
     // For a commit of named files, git writes an index of its own and names it here.
     let index = std::env::var_os("GIT_INDEX_FILE").map(PathBuf::from);
-    let mut diff = git_command(store);
-    if let Some(index) = &index {
-        diff.env("GIT_INDEX_FILE", index);
-    }
-    let staged = diff
+    let staged = git::git_with_index(store, index.as_deref())
         .args(["diff", "--cached", "--name-only", "-z", "--no-renames"])
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    if !staged.status.success() {
-        return Err(Error::Git(format!(
-            "git diff failed: {}",
-            one_line(&staged.stderr)
-        )));
-    }
-    let changed: Vec<PathBuf> = staged
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|name| !name.is_empty())
-        .map(path_of)
-        .collect();
+        .map_err(git::cannot_run)?;
+    git::succeed("git diff", &staged)?;
+    let changed: Vec<PathBuf> = git::paths_of(&staged.stdout).collect();
     let new = Files::of_index(store, index.as_deref())?;
     // The first commit of a store has none before it.
     let has_commit = git(store, ["rev-parse", "--verify", "--quiet", "HEAD"])?

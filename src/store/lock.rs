@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
-
-use crate::store::git::{Error, git, one_line};
+use crate::store::git::{self, Error, git};
+use crate::text::sha256;
 
 /// The file in the git folder of a store that lets one save run at a time.
 pub(crate) const LOCK: &str = "kuma-save.lock";
@@ -92,7 +91,7 @@ impl IndexLock {
             return Ok(());
         };
         match note.lines().collect::<Vec<_>>()[..] {
-            [commit, sum] if sum == checksum(&waiting) => {
+            [commit, sum] if sum == sha256(&waiting) => {
                 let made = git(store, ["merge-base", "--is-ancestor", commit, "HEAD"])?;
                 match made.status.code() {
                     Some(0) => left.put()?,
@@ -102,10 +101,7 @@ impl IndexLock {
                         left.free();
                     }
                     _ => {
-                        return Err(Error::Git(format!(
-                            "git merge-base failed: {}",
-                            one_line(&made.stderr)
-                        )));
+                        return Err(git::failed("git merge-base", &made));
                     }
                 }
             }
@@ -113,10 +109,4 @@ impl IndexLock {
         }
         Ok(())
     }
-}
-
-pub(crate) fn checksum(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |sum, byte| format!("{sum}{byte:02x}"))
 }
