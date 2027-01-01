@@ -4559,6 +4559,38 @@ fn a_deleted_folder_is_no_file_to_save() {
 }
 
 #[test]
+fn only_the_user_can_open_the_copies_that_a_save_makes() {
+    // Each program, when it works on a copy, and the folder of the copy.
+    for (name, condition, folder) in [
+        ("rumdl", "[ \"$1\" = check ]", "."),
+        ("betterleaks", "[ \"$1\" = fs ]", "."),
+        (
+            "git",
+            // The index in the git folder is no copy.
+            "[ -n \"$GIT_INDEX_FILE\" ] && [ \"${GIT_INDEX_FILE#*/.git/}\" = \"$GIT_INDEX_FILE\" ]",
+            "$(dirname \"$GIT_INDEX_FILE\")",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        fixture.write(JANE, &jane(&[SHED_OWNER], "stable"));
+        let seen = fixture.home.path().join("seen");
+        let script = format!(
+            "if {condition}; then ls -ld \"{folder}\" >> '{}'; fi\nexec 'REAL' \"$@\"",
+            seen.display()
+        );
+        let path = path_with(&fixture, name, &script);
+        let (code, stdout, stderr) = fixture.kuma_with(&[("PATH", &path)], &["save", JANE]);
+        assert_eq!(code, Some(0), "{name}: {stdout}{stderr}");
+        let seen = fs::read_to_string(seen).unwrap();
+        assert!(!seen.is_empty(), "{name}");
+        assert!(
+            seen.lines().all(|line| line.starts_with("drwx------")),
+            "{name}: {seen}"
+        );
+    }
+}
+
+#[test]
 fn an_edit_that_comes_after_the_checks_stays_out_of_the_commit() {
     let fixture = Fixture::new();
     let page = jane(&[SHED_OWNER], "stable");

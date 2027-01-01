@@ -8,6 +8,7 @@ pub(crate) mod folder;
 pub(crate) mod git;
 pub mod location;
 pub(crate) mod lock;
+pub(crate) mod private;
 pub(crate) mod setup;
 pub(crate) mod snapshot;
 pub(crate) mod unattended;

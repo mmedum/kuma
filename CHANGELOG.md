@@ -57,6 +57,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma check` finds a dated line whose source names no file (K025). Correct or delete such lines.
 - A topic page explains its topic in text that links to its sources (K028), and Claude writes it without your answer. A store made earlier needs revision 2 of the kind `concept`, and every machine needs this `kuma` first.
 - A line that is no longer true moves to "Earlier" on the page of a person or a project. A store made earlier needs revision 2 of both kinds.
+- Only you can open the temporary copies that `kuma` makes for its checks, also on a machine with several accounts.
 - `kuma save` says how many statements went away, got other words or got a mark under your yes or a "forget this", and names each file that it deleted.
 - `kuma save` prints the lines beside a new one, and each source that left a topic page.
 - `kuma links` prints what points to an item and what it points to.
