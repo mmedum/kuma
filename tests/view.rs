@@ -52,6 +52,8 @@ impl Place {
             .env("PATH", format!("{}:{path}", self.path("bin").display()))
             .env("TMPDIR", self.path("tmp"))
             .env("KUMA_TODAY", "2026-12-20")
+            // Far from UTC, so that a time in the evening is the next day.
+            .env("TZ", "Asia/Tokyo")
             .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(args)
@@ -1386,6 +1388,91 @@ return said.join('; ');";
         place.driven(&page, "1600,900", &[], script),
         "[Owes money to BenBenwaits for your yes; Works with CleoCleo; Owes money to Ben waits for your yes; Works with Cleo]"
     );
+}
+
+#[test]
+#[ignore = "needs Chromium or Chrome; run `just browser`"]
+fn a_card_says_what_is_replaced_done_or_dropped() {
+    let place = Place::new();
+    let shed = "## Commitments\n\n- 2026-12-05 | done 2026-12-06 | Call [Ann](../people/ann.md) | owner\n- 2026-12-04 | dropped 2026-12-06 | Pay [Ben](../people/ben.md) | owner\n- 2026-12-03 | open | Ask [Cleo](../people/cleo.md) | owner\n\n## Entries\n\n- 2026-12-02 | Rests on [Use larch](../decisions/larch.md) | owner\n- 2026-12-01 | Rests on [Use glue](../decisions/glue.md) | claude | proposed\n";
+    let person = |name| item("person", name, "status: stable\n", "");
+    let larch = item(
+        "decision",
+        "Use larch",
+        "status: deprecated\nsuperseded_by: /decisions/oak.md\n",
+        "",
+    );
+    place.commit(&[
+        (
+            "projects/shed.md",
+            &item("project", "Shed", "status: stable\n", shed),
+        ),
+        ("people/ann.md", &person("Ann")),
+        ("people/ben.md", &person("Ben")),
+        ("people/cleo.md", &person("Cleo")),
+        ("decisions/larch.md", &larch),
+        (
+            "decisions/glue.md",
+            &item("decision", "Use glue", "status: draft\n", ""),
+        ),
+        (
+            "decisions/oak.md",
+            &item("decision", "Use oak", "status: stable\n", ""),
+        ),
+    ]);
+    let page = place.view();
+    let script = "const marks = (one) => [...one.querySelectorAll('mark')].map((mark) => mark.textContent).join(' and ');
+await go('#/');
+const shed = sky().stars.find((one) => one.name === 'Shed').spot;
+document.querySelector('#sky canvas + canvas').dispatchEvent(new PointerEvent('pointermove', { clientX: shed[0], clientY: shed[1] }));
+await wait(500);
+const said = [...document.querySelectorAll('#about .tie')].map((one) => one.querySelector('b').textContent + ': ' + marks(one));
+await go('#/page/projects/shed.md');
+said.push('page');
+for (const one of document.querySelectorAll('.card')) said.push(one.querySelector('strong').textContent + ': ' + marks(one));
+return said.sort().join('; ');";
+    assert_eq!(
+        place.driven(&page, "1600,1000", &[], script),
+        "[Ann: done; Ann: done; Ben: dropped; Ben: dropped; Cleo: ; Cleo: ; Sam: ; Sam: ; Use glue: waits for your yes; Use glue: waits for your yes; Use larch: replaced; Use larch: replaced; page]"
+    );
+}
+
+#[test]
+#[ignore = "needs Chromium or Chrome; run `just browser`"]
+fn a_page_shows_the_day_of_the_reader() {
+    let place = Place::new();
+    let made = |created: &str, at: &str| {
+        let text = item("person", "Ann", "status: stable\n", "");
+        let text = text.replace(
+            "x-kuma-created: 2026-12-01",
+            &format!("x-kuma-created: {created}"),
+        );
+        text.replace("2026-12-10T12:00:00Z", at)
+    };
+    place.commit(&[
+        ("people/ann.md", &made("2026-12-01", "2026-12-10T20:00:00Z")),
+        (
+            "people/cleo.md",
+            &made("2026-12-10", "2026-12-10T10:00:00Z"),
+        ),
+    ]);
+    let page = place.view();
+    let facts = |path: &str| {
+        let shown = place.shown(&page, &format!("#/page/people/{path}.md"));
+        let (_, facts) = shown.split_once("class=\"facts\"").unwrap();
+        facts.split_once("</p>").unwrap().0.to_owned()
+    };
+    assert!(
+        facts("ann").contains("since Dec 1, 2026"),
+        "{}",
+        facts("ann")
+    );
+    assert!(
+        facts("ann").contains("changed Dec 11, 2026"),
+        "{}",
+        facts("ann")
+    );
+    assert!(!facts("cleo").contains("changed"), "{}", facts("cleo"));
 }
 
 #[test]

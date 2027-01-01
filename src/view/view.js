@@ -55,8 +55,9 @@
     return small.replace(/[øłđħŧıæœß]/g, (letter) => LETTERS[letter]);
   }
 
+  /** The day in the time zone of the reader. A date without a time is that day everywhere. */
   function day(time) {
-    const date = new Date(time.slice(0, 10) + "T00:00:00");
+    const date = new Date(time.includes("T") ? time : time + "T00:00:00");
     if (Number.isNaN(date.getTime())) return time;
     return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   }
@@ -81,13 +82,22 @@
 
   const sign = (kind) => make("i", { className: "sign s" + signOf(kind), ariaHidden: "true" });
 
-  // What a line says that is no fact yet.
+  // What a line says that is no fact yet, or is over.
   const MARK = {
     proposed: "waits for your yes",
     "set-aside": "waits, and nobody answered",
     claimed: "only its source says so",
+    done: "done",
+    dropped: "dropped",
   };
-  const markOf = (mark) => (MARK[mark] ? make("mark", {}, MARK[mark]) : "");
+  const OVER = ["done", "dropped", "deprecated", "rejected"];
+  const marked = (name, text) => (text ? make("mark", { className: OVER.includes(name) ? "over" : "" }, text) : "");
+  /** What a card says about its item and about the line that links it: each thing once. Of an item from
+   * outside only the title shows. */
+  function marksOf(item, reason) {
+    const marks = [marked(item.status, item.outside ? "" : STATUS[item.status]), marked(reason.mark, MARK[reason.mark])];
+    return marks.filter((mark, at) => mark && (at === 0 || mark.textContent !== marks[0].textContent));
+  }
 
   /** The words of a page, without its headings and the labels that Kuma adds. */
   function ownText(body) {
@@ -373,10 +383,10 @@
   }
 
   const home = homeScreen({
-    data, main, make, sign, signOf, titleOf, pageOf, listOf, chosen, changed, day, neighbors, bestOf, reasonOf, markOf,
+    data, main, make, sign, signOf, titleOf, pageOf, listOf, chosen, changed, day, neighbors, bestOf, reasonOf, marksOf,
   });
   const showItem = itemScreen({
-    data, main, bodies, at, core, make, sign, titleOf, pageOf, listOf, day, neighbors, bestOf, reasonOf, markOf, kindOf, STATUS,
+    data, main, bodies, at, core, make, sign, titleOf, pageOf, listOf, day, neighbors, bestOf, reasonOf, marksOf, kindOf, STATUS,
     copies, copier, starBox: home.starBox, leave,
   });
 
