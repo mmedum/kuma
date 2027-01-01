@@ -62,7 +62,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 2. A line that a side moved, dated anew or answered is still the same line. The change of one side counts when the other side left the line alone.
 3. When both sides changed or replaced the same thing, both results stay, and `kuma` says so.
 4. What one side forgot stays gone, also when the other side moved it or gave it a new date. `kuma` names each page that both sides changed and where something was forgotten. Text that the other side wrote in other words stays, and so does a relation whose link got another text there.
-5. A yes counts only for what the owner saw. When the other side said no, or changed the words, the proposal waits again. This holds for a line and for a whole item, whose `status` belongs to its text. A yes to corrected words counts for those words. A relation that the other side added takes no yes back; see below.
+5. A yes counts only for what the owner saw. When the other side said no, or changed the words, the proposal waits again. This holds for a line and for a whole item, whose `status` belongs to its text. A line whose page is gone waits on the page that it moved to. A yes to corrected words counts for those words. A relation that the other side added takes no yes back; see below.
 6. When each side took another fact out of one section, or another copy of one fact, both stay, because otherwise nothing would be left. `kuma` says so.
 
 - A line is the same only when a side took it away in one place and wrote its text in another place or with another date. Equal words on two pages are otherwise two lines, so words that one side forgot on one page stay on another where the other side wrote them.
@@ -119,6 +119,8 @@ When git itself is killed, it can leave a lock of its own, such as `index.lock`.
 - Two versions can stand on one page until somebody settles them, and a session can read them before that.
 - The join does not say which side said yes and which no. The proposal waits, and Claude asks.
 - When a proposal waits again, a change that the yes made elsewhere on the page stays, such as a new line under "Role". The skill tells Claude to take it back after a no.
+- A line that waits again on another page has its old text. When that page is in another folder, a relative link in the line can lead nowhere, and `kuma` names it.
+- When one side moves a line to a page that the other side deletes with a "forget this", the line goes with that page. `kuma` names the page, and the line is in the git history.
 - When a page clashes a second time for the same reason before the first clash is settled, `unsettled.md` holds one line for both. When one side deletes that line at that moment, the second clash is no longer named. Both texts stay on the page.
 - When both sides write the same thing in other words, it stands twice, and `kuma` does not notice. This includes two items that both replace one.
 - Everything that one side took away between two joins with a "forget this" counts as forgotten, also what it only deleted. The page is named.

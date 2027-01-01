@@ -484,7 +484,53 @@ fn a_page_with_something_forgotten_is_named() {
                 jane.is_empty() && !john.contains("Carpenter") && waits.contains(JOHN)
             },
         ),
+        (
+            "the page, which the other side deleted after it moved a line",
+            [&with, &without],
+            ["", &without],
+            ["", &with],
+            &|jane, john, waits| {
+                jane.is_empty()
+                    && !john.contains("Carpenter")
+                    && waits.contains(JOHN)
+                    && !waits.contains(JANE)
+            },
+        ),
     ]);
+}
+
+#[test]
+fn a_yes_on_another_page_waits_there_when_its_page_was_forgotten() {
+    let (guess, yes, without) = (entries(&[GUESS]), entries(&[YES]), entries(&[]));
+    let other_guess = entries(&[&GUESS.replace("larch", "oak")]);
+    let is_right = |jane: &str, john: &str, waits: &str| {
+        jane.is_empty()
+            && john.contains(GUESS)
+            && john.matches("larch").count() == 1
+            && waits.contains(&format!("{JOHN}`: one side answered a proposal"))
+    };
+    for (what, two) in [
+        ("against a no", &without),
+        ("against other words", &other_guess),
+    ] {
+        check_forgotten(&[(
+            what,
+            [&guess, &without],
+            ["", &yes],
+            [two, &without],
+            &is_right,
+        )]);
+    }
+    // The side that forgot something kept the page, so the line waits where it was.
+    check_forgotten(&[(
+        "the other side deleted the page",
+        [&guess, &without],
+        [&without, &yes],
+        ["", &without],
+        &|jane, john, waits| {
+            jane.contains(GUESS) && !john.contains("larch") && waits.contains(JANE)
+        },
+    )]);
 }
 
 #[test]
