@@ -62,7 +62,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 2. A line that a side moved, dated anew or answered is still the same line. The change of one side counts when the other side left the line alone.
 3. When both sides changed or replaced the same thing, both results stay, and `kuma` says so.
 4. What one side forgot stays gone, also when the other side moved it or gave it a new date. `kuma` names each page that both sides changed and where something was forgotten. Text that the other side wrote in other words stays, and so does a relation whose link got another text there.
-5. A yes counts only for what the owner saw. When the other side said no, or changed the words, the proposal waits again. This holds for a line and for a whole item, whose `status` belongs to its text. A yes to corrected words counts for those words. A relation that the other side added takes no yes back; see below.
+5. A yes counts only for what the owner saw. When the other side said no, or changed the words, the proposal waits again, on the page that the line moved to when its own page is gone. This holds for a line and for a whole item, whose `status` belongs to its text. A yes to corrected words counts for those words. A relation that the other side added takes no yes back; see below.
 6. When each side took another fact out of one section, or another copy of one fact, both stay, because otherwise nothing would be left. `kuma` says so.
 
 - A line is the same only when a side took it away in one place and wrote its text in another place or with another date. Equal words on two pages are otherwise two lines, so words that one side forgot on one page stay on another where the other side wrote them.

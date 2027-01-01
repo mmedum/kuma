@@ -237,6 +237,17 @@ impl Join<'_> {
         self.notes.insert((path.to_path_buf(), reason.to_owned()));
     }
 
+    /// Whether the joined store holds this page of the last shared version, when a side changed it. A
+    /// side that deletes a page and forgets something takes it away for both.
+    fn stays(&self, path: &Path) -> bool {
+        let holds = self.sides.map(|side| side.contains_key(path));
+        match holds {
+            [true, true] => true,
+            [false, false] => false,
+            [one, _] => !self.facts.forgot[usize::from(one)],
+        }
+    }
+
     /// The blocks that a side took away, without those of the lists.
     fn gone(&self) -> BTreeSet<Part> {
         let gone = self.changes.iter().flat_map(|change| &change.gone);
@@ -265,15 +276,17 @@ impl Join<'_> {
 
     /// The side `taker` took the block away, and the other one moved or changed it.
     fn settle_move(&mut self, part: &Part, to: &BTreeSet<Part>, taker: usize) {
+        let stays = self.stays(&part.path);
         if self.facts.forgot[taker] {
             self.result = &self.result - to;
-            for part in to.iter().chain([part]) {
-                self.note(&part.path, FORGOTTEN);
+            let read = to.iter().chain([part]);
+            for read in read.filter(|read| stays || read.path != part.path) {
+                self.note(&read.path, FORGOTTEN);
             }
         } else if part.says.waits && to.iter().any(|to| !to.says.waits) {
             self.result = &self.result - to;
-            let has_page = self.sides.iter().any(|side| side.contains_key(&part.path));
-            let place = to.first().filter(|_| !has_page).unwrap_or(part);
+            // The line waits where it moved to when its own page goes.
+            let place = to.first().filter(|_| !stays).unwrap_or(part);
             self.result.insert(Part {
                 path: place.path.clone(),
                 section: place.section.clone(),
