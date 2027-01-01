@@ -2,8 +2,9 @@
 //! files need Unix, because they make symlinks and shell scripts.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 /// The SHA-256 of `one` and `two` on a line each, with CRLF and with LF.
 const CRLF_SHA: &str = "6f4792b265fe72790b344fd3ef5294701d9d087bed9fce815c0f4bbad6d2ed87";
@@ -19,6 +20,10 @@ fn kuma(home: &Path, args: &[&str]) -> (String, String) {
 }
 
 fn run(home: &Path, vars: &[(&str, &str)], args: &[&str]) -> Output {
+    command(home, vars, args).output().unwrap()
+}
+
+fn command(home: &Path, vars: &[(&str, &str)], args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kuma"));
     command.current_dir(home).args(args);
     for name in [
@@ -40,9 +45,8 @@ fn run(home: &Path, vars: &[(&str, &str)], args: &[&str]) -> Output {
         .env("GIT_COMMITTER_NAME", "Kuma Test")
         .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
         .env("KUMA_TODAY", "2026-12-20")
-        .envs(vars.iter().copied())
-        .output()
-        .unwrap()
+        .envs(vars.iter().copied());
+    command
 }
 
 #[test]
@@ -440,10 +444,23 @@ fn the_plugin_runs_commands_that_exist() {
             "type": "command", "command": "kuma", "args": ["start", part], "timeout": 10
         })
     };
-    // No matcher, so that the hooks also run after a compaction, and no hook that saves.
+    // One rule names one tool.
+    let note = |tool: &str| {
+        serde_json::json!({
+            "type": "command",
+            "if": format!("{tool}(//**/.claude/projects/*/memory/**)"),
+            "command": "kuma",
+            "args": ["hook", "own-note"],
+            "timeout": 10
+        })
+    };
+    // The start has no matcher, so that it also runs after a compaction. No hook saves.
     assert_eq!(
         json("plugin/hooks/hooks.json")["hooks"],
-        serde_json::json!({ "SessionStart": [{ "hooks": [hook("core"), hook("index")] }] })
+        serde_json::json!({
+            "SessionStart": [{ "hooks": [hook("core"), hook("index")] }],
+            "PostToolUse": [{ "matcher": "Edit|Write", "hooks": [note("Edit"), note("Write")] }]
+        })
     );
     let title = |part: &str| {
         let (text, _) = kuma(home, &["start", part]);
@@ -479,6 +496,54 @@ fn the_plugin_runs_commands_that_exist() {
             "{option}"
         );
     }
+}
+
+#[test]
+fn only_a_note_of_the_main_session_gets_a_reminder() {
+    let with_store = tempfile::tempdir().unwrap();
+    kuma(with_store.path(), &["init"]);
+    let without_store = tempfile::tempdir().unwrap();
+    let after = |home: &Path, call: &str| {
+        let mut child = command(home, &[], &["hook", "own-note"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Without a store, kuma can end before it reads the call.
+        let _ = child.stdin.take().unwrap().write_all(call.as_bytes());
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{call}: {output:?}");
+        assert!(output.stderr.is_empty(), "{call}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let wrote = |path: &str| {
+        serde_json::json!({
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Write",
+            "tool_input": { "file_path": path, "content": "No lamp in the shed." }
+        })
+    };
+    let note = wrote("/home/sam/.claude/projects/-home-sam-shed/memory/no-lamp.md");
+
+    let output = after(with_store.path(), &note.to_string());
+    let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let output = &output["hookSpecificOutput"];
+    assert_eq!(output["hookEventName"], "PostToolUse");
+    let text = output["additionalContext"].as_str().unwrap();
+    assert!(text.contains("kuma:memory"), "{text}");
+
+    let mut by_subagent = note.clone();
+    by_subagent["agent_id"] = "a1".into();
+    for call in [
+        wrote("/home/sam/.claude/projects/-home-sam-shed/memory/MEMORY.md").to_string(),
+        wrote(r"C:\Users\Sam\.claude\projects\C--shed\memory\MEMORY.md").to_string(),
+        by_subagent.to_string(),
+        "not a call".to_owned(),
+    ] {
+        assert_eq!(after(with_store.path(), &call), "", "{call}");
+    }
+    assert_eq!(after(without_store.path(), &note.to_string()), "");
 }
 
 #[test]

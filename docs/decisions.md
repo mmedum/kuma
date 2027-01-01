@@ -81,6 +81,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-69 | [Rust calculates the browser view, and a small script draws it](#d-69-rust-calculates-the-browser-view-and-a-small-script-draws-it) | accepted |
 | D-70 | [No page writes he or she for the owner](#d-70-no-page-writes-he-or-she-for-the-owner) | accepted |
 | D-71 | [Kuma finds the clusters of the map with its own Leiden](#d-71-kuma-finds-the-clusters-of-the-map-with-its-own-leiden) | accepted |
+| D-72 | [A note of Claude's own brings a reminder to save](#d-72-a-note-of-claudes-own-brings-a-reminder-to-save) | accepted |
 
 ## Entries
 
@@ -1193,3 +1194,25 @@ Rejected:
 - Louvain, the older method: it can make a group whose parts have no link between them.
 
 Cost: the code of the method is Kuma's own to keep right. A cluster can get another name or place after a save.
+
+### D-72: A note of Claude's own brings a reminder to save
+
+Status: accepted
+
+Adds to D-56.
+
+Claude Code tells Claude to keep notes of its own for each folder, and a decision of the owner often went only there.
+A session in another folder does not see those notes.
+The moment when Claude writes such a note shows that it found something worth keeping, so a hook then reminds it to save a lasting statement to Kuma too.
+In a trial on copies of real sessions, Claude saved at 6 of 6 such places with the reminder and at none of the 6 without it.
+The notes stay as they are, and Claude decides what is worth saving. The hook itself saves nothing.
+
+Rejected:
+
+- An advice at the start of a session: D-56 tested one without a clear gain.
+- A hook that copies the notes into the store: notes also hold rules for Claude and facts about the code, which do not belong there.
+- A check at the end of each answer: it makes Claude answer a second time, which the owner sees.
+- A second model that reads the conversation and saves: it costs money for every message, and it writes without the owner seeing it.
+
+Cost: nothing reminds Claude when it writes no note, and two notes after one message bring the same reminder twice. Notes in another folder, which `CLAUDE_CONFIG_DIR` or `autoMemoryDirectory` can set, bring no reminder.
+The plugin needs a `kuma` that knows the hook, and an older one prints an error to Claude after each note.

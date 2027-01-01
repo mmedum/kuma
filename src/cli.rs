@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
+use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand, ValueEnum};
 
 use crate::release;
 
@@ -28,6 +28,15 @@ pub struct Cli {
     pub(crate) store: Option<PathBuf>,
     #[command(subcommand)]
     pub(crate) command: Command,
+}
+
+/// The hooks that call `kuma`.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum Hook {
+    /// Git runs it before a plain `git commit` in the store.
+    PreCommit,
+    /// Claude Code runs it after Claude wrote a note of its own.
+    OwnNote,
 }
 
 #[derive(Subcommand)]
@@ -158,12 +167,11 @@ Examples:
         #[arg(long, value_name = "COMMIT")]
         health_done: Option<String>,
     },
-    /// Run the checks of a save on a plain `git commit`; the store's pre-commit hook calls it.
+    /// Do the work of a hook, which git or Claude Code runs.
     #[command(hide = true)]
     Hook {
-        /// The hook that git runs.
-        #[arg(value_parser = ["pre-commit"])]
-        name: String,
+        /// The hook that runs.
+        name: Hook,
     },
     /// Print what a file points to, and what points to it.
     ///

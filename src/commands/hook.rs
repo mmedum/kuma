@@ -1,4 +1,4 @@
-//! `kuma hook`: the pre-commit hook of a store, which runs the checks of a save on a plain `git commit`.
+//! `kuma hook pre-commit`: the pre-commit hook of a store, which runs the checks of a save on a plain `git commit`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
