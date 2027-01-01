@@ -11,8 +11,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma path` prints the path of the store.
 - `kuma view` opens the whole store in the browser: a map with clusters that Kuma finds from the links, a list with a search, each page with its links and their reasons, the history, and what waits for your yes. Allow `Bash(kuma view *)` in Claude Code.
 - `kuma kinds` prints the kinds, `kuma new` creates an item from its template and names a page that has the same title or alias, and `kuma list` prints all items with their descriptions.
-- `kuma new source --file <path>` copies a file of any type, up to 50 MiB, unchanged into the store, beside an item that names it.
-- `kuma new source --web-page <path>` keeps the text of a web page that Claude downloaded, without its code. A raised number stays apart, as in `10^6`.
+- `kuma new source --file <path>` copies a file of any type, up to 50 MiB and not empty, unchanged into the store, beside an item that names it.
+- `kuma new source --web-page <path>` keeps the text of a web page that Claude downloaded, without its code. A raised number stays apart, as in `10^6`, struck text stands in `~~`, and a list keeps its numbers.
 - A source item holds notes of Claude beside its raw file, and names the source that replaces it. A store made earlier needs revision 3 of the kind `source`, which `kuma kinds` reports.
 - A dated line can end in `claimed`, which says that its source says so. It needs no answer and is never a fact.
 - `kuma save` refuses other words in a fact, such as a dated line, a decision or the purpose of a project, unless `--yes` names the file.
