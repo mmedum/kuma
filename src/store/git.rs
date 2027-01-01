@@ -12,6 +12,7 @@ use std::thread;
 use tempfile::TempDir;
 
 use crate::page::files::{self, STORE_FILE, real_path};
+use crate::store::private;
 
 /// Why a save or the hook could not run.
 #[derive(Debug)]
@@ -401,7 +402,7 @@ pub(crate) struct OwnIndex(TempDir);
 
 impl OwnIndex {
     pub(crate) fn of_commit(store: &Path, commit: &str) -> Result<OwnIndex, Error> {
-        let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+        let dir = private::folder().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
         let index = OwnIndex(dir);
         git_ok_with_index(store, &index.path(), ["read-tree", commit])?;
         Ok(index)

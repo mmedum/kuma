@@ -5,11 +5,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use tempfile::TempDir;
-
 use crate::page::files;
 use crate::store::files::Files;
 use crate::store::git::Error;
+use crate::store::private;
 
 /// Whether rumdl reads a file: a markdown file outside `sources/`, which holds raw material byte for
 /// byte, and outside hidden folders.
@@ -41,7 +40,7 @@ pub(crate) fn check(files: &Files, changed: &[PathBuf]) -> Result<Option<Output>
     if read.is_empty() {
         return Ok(None);
     }
-    let folder = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+    let folder = private::folder().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
     for (path, file) in files
         .paths()
         .filter_map(|path| Some((path, files.file(path)?)))

@@ -7,6 +7,8 @@ use std::process::{Command, Output};
 
 use serde::Deserialize;
 
+use crate::store::private;
+
 /// The version of betterleaks that kuma calls.
 pub(crate) const VERSION: &str = "2.0.3";
 
@@ -123,7 +125,7 @@ struct Location {
 /// The texts are written to a temporary folder under neutral names, because betterleaks skips
 /// some files by their path, such as an `.svg` file.
 pub(crate) fn scan(texts: &[&str]) -> Result<Vec<Hit>, Error> {
-    let dir = tempfile::tempdir().map_err(Error::Io)?;
+    let dir = private::folder().map_err(Error::Io)?;
     let folder = dir.path().join(FOLDER);
     fs::create_dir(&folder).map_err(Error::Io)?;
     for (index, text) in texts.iter().enumerate() {

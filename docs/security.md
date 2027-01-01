@@ -49,7 +49,7 @@ The ask rule does not match `KUMA_SAVE_LOOSEN=1 git commit` either, which passes
 | The environment to git | The `GIT_` variables | Every git command of `kuma` runs without the variables that name a repository, such as `GIT_DIR`, and without the settings of a `git -c`, because a hook of another repository sets them. The settings in `GIT_CONFIG_COUNT` count, because a person sets them for every repository; only the look for a release leaves them out. The pre-commit hook reads `GIT_INDEX_FILE`, which names the files of the commit. |
 | The store to the browser | Every item, as the page of `kuma view` | Only the user can read the file (on Unix, mode 0600). No text of the store becomes HTML or a script. A content security policy in the page lets only the script and the style of `kuma` run and loads nothing from the network. Only `http` and `https` links open, and only after a click. A raw file is named and never opened. |
 | The store to the provider of the model | Every item that a session reads | Nothing. What a session reads is sent to the provider. |
-| `kuma` to other commands | The files of the store | `kuma` runs `git`, `rumdl` and `betterleaks` from `PATH`. It checks the version and the rules of `betterleaks` only. |
+| `kuma` to other commands | The files of the store | `kuma` runs `git`, `rumdl` and `betterleaks` from `PATH`, and the program of the system that opens the browser. It checks the version and the rules of `betterleaks` only. `rumdl fmt` changes the named files in the store itself. `rumdl check` and `betterleaks` read copies in a temporary folder that only the user can open (on Unix, mode 0700). |
 | The program to its public repository | Code, docs and examples | The repository holds nothing about any user. Tests use made-up people and fake tokens. |
 
 `kuma` opens no network connection itself; git makes the pull and the push.
@@ -64,6 +64,7 @@ Git also asks GitHub for the release tags of `kuma`, once a day at the start of 
 - Only part of the "never" group has patterns.
 - Hidden characters are found in text only, and not in a PDF, in a hidden file, or where the text writes them in another form, such as an HTML entity, an escape in JSON or the encoding of a mail. One or two in a row pass, also when spaces separate many such pairs. Text that a page hides in another way, such as white letters or an HTML comment, is not found.
 - Kuma does not look for card, account or identity numbers. The owner decides whether the store holds one (D-35).
+- The never rules can miss a token in a mail that stores its text as Base64 or quoted-printable, such as when the token runs over the end of a line.
 - The never rules do not read a raw file that holds no text, such as a PDF, a photo, a recording, a Word document or an archive, or a hidden file with a zero byte, unless that file is UTF-16 with a byte order mark.
 - The never rules read no UTF-16 text without a byte order mark. They read only the content of a file, not its name, which also goes into the commit message.
 - `kuma kinds`, `kuma new`, `kuma list`, `kuma links` and `kuma start` print texts of the store as they are, without the never rules. A hook runs `kuma start` in every session, and it first takes over what another machine pushed. When that fails, the text quotes at most 300 characters of the message of git, which can hold words of the remote, without the characters that nobody sees. The never rules read the changed files within [the limits of a start](architecture.md#the-start-of-a-session), and the text reports a finding, but a title or a description that breaks them still shows. So the core, the forgotten topics, the texts of the kinds, and the titles and descriptions of the pages reach every session. A changed text of a kind needs no answer either; the skill tells Claude to ask first, and to download a newer kind only from the public repository of `kuma`. A changed title or description needs no answer of the owner, and neither does a new topic page of Claude. So a text from outside can get there when Claude writes it into a title or a description.
@@ -72,8 +73,9 @@ Git also asks GitHub for the release tags of `kuma`, once a day at the start of 
 - `kuma new source --file` copies any file up to 50 MiB that the user can read into the store, and the next save pushes it. A permission for `kuma new` covers this too.
 - When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file.
 - A plain `git commit` in a folder that `git worktree add` made runs no hook. `kuma save` checks there as anywhere else.
-- The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge` and `git cherry-pick` skip it. The next save pushes such a commit unchecked, unless another machine saved too: then `kuma` checks the joined files, but not the older text in the history.
+- The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge`, `git cherry-pick` and `git revert` skip it. The next save pushes such a commit unchecked, unless another machine saved too: then `kuma` checks the joined files, but not the older text in the history.
 - The page of `kuma view` holds the whole store and stays in the temporary folder until the next `kuma view`, a save or a pull that adds to `erased.md`, or the system deletes it. A browser tab that is open keeps the forgotten text until somebody closes it. An extension of the browser that may read local files can read the page.
+- A command of `kuma` that is killed leaves its copies of the files in the temporary folder, until the system clears it. Only the user can open them.
 - The files of the store are not encrypted. Anyone who can read the folder, a clone or the remote can read the memory.
 - A forgotten text can come back from another machine in other words or inside a longer line, and it stays on another page where that machine wrote it too; see [Joining a page](sync.md#joining-a-page).
 - A deleted text stays in the git history; see [Forgetting and removing](format.md#forgetting-and-removing).
@@ -81,3 +83,4 @@ Git also asks GitHub for the release tags of `kuma`, once a day at the start of 
 
 A secret that reached a commit is compromised.
 Change it at the service that issued it, because deleting it from the store does not remove it from the history.
+A secret that `kuma save` refused stays as an object in the git folder until git cleans up. Git does not push it, but a backup of the folder holds it.
