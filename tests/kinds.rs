@@ -2227,10 +2227,19 @@ fn start_fills_the_limit_to_the_last_character() {
     let full = index(title, 100);
     assert_eq!(length(&full), 10_000);
     assert!(full.starts_with("# What Kuma holds\n"), "{full}");
-    // One more character, and the summaries go.
+    // One more character, and the summary is cut at the next ten that fits with its "…".
     let over = index(title, 101);
-    assert!(over.starts_with("The descriptions of the pages "), "{over}");
-    assert!(!over.contains("sss"), "{over}");
+    assert!(over.starts_with("# What Kuma holds\n"), "{over}");
+    assert!(over.contains(&format!(": {}…\n", "s".repeat(90))), "{over}");
+    // The shortest cut, 20 characters, adds 23 with its colon and its "…".
+    let least = index(title + 102 - 23, 200);
+    assert_eq!(length(&least), 10_000);
+    assert!(
+        least.contains(&format!(": {}…\n", "s".repeat(20))),
+        "{least}"
+    );
+    let none = index(title + 102 - 22, 200);
+    assert!(!none.contains("sss"), "{none}");
     // Titles that fill the limit alone all stay, and the line about the summaries goes.
     let titles = index(title + 102, 0);
     assert_eq!(length(&titles), 10_000);
@@ -2238,7 +2247,7 @@ fn start_fills_the_limit_to_the_last_character() {
 }
 
 #[test]
-fn start_leaves_out_the_summaries_before_any_title() {
+fn start_shortens_the_summaries_and_then_leaves_them_out_before_any_title() {
     let store = Store::new();
     let page = store.read("kinds/person.md");
     fs::create_dir(store.root().join("people")).unwrap();
@@ -2263,7 +2272,30 @@ fn start_leaves_out_the_summaries_before_any_title() {
         "{index}"
     );
 
+    // Summaries that do not fit whole are all cut at the same length.
     for number in 0..60 {
+        write(number, &"word ".repeat(30));
+    }
+    commit_all(&store);
+    let index = start(&store, "index");
+    let length = index.encode_utf16().count();
+    assert!(length <= 10_000, "{length}");
+    assert!(index.starts_with("# What Kuma holds\n"), "{index}");
+    let summaries: Vec<&str> = index
+        .lines()
+        .filter(|line| line.starts_with("- Someone "))
+        .map(|line| line.split_once("): ").unwrap().1)
+        .collect();
+    assert_eq!(summaries.len(), 60, "{index}");
+    assert!(summaries[0].starts_with("word word word word"), "{index}");
+    assert!(summaries[0].ends_with("word…"), "{index}");
+    assert!(
+        summaries.iter().all(|summary| *summary == summaries[0]),
+        "{index}"
+    );
+
+    // When not even their first words fit, they go, and every title stays.
+    for number in 0..120 {
         write(number, &"word ".repeat(30));
     }
     commit_all(&store);
@@ -2274,7 +2306,7 @@ fn start_leaves_out_the_summaries_before_any_title() {
         ),
         "{index}"
     );
-    assert_eq!(index.matches("- Someone ").count(), 60, "{index}");
+    assert_eq!(index.matches("- Someone ").count(), 120, "{index}");
     assert!(!index.contains("word"), "{index}");
 }
 
