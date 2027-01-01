@@ -1394,7 +1394,7 @@ return said.join('; ');";
 #[ignore = "needs Chromium or Chrome; run `just browser`"]
 fn a_card_says_what_is_replaced_done_or_dropped() {
     let place = Place::new();
-    let shed = "## Commitments\n\n- 2026-12-05 | done 2026-12-06 | Call [Ann](../people/ann.md) | owner\n- 2026-12-04 | dropped 2026-12-06 | Pay [Ben](../people/ben.md) | owner\n- 2026-12-03 | open | Ask [Cleo](../people/cleo.md) | owner\n\n## Entries\n\n- 2026-12-02 | Rests on [Use larch](../decisions/larch.md) | owner\n- 2026-12-01 | Rests on [Use glue](../decisions/glue.md) | claude | proposed\n";
+    let shed = "## Commitments\n\n- 2026-12-05 | done 2026-12-06 | Call [Ann](../people/ann.md) | owner\n- 2026-12-04 | dropped 2026-12-06 | Pay [Dan](../people/dan.md) | owner\n- 2026-12-04 | done 2026-12-06 | Pay [Ben](../people/ben.md) | owner\n- 2026-12-03 | open | Ask [Cleo](../people/cleo.md) | owner\n- 2026-12-02 | open | Thank [Ben](../people/ben.md) | owner\n- 2026-12-01 | dropped 2026-12-06 | Read [Blog](../concepts/blog.md) | owner\n\n## Entries\n\n- 2026-12-02 | Rests on [Use larch](../decisions/larch.md) | owner\n- 2026-12-01 | Rests on [Use glue](../decisions/glue.md) | claude | proposed\n";
     let person = |name| item("person", name, "status: stable\n", "");
     let larch = item(
         "decision",
@@ -1410,6 +1410,26 @@ fn a_card_says_what_is_replaced_done_or_dropped() {
         ("people/ann.md", &person("Ann")),
         ("people/ben.md", &person("Ben")),
         ("people/cleo.md", &person("Cleo")),
+        ("people/dan.md", &person("Dan")),
+        (
+            "concepts/blog.md",
+            &item(
+                "concept",
+                "Blog",
+                "x-kuma-origin: external\nstatus: draft\n",
+                "",
+            ),
+        ),
+        (
+            "projects/old.md",
+            &item(
+                "project",
+                "Old",
+                "status: deprecated\nsuperseded_by: /projects/shed.md\n",
+                "## Commitments\n\n- 2026-11-05 | done 2026-11-06 | Call [Eva](../people/eva.md) | owner\n",
+            ),
+        ),
+        ("people/eva.md", &person("Eva")),
         ("decisions/larch.md", &larch),
         (
             "decisions/glue.md",
@@ -1430,10 +1450,12 @@ const said = [...document.querySelectorAll('#about .tie')].map((one) => one.quer
 await go('#/page/projects/shed.md');
 said.push('page');
 for (const one of document.querySelectorAll('.card')) said.push(one.querySelector('strong').textContent + ': ' + marks(one));
+await go('#/page/people/eva.md');
+for (const one of document.querySelectorAll('.card')) said.push(one.querySelector('strong').textContent + ': ' + marks(one));
 return said.sort().join('; ');";
     assert_eq!(
         place.driven(&page, "1600,1000", &[], script),
-        "[Ann: done; Ann: done; Ben: dropped; Ben: dropped; Cleo: ; Cleo: ; Sam: ; Sam: ; Use glue: waits for your yes; Use glue: waits for your yes; Use larch: replaced; Use larch: replaced; page]"
+        "[Ann: done; Ann: done; Ben: ; Ben: ; Blog: ; Blog: ; Cleo: ; Cleo: ; Dan: dropped; Dan: dropped; Old: replaced; Old: replaced and done; Sam: ; Sam: ; Use glue: waits for your yes; Use larch: replaced; page]"
     );
 }
 
@@ -1455,6 +1477,11 @@ fn a_page_shows_the_day_of_the_reader() {
             "people/cleo.md",
             &made("2026-12-10", "2026-12-10T10:00:00Z"),
         ),
+        // The ninth for the reader, who is west of where somebody made it.
+        (
+            "people/dan.md",
+            &made("2026-12-10", "2026-12-10T01:00:00+14:00"),
+        ),
     ]);
     let page = place.view();
     let facts = |path: &str| {
@@ -1472,7 +1499,9 @@ fn a_page_shows_the_day_of_the_reader() {
         "{}",
         facts("ann")
     );
-    assert!(!facts("cleo").contains("changed"), "{}", facts("cleo"));
+    for path in ["cleo", "dan"] {
+        assert!(!facts(path).contains("changed"), "{}", facts(path));
+    }
 }
 
 #[test]

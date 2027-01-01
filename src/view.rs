@@ -23,7 +23,7 @@ use crate::page::files::{self, Place};
 use crate::page::front_matter::{self, FrontMatter, GENERATED, VERIFIED, Value};
 use crate::page::kind::Status;
 use crate::page::kinds::{Kind, Kinds};
-use crate::page::line::{CLAIMED, Line};
+use crate::page::line::{Line, WAITING};
 use crate::page::link;
 use crate::store::create;
 use crate::text::shown;
@@ -202,7 +202,7 @@ pub(crate) fn render(input: &Input) -> Result<String, serde_json::Error> {
         data.asks.extend(asks(at, document, fields, input.today));
         let links = reasons::of(document).into_iter();
         data.links.extend(links.filter_map(|(path, mut reason)| {
-            if !can_propose && reason.mark != CLAIMED {
+            if !can_propose && WAITING.contains(&reason.mark.as_str()) {
                 reason.mark.clear();
             }
             let to = *known.get(path.as_path()).filter(|to| **to != at)?;

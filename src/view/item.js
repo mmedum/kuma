@@ -4,7 +4,7 @@
 
 /* exported itemScreen */
 function itemScreen(parts) {
-  const { data, main, bodies, at, core, make, sign, titleOf, pageOf, listOf, day, neighbors, bestOf, reasonOf, marksOf, kindOf, STATUS } = parts;
+  const { data, main, bodies, at, core, make, sign, titleOf, pageOf, listOf, day, isChanged, neighbors, bestOf, reasonOf, marksOf, kindOf, STATUS } = parts;
   const { copies, copier, starBox, leave } = parts;
   const { items } = data;
   const isWide = matchMedia("(min-width: 68.01rem)");
@@ -22,7 +22,7 @@ function itemScreen(parts) {
       make("strong", { dir: "auto" }, titleOf(item)),
       about ? make("span", { dir: "auto" }, about) : "",
       ...marksOf(item, reason),
-      reason.text && !reason.isHere ? make("small", {}, "says that page") : "",
+      reason.text && !reason.isHere && !item.outside ? make("small", {}, "says that page") : "",
     );
     return element;
   }
@@ -123,7 +123,7 @@ function itemScreen(parts) {
         ...[
           item.kind ? kindOf(item.kind)[0] : "",
           item.created ? "since " + day(item.created) : "",
-          item.changed > item.created && day(item.changed) !== day(item.created) ? "changed " + day(item.changed) : "",
+          isChanged(item) ? "changed " + day(item.changed) : "",
         ].filter(Boolean).map((text) => make("span", {}, text)),
       ),
       close,

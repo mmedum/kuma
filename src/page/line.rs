@@ -16,7 +16,7 @@ pub(crate) const CLAIMED: &str = "claimed";
 
 /// The marks of a line that wait for an answer. An item waits by its `status`, which has names of
 /// its own.
-const WAITING: [&str; 2] = ["proposed", "set-aside"];
+pub(crate) const WAITING: [&str; 2] = ["proposed", "set-aside"];
 
 #[expect(
     clippy::expect_used,
