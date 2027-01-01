@@ -278,7 +278,7 @@ fn a_rejected_push_stops_after_one_merge() {
     m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
         .is(3)
         .says("; not pushed, because the push failed: ")
-        .says("; the commit stays local, and the next save tries again\n");
+        .says("; the commit stays local, and `kuma sync` or the next save tries again\n");
     assert_eq!(fs::read_to_string(&pushes).unwrap(), "push\n");
     m.only_saved(&remote);
     assert!(!m.path("one").join(JOHN).exists());
@@ -316,7 +316,7 @@ fn a_push_replaces_no_save_that_the_other_machine_pushed_after_the_fetch() {
     );
     m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
         .is(3)
-        .says("; the commit stays local, and the next save tries again\n");
+        .says("; the commit stays local, and `kuma sync` or the next save tries again\n");
     m.only_saved(&other);
 
     m.kuma("one", &["save", JANE]).is(0);
@@ -743,7 +743,7 @@ fn a_missing_tool_is_no_error_of_the_joined_files() {
                 &["save", "erased.md"],
             )
             .is(3)
-            .says("; the commit stays local, and the next save tries again\n");
+            .says("; the commit stays local, and `kuma sync` or the next save tries again\n");
         assert!(run.err.contains(missing), "{missing}: {}", run.err);
         m.only_saved(&remote);
     }
@@ -1839,7 +1839,7 @@ fn a_session_start_joins_nothing() {
     );
     let text = m.start("one");
     let line = format!(
-        "{MISSING}this machine has commits that the remote lacks, and the next save tries to join both sides.\n"
+        "{MISSING}this machine has commits that the remote lacks; run `kuma sync`, which joins both sides.\n"
     );
     assert!(text.contains(&line), "{text}");
     m.only_saved(&remote);
@@ -1867,8 +1867,9 @@ fn a_session_start_keeps_an_edit_that_no_save_took() {
     let before = m.head("one");
     m.write("one", "hot.md", &m.core("Mine."));
     let text = m.start("one");
-    let line =
-        format!("{MISSING}the remote changed hot.md, which holds edits that no save took.\n");
+    let line = format!(
+        "{MISSING}the remote changed hot.md, which holds edits that no save took; save it when the edits are yours, or else ask the owner, because this machine and the remote stay apart until then.\n"
+    );
     assert!(text.contains(&line), "{text}");
     assert_eq!(m.head("one"), before);
     assert_eq!(m.read("one", "hot.md"), m.core("Mine."));
@@ -1910,7 +1911,7 @@ fn a_session_start_waits_three_seconds_for_the_remote() {
     let begin = std::time::Instant::now();
     let text = m.start("one");
     let line = format!(
-        "{MISSING}the fetch took too long, and the next save of a change fetches without a limit.\n"
+        "{MISSING}the fetch took too long; run `kuma sync`, which fetches without a limit.\n"
     );
     assert!(text.contains(&line), "{text}");
     assert!(
@@ -1992,6 +1993,26 @@ fn a_session_start_stays_before_a_store_format_that_it_cannot_read() {
     );
     assert!(text.contains(&line), "{text}");
     assert_eq!(m.head("one"), before);
+}
+
+#[test]
+fn a_session_start_names_what_stops_a_join_before_it_names_the_join() {
+    let edited = ("hot.md", "the remote changed hot.md, which holds edits");
+    let newer = (".kuma.toml", "`store_format` in .kuma.toml differs");
+    for (file, reason) in [edited, newer] {
+        let m = Machines::with(&[]);
+        let text = m
+            .read("two", file)
+            .replace("store_format = 2", "store_format = 3");
+        m.commit("two", &[(file, &(text + "\n# Two\n"))], "By hand");
+        m.git("two", &["push", "-q"]);
+        m.commit("one", &[(JANE, &page("Jane Doe", &[], &[]))], "Save Jane");
+        m.write("one", "hot.md", &m.core("Mine."));
+        let text = m.start("one");
+        assert!(text.contains(&format!("{MISSING}{reason}")), "{text}");
+        assert!(!text.contains("joins both sides"), "{text}");
+        assert_eq!(m.read("one", "hot.md"), m.core("Mine."));
+    }
 }
 
 #[test]

@@ -85,10 +85,10 @@ pub(crate) fn sync_note(sync: &Sync) -> String {
         Sync::UpToDate => String::new(),
         Sync::NoRemote => "; the store has no remote, so nothing was pushed".to_owned(),
         Sync::Failed(message) => format!(
-            "; not pushed, because {message}; the commit stays local, and the next save tries again"
+            "; not pushed, because {message}; the commit stays local, and `kuma sync` or the next save tries again"
         ),
         Sync::Behind(message) => format!(
-            "; every commit is pushed, but this machine lacks the newest changes, because {message}; the next save tries again"
+            "; every commit is pushed, but this machine lacks the newest changes, because {message}; `kuma sync` or the next save tries again"
         ),
     }
 }

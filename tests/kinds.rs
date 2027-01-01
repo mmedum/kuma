@@ -1914,7 +1914,7 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
     );
     assert_eq!(
         start(&store, "core"),
-        format!("{head}\n{proposals}- 1 save is not pushed. The next save tries again.\n{rest}")
+        format!("{head}\n{proposals}- 1 save is not pushed. Run `kuma sync`.\n{rest}")
     );
     git(&root, &["checkout", "--quiet", "--detach"]);
     let no_branch = "The store is on no branch, so nothing can be saved. Tell the owner; it must switch to its branch, such as main.";

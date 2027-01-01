@@ -110,12 +110,7 @@ fn look(store: &Path, tells: bool) -> Result<Refreshed, Error> {
             Some(problem) => missing(&problem),
             None => match forward(store, &begun) {
                 Ok(()) => String::new(),
-                Err(Stop(message)) => missing(
-                    // Another session may be at work on the file, as the text of the start says.
-                    &message
-                        .replace("; save it first", "")
-                        .replace("; save them first", ""),
-                ),
+                Err(Stop(message)) => missing(&message),
             },
         };
         write(&last, &problem)?;
@@ -182,14 +177,16 @@ fn forward(store: &Path, begun: &folder::Begun) -> Result<(), Stop> {
         this,
         other,
     };
+    // Every later session would lose its memory to a format that this program cannot read.
+    pull::refuse_other_format(store, &sides)?;
+    // Both stop `kuma sync` too, so they come before the advice to run it.
+    folder::refuse_clashes(store, &git::changed(store, &sides.ancestor, &sides.other)?)?;
     if sides.ancestor != sides.this {
         return Err(Stop(
-            "this machine has commits that the remote lacks, and the next save tries to join both sides"
+            "this machine has commits that the remote lacks; run `kuma sync`, which joins both sides"
                 .to_owned(),
         ));
     }
-    // Every later session would lose its memory to a format that this program cannot read.
-    pull::refuse_other_format(store, &sides)?;
     let files = git::changed(store, &sides.this, &sides.other)?;
     let path = begun.git_dir.join(NEWS);
     let waiting = fs::read_to_string(&path).unwrap_or_default();
@@ -295,8 +292,7 @@ fn fetch(store: &Path, end: Instant) -> Result<Option<String>, Error> {
     let problem = run_unattended(store, command, end)?;
     Ok(problem.map(|problem| match problem.as_str() {
         TOO_LONG => {
-            "the fetch took too long, and the next save of a change fetches without a limit"
-                .to_owned()
+            "the fetch took too long; run `kuma sync`, which fetches without a limit".to_owned()
         }
         problem => format!("the fetch failed: {problem}"),
     }))

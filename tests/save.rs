@@ -587,7 +587,8 @@ fn a_failed_push_keeps_the_commit_and_the_next_save_pushes_it() {
         "{stderr}"
     );
     assert!(
-        stderr.ends_with("; the commit stays local, and the next save tries again\n"),
+        stderr
+            .ends_with("; the commit stays local, and `kuma sync` or the next save tries again\n"),
         "{stderr}"
     );
     assert_eq!(fixture.committed(), item);
@@ -993,7 +994,7 @@ fn an_unsaved_edit_to_a_file_that_the_remote_changed_stops_the_pull() {
     assert_eq!(code, Some(3), "stderr: {stderr}");
     assert!(
         stderr.contains(
-            "because the remote changed hot.md, which holds edits that no save took; save it first;"
+            "because the remote changed hot.md, which holds edits that no save took; save it when the edits are yours, or else ask the owner, because this machine and the remote stay apart until then;"
         ),
         "{stderr}"
     );

@@ -294,9 +294,7 @@ pub(crate) fn unpushed(store: &Path) -> Result<Option<String>, Error> {
     let count = git_ok(store, ["rev-list", "--count", "@{upstream}..HEAD"])?;
     Ok(match count.trim() {
         "0" => None,
-        "1" => Some("1 save is not pushed. The next save tries again.".to_owned()),
-        count => Some(format!(
-            "{count} saves are not pushed. The next save tries again."
-        )),
+        "1" => Some("1 save is not pushed. Run `kuma sync`.".to_owned()),
+        count => Some(format!("{count} saves are not pushed. Run `kuma sync`.")),
     })
 }

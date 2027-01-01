@@ -161,7 +161,7 @@ pub(crate) fn refuse_clashes(store: &Path, incoming: &BTreeSet<PathBuf>) -> Resu
             ("hold", "them")
         };
         reasons.push(format!(
-            "the remote changed {}, which {holds} edits that no save took; save {them} first",
+            "the remote changed {}, which {holds} edits that no save took; save {them} when the edits are yours, or else ask the owner, because this machine and the remote stay apart until then",
             names(&edits)
         ));
     }

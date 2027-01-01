@@ -239,7 +239,7 @@ Check, commit and push the named files.
 
 It formats and checks the files, commits them, pulls, joins the saves of other machines and pushes. Without a remote, the commit stays on this machine and is no backup; `kuma init --help` says how to add one.
 
-Exit 0 when saved or when nothing changed, 1 when a check refuses the change or a stopped pull put a named file back, 2 when the save cannot run, and 3 when the pull or the push failed or the changes of two machines do not fit together. After exit 3 the commit is kept, and the next save tries again.
+Exit 0 when saved or when nothing changed, 1 when a check refuses the change or a stopped pull put a named file back, 2 when the save cannot run, and 3 when the pull or the push failed or the changes of two machines do not fit together. After exit 3 the commit is kept, and `kuma sync` or the next save tries again.
 
 ```text
 kuma save [OPTIONS] [PATHS]...
