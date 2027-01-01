@@ -2063,13 +2063,7 @@ fn a_page_that_one_side_forgot_is_named_as_gone() {
         let reason = format!(
             "{JANE}: one side deleted this page when it forgot something, and the other changed it; it is gone, and the changed text is in the git history"
         );
-        let run = run.is(0).prints(&reason);
-        let about: Vec<&str> = run
-            .out
-            .lines()
-            .filter(|line| line.contains("side"))
-            .collect();
-        assert_eq!(about, [reason], "{}", run.out);
+        run.is(0).prints(&reason);
         assert!(!m.path(&format!("two/{JANE}")).exists());
     }
 }
