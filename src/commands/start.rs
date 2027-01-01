@@ -23,7 +23,7 @@ use crate::store::git;
 use crate::store::location::{self, Env};
 use crate::sync::pull;
 use crate::sync::refresh;
-use crate::text::{count, named, shown};
+use crate::text::{count, cut, named, shown};
 
 /// The most that Claude Code passes on from one hook, counted as JavaScript counts a text:
 /// <https://code.claude.com/docs/en/hooks>.
@@ -34,6 +34,10 @@ const TOPICS_LIMIT: usize = 3_000;
 
 /// The most characters of one description, so that a long one leaves room for the other pages.
 const DESCRIPTION_LIMIT: usize = 200;
+
+/// The fewest characters to which a description is shortened. When these do not fit either, all
+/// descriptions go, because fewer say too little.
+const DESCRIPTION_LEAST: usize = 20;
 
 /// The most characters of an error, which can quote a file.
 const ERROR_LIMIT: usize = 500;
@@ -63,20 +67,32 @@ fn readable(bytes: &[u8]) -> Option<(&str, FrontMatter)> {
     Some((text, front_matter::parse(text).ok()?))
 }
 
-/// The index with as much of each page as the hook passes on. The titles matter most, so the
-/// descriptions go first, and then the last pages.
-fn index_that_fits(above: &str, pages: &[(String, String)]) -> String {
-    let mut full = above.to_owned();
-    let mut titles = above.to_owned();
+/// The index with every title, and each description cut after `most` characters.
+fn index_with(above: &str, pages: &[(String, String)], most: usize) -> String {
+    let mut out = above.to_owned();
     for (page, description) in pages {
-        let _ = writeln!(titles, "{page}");
-        let _ = match shortened(description) {
-            description if description.is_empty() => writeln!(full, "{page}"),
-            description => writeln!(full, "{page}: {description}"),
+        let _ = match cut(description, most) {
+            description if description.is_empty() => writeln!(out, "{page}"),
+            description => writeln!(out, "{page}: {description}"),
         };
     }
-    if length(&full) <= LIMIT {
-        return full;
+    out
+}
+
+/// The index with as much of each page as the hook passes on. The titles matter most, so the
+/// descriptions are shortened first, then they go, and then the last pages.
+fn index_that_fits(above: &str, pages: &[(String, String)]) -> String {
+    let fitting = (DESCRIPTION_LEAST..=DESCRIPTION_LIMIT)
+        .rev()
+        .step_by(10)
+        .map(|most| index_with(above, pages, most))
+        .find(|index| length(index) <= LIMIT);
+    if let Some(index) = fitting {
+        return index;
+    }
+    let mut titles = above.to_owned();
+    for (page, _) in pages {
+        let _ = writeln!(titles, "{page}");
     }
     let noted = format!(
         "The descriptions of the pages are left out for lack of room. `kuma list` prints them.\n\n{titles}"
@@ -407,15 +423,6 @@ impl<'a> Waiting<'a> {
         }
         places.join(" and ")
     }
-}
-
-/// The description, cut at [`DESCRIPTION_LIMIT`].
-fn shortened(description: &str) -> String {
-    if description.chars().count() <= DESCRIPTION_LIMIT {
-        return description.to_owned();
-    }
-    let start: String = description.chars().take(DESCRIPTION_LIMIT).collect();
-    format!("{}…", start.trim_end())
 }
 
 /// The length as JavaScript counts it.
