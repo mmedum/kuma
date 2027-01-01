@@ -8,21 +8,44 @@ use crate::check;
 use crate::commands::output::fail;
 use crate::page::defaults::{self, State};
 use crate::page::front_matter;
-use crate::page::kinds::{FieldType, Kind, Lines, Relations, Target};
+use crate::page::kinds::{FieldType, Kind, Lines, Relations, Section, Target};
 use crate::store::files::Files;
 use crate::store::location::{self, Env};
 
 /// The texts, fields and sections of a kind, and how it relates to the defaults, for Claude.
 pub(crate) fn describe(kind: &Kind) -> String {
-    let mut out = String::new();
     let form = if kind.page { "page" } else { "single item" };
-    let _ = writeln!(out, "## {}", kind.name);
-    let _ = writeln!(out);
+    let fields = fields_of(kind);
+    let mut out = format!("## {}\n\n", kind.name);
     let _ = writeln!(out, "- Folder: `{}/`, one {form} per file", kind.folder);
     let _ = writeln!(out, "- What: {}", kind.what);
     let _ = writeln!(out, "- When: {}", kind.when);
     let _ = writeln!(out, "- File name: {}", kind.name_rule);
-    let mut fields: Vec<String> = Vec::new();
+    let _ = writeln!(
+        out,
+        "- Fields beyond the common ones: {}",
+        if fields.is_empty() {
+            "none".to_owned()
+        } else {
+            fields.join(", ")
+        }
+    );
+    for section in &kind.sections {
+        let _ = writeln!(
+            out,
+            "- Section \"{}\"{}: {}",
+            section.name,
+            lines_of(kind, section),
+            section.about
+        );
+    }
+    let _ = writeln!(out, "- Default: {}", default_of(kind));
+    out
+}
+
+/// The fields that this kind adds to the common ones, each with what it takes.
+fn fields_of(kind: &Kind) -> Vec<String> {
+    let mut fields = Vec::new();
     if kind.status {
         fields.push("`status` (required)".to_owned());
     }
@@ -59,36 +82,29 @@ pub(crate) fn describe(kind: &Kind) -> String {
             parts.join("; ")
         ));
     }
-    let _ = writeln!(
-        out,
-        "- Fields beyond the common ones: {}",
-        if fields.is_empty() {
-            "none".to_owned()
-        } else {
-            fields.join(", ")
+    fields
+}
+
+/// The form of the lines in a section, in words.
+fn lines_of(kind: &Kind, section: &Section) -> String {
+    match section.lines {
+        Lines::Free => String::new(),
+        Lines::Linked => " (linked text)".to_owned(),
+        Lines::Dated if section.due => {
+            " (dated lines; the date is the day of the next look)".to_owned()
         }
-    );
-    for section in &kind.sections {
-        let lines = match section.lines {
-            Lines::Free => String::new(),
-            Lines::Linked => " (linked text)".to_owned(),
-            Lines::Dated if section.due => {
-                " (dated lines; the date is the day of the next look)".to_owned()
-            }
-            Lines::Dated => " (dated lines)".to_owned(),
-            Lines::Commitments => " (commitments)".to_owned(),
-            Lines::Relation => section
-                .relations
-                .as_ref()
-                .map_or_else(String::new, |relations| links_of(kind, relations)),
-        };
-        let _ = writeln!(
-            out,
-            "- Section \"{}\"{lines}: {}",
-            section.name, section.about
-        );
+        Lines::Dated => " (dated lines)".to_owned(),
+        Lines::Commitments => " (commitments)".to_owned(),
+        Lines::Relation => section
+            .relations
+            .as_ref()
+            .map_or_else(String::new, |relations| links_of(kind, relations)),
     }
-    let state = match defaults::state(kind) {
+}
+
+/// How the kind relates to the default that it was copied from, in words.
+fn default_of(kind: &Kind) -> String {
+    match defaults::state(kind) {
         State::Own => "made in this store".to_owned(),
         State::Current => "the latest default, unedited".to_owned(),
         State::Older { revision, latest } => format!(
@@ -98,9 +114,7 @@ pub(crate) fn describe(kind: &Kind) -> String {
         State::Unknown => {
             "the stamp names a default that this kuma does not know; a newer kuma may".to_owned()
         }
-    };
-    let _ = writeln!(out, "- Default: {state}");
-    out
+    }
 }
 
 /// What a path or a link of this kind may name, in words.

@@ -1,5 +1,7 @@
 //! The values that the program fixes for every kind: status, origin, commitment states and dates.
 
+use jiff::civil::Date;
+
 /// The values of `status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -82,30 +84,11 @@ impl CommitmentState {
 
 /// Whether `value` is a date in the form `YYYY-MM-DD` that exists in the calendar.
 pub(crate) fn is_date(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return false;
-    }
-    let digits = |range: std::ops::Range<usize>| -> Option<u32> {
-        let part = &value[range];
-        if part.bytes().all(|b| b.is_ascii_digit()) {
-            part.parse().ok()
-        } else {
-            None
-        }
-    };
-    let (Some(year), Some(month), Some(day)) = (digits(0..4), digits(5..7), digits(8..10)) else {
-        return false;
-    };
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&day)
+    // jiff also reads other forms, such as `20261220`, and writes only this one in 10 characters.
+    value.len() == 10
+        && value
+            .parse::<Date>()
+            .is_ok_and(|date| date.to_string() == value)
 }
 
 #[cfg(test)]

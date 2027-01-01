@@ -155,86 +155,101 @@ pub(crate) fn unknown_values(doc: &Document) -> Vec<Finding> {
     };
     let mut findings = Vec::new();
     for field in &fm.fields {
-        let key = field.key.as_str();
-        let declared = kind.field(key);
-        let list = declared.is_some_and(|declared| declared.list);
-        if let Some(problem) = okf_problem(field) {
+        let problems = match okf_problem(field) {
+            Some(problem) => vec![problem],
+            None => [
+                wrong_shape(kind, field),
+                wrong_list_item(kind, field),
+                sha256_without_file(kind, fm, field),
+                wrong_value(doc, kind, fm, field),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        };
+        for problem in problems {
             findings.push(doc.finding(field.line, Rule::UnknownValue, problem));
-            continue;
-        }
-        let list = list || [kinds::TAGS, SOURCES].contains(&key);
-        let shape = match (&field.value, list) {
-            _ if !kind.allows(key) || front_matter::is_foreign(key) => None,
-            (Value::Text(_), true) => Some("a list, such as `[a, b]`"),
-            (Value::List(_), false) => Some("one value, not a list"),
-            _ => None,
-        };
-        if let Some(shape) = shape {
-            findings.push(doc.finding(
-                field.line,
-                Rule::UnknownValue,
-                format!("`{}` holds {shape}", front_matter::written(key)),
-            ));
-        }
-        if let (Value::List(items), Some(declared)) = (&field.value, declared)
-            && !declared.values.is_empty()
-            && let Some(item) = items.iter().find(|item| !declared.values.contains(item))
-        {
-            findings.push(doc.finding(
-                field.line,
-                Rule::UnknownValue,
-                format!(
-                    "the list item `{item}` in `{}` is not allowed; use {}",
-                    front_matter::written(key),
-                    quoted(&declared.values)
-                ),
-            ));
-        }
-        let Value::Text(value) = &field.value else {
-            continue;
-        };
-        if kind.is_source() && key == "sha256" && fm.text(RESOURCE).is_none() {
-            findings.push(doc.finding(
-                field.line,
-                Rule::UnknownValue,
-                "`x-kuma-sha256` has a value only when `resource` names a raw file".to_owned(),
-            ));
-        }
-        let field_type = declared.map(|declared| declared.field_type);
-        let values = declared.map_or(&[][..], |declared| declared.values.as_slice());
-        let allowed: Option<String> = match key {
-            "type" if !doc.kind_names.contains(value) => Some(doc.kind_names.join(", ")),
-            "status" if kind.is_source() => (fm.status() != Some(Status::Deprecated))
-                .then(|| "deprecated, or leave the field out".to_owned()),
-            "status" if fm.status().is_none() => {
-                Some("draft, stable, deprecated, rejected or set-aside".to_owned())
-            }
-            "origin" if Origin::parse(value).is_none() => {
-                Some("owner, claude or external".to_owned())
-            }
-            _ if field_type == Some(FieldType::Sha256) && !is_sha256(value) => {
-                Some("64 lowercase hexadecimal digits".to_owned())
-            }
-            _ if (DATE_FIELDS.contains(&key) || field_type == Some(FieldType::Date))
-                && !is_date(value) =>
-            {
-                Some("a date that exists, as YYYY-MM-DD".to_owned())
-            }
-            _ if !values.is_empty() && !values.contains(value) => Some(quoted(values)),
-            _ => None,
-        };
-        if let Some(allowed) = allowed {
-            findings.push(doc.finding(
-                field.line,
-                Rule::UnknownValue,
-                format!(
-                    "the value of `{}` is not allowed; use {allowed}",
-                    front_matter::written(key)
-                ),
-            ));
         }
     }
     findings
+}
+
+/// A list where the kind takes one value, or one value where it takes a list.
+fn wrong_shape(kind: &Kind, field: &Field) -> Option<String> {
+    let key = field.key.as_str();
+    if !kind.allows(key) || front_matter::is_foreign(key) {
+        return None;
+    }
+    let takes_list = kind.field(key).is_some_and(|declared| declared.list)
+        || [kinds::TAGS, SOURCES].contains(&key);
+    let shape = match (&field.value, takes_list) {
+        (Value::Text(_), true) => "a list, such as `[a, b]`",
+        (Value::List(_), false) => "one value, not a list",
+        _ => return None,
+    };
+    Some(format!("`{}` holds {shape}", front_matter::written(key)))
+}
+
+/// An item of a list that the kind does not name.
+fn wrong_list_item(kind: &Kind, field: &Field) -> Option<String> {
+    let Value::List(items) = &field.value else {
+        return None;
+    };
+    let allowed = &kind.field(&field.key)?.values;
+    if allowed.is_empty() {
+        return None;
+    }
+    let item = items.iter().find(|item| !allowed.contains(item))?;
+    Some(format!(
+        "the list item `{item}` in `{}` is not allowed; use {}",
+        front_matter::written(&field.key),
+        quoted(allowed)
+    ))
+}
+
+/// The checksum of a raw file that the source does not name.
+fn sha256_without_file(kind: &Kind, fm: &FrontMatter, field: &Field) -> Option<String> {
+    let is_left_over = kind.is_source()
+        && field.key == "sha256"
+        && matches!(field.value, Value::Text(_))
+        && fm.text(RESOURCE).is_none();
+    is_left_over
+        .then(|| "`x-kuma-sha256` has a value only when `resource` names a raw file".to_owned())
+}
+
+/// A single value that the program or the kind does not take.
+fn wrong_value(doc: &Document, kind: &Kind, fm: &FrontMatter, field: &Field) -> Option<String> {
+    let Value::Text(value) = &field.value else {
+        return None;
+    };
+    let key = field.key.as_str();
+    let declared = kind.field(key);
+    let field_type = declared.map(|declared| declared.field_type);
+    let values = declared.map_or(&[][..], |declared| declared.values.as_slice());
+    let allowed = match key {
+        "type" if !doc.kind_names.contains(value) => doc.kind_names.join(", "),
+        "status" if kind.is_source() && fm.status() != Some(Status::Deprecated) => {
+            "deprecated, or leave the field out".to_owned()
+        }
+        "status" if fm.status().is_none() => {
+            "draft, stable, deprecated, rejected or set-aside".to_owned()
+        }
+        "origin" if Origin::parse(value).is_none() => "owner, claude or external".to_owned(),
+        _ if field_type == Some(FieldType::Sha256) && !is_sha256(value) => {
+            "64 lowercase hexadecimal digits".to_owned()
+        }
+        _ if (DATE_FIELDS.contains(&key) || field_type == Some(FieldType::Date))
+            && !is_date(value) =>
+        {
+            "a date that exists, as YYYY-MM-DD".to_owned()
+        }
+        _ if !values.is_empty() && !values.contains(value) => quoted(values),
+        _ => return None,
+    };
+    Some(format!(
+        "the value of `{}` is not allowed; use {allowed}",
+        front_matter::written(key)
+    ))
 }
 
 /// What is wrong with a field whose form the Open Knowledge Format gives.
