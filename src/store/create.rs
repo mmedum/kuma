@@ -17,7 +17,7 @@ const STORE_RUMDL: &str = r##"[global]
 disable = ["MD013"]
 # Only spacing rules may rewrite a file. Every other finding is reported and fixed by hand,
 # because some fixes change meaning: a line that starts with "#52" becomes a heading.
-fixable = ["MD009", "MD012", "MD022", "MD031", "MD032", "MD047", "MD058"]
+fixable = ["MD009", "MD012", "MD022", "MD031", "MD032", "MD047", "MD058", "MD071"]
 # Raw material stays byte for byte as it was added.
 exclude = ["sources/**"]
 
@@ -88,16 +88,21 @@ allowed = []
 /// change bytes, when a setting for every repository gives them to a type of file.
 const STORE_ATTRIBUTES: &str = "* text=auto eol=lf\nsources/** -text -filter -ident -working-tree-encoding\nsources/*.md text eol=lf\n";
 
+/// What git leaves out of a new store: the settings of Obsidian and a file that the Finder of macOS
+/// writes, because somebody can look at the store with both.
+const STORE_IGNORE: &str = ".obsidian/\n.DS_Store\n";
+
 /// The text of a new core page.
 const CORE_TEXT: &str = "---\ntitle: Core\n---\n";
 /// What stands around the name of the owner in the core.
 const OWNER: (&str, &str) = ("\nThe owner is ", ".\n");
 
 /// The files that `kuma init` writes into a new store, as paths from the store root.
-const STORE_FILES: [(&str, &str); 6] = [
+const STORE_FILES: [(&str, &str); 7] = [
     (STORE_FILE, STORE_FILE_TEXT),
     (".rumdl.toml", STORE_RUMDL),
     (".gitattributes", STORE_ATTRIBUTES),
+    (".gitignore", STORE_IGNORE),
     (FRONT_PAGE, FRONT_PAGE_TEXT),
     (CORE, CORE_TEXT),
     ("erased.md", "---\ntitle: Erased\n---\n"),

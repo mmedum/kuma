@@ -73,6 +73,16 @@ When two saves contradict each other, Claude asks you.
 Run `kuma init --name Sam ~/brain` in step 3. In the permission block, write `~/brain` for `~/.local/share/kuma`.
 Change the block in the same way when you give `kuma use` another folder.
 
+## Look at the store with another program
+
+Every item is a plain markdown file, so you can read the store in any editor, in Obsidian or on GitHub. Change nothing there, and tell Claude what is wrong instead:
+
+- Obsidian shows the name of the file and not the title of the item.
+- When you edit one property of an item, [Obsidian can write all of them in another form](https://forum.obsidian.md/t/non-source-mode-property-edits-detrimentally-convert-flow-to-block-style-multi-level-yaml-list-of-lists-sequence-of-sequences/101635). `kuma save` refuses an item with a list in that form.
+- Do not rename or move a file, because Kuma knows an item by its path.
+
+A new store leaves the settings of Obsidian out of its saves. When your store has no `.gitignore`, ask Claude to add one with the lines `.obsidian/` and `.DS_Store`, and to save it.
+
 ## Install without Rust
 
 This works when a [release of `kuma`](https://github.com/mmedum/kuma/releases) exists.

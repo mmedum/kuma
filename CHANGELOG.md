@@ -7,7 +7,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
-- `kuma init` creates a store with the default kinds, and `kuma use` points the settings at an existing one. Both install a pre-commit hook.
+- `kuma init` creates a store with the default kinds, and `kuma use` points the settings at an existing one. Both install a pre-commit hook. A new store leaves the settings of Obsidian and `.DS_Store` out of its saves.
 - `kuma path` prints the path of the store.
 - `kuma view` opens the whole store in the browser: a map with clusters that Kuma finds from the links, a list with a search, each page with its links and their reasons, the history, and what waits for your yes. Allow `Bash(kuma view *)` in Claude Code.
 - `kuma kinds` prints the kinds, `kuma new` creates an item from its template and names a page that has the same title or alias, and `kuma list` prints all items with their descriptions.
