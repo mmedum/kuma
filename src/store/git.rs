@@ -380,6 +380,8 @@ pub(crate) fn git_command(store: &Path) -> Command {
     if let Some(above) = real_path(store).parent() {
         command.env("GIT_CEILING_DIRECTORIES", above);
     }
+    // A folder inside a clone can itself be a repository with settings that start a program.
+    command.args(["-c", "safe.bareRepository=explicit"]);
     // A save runs without a person at the terminal, so git must fail rather than ask.
     command.arg("-C").arg(store).env("GIT_TERMINAL_PROMPT", "0");
     // Git would read a name such as `:(top)` or `.n*` as a pattern for other files.

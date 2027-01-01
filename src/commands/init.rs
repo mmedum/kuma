@@ -20,7 +20,7 @@ pub(crate) fn init(
     let code = report("kuma init", env, result, "Created the Kuma store at");
     if let Some(named) = named {
         let named = named.as_deref().unwrap_or("the owner");
-        println!("Claude calls you \"{named}\" on its pages. Tell Claude to change that.");
+        println!("Claude calls you \"{named}\" on its pages. To change that later, tell Claude.");
     }
     code
 }

@@ -458,7 +458,7 @@ impl Around {
             } else {
                 self.plain
             }),
-            struck: self.struck || matches!(name, "del" | "s" | "strike"),
+            struck: self.struck || style.struck || matches!(name, "del" | "s" | "strike"),
         }
     }
 
@@ -476,11 +476,12 @@ struct Style {
     block: bool,
     /// Whether the numbers of its list are plain digits, when it says so.
     plain: Option<bool>,
+    struck: bool,
 }
 
 impl Style {
     fn of(element: &Element) -> Style {
-        let (mut display, mut visibility, mut marker) = (None, None, None);
+        let (mut display, mut visibility, mut marker, mut line) = (None, None, None, None);
         let style = element.value("style").unwrap_or_default();
         for declaration in COMMENT.replace_all(&style, " ").split(';') {
             let Some((property, value)) = declaration.split_once(':') else {
@@ -494,6 +495,7 @@ impl Style {
                 "display" => (&mut display, DISPLAY.is_match(value)),
                 "visibility" => (&mut visibility, VISIBILITY.is_match(value)),
                 "list-style" | "list-style-type" => (&mut marker, true),
+                "text-decoration" | "text-decoration-line" => (&mut line, true),
                 _ => continue,
             };
             // The last one counts, unless an earlier one is more important.
@@ -533,6 +535,7 @@ impl Style {
             invisible,
             block: block || label,
             plain,
+            struck: line.is_some_and(|(value, _)| value.contains("line-through")),
         }
     }
 }
@@ -1144,6 +1147,12 @@ mod tests {
                 "<del><p>One <b>two</b></p><p>three</p></del>four <s> </s><strike hidden>x</strike><strike>five</strike>",
                 "~~One two~~\n\n~~three~~\n\nfour ~~five~~\n",
                 1,
+            ),
+            // Many editors strike text with a style of the element.
+            (
+                "<p><span style='text-decoration: line-through'>100</span> 80 <i style='text-decoration:underline'>euro</i>, <b style='TEXT-DECORATION-LINE:underline line-through'>10</b> days",
+                "~~100~~ 80 euro, ~~10~~ days\n",
+                0,
             ),
             // A hard space is no text either.
             (

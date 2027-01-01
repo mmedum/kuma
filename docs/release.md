@@ -12,8 +12,6 @@ Every machine compares its number with the tags (D-52), so make no release tag b
 
 3. In `CHANGELOG.md`, put the heading `## [0.2.0] - YYYY-MM-DD` under `## [Unreleased]`, above the entries of the release. Point its link to `https://github.com/mmedum/kuma/releases/tag/v0.2.0`.
 
-   For the first release, also name the supported version in `SECURITY.md`, which says that `kuma` has no release.
-
 4. Open a pull request, and merge it after the owner's yes to the release. The pull request also runs the workflow without the Mac programs, and publishes nothing.
 
 5. Check that immutable releases are on. This prints `true`:
