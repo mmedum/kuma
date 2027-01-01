@@ -198,11 +198,9 @@ impl Element {
         value[..value.len() - after.len()].parse().ok()
     }
 
-    /// Whether it is a list that counts up in plain numbers.
+    /// Whether it is a list that counts up.
     fn counts(&self) -> bool {
-        self.name() == "ol"
-            && self.value("reversed").is_none()
-            && self.value("type").is_none_or(|form| form == "1")
+        self.name() == "ol" && self.value("reversed").is_none()
     }
 }
 
@@ -415,6 +413,8 @@ struct Around {
     lists: usize,
     /// The closest list, when it counts its items.
     counted: Option<usize>,
+    /// That list or item writes its number in plain digits.
+    plain: bool,
     /// The page strikes it out.
     struck: bool,
 }
@@ -453,6 +453,11 @@ impl Around {
                 "ul" | "ol" | "menu" | "dir" => element.counts().then_some(at),
                 _ => self.counted,
             },
+            plain: style.plain.unwrap_or(if name == "ol" {
+                element.value("type").is_none_or(|form| form == "1")
+            } else {
+                self.plain
+            }),
             struck: self.struck || matches!(name, "del" | "s" | "strike"),
         }
     }
@@ -469,11 +474,13 @@ struct Style {
     invisible: Option<bool>,
     /// It starts a line of its own, whatever its name.
     block: bool,
+    /// Whether the numbers of its list are plain digits, when it says so.
+    plain: Option<bool>,
 }
 
 impl Style {
     fn of(element: &Element) -> Style {
-        let (mut display, mut visibility) = (None, None);
+        let (mut display, mut visibility, mut marker) = (None, None, None);
         let style = element.value("style").unwrap_or_default();
         for declaration in COMMENT.replace_all(&style, " ").split(';') {
             let Some((property, value)) = declaration.split_once(':') else {
@@ -486,6 +493,7 @@ impl Style {
             let (kept, known): (&mut Option<(String, bool)>, bool) = match property.trim() {
                 "display" => (&mut display, DISPLAY.is_match(value)),
                 "visibility" => (&mut visibility, VISIBILITY.is_match(value)),
+                "list-style" | "list-style-type" => (&mut marker, true),
                 _ => continue,
             };
             // The last one counts, unless an earlier one is more important.
@@ -512,6 +520,11 @@ impl Style {
             "visible" | "initial" => Some(false),
             _ => None,
         });
+        let plain = marker.and_then(|(value, _)| {
+            let mut words = value.split_whitespace();
+            let form = words.find(|word| !matches!(*word, "inside" | "outside" | "inherit"))?;
+            Some(form == "decimal")
+        });
         // A label over several lines gives each one its place.
         let label = element.name() == "tspan"
             && ["x", "dy"].iter().any(|name| element.value(name).is_some());
@@ -519,6 +532,7 @@ impl Style {
             gone,
             invisible,
             block: block || label,
+            plain,
         }
     }
 }
@@ -604,7 +618,8 @@ impl Writer {
                         let number = inside
                             .counted
                             .filter(|_| is_counted)
-                            .map(|list| self.number(nodes, list, element));
+                            .map(|list| self.number(nodes, list, element))
+                            .filter(|_| inside.plain);
                         let mut visible = inside;
                         // An invisible row and cell keep their place in the table.
                         visible.invisible &=
@@ -662,7 +677,7 @@ impl Writer {
                 self.end_struck();
             }
             self.keep_apart(c);
-            if !is_space && around.struck && !self.is_struck {
+            if !c.is_whitespace() && around.struck && !self.is_struck {
                 self.out.push_str(STRUCK);
                 self.is_struck = true;
             }
@@ -677,7 +692,7 @@ impl Writer {
     /// Closes the marks around struck text, before the spaces that follow it.
     fn end_struck(&mut self) {
         if std::mem::take(&mut self.is_struck) {
-            let end = self.out.trim_end_matches([' ', '\n']).len();
+            let end = self.out.trim_end().len();
             self.out.insert_str(end, STRUCK);
         }
     }
@@ -1130,6 +1145,12 @@ mod tests {
                 "~~One two~~\n\n~~three~~\n\nfour ~~five~~\n",
                 1,
             ),
+            // A hard space is no text either.
+            (
+                "<p>10 <del>&nbsp;</del>x <del>&nbsp;20&nbsp;</del>",
+                "10 \u{A0}x \u{A0}~~20~~\n",
+                0,
+            ),
             (
                 "<pre><s>a\n b</s> c</pre><table><tr><td><s>40</s><td>50</table>",
                 "~~a~~\n ~~b~~ c\n\n~~40~~ | 50\n",
@@ -1167,6 +1188,19 @@ mod tests {
             (
                 "<ol type=a><li>a</ol><ol reversed><li>b</ol><ol start=x><li>c</ol>",
                 "- a\n\n- b\n\n1. c\n",
+                0,
+            ),
+            // Word processors give the style to each item.
+            (
+                "<ol><li style='list-style-type:decimal'>a<li style='list-style-type:decimal'>b\
+                 <ol><li style='list-style-type: lower-alpha'>c</ol></ol>",
+                "1. a\n2. b\n  - c\n",
+                0,
+            ),
+            (
+                "<ol style='list-style:none inside'><li>a<li style='list-style:decimal'>b</ol>\
+                 <ol style='list-style:inside'><li>c</ol><ol type=i><li>d<ol><li>e</ol></ol>",
+                "- a\n2. b\n\n1. c\n\n- d\n  1. e\n",
                 0,
             ),
             (
