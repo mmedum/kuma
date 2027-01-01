@@ -23,6 +23,7 @@ mod links;
 mod list;
 mod new;
 mod output;
+mod remind;
 mod save;
 mod stamp;
 mod start;
@@ -34,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::check::answers::{Answer, Notes};
-use crate::cli::{Cli, Command};
+use crate::cli::{Cli, Command, Hook};
 use crate::commands::new::Handed;
 use crate::page::files;
 use crate::page::kind::is_date;
@@ -110,7 +111,10 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Start { part } => start::run(flag, &env, part.as_deref()),
         Command::Version => version::run(),
         Command::View => view::run(flag, &env),
-        Command::Hook { name: _ } => hook::run(&env),
+        Command::Hook { name } => match name {
+            Hook::PreCommit => hook::run(&env),
+            Hook::OwnNote => remind::run(flag, &env),
+        },
     }
 }
 

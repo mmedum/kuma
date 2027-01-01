@@ -33,7 +33,7 @@ Claude runs `kuma`. The owner talks, answers yes or no, and types no `kuma` comm
 |---|---|
 | The program | The `kuma` command, written in Rust, in a public repository under Apache-2.0. It holds no one's memory. |
 | The store | One private git repository per owner, made by `kuma init`. It holds the items and the kinds, and its git history holds every change and every answer of the owner. |
-| The plugin | The folder `plugin/` of the program's repository: a skill and two hooks for Claude Code. `.claude-plugin/marketplace.json` lists it, so that Claude Code can install it from the repository. |
+| The plugin | The folder `plugin/` of the program's repository: a skill and the hooks for Claude Code. `.claude-plugin/marketplace.json` lists it, so that Claude Code can install it from the repository. |
 
 The program and the store are separate repositories, so that the program can be shared and a store never is (D-01).
 
@@ -96,6 +96,7 @@ Each folder uses only the ones below it in this table (D-60, D-69).
 | Print the lines of items | `commands/items.rs`, which `list`, `links`, `start` and `new` share |
 | Print what several commands say | `commands/output.rs` |
 | Start a session | `commands/start.rs` writes the text, and `sync/refresh.rs` looks for new saves before it |
+| Remind Claude to save | `commands/remind.rs` answers the hook that runs after Claude wrote a note of its own |
 | Show the store in the browser | `commands/view.rs` writes and opens the page; `view.rs` gathers the items, the links and what waits, `view/html.rs` turns the text of an item into safe HTML, `view/reasons.rs` finds the reason for each link, `view/map.rs` makes the clusters with their names and gives each item its place, with `view/clusters.rs` for the groups and `view/layout.rs` for the places, `view/word.rs` finds the few words under the name of a person, `view/answer.rs` writes the sentence that says yes, and `view/page.rs` puts the file together; `view/view.html` and `view/view.css` are the page itself, `view/stars.js` draws the map, `view/home.js` holds what stands on it, `view/item.js` holds the page of an item with the cards around it, `view/ties.js` draws the lines between them, and `view/view.js` holds the list and the search; `check/waiting.rs` says what waits on an item, also for `kuma start`; `store/copy.rs` writes the file, deletes the one before and notes the commit that was shown |
 | Work with git and the folder | `store/git.rs` runs git and reads commits, `store/lock.rs` holds the locks, `store/snapshot.rs` holds the named files of a save as git stores them, `store/commit.rs` makes a commit, and `store/folder.rs` moves the folder to other commits and undoes a move that stopped |
 | Run other programs | `check/rumdl.rs` and `check/betterleaks.rs`; `store/unattended.rs` runs a command with a time limit |
@@ -172,6 +173,7 @@ The file is a copy to look at. Nobody can change the store through it.
 ## The plugin
 
 - Two `SessionStart` hooks run `kuma start core` and `kuma start index`. They have no matcher, so they also run when a session resumes and after a compaction.
+- After Claude wrote or changed a note of its own, a `PostToolUse` hook runs `kuma hook own-note`, which reminds Claude to save a decision or another lasting statement in it to Kuma too (D-72). Claude Code starts it only for a file in `.claude/projects/<project>/memory/`. It says nothing for the index `MEMORY.md`, for a subagent, or without a store.
 - A hook names the command and its arguments apart, so no shell takes part and the same file works on every system. It stops after 10 seconds, because the first message of the owner waits for it.
 - The skill `memory` holds the rules for looking up, saving, changing a fact, answering proposals and wrapping up. Its description is in every session and the rest loads when Claude uses it, so the description names the occasions.
 - The folder `references/` of the skill holds one file for each rarer task, such as taking in a file or forgetting something. The skill names the task of each, and Claude reads the file when that task starts (D-64).

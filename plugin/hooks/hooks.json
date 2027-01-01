@@ -1,5 +1,5 @@
 {
-  "description": "Prints what the owner's memory holds when a session starts, resumes or is compacted.",
+  "description": "Prints what the owner's memory holds when a session starts, resumes or is compacted, and reminds Claude to save after it wrote a note of its own.",
   "hooks": {
     "SessionStart": [
       {
@@ -14,6 +14,27 @@
             "type": "command",
             "command": "kuma",
             "args": ["start", "index"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Edit(//**/.claude/projects/*/memory/**)",
+            "command": "kuma",
+            "args": ["hook", "own-note"],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Write(//**/.claude/projects/*/memory/**)",
+            "command": "kuma",
+            "args": ["hook", "own-note"],
             "timeout": 10
           }
         ]
