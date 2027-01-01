@@ -30,9 +30,9 @@ jobs:
         # The machine can come with an older stable, which only the update replaces.
         run: rustup update --no-self-update stable && rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+      - uses: taiki-e/install-action@81b89d44df846439960c6ad4e5581e1a72ab5ba7 # v2.91.16
         with:
-          tool: just@1.60.0,tombi@1.12.2,typos@1.53.0,cargo-deny@0.22.3,uv@0.14.0
+          tool: just@1.60.0,tombi@1.12.11,typos@1.54.0,cargo-deny@0.22.3,uv@0.14.0
       - name: Install rumdl and betterleaks
         run: .github/scripts/install-checkers.sh
       - name: Install actionlint 1.7.12
