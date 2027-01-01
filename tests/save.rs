@@ -3232,6 +3232,26 @@ fn a_save_says_how_much_went_away_under_one_answer() {
 }
 
 #[test]
+fn a_save_says_when_text_left_the_core_page() {
+    let fixture = Fixture::without_remote();
+    let with = |lines: &str| format!("{CORE}\n{lines}");
+    let all = "Ann Lee builds the shed.\n\nSam is allergic to walnuts.\n\nSam lives in Aston.\n";
+    let lost = "hot.md: text went away or got other words; check that the owner wanted it, or put it back\n";
+    // The text after the save, and what the save prints.
+    for (after, expected) in [
+        ("Sam lives in Aston.\n", lost),
+        (&format!("{all}\nSam has a dog.\n"), ""),
+    ] {
+        fixture.write("hot.md", &with(all));
+        assert_eq!(fixture.save(&["hot.md"]).0, Some(0));
+        fixture.write("hot.md", &with(after));
+        let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+        assert_eq!(code, Some(0), "{after}: {stdout}{stderr}");
+        assert_eq!(stdout, expected, "{after}");
+    }
+}
+
+#[test]
 fn a_save_names_a_deleted_raw_file_beside_its_item() {
     let fixture = Fixture::without_remote();
     let bill = fixture.home.path().join("bill.txt");
@@ -4036,6 +4056,10 @@ fn a_line_moves_to_earlier_without_a_yes_only_when_a_new_one_takes_its_place() {
             assert_eq!(fixture.save(&[JANE, "--no", JANE]).0, Some(1), "{now}");
             let (code, stdout, stderr) = fixture.save(&[JANE, "--yes", JANE]);
             assert_eq!(code, Some(0), "{now}: {stdout}{stderr}");
+            let over = format!(
+                "{JANE}: something under `Role` counts as no longer true, and this save adds nothing new there; check that the owner said so\n"
+            );
+            assert!(stdout.contains(&over), "{now}: {stdout}");
             let message = last_message(&fixture.store());
             assert!(message.ends_with(&format!("\nYes: {JANE}")), "{message}");
         }

@@ -1,5 +1,6 @@
 //! What the checks say about a change to the store, before it is committed.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -11,8 +12,10 @@ use crate::check::never;
 use crate::check::relations;
 use crate::check::rumdl;
 use crate::check::{self, Found};
-use crate::page::files::{self, STORE_FILE};
+use crate::page::body;
+use crate::page::files::{self, CORE, STORE_FILE};
 use crate::page::finding::{Finding, Rule, Severity};
+use crate::page::front_matter;
 use crate::page::kinds::{Kind, Kinds};
 use crate::store::files::Files;
 use crate::store::git::{Error, blobs, git_ok, text};
@@ -217,7 +220,31 @@ fn taken(
             )
         })
     });
-    deleted.chain(counted).collect()
+    let over = per_file.iter().flat_map(|(path, change)| {
+        change.over.iter().map(|section| {
+            format!(
+                "{}: something under `{section}` counts as no longer true, and this save adds nothing new there; check that the owner said so",
+                path.display()
+            )
+        })
+    });
+    let core = core_lost_text(last, files).then(|| {
+        format!("{CORE}: text went away or got other words; check that the owner wanted it, or put it back")
+    });
+    deleted.chain(counted).chain(over).chain(core).collect()
+}
+
+/// Whether a line left the text of the core page. No kind says which of its words are facts, so every
+/// line counts.
+fn core_lost_text(last: &Files, files: &Files) -> bool {
+    let lines = |files: &Files| -> BTreeSet<String> {
+        let text = files.text(Path::new(CORE)).unwrap_or_default();
+        let body = front_matter::parse(text)
+            .map_or(text, |fields| body::after_fields(text, fields.body_line));
+        let lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+        lines.map(str::to_owned).collect()
+    };
+    !lines(last).is_subset(&lines(files))
 }
 
 /// What Claude looks at again after the save: how much it takes away, the relations among that, the

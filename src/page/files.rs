@@ -80,7 +80,7 @@ pub(crate) fn place(relative: &Path, kinds: &Kinds) -> Place {
         return Place::Misplaced;
     }
     match names(relative).as_slice() {
-        ["hot.md"] => Place::Core,
+        [CORE] => Place::Core,
         [FRONT_PAGE] => Place::Front,
         ["erased.md"] => Place::Erased,
         [UNSETTLED] => Place::Unsettled,
@@ -113,6 +113,9 @@ pub(crate) const RESERVED_NAMES: [&str; 2] = ["index", "log"];
 
 /// The version of the Open Knowledge Format that a store of [`STORE_FORMAT`] follows.
 pub(crate) const OKF_VERSION: &str = "0.3";
+
+/// The core page, which every session reads.
+pub(crate) const CORE: &str = "hot.md";
 
 /// The list of what Claude has to settle after a join of two sides.
 pub(crate) const UNSETTLED: &str = "unsettled.md";
