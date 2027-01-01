@@ -433,7 +433,7 @@ fn a_file_that_git_does_not_show_stops_the_move_and_stays() {
             let reason = if flag.is_empty() {
                 "the remote added notes.txt, where this machine holds a file that git ignores"
             } else {
-                "the remote changed hot.md, which holds edits that no save took"
+                "edits that no save took are in files that the remote changed; save them when they are yours, or else ask the owner, because this machine and the remote stay apart until then; the edits are in hot.md"
             };
             let run = run.says(reason);
             assert_eq!(
@@ -473,7 +473,7 @@ fn a_staged_edit_of_a_file_that_the_remote_changed_stops_the_pull() {
     m.write("one", "hot.md", EMPTY_CORE);
     m.save("one", &[(JANE, &page("Jane Doe", &[], &[]))], &[])
         .is(3)
-        .says("the remote changed hot.md, which holds edits");
+        .says("edits that no save took are in files");
     assert_eq!(
         format!("{}\n", m.git("one", &["show", ":hot.md"])),
         m.core("Staged.")
@@ -1101,7 +1101,7 @@ fn an_edit_or_a_commit_during_the_push_stops_the_move() {
     for (script, reason) in [
         (
             "echo Edited. >>hot.md",
-            "the remote changed hot.md, which holds edits",
+            "edits that no save took are in files that the remote changed",
         ),
         (
             "git commit -q --allow-empty --no-verify -m Between",
@@ -1855,7 +1855,10 @@ fn a_session_start_leaves_a_push_to_the_next_save() {
     let remote = m.remote();
     m.commit("one", &[("hot.md", &m.core("One."))], "Save hot.md");
     let text = m.start("one");
-    assert!(text.contains("- 1 save is not pushed. "), "{text}");
+    assert!(
+        text.contains("- 1 save is not pushed. Run `kuma sync`"),
+        "{text}"
+    );
     assert!(!text.contains("nother machine"), "{text}");
     m.only_saved(&remote);
 }
@@ -1868,7 +1871,7 @@ fn a_session_start_keeps_an_edit_that_no_save_took() {
     m.write("one", "hot.md", &m.core("Mine."));
     let text = m.start("one");
     let line = format!(
-        "{MISSING}the remote changed hot.md, which holds edits that no save took; save it when the edits are yours, or else ask the owner, because this machine and the remote stay apart until then.\n"
+        "{MISSING}edits that no save took are in files that the remote changed; save them when they are yours, or else ask the owner, because this machine and the remote stay apart until then; the edits are in hot.md.\n"
     );
     assert!(text.contains(&line), "{text}");
     assert_eq!(m.head("one"), before);
@@ -1997,7 +2000,10 @@ fn a_session_start_stays_before_a_store_format_that_it_cannot_read() {
 
 #[test]
 fn a_session_start_names_what_stops_a_join_before_it_names_the_join() {
-    let edited = ("hot.md", "the remote changed hot.md, which holds edits");
+    let edited = (
+        "hot.md",
+        "edits that no save took are in files that the remote changed",
+    );
     let newer = (".kuma.toml", "`store_format` in .kuma.toml differs");
     for (file, reason) in [edited, newer] {
         let m = Machines::with(&[]);
@@ -2012,6 +2018,59 @@ fn a_session_start_names_what_stops_a_join_before_it_names_the_join() {
         assert!(text.contains(&format!("{MISSING}{reason}")), "{text}");
         assert!(!text.contains("joins both sides"), "{text}");
         assert_eq!(m.read("one", "hot.md"), m.core("Mine."));
+    }
+}
+
+#[test]
+fn a_session_start_keeps_the_advice_when_many_files_are_in_the_way() {
+    let pages: Vec<String> = (1..=8)
+        .map(|number| format!("people/the-warranty-of-the-heat-pump-{number}.md"))
+        .collect();
+    let text = |entry: &str| page("Warranty", &[], &[entry]);
+    let with = |entry: &str| -> Vec<(String, String)> {
+        let pages = pages.iter();
+        pages.map(|path| (path.clone(), text(entry))).collect()
+    };
+    let named = |files: &[(String, String)], machine: &str, m: &Machines| {
+        for (path, text) in files {
+            m.write(machine, path, text);
+        }
+    };
+    let m = Machines::with(&[]);
+    let theirs = with("- 2030-01-09 | Ends in May. | owner");
+    let changed: Vec<(&str, &str)> = theirs.iter().map(|(a, b)| (&**a, &**b)).collect();
+    m.save("two", &changed, &[]).is(0);
+    named(&with("- 2030-01-09 | Ends in June. | owner"), "one", &m);
+    let text = m.start("one");
+    assert!(text.contains("or else ask the owner, because"), "{text}");
+}
+
+#[test]
+fn a_page_that_one_side_forgot_is_named_as_gone() {
+    let old = "- 2030-01-05 | Lives in Aston. | owner";
+    let (added, other) = (
+        "- 2030-01-09 | Signs the deed. | owner",
+        "- 2030-01-05 | Lives in Hill. | owner",
+    );
+    // The other side adds a line, or changes one.
+    for (lines, yes) in [(&[old, added][..], &[][..]), (&[other], &["--yes", JANE])] {
+        let m = Machines::with(&[(JANE, &page("Jane Doe", &[old], &[]))]);
+        fs::remove_file(m.path(&format!("one/{JANE}"))).unwrap();
+        m.write("one", "erased.md", &m.erased("one"));
+        m.kuma("one", &["save", JANE, "erased.md"]).is(0);
+        let later = page("Jane Doe", lines, &[]);
+        let run = m.save("two", &[(JANE, &later)], yes);
+        let reason = format!(
+            "{JANE}: one side deleted this page when it forgot something, and the other changed it; it is gone, and the changed text is in the git history"
+        );
+        let run = run.is(0).prints(&reason);
+        let about: Vec<&str> = run
+            .out
+            .lines()
+            .filter(|line| line.contains("side"))
+            .collect();
+        assert_eq!(about, [reason], "{}", run.out);
+        assert!(!m.path(&format!("two/{JANE}")).exists());
     }
 }
 

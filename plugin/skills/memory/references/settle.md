@@ -10,7 +10,7 @@ Settle a line when it comes up, or at a pause:
 5. When two sources had one name, read both. When they are the same, keep one and change the links. A relation with a reason needs the owner's yes and `--yes <path>` for that, because the reason is about the file that the link names. When they are not, and the reason names a link that still leads to the other source, point that link to the right one.
 6. Delete the line from `unsettled.md`, and save that file together with the page, with `--yes <path>` when the owner answered. A no to a proposal is a save of its own with `--no <path>`, before the save that takes its change back.
 
-- When the reason names a value or a file that lost, ask the owner which one holds, unless it is plain from the page. A file that lost, such as one of a kind, is in the git history.
+- When the reason names a value or a file that lost, ask the owner which one holds, unless it is plain from the page. A file that lost, such as one of a kind, and a page that is gone are in the git history.
 - When the reason says that a page, a file or a line stays although one side took it away, ask the owner whether it goes. When each side took away another line, ask about both.
 - When a page got a relation from one side and the yes from the other, read the reason of that relation to the owner. After a no, take the reason away with `--yes <path>`.
 - When a section has two lines for one file, show the owner the one line that you would write in their place, with the reasons that hold. Write it after the yes, and save with `--yes <path>`. When only a line without a reason goes, save without the option.

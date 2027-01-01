@@ -198,8 +198,8 @@ Examples:
     /// The core page is `hot.md`, which holds what every session needs.
     ///
     /// It first brings the store to the newest save of the other machines, unless that needs a
-    /// join, which the next save makes. A hook of Claude Code runs it, so it exits 0 also when the
-    /// store cannot be read, because Claude sees the text of a hook only then.
+    /// join, which `kuma sync` or the next save makes. A hook of Claude Code runs it, so it exits 0
+    /// also when the store cannot be read, because Claude sees the text of a hook only then.
     #[command(after_help = "Examples:\n  kuma start\n  kuma start core")]
     Start {
         /// Only `core`, the core page and what needs attention, or only `index`, the kinds and

@@ -311,7 +311,7 @@ impl Start<'_> {
         match git::unsaved(self.store) {
             Ok(files) if files.is_empty() => {}
             Ok(files) => notes.push(format!(
-                "{} not saved, and this text leaves the edits out: {}. Another session may be at work there, so do not save them. Tell the owner when they are still there at the end.",
+                "{} not saved, and this text leaves the edits out: {}. Save them only when they are yours, because another session may be at work there. Tell the owner when they are still there at the end.",
                 count(files.len(), "file is", "files are"),
                 named(&files.iter().collect::<Vec<_>>())
             )),

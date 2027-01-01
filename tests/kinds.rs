@@ -1871,7 +1871,7 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
     assert_eq!(
         start(&store, "core"),
         format!(
-            "{head}\n- 4 files are not saved, and this text leaves the edits out: erased.md, hot.md, people/shed.md, projects/shed.md. Another session may be at work there, so do not save them. Tell the owner when they are still there at the end.\n{EMPTY_CORE}"
+            "{head}\n- 4 files are not saved, and this text leaves the edits out: erased.md, hot.md, people/shed.md, projects/shed.md. Save them only when they are yours, because another session may be at work there. Tell the owner when they are still there at the end.\n{EMPTY_CORE}"
         )
     );
 
@@ -1914,7 +1914,9 @@ fn start_prints_the_saved_core_and_what_needs_attention() {
     );
     assert_eq!(
         start(&store, "core"),
-        format!("{head}\n{proposals}- 1 save is not pushed. Run `kuma sync`.\n{rest}")
+        format!(
+            "{head}\n{proposals}- 1 save is not pushed. Run `kuma sync`, unless another line here names something to do first.\n{rest}"
+        )
     );
     git(&root, &["checkout", "--quiet", "--detach"]);
     let no_branch = "The store is on no branch, so nothing can be saved. Tell the owner; it must switch to its branch, such as main.";

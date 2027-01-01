@@ -122,7 +122,7 @@ Print what a session reads first: the core page, what needs attention, and the p
 
 The core page is `hot.md`, which holds what every session needs.
 
-It first brings the store to the newest save of the other machines, unless that needs a join, which the next save makes. A hook of Claude Code runs it, so it exits 0 also when the store cannot be read, because Claude sees the text of a hook only then.
+It first brings the store to the newest save of the other machines, unless that needs a join, which `kuma sync` or the next save makes. A hook of Claude Code runs it, so it exits 0 also when the store cannot be read, because Claude sees the text of a hook only then.
 
 ```text
 kuma start [OPTIONS] [PART]

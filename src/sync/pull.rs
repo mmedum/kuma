@@ -275,6 +275,9 @@ pub(crate) fn no_upstream(store: &Path) -> Sync {
     ))
 }
 
+/// What to do about saves that wait for the push.
+const SYNC: &str = "Run `kuma sync`, unless another line here names something to do first.";
+
 /// Why commits of the store are not on its remote, as far as the last fetch tells, if any are not.
 pub(crate) fn unpushed(store: &Path) -> Result<Option<String>, Error> {
     if !git(store, ["symbolic-ref", "--quiet", "HEAD"])?
@@ -294,7 +297,7 @@ pub(crate) fn unpushed(store: &Path) -> Result<Option<String>, Error> {
     let count = git_ok(store, ["rev-list", "--count", "@{upstream}..HEAD"])?;
     Ok(match count.trim() {
         "0" => None,
-        "1" => Some("1 save is not pushed. Run `kuma sync`.".to_owned()),
-        count => Some(format!("{count} saves are not pushed. Run `kuma sync`.")),
+        "1" => Some(format!("1 save is not pushed. {SYNC}")),
+        count => Some(format!("{count} saves are not pushed. {SYNC}")),
     })
 }

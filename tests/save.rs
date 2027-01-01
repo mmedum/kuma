@@ -994,7 +994,7 @@ fn an_unsaved_edit_to_a_file_that_the_remote_changed_stops_the_pull() {
     assert_eq!(code, Some(3), "stderr: {stderr}");
     assert!(
         stderr.contains(
-            "because the remote changed hot.md, which holds edits that no save took; save it when the edits are yours, or else ask the owner, because this machine and the remote stay apart until then;"
+            "because edits that no save took are in files that the remote changed; save them when they are yours, or else ask the owner, because this machine and the remote stay apart until then; the edits are in hot.md;"
         ),
         "{stderr}"
     );
@@ -1153,7 +1153,7 @@ fn an_unsaved_new_file_that_the_remote_also_adds_stops_the_pull() {
     let (code, _, stderr) = fixture.save(&[&item]);
     assert_eq!(code, Some(3), "stderr: {stderr}");
     assert!(
-        stderr.contains("because the remote changed notes.md,"),
+        stderr.contains("then; the edits are in notes.md;"),
         "{stderr}"
     );
     assert_eq!(
@@ -1231,7 +1231,7 @@ fn a_remote_rename_of_a_file_with_unsaved_edits_stops_the_pull() {
     let (code, _, stderr) = fixture.save(&[&other]);
     assert_eq!(code, Some(3), "stderr: {stderr}");
     assert!(
-        stderr.contains(&format!("because the remote changed {item},")),
+        stderr.contains(&format!("then; the edits are in {item};")),
         "{stderr}"
     );
     assert_eq!(fixture.read(&item), edited);
