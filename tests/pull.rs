@@ -73,6 +73,7 @@ impl Machines {
         command
             .current_dir(self.path(folder))
             .env("GIT_CONFIG_GLOBAL", self.path("gitconfig"))
+            .env_remove("GIT_CONFIG_NOSYSTEM")
             .env("GIT_CONFIG_SYSTEM", self.path("system"))
             .env("KUMA_TODAY", "2030-01-10");
         command

@@ -3142,7 +3142,7 @@ fn store_file(secrets: &str, allowed: &[String]) -> String {
     )
 }
 
-/// Runs the command on `store` with PATH set to `path`, and with `vars`.
+/// Runs the command on `store` without a home, with PATH set to `path`, and with `vars`.
 fn run_kuma_with(
     store: &Store,
     path: &std::ffi::OsStr,
@@ -3151,6 +3151,7 @@ fn run_kuma_with(
 ) -> (Option<i32>, String, String) {
     said(
         command(env!("CARGO_BIN_EXE_kuma"), store.root())
+            .env_remove("HOME")
             .env("PATH", path)
             .envs(vars.iter().copied())
             .args(["--store", store.root().to_str().unwrap()])

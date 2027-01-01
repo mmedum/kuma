@@ -19,6 +19,7 @@ pub(crate) fn command(program: &str, home: &Path) -> Command {
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         // No test asks GitHub for a release.
         .env("GIT_ALLOW_PROTOCOL", "file:ssh")
         .env("GIT_AUTHOR_NAME", "Kuma Test")
