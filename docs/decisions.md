@@ -84,6 +84,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-72 | [A note of Claude's own brings a reminder to save](#d-72-a-note-of-claudes-own-brings-a-reminder-to-save) | accepted |
 | D-73 | [Claude asks before it uses another folder as the store](#d-73-claude-asks-before-it-uses-another-folder-as-the-store) | accepted |
 | D-74 | [The view opens a PDF, a picture and a plain text](#d-74-the-view-opens-a-pdf-a-picture-and-a-plain-text) | accepted |
+| D-75 | [Claude asks before it joins two pages](#d-75-claude-asks-before-it-joins-two-pages) | accepted |
 
 ## Entries
 
@@ -380,6 +381,7 @@ A duplicate and a refused proposal carry information, so they stay as `replaced`
 Only an item made by mistake carries none, and git keeps the record of it.
 Claude merges duplicates without asking, because a merge loses nothing and the owner can undo it.
 When it leaves out a fact or changes its words, that needs a yes (D-42).
+D-75 changes this: Claude asks before each merge.
 
 ### D-31: A file that `kuma` cannot read stops every save
 
@@ -473,6 +475,7 @@ This includes the undoing of a mistaken replacement: `replaced` does not tell wh
 When the owner asks for the undoing, that is the yes. When Claude finds the mistake, it asks, or sets the item to `proposed`, which needs no option.
 
 Claude merges duplicates without asking (D-30), and names the item with `--withdraw` when the duplicate was a proposal.
+D-75 changes this: Claude asks before each merge.
 
 Rejected:
 
@@ -1255,3 +1258,22 @@ Rejected:
 - A link that opens HTML with its scripts turned off: a page on the disk can set no such rule for another file.
 
 Cost: a script in a PDF runs as far as the viewer of the browser lets it. The type comes from the ending of the name. A browser that may not read the folder of the store, such as one in a sandbox, does not open the link, and the path remains.
+
+### D-75: Claude asks before it joins two pages
+
+Status: accepted
+
+Changes D-30 and D-37 for duplicates.
+
+Two pages with one title can be about two things, such as two people with the same name.
+Only the owner knows that for sure, and taking a joined page apart is more work than answering a question.
+So Claude asks each time before it joins two items that both hold text, also when no fact goes away.
+A new page that holds nothing else needs no question: Claude deletes it and writes in the first one.
+After the yes, the join goes as D-47 says.
+
+Rejected:
+
+- Joining without a question, as D-30 did: a merge keeps every line, but it can mix two people or two subjects on one page.
+- A question only when Claude is in doubt: Claude can be sure and wrong, and the owner then hears of the join too late.
+
+Cost: one more question to the owner, and two pages for one thing stay apart until the answer. `kuma save` does not check that Claude asked.
