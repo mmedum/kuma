@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::rc::Rc;
 
-use crate::check::compare::{self, Edit, Version};
+use crate::check::compare::{self, Change, Edit, Version};
 use crate::check::linked;
 use crate::check::never;
 use crate::check::relations;
@@ -183,6 +183,32 @@ pub(crate) fn edits(
         }
     }
     Ok(edits)
+}
+
+/// What the save took away, one line for each file, where `changes` holds the change of each of the
+/// `edits`. A file that only got another name is not taken away.
+pub(crate) fn taken(
+    last: &Files,
+    files: &Files,
+    edits: &[Edit],
+    changes: &[(PathBuf, Change)],
+) -> Vec<String> {
+    let forgets = compare::forgets(edits);
+    let is_renamed = |path: &Path| {
+        let mut new = edits.iter().filter(|edit| edit.old.is_none());
+        new.any(|edit| files.text(&edit.path) == last.text(path))
+    };
+    let taken = changes.iter().filter_map(|(path, change)| {
+        let what = if files.file(path).is_some() {
+            change.taken(forgets)?
+        } else if is_renamed(path) {
+            return None;
+        } else {
+            "this save deleted the file".to_owned()
+        };
+        Some(format!("{}: {what}", path.display()))
+    });
+    taken.collect()
 }
 
 /// What Claude looks at again after the save: the relations that it takes away, the sources that a

@@ -2291,6 +2291,10 @@ fn decision_with(project: &str, rests_on: &str) -> String {
     decision().replace("## People\n", &sections)
 }
 
+/// What a save prints about a file that lost one statement under a yes, after the path.
+const ONE_STATEMENT: &str =
+    "1 statement went away or got other words; the owner's yes must be about it";
+
 #[test]
 fn a_save_prints_each_relation_that_went_away() {
     let oak = "decisions/2026-12-20-use-oak.md";
@@ -2316,7 +2320,7 @@ fn a_save_prints_each_relation_that_went_away() {
             [decision_with(&why(shed), ""), empty.clone()],
             [empty.clone(), empty.clone()],
             &["--yes", LARCH],
-            gone(LARCH, "Project", shed),
+            format!("{LARCH}: {ONE_STATEMENT}\n") + &gone(LARCH, "Project", shed),
         ),
         (
             "a link leads to another file",
@@ -2367,7 +2371,7 @@ fn a_save_prints_each_relation_that_went_away() {
             ],
             [decision_with("", &link(barn)), String::new()],
             &["--yes", oak],
-            String::new(),
+            format!("{oak}: this save deleted the file\n"),
         ),
     ] {
         let fixture = Fixture::without_remote();
@@ -2471,7 +2475,8 @@ fn a_relation_follows_a_renamed_or_deleted_file_without_a_message() {
     }
     fixture.write(LARCH, &decision_with("", &link(renamed)));
     let (code, stdout, stderr) = fixture.save(&[&letter, &mail, renamed, LARCH]);
-    assert_eq!((code, stdout.as_str()), (Some(0), ""), "{stderr}");
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stdout, format!("{mail}: this save deleted the file\n"));
 }
 
 #[test]
@@ -3159,6 +3164,66 @@ fn a_forgetting_frees_no_proposal_that_becomes_a_fact() {
     fixture.write("erased.md", &with_topic(&fixture));
     let (code, stdout, stderr) = fixture.save(&[JANE, "erased.md", "--yes", JANE]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_save_says_how_much_went_away_under_one_answer() {
+    let oak = "- 2026-12-18 | She likes oak. | owner";
+    let ash = "- 2026-12-17 | She likes ash. | owner";
+    let birch = "- 2026-12-17 | She likes birch. | owner";
+    let before = [SHED, oak, ash];
+    let yes: Lines = &["--yes", JANE];
+    // Jane's page after the save, its options, and what the save prints about the page.
+    let cases: [(&str, Lines, Lines, &str); 6] = [
+        (
+            "a line and the words of another go beside the yes",
+            &[SHED_YES, birch],
+            yes,
+            "2 statements went away or got other words; the owner's yes must be about each of them",
+        ),
+        (
+            "one line goes beside the yes",
+            &[SHED_YES, oak],
+            yes,
+            "1 statement went away or got other words; the owner's yes must be about it",
+        ),
+        ("only the yes", &[SHED_YES, oak, ash], yes, ""),
+        ("a no", &[oak, ash], &["--no", JANE], ""),
+        (
+            "a forgotten proposal and a fact",
+            &[ash],
+            &["erased.md"],
+            "2 statements went away or got other words; the owner must have wanted each of them forgotten",
+        ),
+        (
+            "a forgotten page",
+            &[],
+            &["erased.md"],
+            "this save deleted the file",
+        ),
+    ];
+    for (what, after, options, expected) in cases {
+        let fixture = with_jane(&before);
+        if after.is_empty() {
+            fs::remove_file(fixture.store().join(JANE)).unwrap();
+        } else {
+            fixture.write(JANE, &jane(after, "stable"));
+        }
+        if options == ["erased.md"] {
+            fixture.write("erased.md", &with_topic(&fixture));
+        }
+        let (code, stdout, stderr) = fixture.save(&[&[JANE], options].concat());
+        assert_eq!(code, Some(0), "{what}: {stdout}{stderr}");
+        let said: Vec<&str> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix(&format!("{JANE}: ")))
+            .collect();
+        let expected: Vec<&str> = Some(expected)
+            .filter(|said| !said.is_empty())
+            .into_iter()
+            .collect();
+        assert_eq!(said, expected, "{what}");
+    }
 }
 
 /// The refusal of a fact that the owner did not state, after the path of the file.
@@ -4242,7 +4307,10 @@ fn a_save_prints_each_source_that_left_a_topic_page() {
     fixture.write(JANE, &jane(""));
     let (code, stdout, stderr) = fixture.save(&[TOPIC, JANE, &third]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, format!("{TOPIC}: no longer links to {first}\n"));
+    assert_eq!(
+        stdout,
+        format!("{third}: this save deleted the file\n{TOPIC}: no longer links to {first}\n")
+    );
 }
 
 #[test]
