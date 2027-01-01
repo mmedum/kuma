@@ -6,13 +6,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 use crate::page::document::{RAW_BYTES, RawFile};
 use crate::page::files::{is_hidden, is_kind_file, is_markdown, portable};
 use crate::page::kinds::{self, Kinds};
 use crate::store::git::{self, Blob, Error};
-use crate::text::{decode_text, hex, is_text};
+use crate::text::{decode_text, is_text, sha256};
 
 /// What the store holds under each path from its root. A path without a file is a symlink, a
 /// submodule or a special file, such as a pipe, which nothing reads.
@@ -49,7 +47,7 @@ impl File {
         } else {
             !is_hidden(path) || is_text(&content)
         };
-        let sha256 = is_raw.then(|| hex(&Sha256::digest(&content)));
+        let sha256 = is_raw.then(|| sha256(&content));
         // Most raw files are not text, and turning a large one into text takes long.
         let text = holds_text.then(|| match String::from_utf8(content) {
             Ok(text) => (text, true),

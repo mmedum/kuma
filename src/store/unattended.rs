@@ -69,13 +69,8 @@ pub(crate) fn over_network(store: &Path, name: &str, arguments: &[&str]) -> Resu
         .arg(name)
         .args(arguments)
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let reason = git::one_line(&output.stderr);
-        Err(Error::Git(format!("git {name} failed: {reason}")))
-    }
+        .map_err(git::cannot_run)?;
+    git::succeed(&format!("git {name}"), &output)
 }
 
 /// Runs a git command of `folder` that needs the network until `end`, and returns why it failed.
@@ -102,9 +97,7 @@ pub(crate) fn run_unattended(
     // `stop` reaches it too.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command
-        .spawn()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+    let mut child = command.spawn().map_err(git::cannot_run)?;
     loop {
         let status = child
             .try_wait()

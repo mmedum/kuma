@@ -5,13 +5,12 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use crate::check::betterleaks;
 use crate::page::files::{self, STORE_FILE};
 use crate::page::finding::{Finding, Rule, Severity};
 use crate::store::files::Files;
-use crate::text::hex;
+use crate::text::sha256;
 
 /// What a finding of one category does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -241,7 +240,7 @@ pub(crate) fn findings(
     let findings = candidates
         .into_iter()
         .filter_map(|candidate| {
-            let hash = hex(&Sha256::digest(candidate.value.as_bytes()));
+            let hash = sha256(candidate.value.as_bytes());
             if settings.allowed.contains(&hash) {
                 return None;
             }

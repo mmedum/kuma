@@ -22,6 +22,7 @@ use crate::page::kinds::{Kind, Kinds, RESOURCE, SUPERSEDED_BY};
 use crate::page::link;
 use crate::store::files::Files;
 use crate::store::git::{self, Error};
+use crate::text::shown;
 
 /// How long a proposal waits before the check names it, in days.
 const WAIT_DAYS: i64 = 30;
@@ -367,13 +368,8 @@ fn days_of_lines(store: &Path, commit: &str, path: &Path) -> Result<Vec<String>,
         .args([commit, "--"])
         .arg(path)
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    if !output.status.success() {
-        return Err(Error::Git(format!(
-            "git blame failed: {}",
-            git::one_line(&output.stderr)
-        )));
-    }
+        .map_err(git::cannot_run)?;
+    git::succeed("git blame", &output)?;
     let blame = String::from_utf8_lossy(&output.stdout);
     let mut days = Vec::new();
     let mut day = String::new();
@@ -437,9 +433,4 @@ fn unused_sources(docs: &[Document]) -> usize {
             !used.contains(&doc.path) && raw.is_none_or(|raw| !used.contains(&raw))
         })
         .count()
-}
-
-/// A path on one line, because a file name can hold a line break.
-fn shown(path: &Path) -> String {
-    path.display().to_string().replace(char::is_control, " ")
 }

@@ -3,43 +3,37 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use tempfile::TempDir;
-
 use crate::store::git::{
-    self, Error, args, feed, git_command, git_ok_with_index, git_with_lock, path_of,
+    self, Error, OwnIndex, args, feed, git_ok_with_index, git_with_lock, path_of,
 };
 use crate::store::lock::Lock;
 
-/// What a save commits: an index of its own, in a temporary folder that is removed when the snapshot
-/// is dropped. The checks read it rather than the store, so that edits that the commit leaves out,
-/// such as another session's unsaved work, change no result.
-pub(crate) struct Snapshot(TempDir);
+/// What a save commits, in an index of its own. The checks read it rather than the store, so that
+/// edits that the commit leaves out, such as another session's unsaved work, change no result.
+pub(crate) struct Snapshot(OwnIndex);
 
 impl Snapshot {
     /// The files of the commit `head` with the named files as they are on disk.
     pub(crate) fn of_save(store: &Path, head: &str, files: &[PathBuf]) -> Result<Snapshot, Error> {
-        let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
-        let index = dir.path().join("index");
-        git_ok_with_index(store, &index, ["read-tree", head])?;
+        let index = OwnIndex::of_commit(store, head)?;
         // Without a path, git add would take every unsaved edit in the store.
         if !files.is_empty() {
             // `resolve` refused what git ignores, and a rule for a whole folder stops a known file
             // too.
             let add = args(&["add", "--all", "--force", "--"], files);
-            git_ok_with_index(store, &index, add)?;
+            git_ok_with_index(store, &index.path(), add)?;
         }
-        Ok(Snapshot(dir))
+        Ok(Snapshot(index))
     }
 
     /// The path of the index.
     pub(crate) fn index(&self) -> PathBuf {
-        self.0.path().join("index")
+        self.0.path()
     }
 
     /// The id of the tree that a snapshot holds.
     pub(crate) fn written(&self, store: &Path) -> Result<String, Error> {
-        let tree = git_ok_with_index(store, &self.index(), ["write-tree"])?;
-        Ok(tree.trim().to_owned())
+        self.0.write_tree(store)
     }
 
     /// The ones of `files` that a snapshot holds in another version than `commit`, under
@@ -71,15 +65,7 @@ impl Snapshot {
         commit: &str,
         files: &[PathBuf],
     ) -> Result<BTreeSet<PathBuf>, Error> {
-        let output = git_command(store)
-            .env("GIT_INDEX_FILE", self.index())
-            .args(["diff-index", "--cached", "--name-only", "--no-renames"])
-            .args(["-z", commit, "--"])
-            .args(files)
-            .output()
-            .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-        git::succeed("git diff-index", &output)?;
-        Ok(git::paths_of(&output.stdout).collect())
+        git::staged(store, Some(&self.index()), commit, files)
     }
 
     /// Stages the files as the snapshot holds them, so an edit that came later stays out: in
@@ -92,11 +78,10 @@ impl Snapshot {
         index: Option<&Path>,
     ) -> Result<(), Error> {
         let listed = args(&["ls-files", "--stage", "-z", "--"], files);
-        let output = git_command(store)
-            .env("GIT_INDEX_FILE", self.index())
+        let output = git::git_with_index(store, Some(&self.index()))
             .args(listed)
             .output()
-            .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+            .map_err(git::cannot_run)?;
         git::succeed("git ls-files", &output)?;
         let held: BTreeSet<PathBuf> = output
             .stdout

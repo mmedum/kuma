@@ -3,6 +3,8 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest as _, Sha256};
+
 /// The text of a raw file: UTF-16 when it starts with a byte order mark for it, else UTF-8 with
 /// U+FFFD for bytes that are not.
 pub(crate) fn decode_text(content: &[u8]) -> String {
@@ -25,9 +27,10 @@ pub(crate) fn decode_text(content: &[u8]) -> String {
     }
 }
 
-/// The bytes as lowercase hex, such as a SHA-256.
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut out, byte| {
+/// The SHA-256 of the bytes, as lowercase hexadecimal digits.
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    hash.iter().fold(String::new(), |mut out, byte| {
         // Writing to a String cannot fail.
         let _ = write!(out, "{byte:02x}");
         out

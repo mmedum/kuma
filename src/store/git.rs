@@ -9,6 +9,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
 use std::thread;
 
+use tempfile::TempDir;
+
 use crate::page::files::{self, STORE_FILE, real_path};
 
 /// Why a save or the hook could not run.
@@ -77,13 +79,8 @@ pub(crate) fn unsaved(store: &Path) -> Result<Vec<PathBuf>, Error> {
         .args(["status", "--porcelain", "--untracked-files=all"])
         .args(["--no-renames", "-z", "--", "."])
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    if !output.status.success() {
-        return Err(Error::Git(format!(
-            "git status failed: {}",
-            one_line(&output.stderr)
-        )));
-    }
+        .map_err(cannot_run)?;
+    succeed("git status", &output)?;
     // Each entry is two letters, a space and the name.
     Ok(output
         .stdout
@@ -118,14 +115,10 @@ pub(crate) fn entries(store: &Path, tree: &str) -> Result<Vec<(PathBuf, String)>
 
 /// Every file of `index`, or of the index that git uses, with its mode, a space and its object.
 pub(crate) fn indexed(store: &Path, index: Option<&Path>) -> Result<Vec<(PathBuf, String)>, Error> {
-    let mut command = git_command(store);
-    if let Some(index) = index {
-        command.env("GIT_INDEX_FILE", index);
-    }
-    let output = command
+    let output = git_with_index(store, index)
         .args(["ls-files", "--stage", "-z"])
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
+        .map_err(cannot_run)?;
     succeed("git ls-files", &output)?;
     // Each entry is `<mode> <object> <stage>`, a tab and the name.
     let read = |entry: &[u8]| {
@@ -213,14 +206,13 @@ pub(crate) fn each_blob(
     }
     let mut names = objects.join("\n");
     names.push('\n');
-    let failed = |error: io::Error| Error::Git(format!("cannot run git: {error}"));
     let mut child = git_command(store)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(failed)?;
+        .map_err(cannot_run)?;
     let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
     let read = thread::scope(|scope| {
         // A thread of its own writes the names, because git stops reading them while its output
@@ -233,19 +225,19 @@ pub(crate) fn each_blob(
         let mut output = BufReader::new(
             stdout
                 .ok_or(io::ErrorKind::BrokenPipe)
-                .map_err(|kind| failed(kind.into()))?,
+                .map_err(|kind| cannot_run(kind.into()))?,
         );
         for at in 0..objects.len() {
             take(at, next_blob(&mut output, |size| wanted(at, size))?)?;
         }
         Ok(())
     });
-    let output = child.wait_with_output().map_err(failed)?;
+    let output = child.wait_with_output().map_err(cannot_run)?;
     match read {
         // Git says why it stopped, and the reader knows only that it did.
-        Err(_) if !output.status.success() && !output.stderr.is_empty() => Err(Error::Git(
-            format!("git cat-file failed: {}", one_line(&output.stderr)),
-        )),
+        Err(_) if !output.status.success() && !output.stderr.is_empty() => {
+            Err(failed("git cat-file", &output))
+        }
         read => read,
     }
 }
@@ -289,12 +281,11 @@ pub(crate) fn with_input(command: &mut Command, input: &[u8]) -> Result<Output, 
 
 /// Runs a git command with `input` on its stdin, and leaves its stdout as the caller set it.
 pub(crate) fn feed(command: &mut Command, input: &[u8]) -> Result<Output, Error> {
-    let failed = |error: io::Error| Error::Git(format!("cannot run git: {error}"));
     let mut child = command
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(failed)?;
+        .map_err(cannot_run)?;
     let stdin = child.stdin.take();
     // A thread of its own writes the input, because git stops reading it while its output waits.
     thread::scope(|scope| {
@@ -306,7 +297,7 @@ pub(crate) fn feed(command: &mut Command, input: &[u8]) -> Result<Output, Error>
         });
         child.wait_with_output()
     })
-    .map_err(failed)
+    .map_err(cannot_run)
 }
 
 /// The ones of `files` that git ignores.
@@ -332,10 +323,7 @@ pub(crate) fn ignored<'a>(
     )?;
     // Git exits 1 when it ignores none of the files.
     if !matches!(output.status.code(), Some(0 | 1)) {
-        return Err(Error::Git(format!(
-            "git check-ignore failed: {}",
-            one_line(&output.stderr)
-        )));
+        return Err(failed("git check-ignore", &output));
     }
     let names = output.stdout.split(|byte| *byte == 0);
     Ok(names
@@ -398,6 +386,56 @@ pub(crate) fn git_command(store: &Path) -> Command {
     command
 }
 
+/// A git command that reads and writes `index`, or the index of the store without one.
+pub(crate) fn git_with_index(store: &Path, index: Option<&Path>) -> Command {
+    let mut command = git_command(store);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    command
+}
+
+/// An index of its own that starts with the files of a commit, in a temporary folder that is removed
+/// when it is dropped.
+pub(crate) struct OwnIndex(TempDir);
+
+impl OwnIndex {
+    pub(crate) fn of_commit(store: &Path, commit: &str) -> Result<OwnIndex, Error> {
+        let dir = TempDir::new().map_err(|error| Error::Io(std::env::temp_dir(), error))?;
+        let index = OwnIndex(dir);
+        git_ok_with_index(store, &index.path(), ["read-tree", commit])?;
+        Ok(index)
+    }
+
+    pub(crate) fn path(&self) -> PathBuf {
+        self.0.path().join("index")
+    }
+
+    /// Stores the files of the index as a tree, and returns its id.
+    pub(crate) fn write_tree(&self, store: &Path) -> Result<String, Error> {
+        let tree = git_ok_with_index(store, &self.path(), ["write-tree"])?;
+        Ok(tree.trim().to_owned())
+    }
+}
+
+/// The files that `index`, or the index of the store, holds in another version than `commit`: the
+/// ones that `files` names, or all of them without a name.
+pub(crate) fn staged(
+    store: &Path,
+    index: Option<&Path>,
+    commit: &str,
+    files: &[PathBuf],
+) -> Result<BTreeSet<PathBuf>, Error> {
+    let output = git_with_index(store, index)
+        .args(["diff-index", "--cached", "--name-only", "--no-renames"])
+        .args(["-z", commit, "--"])
+        .args(files)
+        .output()
+        .map_err(cannot_run)?;
+    succeed("git diff-index", &output)?;
+    Ok(paths_of(&output.stdout).collect())
+}
+
 /// A git command for the caller to share the lock with. A monitor of the file system that the
 /// owner set up can live on, and git would hand it the lock.
 pub(crate) fn git_with_lock(store: &Path) -> Command {
@@ -414,7 +452,7 @@ where
     git_command(store)
         .args(arguments)
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))
+        .map_err(cannot_run)
 }
 
 /// Runs git in the store and returns its output; a failure is an error that names the command.
@@ -441,10 +479,7 @@ where
         let mut names = arguments.iter().map(|name| name.as_ref().to_string_lossy());
         let name = names.find(|name| !name.starts_with('-') && !name.contains('='));
         let name = name.unwrap_or_default();
-        Err(Error::Git(format!(
-            "git {name} failed: {}",
-            one_line(&output.stderr)
-        )))
+        Err(failed(&format!("git {name}"), &output))
     }
 }
 
@@ -458,19 +493,12 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let output = git_command(store)
-        .env("GIT_INDEX_FILE", index)
+    let output = git_with_index(store, Some(index))
         .args(arguments)
         .output()
-        .map_err(|error| Error::Git(format!("cannot run git: {error}")))?;
-    if output.status.success() {
-        Ok(text(&output.stdout))
-    } else {
-        Err(Error::Git(format!(
-            "git failed: {}",
-            one_line(&output.stderr)
-        )))
-    }
+        .map_err(cannot_run)?;
+    succeed("git", &output)?;
+    Ok(text(&output.stdout))
 }
 
 pub(crate) fn git_dir(store: &Path) -> Result<PathBuf, Error> {
@@ -591,14 +619,22 @@ pub(crate) fn upstream(store: &Path, branch: &str) -> Result<(String, String), E
     Ok((remote.to_owned(), name.to_owned()))
 }
 
+/// The error when git itself does not start.
+#[expect(clippy::needless_pass_by_value, reason = "`map_err` hands it over")]
+pub(crate) fn cannot_run(error: io::Error) -> Error {
+    Error::Git(format!("cannot run git: {error}"))
+}
+
+/// The error of a command that ran and failed, with the message of git.
+pub(crate) fn failed(command: &str, output: &Output) -> Error {
+    Error::Git(format!("{command} failed: {}", one_line(&output.stderr)))
+}
+
 pub(crate) fn succeed(command: &str, output: &Output) -> Result<(), Error> {
     if output.status.success() {
         Ok(())
     } else {
-        Err(Error::Git(format!(
-            "{command} failed: {}",
-            one_line(&output.stderr)
-        )))
+        Err(failed(command, output))
     }
 }
 
@@ -621,9 +657,6 @@ pub(crate) fn last_commit(store: &Path) -> Result<Option<String>, Error> {
     match head.status.code() {
         Some(0) => Ok(Some(text(&head.stdout).trim().to_owned())),
         Some(1) => Ok(None),
-        _ => Err(Error::Git(format!(
-            "git rev-parse failed: {}",
-            one_line(&head.stderr)
-        ))),
+        _ => Err(failed("git rev-parse", &head)),
     }
 }
