@@ -168,6 +168,7 @@ article a.lit { background: color-mix(in srgb, var(--link) 25%, transparent); bo
 .card span, .card small { margin-top: 2px; font-size: 0.75rem; line-height: 1.35; color: var(--quiet); }
 .card small { display: block; opacity: 0.8; }
 .card mark { font-size: 0.7rem; }
+mark.over { color: var(--quiet); background: none; border: 1px solid var(--line); }
 .more { font-size: 0.8rem; white-space: nowrap; color: var(--quiet); }
 
 @media (min-width: 64rem) {

@@ -5,7 +5,7 @@
 
 /* exported homeScreen */
 function homeScreen(parts) {
-  const { data, main, make, sign, titleOf, pageOf, listOf, chosen, changed, day, neighbors, bestOf, reasonOf, markOf } = parts;
+  const { data, main, make, sign, titleOf, pageOf, listOf, chosen, changed, day, neighbors, bestOf, reasonOf, marksOf } = parts;
   const { items, asks, clusters } = data;
   const box = document.getElementById("sky");
   // On the home the box of the search hangs below the header.
@@ -31,12 +31,13 @@ function homeScreen(parts) {
     card.classList.toggle("right", isLeft);
     if (at === null) return;
     const item = items[at];
-    const rows = neighbors(at).map((found) => [items[found.item], reasonOf(found), markOf(bestOf(found).mark)]);
+    const rows = neighbors(at).map((found) => [items[found.item], reasonOf(found), marksOf(items[found.item], bestOf(found))]);
     card.replaceChildren(
       make("strong", { dir: "auto" }, titleOf(item)),
+      ...marksOf(item, {}),
       item.description && !item.outside ? make("p", { dir: "auto" }, item.description) : "",
-      ...rows.slice(0, REASONS).map(([other, reason, mark]) =>
-        make("p", { className: "tie" }, sign(other.kind), reason ? make("span", { dir: "auto" }, reason) : "", make("b", { dir: "auto" }, titleOf(other)), mark),
+      ...rows.slice(0, REASONS).map(([other, reason, marks]) =>
+        make("p", { className: "tie" }, sign(other.kind), reason ? make("span", { dir: "auto" }, reason) : "", make("b", { dir: "auto" }, titleOf(other)), ...marks),
       ),
       rows.length > REASONS ? make("small", {}, `and ${rows.length - REASONS} more`) : "",
     );

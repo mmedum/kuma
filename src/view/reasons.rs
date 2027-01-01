@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::page::blocks;
 use crate::page::document::{Document, Pointer, targets};
-use crate::page::kind::is_date;
+use crate::page::kind::{CommitmentState, is_date};
 use crate::page::line::Line;
 use crate::page::link;
 use crate::page::relation;
@@ -20,7 +20,8 @@ const LIMIT: usize = 160;
 pub(crate) struct Reason {
     /// The words of the store, or empty when only the section or the field says it.
     pub(crate) text: String,
-    /// The mark of the line that holds the link, such as `proposed`; empty for a fact.
+    /// The mark of the line that holds the link, such as `proposed`, or `done` or `dropped` for a
+    /// commitment that is settled; empty for any other fact.
     pub(crate) mark: String,
     /// The name of the section or of the field that holds the link.
     pub(crate) place: String,
@@ -61,7 +62,7 @@ fn reason(document: &Document, pointer: &Pointer) -> Reason {
     if let Some(line) = line {
         return Reason {
             text: text::cut(&blocks::seen(&line.about().join(" | ")), LIMIT),
-            mark: line.marked().to_owned(),
+            mark: mark_of(&line),
             place: item.section.clone(),
         };
     }
@@ -75,6 +76,17 @@ fn reason(document: &Document, pointer: &Pointer) -> Reason {
         mark: String::new(),
         place,
     }
+}
+
+/// The mark of a line, or else how its commitment ended.
+fn mark_of(line: &Line) -> String {
+    let ended = match line.state() {
+        Some(Ok(CommitmentState::Done)) => "done",
+        Some(Ok(CommitmentState::Dropped)) => "dropped",
+        _ => "",
+    };
+    let mark = Some(line.marked()).filter(|mark| !mark.is_empty());
+    mark.unwrap_or(ended).to_owned()
 }
 
 #[cfg(test)]
@@ -98,6 +110,21 @@ mod tests {
                 "- 2026-12-20 | open | Ask [Ann](ann.md) | owner",
                 "Ask Ann",
                 "",
+            ),
+            (
+                "- 2026-12-20 | done 2026-12-22 | Ask [Ann](ann.md) | owner",
+                "Ask Ann",
+                "done",
+            ),
+            (
+                "- 2026-12-20 | dropped 2026-12-22 | Ask [Ann](ann.md) | owner",
+                "Ask Ann",
+                "dropped",
+            ),
+            (
+                "- 2026-12-20 | done 2026-12-22 | Ask [Ann](ann.md) | claude | proposed",
+                "Ask Ann",
+                "proposed",
             ),
             (
                 "- 2026-12-20 | Knows [Ann](ann.md) | claude | proposed",

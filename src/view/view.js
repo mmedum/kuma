@@ -55,12 +55,16 @@
     return small.replace(/[øłđħŧıæœß]/g, (letter) => LETTERS[letter]);
   }
 
+  /** The time in the time zone of the reader. A date without a time is that day everywhere. */
+  const dateOf = (time = "") => new Date(time.includes("T") ? time : time + "T00:00:00");
   function day(time) {
-    const date = new Date(time.slice(0, 10) + "T00:00:00");
+    const date = dateOf(time);
     if (Number.isNaN(date.getTime())) return time;
     return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   }
 
+  /** Whether an item changed on a later day than the one that made it, as the reader sees both. */
+  const isChanged = (item) => dateOf(item.changed).setHours(0, 0, 0, 0) > dateOf(item.created);
   const changed = (item) => item.changed || item.created;
   const titleOf = (item) => item.title || item.path;
   const pageOf = (item) => "#/page/" + item.path.split("/").map(encodeURIComponent).join("/");
@@ -81,13 +85,21 @@
 
   const sign = (kind) => make("i", { className: "sign s" + signOf(kind), ariaHidden: "true" });
 
-  // What a line says that is no fact yet.
+  // What a line says that is no fact yet, or is over.
   const MARK = {
     proposed: "waits for your yes",
     "set-aside": "waits, and nobody answered",
     claimed: "only its source says so",
+    done: "done",
+    dropped: "dropped",
   };
-  const markOf = (mark) => (MARK[mark] ? make("mark", {}, MARK[mark]) : "");
+  const OVER = [STATUS.deprecated, STATUS.rejected, MARK.done, MARK.dropped];
+  /** What a card says about its item and about the line that links it: each thing once. Of an item from
+   * outside only the title shows. */
+  function marksOf(item, reason) {
+    const words = item.outside ? [] : [STATUS[item.status], MARK[reason.mark]].filter(Boolean);
+    return [...new Set(words)].map((text) => make("mark", { className: OVER.includes(text) ? "over" : "" }, text));
+  }
 
   /** The words of a page, without its headings and the labels that Kuma adds. */
   function ownText(body) {
@@ -356,7 +368,11 @@
     return [...found.values()];
   }
 
-  const bestOf = (found) => found.reasons.find((one) => one.text) || found.reasons[0];
+  /** The reason that a card shows. What is settled gives way to what still holds. */
+  function bestOf(found) {
+    const said = found.reasons.filter((one) => one.text);
+    return said.find((one) => !OVER.includes(MARK[one.mark])) || said[0] || found.reasons[0];
+  }
 
   /** Why an item stands beside another one, in the words of the store when it has some. */
   function reasonOf(found) {
@@ -373,10 +389,10 @@
   }
 
   const home = homeScreen({
-    data, main, make, sign, signOf, titleOf, pageOf, listOf, chosen, changed, day, neighbors, bestOf, reasonOf, markOf,
+    data, main, make, sign, signOf, titleOf, pageOf, listOf, chosen, changed, day, neighbors, bestOf, reasonOf, marksOf,
   });
   const showItem = itemScreen({
-    data, main, bodies, at, core, make, sign, titleOf, pageOf, listOf, day, neighbors, bestOf, reasonOf, markOf, kindOf, STATUS,
+    data, main, bodies, at, core, make, sign, titleOf, pageOf, listOf, day, isChanged, neighbors, bestOf, reasonOf, marksOf, kindOf, STATUS,
     copies, copier, starBox: home.starBox, leave,
   });
 
