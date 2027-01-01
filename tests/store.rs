@@ -1,28 +1,18 @@
 //! Tests of finding, creating and opening a store: `kuma init`, `use` and `path`.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use kuma::store::location::{self, Env, Error, Source};
 
-/// A git identity for the commits that kuma makes, because the cleared environment has none.
-const GIT_IDENTITY: [(&str, &str); 4] = [
-    ("GIT_AUTHOR_NAME", "Kuma Test"),
-    ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
-    ("GIT_COMMITTER_NAME", "Kuma Test"),
-    ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
-];
+use common::{command, said, temp_folder};
 
 /// A home folder with no settings, and the commands run against it with a clean environment.
 struct Home {
     dir: tempfile::TempDir,
-}
-
-/// A folder under its real path. The temporary folder of macOS is behind a symlink, and kuma and
-/// git print the real path.
-fn temp_folder() -> tempfile::TempDir {
-    tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
 }
 
 impl Home {
@@ -49,21 +39,13 @@ impl Home {
         vars: &[(&str, &str)],
         args: &[&str],
     ) -> (Option<i32>, String, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-            .current_dir(cwd)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .envs(GIT_IDENTITY)
-            .env("HOME", self.path())
-            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
-            .envs(vars.iter().copied())
-            .args(args)
-            .output()
-            .unwrap();
-        (
-            output.status.code(),
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
+        said(
+            command(env!("CARGO_BIN_EXE_kuma"), self.path())
+                .current_dir(cwd)
+                .envs(vars.iter().copied())
+                .args(args)
+                .output()
+                .unwrap(),
         )
     }
 
@@ -702,12 +684,7 @@ fn init_refuses_a_path_that_is_not_utf8_before_creating_it() {
     use std::os::unix::ffi::OsStrExt;
     let home = Home::new();
     let name = std::ffi::OsStr::from_bytes(b"brain-\xff");
-    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-        .current_dir(home.path())
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .envs(GIT_IDENTITY)
-        .env("HOME", home.path())
+    let output = command(env!("CARGO_BIN_EXE_kuma"), home.path())
         .arg("init")
         .arg(name)
         .output()
@@ -768,13 +745,8 @@ fn init_starts_over_after_one_that_was_killed() {
 fn use_refuses_a_folder_without_a_repository_of_its_own() {
     let home = Home::new();
     let git = |args: &[&str]| {
-        let output = Command::new("git")
-            .current_dir(home.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("HOME", home.path())
+        let output = command("git", home.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .envs(GIT_IDENTITY)
             .args(args)
             .output()
             .unwrap();

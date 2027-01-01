@@ -1,27 +1,17 @@
 //! Tests of `kuma save`, and the pre-commit hook of a store.
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A git identity for the commits that kuma makes, because the cleared environment has none.
-const GIT_IDENTITY: [(&str, &str); 4] = [
-    ("GIT_AUTHOR_NAME", "Kuma Test"),
-    ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
-    ("GIT_COMMITTER_NAME", "Kuma Test"),
-    ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
-];
+use common::{command, said, temp_folder};
 
 /// A store made by `kuma init` in an empty home, with a bare repository as its remote.
 struct Fixture {
     home: tempfile::TempDir,
-}
-
-/// A folder under its real path. The temporary folder of macOS is behind a symlink, and kuma and
-/// git print the real path.
-fn temp_folder() -> tempfile::TempDir {
-    tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
 }
 
 impl Fixture {
@@ -72,22 +62,13 @@ impl Fixture {
 
     /// Runs kuma with only PATH, HOME, a git identity, a fixed date and `vars` set.
     fn kuma_with(&self, vars: &[(&str, &str)], args: &[&str]) -> (Option<i32>, String, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-            .current_dir(self.home.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("HOME", self.home.path())
-            .envs(GIT_IDENTITY)
-            .env("KUMA_TODAY", "2026-12-20")
-            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
-            .envs(vars.iter().copied())
-            .args(args)
-            .output()
-            .unwrap();
-        (
-            output.status.code(),
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
+        said(
+            command(env!("CARGO_BIN_EXE_kuma"), self.home.path())
+                .env("KUMA_TODAY", "2026-12-20")
+                .envs(vars.iter().copied())
+                .args(args)
+                .output()
+                .unwrap(),
         )
     }
 
@@ -186,13 +167,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn git_output(dir: &Path, args: &[&str]) -> std::process::Output {
-    Command::new("git")
-        .current_dir(dir)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", dir)
+    command("git", dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .envs(GIT_IDENTITY)
         .args(args)
         .output()
         .unwrap()
@@ -1110,12 +1086,7 @@ fn the_hook_loosens_only_when_the_variable_is_1() {
     store_file_with(&fixture, "secrets = \"block\"", "secrets = \"off\"");
     git(&store, &["add", ".kuma.toml"]);
     for (value, accepted) in [("0", false), ("1", true)] {
-        let commit = Command::new("git")
-            .current_dir(&store)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("HOME", &store)
-            .envs(GIT_IDENTITY)
+        let commit = command("git", &store)
             .env("KUMA_SAVE_LOOSEN", value)
             .args(["commit", "--quiet", "-m", "By hand"])
             .output()

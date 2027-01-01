@@ -2,28 +2,18 @@
 //! describes them, `kuma new` creates items from them, `kuma list` lists the items,
 //! `kuma links` prints their relations, and `kuma start` prints what a session reads first.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A store made by `kuma init` in an empty home, and kuma run against it with a clean
-/// A git identity for the commits that kuma makes, because the cleared environment has none.
-const GIT_IDENTITY: [(&str, &str); 4] = [
-    ("GIT_AUTHOR_NAME", "Kuma Test"),
-    ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
-    ("GIT_COMMITTER_NAME", "Kuma Test"),
-    ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
-];
+use common::{command, said, temp_folder};
 
+/// A store made by `kuma init` in an empty home, and kuma run against it with a clean
 /// environment and a fixed date.
 struct Store {
     home: tempfile::TempDir,
-}
-
-/// A folder under its real path. The temporary folder of macOS is behind a symlink, and kuma and
-/// git print the real path.
-fn temp_folder() -> tempfile::TempDir {
-    tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
 }
 
 impl Store {
@@ -41,40 +31,16 @@ impl Store {
     }
 
     fn kuma(&self, args: &[&str]) -> (Option<i32>, String, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-            .current_dir(self.home.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .envs(GIT_IDENTITY)
-            .env("HOME", self.home.path())
-            .env("KUMA_TODAY", "2026-12-20")
-            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
-            .args(args)
-            .output()
-            .unwrap();
-        (
-            output.status.code(),
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
+        self.kuma_with_today("2026-12-20", args)
     }
 
     fn kuma_with_today(&self, today: &str, args: &[&str]) -> (Option<i32>, String, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-            .current_dir(self.home.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .envs(GIT_IDENTITY)
-            .env("HOME", self.home.path())
-            .env("KUMA_TODAY", today)
-            .env("GIT_ALLOW_PROTOCOL", "file:ssh")
-            .args(args)
-            .output()
-            .unwrap();
-        (
-            output.status.code(),
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
+        said(
+            command(env!("CARGO_BIN_EXE_kuma"), self.home.path())
+                .env("KUMA_TODAY", today)
+                .args(args)
+                .output()
+                .unwrap(),
         )
     }
 
@@ -733,12 +699,7 @@ fn a_reader_that_stops_early_changes_no_exit_code() {
         writer
     };
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_kuma"))
-            .current_dir(store.home.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .envs(GIT_IDENTITY)
-            .env("HOME", store.home.path())
+        command(env!("CARGO_BIN_EXE_kuma"), store.home.path())
             .env("KUMA_TODAY", "2026-12-20")
             .args(args)
             .stdout(closed())
@@ -988,12 +949,7 @@ fn a_settings_file_that_is_a_symlink_stays_one() {
     fs::create_dir_all(home.path().join(".config/kuma")).unwrap();
     let link = home.path().join(".config/kuma/config.toml");
     std::os::unix::fs::symlink(dotfiles.join("config.toml"), &link).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-        .current_dir(home.path())
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .envs(GIT_IDENTITY)
-        .env("HOME", home.path())
+    let output = command(env!("CARGO_BIN_EXE_kuma"), home.path())
         .args(["init", "brain"])
         .output()
         .unwrap();
@@ -1578,11 +1534,7 @@ fn list_matches_kind_and_status_exactly_and_skips_symlinks() {
 #[test]
 fn kinds_names_itself_when_it_cannot_run() {
     let home = temp_folder();
-    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .envs(GIT_IDENTITY)
-        .env("HOME", home.path())
+    let output = command(env!("CARGO_BIN_EXE_kuma"), home.path())
         .arg("kinds")
         .output()
         .unwrap();
@@ -1598,12 +1550,7 @@ fn writing_the_settings_keeps_their_mode() {
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(&settings, "").unwrap();
     fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_kuma"))
-        .current_dir(home.path())
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .envs(GIT_IDENTITY)
-        .env("HOME", home.path())
+    let output = command(env!("CARGO_BIN_EXE_kuma"), home.path())
         .args(["init", "brain"])
         .output()
         .unwrap();
@@ -1859,11 +1806,8 @@ fn links_prints_no_address_and_no_symlink_as_a_file() {
 }
 
 fn git(folder: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(folder)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    let output = command("git", folder)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .envs(GIT_IDENTITY)
         .args(args)
         .output()
         .unwrap();
