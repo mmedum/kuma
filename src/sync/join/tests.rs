@@ -521,6 +521,16 @@ fn a_yes_on_another_page_waits_there_when_its_page_was_forgotten() {
             &is_right,
         )]);
     }
+    // The side that forgot something kept the page, so the line waits where it was.
+    check_forgotten(&[(
+        "the other side deleted the page",
+        [&guess, &without],
+        [&without, &yes],
+        ["", &without],
+        &|jane, john, waits| {
+            jane.contains(GUESS) && !john.contains("larch") && waits.contains(JANE)
+        },
+    )]);
 }
 
 #[test]
