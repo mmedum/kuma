@@ -1,5 +1,6 @@
 //! The text of an item as safe HTML. Every text of the store counts as untrusted: no HTML of it
-//! reaches the page as HTML, and only `http` and `https` addresses become links.
+//! reaches the page as HTML, and only `http` and `https` addresses and the raw files of a few types
+//! become links.
 
 use std::fmt::Write as _;
 use std::ops::{Range, RangeInclusive};
@@ -12,15 +13,22 @@ use crate::page::body::{self, Item, after_fields};
 use crate::page::document::{Document, holds_raw_text};
 use crate::page::files;
 use crate::page::front_matter::{FrontMatter, Value};
+use crate::page::hidden::hidden;
 use crate::page::kind::is_date;
 use crate::page::kinds::RESOURCE;
 use crate::page::line::Line;
 use crate::page::link;
 use crate::view::answer;
 
+/// The types of a raw file that a browser shows as a picture, as plain text or in its own viewer for
+/// PDF. HTML and SVG would run their scripts as a page.
+const SHOWN: [&str; 7] = ["pdf", "txt", "png", "jpg", "jpeg", "gif", "webp"];
+
 /// Writes the body of one item.
 pub(crate) struct Writer<'a> {
     pub(crate) document: &'a Document,
+    /// The folder of the store, where the raw files lie.
+    pub(crate) store: &'a Path,
     /// What the page calls the owner.
     pub(crate) owner: &'a str,
     /// Whether a mark in the item waits for an answer.
@@ -44,7 +52,7 @@ impl Writer<'_> {
         let text = after_fields(&self.document.text, fields.body_line);
         if holds_raw_text(self.document) {
             let mut out = format!("<pre>{}</pre>", escaped(text.trim()));
-            add_section(&mut out, "<h2>Where it is from</h2>", &origins(fields));
+            add_section(&mut out, "<h2>Where it is from</h2>", &self.origins(fields));
             return out;
         }
         let mut out = String::new();
@@ -70,7 +78,7 @@ impl Writer<'_> {
             content.push_str(&rows.unwrap_or_else(|| self.safe(events)));
         }
         add_section(&mut out, &heading, &content);
-        add_section(&mut out, "<h2>Where it is from</h2>", &origins(fields));
+        add_section(&mut out, "<h2>Where it is from</h2>", &self.origins(fields));
         out
     }
 
@@ -227,8 +235,8 @@ impl Writer<'_> {
         out
     }
 
-    /// Where a link leads in the page, if anywhere, and what stands after its text. A raw file shows
-    /// its path, because an HTML file from outside would run its own script.
+    /// Where a link leads, if anywhere, and what stands after its text, which is the path of a raw
+    /// file.
     fn target(&self, link_type: LinkType, target: &str) -> (Option<String>, String) {
         if is_web(target) {
             return (Some(target.to_owned()), String::new());
@@ -244,42 +252,68 @@ impl Writer<'_> {
         } else if files::is_markdown(&path) {
             (None, String::new())
         } else {
-            (None, format!(" ({name})"))
+            (self.address_of(&path), format!(" ({name})"))
         }
     }
+
+    /// The address that opens a raw file, when a browser shows its type without running it as a page.
+    fn address_of(&self, path: &Path) -> Option<String> {
+        let kind = path.extension()?.to_str()?.to_ascii_lowercase();
+        (is_raw_file(path) && SHOWN.contains(&kind.as_str()))
+            .then(|| self.store.join(path).to_str().map(file_address))
+            .flatten()
+    }
+
+    /// The raw file of a source and what the item names outside the store.
+    fn origins(&self, fields: &FrontMatter) -> String {
+        let mut out = String::new();
+        if let Some(file) = fields.text(RESOURCE).and_then(link::in_field) {
+            let name = escaped(&file.to_string_lossy());
+            let name = match self.address_of(&file) {
+                Some(address) => format!("<a href=\"{}\">{name}</a>", escaped(&address)),
+                None => name,
+            };
+            let button = is_raw_file(&file).then(|| {
+                let place = files::normalize(&self.store.join(&file));
+                format!(
+                    " <button type=\"button\" class=\"label path\" value=\"{}\">Copy the path</button>",
+                    escaped(&place.to_string_lossy())
+                )
+            });
+            let _ = write!(out, "<p>{name}{}</p>", button.unwrap_or_default());
+        }
+        let sources = fields.get("sources").map(|field| &field.value);
+        let Some(Value::Maps(sources)) = sources else {
+            return out;
+        };
+        for source in sources {
+            let entry = |name: &str| source.entry_text(name).filter(|text| !text.is_empty());
+            let Some(place) = entry("resource") else {
+                continue;
+            };
+            let name = entry("title").unwrap_or(place);
+            let link = if is_web(place) {
+                web_link(place, name)
+            } else {
+                escaped(name)
+            };
+            let _ = write!(out, "<p>{link}</p>");
+        }
+        out
+    }
+}
+
+/// Whether a path can name a raw file. Another clone can push a path that no check saw, and a line
+/// break or a hidden character in a copied path can do harm where somebody pastes it.
+fn is_raw_file(path: &Path) -> bool {
+    let is_plain = |name: &str| !name.contains(char::is_control) && hidden(name).is_empty();
+    files::is_raw_place(path) && path.to_str().is_some_and(is_plain)
 }
 
 fn add_section(out: &mut String, heading: &str, content: &str) {
     if !content.trim().is_empty() {
         let _ = write!(out, "<section>{heading}{content}</section>");
     }
-}
-
-/// The raw file of a source and what the item names outside the store. A raw file is no link, as in
-/// the text.
-fn origins(fields: &FrontMatter) -> String {
-    let mut out = String::new();
-    if let Some(file) = fields.text(RESOURCE).and_then(link::in_field) {
-        let _ = write!(out, "<p>{}</p>", escaped(&file.to_string_lossy()));
-    }
-    let sources = fields.get("sources").map(|field| &field.value);
-    let Some(Value::Maps(sources)) = sources else {
-        return out;
-    };
-    for source in sources {
-        let entry = |name: &str| source.entry_text(name).filter(|text| !text.is_empty());
-        let Some(place) = entry("resource") else {
-            continue;
-        };
-        let name = entry("title").unwrap_or(place);
-        let link = if is_web(place) {
-            web_link(place, name)
-        } else {
-            escaped(name)
-        };
-        let _ = write!(out, "<p>{link}</p>");
-    }
-    out
 }
 
 fn web_link(address: &str, name: &str) -> String {
@@ -318,7 +352,25 @@ fn is_web(address: &str) -> bool {
 
 /// The address of an item inside the page.
 fn page_of(path: &str) -> String {
-    let mut out = "#/page/".to_owned();
+    format!("#/page/{}", encoded(path))
+}
+
+/// The address of a file on this machine, from its whole path.
+fn file_address(path: &str) -> String {
+    if !cfg!(windows) {
+        return format!("file://{}", encoded(path));
+    }
+    let path = path.replace('\\', "/");
+    match path.split_once(':') {
+        Some((drive, rest)) => format!("file:///{drive}:{}", encoded(rest)),
+        // A folder of another machine starts with two slashes and its name.
+        None => format!("file:{}", encoded(&path)),
+    }
+}
+
+/// A path as an address writes it.
+fn encoded(path: &str) -> String {
+    let mut out = String::new();
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_./".contains(&byte) {
             out.push(char::from(byte));
@@ -346,11 +398,25 @@ mod tests {
     use crate::page::document::Document;
     use crate::page::kinds::Kinds;
 
+    #[cfg(not(windows))]
+    const STORE: [&str; 2] = [
+        "/home/kim/my \"store\"",
+        "file:///home/kim/my%20%22store%22",
+    ];
+    #[cfg(windows)]
+    const STORE: [&str; 2] = [r"C:\Users\Kim\my store", "file:///C:/Users/Kim/my%20store"];
+
     fn body(text: &str) -> String {
-        let text = format!("---\ntitle: Sam\n---\n\n{text}\n");
+        page("", text)
+    }
+
+    /// The body of a page with these fields and this text.
+    fn page(fields: &str, text: &str) -> String {
+        let text = format!("---\ntitle: Sam\n{fields}---\n\n{text}\n");
         let document = Document::new("people/sam.md".into(), text, true, &Kinds::default());
         Writer {
             document: &document,
+            store: Path::new(STORE[0]),
             owner: "Kim & Co",
             can_propose: true,
             can_answer: true,
@@ -401,10 +467,63 @@ mod tests {
             ),
             ("[Plan](../sources/plan.html)", "Plan (sources/plan.html)"),
             ("![Plan](../sources/plan.png)", "Plan (sources/plan.png)"),
+            ("[Plan](../plans/plan.pdf)", "Plan (plans/plan.pdf)"),
             ("[Gone](gone.md)", "Gone"),
         ] {
             let expected = format!("<section><p>{expected}</p>\n</section>");
             assert_eq!(body(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_raw_file_opens_only_when_its_type_can_hold_no_script() {
+        for (name, opens) in [
+            ("plan.pdf", true),
+            ("plan.PDF", true),
+            ("plan.txt", true),
+            ("plan.png", true),
+            ("plan.jpg", true),
+            ("plan.jpeg", true),
+            ("plan.gif", true),
+            ("plan.webp", true),
+            ("plan.html", false),
+            ("plan.htm", false),
+            ("plan.xhtml", false),
+            ("plan.svg", false),
+            ("plan.xml", false),
+            ("plan.pdf.html", false),
+            ("plan", false),
+        ] {
+            let address = format!("{}/sources/{name}", STORE[1]);
+            let found = body(&format!("[Plan](../sources/{name})"));
+            let expected = if opens {
+                format!("<a href=\"{address}\">Plan</a> (sources/{name})")
+            } else {
+                format!("Plan (sources/{name})")
+            };
+            assert_eq!(found, format!("<section><p>{expected}</p>\n</section>"));
+            let found = page(&format!("resource: /sources/{name}\n"), "");
+            let link = format!("<a href=\"{address}\">sources/{name}</a>");
+            assert_eq!(found.contains(&link), opens, "{found}");
+            assert!(found.contains(&format!("sources/{name}")), "{found}");
+            assert!(found.contains("Copy the path"), "{found}");
+        }
+    }
+
+    #[test]
+    fn a_path_that_names_no_raw_file_gives_nothing_to_open_or_copy() {
+        for path in [
+            "/%2Fetc%2Fplan.pdf",
+            "/..%2F..%2Fplan.pdf",
+            "/sources/..%2F..%2Fplan.pdf",
+            "/sources/plan%0Arun%0A.pdf",
+            "/sources/plan%E2%80%AE.pdf",
+            "/people/plan.pdf",
+        ] {
+            let found = page(&format!("resource: {path}\n"), "");
+            assert!(found.contains("<p>"), "{path}: {found}");
+            assert!(!found.contains("<a "), "{path}: {found}");
+            assert!(!found.contains("<button"), "{path}: {found}");
         }
     }
 

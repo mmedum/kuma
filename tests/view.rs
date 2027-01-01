@@ -637,11 +637,57 @@ fn a_page_shows_its_neighbors_with_the_reasons_and_what_waits_on_it() {
         shown.contains("Not a proposal") && !shown.contains("yes"),
         "{shown}"
     );
-    assert!(shown.contains("sources/letter.pdf"), "{shown}");
+    // The raw file opens beside the page, and its path can be copied for any other program.
+    let file = place.store().join("sources/letter.pdf");
+    let (link, button) = (
+        format!("<a href=\"file://{}\" target=\"_blank\"", file.display()),
+        format!("value=\"{}\">Copy the path", file.display()),
+    );
+    assert!(shown.contains(&link), "{link}: {shown}");
+    assert!(shown.contains(&button), "{button}: {shown}");
     assert!(
         shown.contains("href=\"https://example.com/larch\""),
         "{shown}"
     );
+}
+
+#[test]
+#[ignore = "needs Chromium or Chrome; run `just browser`"]
+fn a_button_says_copied_only_when_it_copied_and_the_search_shows_no_button() {
+    let place = Place::new();
+    let letter = item("source", "Letter", "resource: /sources/letter.pdf\n", "");
+    let line = "## Entries\n\n- 2026-12-02 | Paint it red | claude | proposed\n";
+    let shed = item("project", "Shed", "status: stable\n", line);
+    place.commit(&[("sources/letter.md", &letter), ("projects/shed.md", &shed)]);
+    let page = place.view();
+    let row = place.shown(&page, "#/list?q=letter.pdf");
+    assert!(row.contains("letter.pdf"), "{row}");
+    assert!(!row.contains("Copy the path"), "{row}");
+
+    let script = "const copied = [];
+let works = true;
+navigator.clipboard.writeText = async (text) => { if (!works) throw new Error(); copied.push(text); };
+document.execCommand = () => false;
+window.prompt = (_, text) => copied.push('by hand ' + text);
+const press = async (address, wanted) => {
+  await go('#/');
+  await go(address);
+  const button = document.querySelector(wanted);
+  button.click();
+  await wait(200);
+  return button.textContent;
+};
+const said = [await press('#/page/sources/letter.md', 'article .path')];
+said.push(await press('#/page/projects/shed.md', 'article .lines button'));
+works = false;
+said.push(await press('#/page/sources/letter.md', 'article .path'));
+return [...said, copied[0], copied[1].slice(0, 16), copied[2]].join('; ');";
+    let file = place.store().join("sources/letter.pdf");
+    let file = file.display();
+    let expected = format!(
+        "[Copied; Copied, paste it to Claude; Copy the path; {file}; My answer is yes; by hand {file}]"
+    );
+    assert_eq!(place.driven(&page, "1400,900", &[], script), expected);
 }
 
 #[test]

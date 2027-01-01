@@ -83,6 +83,7 @@ A new entry also names the options that it rejects, and its cost.
 | D-71 | [Kuma finds the clusters of the map with its own Leiden](#d-71-kuma-finds-the-clusters-of-the-map-with-its-own-leiden) | accepted |
 | D-72 | [A note of Claude's own brings a reminder to save](#d-72-a-note-of-claudes-own-brings-a-reminder-to-save) | accepted |
 | D-73 | [Claude asks before it uses another folder as the store](#d-73-claude-asks-before-it-uses-another-folder-as-the-store) | accepted |
+| D-74 | [The view opens a PDF, a picture and a plain text](#d-74-the-view-opens-a-pdf-a-picture-and-a-plain-text) | accepted |
 
 ## Entries
 
@@ -1235,3 +1236,22 @@ Rejected:
 - A list of trusted stores: one more thing to keep right, and the settings file already names the store.
 
 Cost: an owner who works with two stores gets a dialog for the second one. The dialog compares the text of the command, so an unusual way to write it opens none.
+
+### D-74: The view opens a PDF, a picture and a plain text
+
+Status: accepted
+
+Adds to D-33.
+
+A person who hands over a PDF or a photo wants to open it from its page in `kuma view`.
+A browser shows a plain text and a PNG, JPEG, GIF or WebP picture without running anything, and a PDF in a viewer of its own, so the page links these.
+HTML and SVG can hold a script that runs as soon as a browser opens the file, so the page links neither them nor any type that it does not know.
+On the page of a source, a button copies the path of its raw file, so that the owner can open it with another program or name it to Claude.
+
+Rejected:
+
+- A link to every file: a click on a page from outside would run its code.
+- The files inside the page: each view would copy up to 50 MiB for each file into the temporary folder.
+- A link that opens HTML with its scripts turned off: a page on the disk can set no such rule for another file.
+
+Cost: a script in a PDF runs as far as the viewer of the browser lets it. The type comes from the ending of the name. A browser that may not read the folder of the store, such as one in a sandbox, does not open the link, and the path remains.
