@@ -10,7 +10,6 @@ use crate::page::front_matter;
 use crate::page::kind::Status;
 use crate::page::line::Line;
 use crate::page::link;
-use crate::text::count;
 
 /// An answer that Claude names for an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,25 +158,6 @@ impl Change {
     /// Whether `CHANGED` says what to do about a refused change.
     fn changes_commitment(&self) -> bool {
         self.altered > 0 || (self.reworded && self.stated > 0)
-    }
-
-    /// What the change took away, for the message after the save. An answer and a "forget this" cover
-    /// the whole file, so a line that left by mistake shows only here. The words stay out, because
-    /// they can be what the owner wants forgotten.
-    pub(crate) fn taken(&self, forgets: bool) -> Option<String> {
-        let taken = self.gone + if forgets { self.dropped } else { 0 };
-        let them = if taken == 1 { "it" } else { "each of them" };
-        let must = if forgets {
-            format!("the owner must have wanted {them} forgotten")
-        } else {
-            format!("the owner's yes must be about {them}")
-        };
-        (taken > 0).then(|| {
-            format!(
-                "{} went away or got other words; {must}",
-                count(taken, "statement", "statements")
-            )
-        })
     }
 }
 

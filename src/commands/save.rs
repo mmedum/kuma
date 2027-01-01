@@ -8,9 +8,7 @@ use std::process::ExitCode;
 
 use crate::check;
 use crate::check::answers::{self, Notes};
-use crate::check::change::{
-    Checked, DEAD_LINK, check_change, edits, look_again, rumdl_failed, taken,
-};
+use crate::check::change::{Checked, DEAD_LINK, check_change, edits, look_again, rumdl_failed};
 use crate::check::compare;
 use crate::check::health;
 use crate::check::rumdl::{is_own_file, linted, rumdl};
@@ -113,10 +111,7 @@ fn save(
     if checked.refuses() {
         return refused(store, &new, checked);
     }
-    checked.look_again = taken(&last, &new, &edits, &per_file);
-    checked
-        .look_again
-        .extend(look_again(&last, &new, &files, &edits));
+    checked.look_again = look_again(&last, &new, &files, &edits, &per_file);
     let named = files;
     let files: Vec<PathBuf> = differing.into_iter().collect();
     let tree = snapshot.written(store)?;

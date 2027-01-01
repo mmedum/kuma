@@ -16,6 +16,7 @@ use crate::page::finding::{Finding, Rule, Severity};
 use crate::page::kinds::{Kind, Kinds};
 use crate::store::files::Files;
 use crate::store::git::{Error, blobs, git_ok, text};
+use crate::text::count;
 
 /// What the checks of a change found.
 #[derive(Debug, Default)]
@@ -185,56 +186,64 @@ pub(crate) fn edits(
     Ok(edits)
 }
 
-/// What the save took away, one line for each file, where `changes` holds the change of each of the
-/// `edits`. A file that only got another name is not taken away.
-pub(crate) fn taken(
+/// What the save took away, one line for each file. An answer and a "forget this" cover a whole file,
+/// so what left by mistake shows only here. The words stay out, because they can be what the owner
+/// wants forgotten.
+fn taken(
     last: &Files,
     files: &Files,
+    changed: &[PathBuf],
     edits: &[Edit],
-    changes: &[(PathBuf, Change)],
+    per_file: &[(PathBuf, Change)],
 ) -> Vec<String> {
     let forgets = compare::forgets(edits);
-    let is_renamed = |path: &Path| {
-        let mut new = edits.iter().filter(|edit| edit.old.is_none());
-        new.any(|edit| files.text(&edit.path) == last.text(path))
-    };
-    let taken = changes.iter().filter_map(|(path, change)| {
-        let what = if files.file(path).is_some() {
-            change.taken(forgets)?
-        } else if is_renamed(path) {
-            return None;
+    let is_deleted = |path: &PathBuf| last.file(path).is_some() && files.file(path).is_none();
+    let deleted = changed
+        .iter()
+        .filter(|path| is_deleted(path))
+        .map(|path| format!("{}: this save deleted the file", path.display()));
+    let counted = per_file.iter().filter_map(|(path, change)| {
+        let taken = change.gone + if forgets { change.dropped } else { 0 };
+        let check = if taken == 1 {
+            "check that the owner wanted it, or put it back"
         } else {
-            "this save deleted the file".to_owned()
+            "check that the owner wanted each of them, and put back the rest"
         };
-        Some(format!("{}: {what}", path.display()))
+        (taken > 0).then(|| {
+            format!(
+                "{}: {} went away, got other words or got a mark; {check}",
+                path.display(),
+                count(taken, "statement", "statements")
+            )
+        })
     });
-    taken.collect()
+    deleted.chain(counted).collect()
 }
 
-/// What Claude looks at again after the save: the relations that it takes away, the sources that a
-/// topic page no longer links to, and the lines beside a new one.
+/// What Claude looks at again after the save: how much it takes away, the relations among that, the
+/// sources that a topic page no longer links to, and the lines beside a new one. `per_file` holds
+/// the change of each of the `edits`.
 pub(crate) fn look_again(
     last: &Files,
     files: &Files,
     changed: &[PathBuf],
     edits: &[Edit],
+    per_file: &[(PathBuf, Change)],
 ) -> Vec<String> {
+    let mut notes = taken(last, files, changed, edits, per_file);
     // A secret refuses the save only under these settings, so with others the text can hold one.
     let strictest = never::of(files).is_ok_and(|settings| {
         settings.secrets == never::Level::Block && settings.allowed.is_empty()
     });
     let relations = relations::left(last, files, changed);
-    let mut notes: Vec<String> = relations
-        .iter()
-        .map(|left| {
-            format!(
-                "{}: the section `{}` no longer links to {}",
-                left.path.display(),
-                left.section,
-                left.target.display()
-            )
-        })
-        .collect();
+    notes.extend(relations.iter().map(|left| {
+        format!(
+            "{}: the section `{}` no longer links to {}",
+            left.path.display(),
+            left.section,
+            left.target.display()
+        )
+    }));
     let kinds = files.kinds();
     for file in changed {
         let kind = files::kind_of(file, &kinds);

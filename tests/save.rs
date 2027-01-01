@@ -2292,8 +2292,7 @@ fn decision_with(project: &str, rests_on: &str) -> String {
 }
 
 /// What a save prints about a file that lost one statement under a yes, after the path.
-const ONE_STATEMENT: &str =
-    "1 statement went away or got other words; the owner's yes must be about it";
+const ONE_STATEMENT: &str = "1 statement went away, got other words or got a mark; check that the owner wanted it, or put it back";
 
 #[test]
 fn a_save_prints_each_relation_that_went_away() {
@@ -2371,7 +2370,7 @@ fn a_save_prints_each_relation_that_went_away() {
             ],
             [decision_with("", &link(barn)), String::new()],
             &["--yes", oak],
-            format!("{oak}: this save deleted the file\n"),
+            format!("{oak}: this save deleted the file\n{oak}: {ONE_STATEMENT}\n"),
         ),
     ] {
         let fixture = Fixture::without_remote();
@@ -2476,7 +2475,9 @@ fn a_relation_follows_a_renamed_or_deleted_file_without_a_message() {
     fixture.write(LARCH, &decision_with("", &link(renamed)));
     let (code, stdout, stderr) = fixture.save(&[&letter, &mail, renamed, LARCH]);
     assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(stdout, format!("{mail}: this save deleted the file\n"));
+    // Under its old name, the letter is gone too.
+    let deleted = [&letter, &mail].map(|path| format!("{path}: this save deleted the file\n"));
+    assert_eq!(stdout, deleted.concat());
 }
 
 #[test]
@@ -3171,21 +3172,28 @@ fn a_save_says_how_much_went_away_under_one_answer() {
     let oak = "- 2026-12-18 | She likes oak. | owner";
     let ash = "- 2026-12-17 | She likes ash. | owner";
     let birch = "- 2026-12-17 | She likes birch. | owner";
+    let unsure = format!("{oak} | proposed");
     let before = [SHED, oak, ash];
     let yes: Lines = &["--yes", JANE];
     // Jane's page after the save, its options, and what the save prints about the page.
-    let cases: [(&str, Lines, Lines, &str); 6] = [
+    let cases: [(&str, Lines, Lines, &str); 7] = [
         (
             "a line and the words of another go beside the yes",
             &[SHED_YES, birch],
             yes,
-            "2 statements went away or got other words; the owner's yes must be about each of them",
+            "2 statements went away, got other words or got a mark; check that the owner wanted each of them, and put back the rest",
         ),
         (
             "one line goes beside the yes",
             &[SHED_YES, oak],
             yes,
-            "1 statement went away or got other words; the owner's yes must be about it",
+            "1 statement went away, got other words or got a mark; check that the owner wanted it, or put it back",
+        ),
+        (
+            "one line gets a mark again",
+            &[SHED, &unsure, ash],
+            yes,
+            "1 statement went away, got other words or got a mark; check that the owner wanted it, or put it back",
         ),
         ("only the yes", &[SHED_YES, oak, ash], yes, ""),
         ("a no", &[oak, ash], &["--no", JANE], ""),
@@ -3193,13 +3201,13 @@ fn a_save_says_how_much_went_away_under_one_answer() {
             "a forgotten proposal and a fact",
             &[ash],
             &["erased.md"],
-            "2 statements went away or got other words; the owner must have wanted each of them forgotten",
+            "2 statements went away, got other words or got a mark; check that the owner wanted each of them, and put back the rest",
         ),
         (
             "a forgotten page",
             &[],
             &["erased.md"],
-            "this save deleted the file",
+            "this save deleted the file\n3 statements went away, got other words or got a mark; check that the owner wanted each of them, and put back the rest",
         ),
     ];
     for (what, after, options, expected) in cases {
@@ -3218,12 +3226,39 @@ fn a_save_says_how_much_went_away_under_one_answer() {
             .lines()
             .filter_map(|line| line.strip_prefix(&format!("{JANE}: ")))
             .collect();
-        let expected: Vec<&str> = Some(expected)
-            .filter(|said| !said.is_empty())
-            .into_iter()
-            .collect();
+        let expected: Vec<&str> = expected.lines().collect();
         assert_eq!(said, expected, "{what}");
     }
+}
+
+#[test]
+fn a_save_names_a_deleted_raw_file_beside_its_item() {
+    let fixture = Fixture::without_remote();
+    let bill = fixture.home.path().join("bill.txt");
+    fs::write(&bill, "Paid.\n").unwrap();
+    let args = [
+        "new",
+        "source",
+        "--title",
+        "Bill",
+        "--description",
+        "A bill.",
+    ];
+    let file = ["--origin", "owner", "--file", bill.to_str().unwrap()];
+    let (code, stdout, stderr) = fixture.kuma(&[&args[..], &file].concat());
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let printed = PathBuf::from(stdout.lines().next().unwrap());
+    let item = printed.strip_prefix(fixture.store()).unwrap_or(&printed);
+    let item = item.to_str().unwrap().to_owned();
+    let raw = item.replace(".md", ".txt");
+    assert_eq!(fixture.save(&[&item, &raw]).0, Some(0));
+    for file in [&item, &raw] {
+        fs::remove_file(fixture.store().join(file)).unwrap();
+    }
+    let (code, stdout, stderr) = fixture.save(&[&item, &raw]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let expected = [&item, &raw].map(|file| format!("{file}: this save deleted the file\n"));
+    assert_eq!(stdout, expected.concat());
 }
 
 /// The refusal of a fact that the owner did not state, after the path of the file.
