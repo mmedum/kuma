@@ -931,6 +931,18 @@ fn k015_accepts_a_raw_file_at_the_size_limit_and_rejects_one_byte_more() {
 }
 
 #[test]
+fn k015_accepts_a_raw_file_of_50_mib_and_rejects_one_byte_more() {
+    let store = Store::valid();
+    store.replace_plan(PLAN_PDF, &vec![b'a'; 52_428_800]);
+    assert_findings(&store.check(), &[]);
+    store.write_bytes(PLAN_PDF, &vec![b'a'; 52_428_801]);
+    assert_findings(
+        &store.check(),
+        &[("sources/2026-12-02-shed-plan.pdf", 1, "K015")],
+    );
+}
+
+#[test]
 fn k003_requires_sha256_when_file_is_set() {
     let store = Store::valid();
     let old = format!("x-kuma-sha256: {}", sha256(b"%PDF-1.4 shed plan\n"));
@@ -1443,6 +1455,23 @@ fn k012_counts_characters_not_bytes() {
     );
     assert_findings(&store.check(), &[]);
     store.edit(PERSON, "## Topics\n\n", "## Topics\n\næ");
+    assert_findings(&store.check(), &[("people/jane-doe.md", 1, "K012")]);
+}
+
+#[test]
+fn k012_accepts_a_page_of_40_000_characters_and_rejects_40_001() {
+    let count = |store: &Store| {
+        let text = fs::read_to_string(store.file(PERSON)).unwrap();
+        text.chars().count()
+    };
+    let store = Store::valid();
+    store.edit(PERSON, "## Topics\n\n", "## Topics\n\n€\n\n");
+    let missing = 40_000 - count(&store);
+    store.edit(PERSON, "€", &"€".repeat(missing + 1));
+    assert_eq!(count(&store), 40_000);
+    assert_findings(&store.check(), &[]);
+    store.edit(PERSON, "€", "€€");
+    assert_eq!(count(&store), 40_001);
     assert_findings(&store.check(), &[("people/jane-doe.md", 1, "K012")]);
 }
 

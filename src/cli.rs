@@ -326,6 +326,29 @@ mod tests {
         assert_eq!(grouped, visible);
     }
 
+    /// The long names of the options of a command and its subcommands that hold `loosen`, each after
+    /// the name of its command. Aliases and hidden options count.
+    fn loosening(command: &clap::Command) -> Vec<String> {
+        let own = command
+            .get_arguments()
+            .flat_map(|arg| {
+                let aliases = arg.get_all_aliases().unwrap_or_default();
+                arg.get_long().into_iter().chain(aliases)
+            })
+            .filter(|name| name.contains("loosen"))
+            .map(|name| format!("{} --{name}", command.get_name()));
+        own.chain(command.get_subcommands().flat_map(loosening))
+            .collect()
+    }
+
+    /// The owner's ask rule `Bash(kuma *--loosen*)` opens a dialog for this option alone.
+    #[test]
+    fn only_the_option_loosen_of_save_matches_the_ask_rule_for_it() {
+        let mut command = command_line();
+        command.build();
+        assert_eq!(loosening(&command), ["save --loosen"]);
+    }
+
     /// The words of a command line, with quote marks around those that hold a space.
     fn words(line: &str) -> Vec<String> {
         let mut words = vec![String::new()];

@@ -336,6 +336,17 @@ fn a_save_with_nothing_to_do_catches_up() {
 }
 
 #[test]
+fn a_save_with_nothing_to_do_needs_no_remote_when_both_sides_are_in_step() {
+    let m = Machines::with(&[]);
+    assert_eq!(m.head("one"), m.remote());
+    fs::rename(m.path("remote.git"), m.path("away.git")).unwrap();
+    assert!(!m.try_git("one", &["fetch", "-q"]).status.success());
+    let run = m.kuma("one", &["save", "erased.md"]).is(0);
+    assert_eq!(run.out, "");
+    assert_eq!(run.err, "kuma save: nothing to do\n");
+}
+
+#[test]
 fn another_store_format_on_one_side_stops_the_merge() {
     let m = Machines::with(&[]);
     let store_file = m.read("two", ".kuma.toml");
