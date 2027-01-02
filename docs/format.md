@@ -23,7 +23,7 @@ This page is stricter than that format and adds to it: the kinds, the dated line
 | `erased.md` | The topics that the owner asked Claude to forget. A line names the topic, not the content. |
 | `unsettled.md` | What a join left open: one line per page with the reason. `kuma` makes it at the first such join, and Claude deletes a line when it is settled. See [What a join leaves open](sync.md#what-a-join-leaves-open). |
 
-The store holds no generated file: `kuma` computes the list of items on request (D-26).
+The store holds no generated list of its items: `kuma` computes that list on request (D-26).
 `kuma` reads `.kuma.toml`. A hidden file or folder holds no item, so the check applies only [the never rules](security.md#the-never-rules) to it, because git commits it like any other file that `.gitignore` does not name. `kuma check` also reads a file that git ignores. The check skips `.git`, a hidden file that holds no text, and one that it may not read.
 
 ### The store file
@@ -178,7 +178,7 @@ It rejects anything that two YAML readers could read differently, such as `title
 | `usage_window` | The time over which the uses in `sources` were counted, such as `{ from: 2026-11-01, to: 2026-12-01 }`. Kuma counts no uses, so it only keeps the field. |
 
 A kind adds its own fields, and `kuma new --field` takes their names with or without `x-kuma-`.
-A field of another program, such as `x-other-rating`, is accepted and kept. It has the same one-line form as every other field.
+A field of another program, such as `x-other-rating`, is accepted and kept. It has the same one-line form as every other field. An entry of `sources` can hold such a name too, and the map in `usage_window` can hold any name beside `from` and `to`. The maps in `generated` and `verified` hold only `by` and `at`, and `kuma check` refuses any other name there.
 The default `source` and `history` kinds are records: they carry no `verified` and no relations, and they do not age. A source that a newer version takes the place of says `status: deprecated` and names it in `superseded_by`; no other status stands on a source.
 
 Dates are written `YYYY-MM-DD`, and a time in UTC as `"YYYY-MM-DDTHH:MM:SSZ"`.
@@ -389,7 +389,7 @@ The items form one graph: an item is a node, and a link is an edge between two (
 - `superseded_by` and `resource` start with `/`, as the Open Knowledge Format reads a path from the root. The `x-kuma-page` of a history item is a field of Kuma alone and has no `/` at the start.
 - Each relation is stored once, on the item that points. The item that it points to holds no list in return: a project page has no list of its decisions.
 - A topic is an item of the kind `concept`, and an item that belongs to a topic links to that page under "Topics" (D-11). A tag is a free word that nothing checks, so it stands in the place of no link.
-- A topic page links to each item where its text uses it, and to at most three related topics.
+- A topic page links to each item where its text uses it. The default kind `concept` asks for at most three links under "Related", and no check counts them (D-63).
 
 ### Relations
 
@@ -455,7 +455,8 @@ A save that deletes a file is refused while one of them is left, so the same com
 
 ## Which parts of the Open Knowledge Format Kuma uses
 
-Kuma keeps to OKF 0.3 as a whole. It leaves four optional parts out, and each has a reason (D-67).
+What Kuma writes keeps to OKF 0.3 as a whole. It leaves four optional parts out, and each has a reason (D-67).
+As a reader, Kuma is stricter than the format. `kuma check` refuses, for example, a field that the kind does not name and that lacks the prefix of another program, such as `x-other-`, a `tags` value that is not a list, and an `okf_version` other than 0.3. The format asks a reader to accept all three.
 
 | Part of OKF 0.3 | In a store |
 |---|---|
@@ -486,8 +487,6 @@ Kuma keeps to OKF 0.3 as a whole. It leaves four optional parts out, and each ha
 - `kuma` protects only the dated lines of the core. The skill tells Claude to ask before it changes other words there.
 - A commitment can get another opening date without an answer, as every dated line can get another date. The skill tells Claude to keep it (D-23).
 - A text without a letter or a digit, such as a lone 👍, counts as no words.
-- A save that replaces one topic of `erased.md` by another counts as a correction, so the log still shows an item that the same save deletes. No comparison of words can tell the two apart.
 - A false `--yes`, `--no` or `--withdraw`, and a false source or origin, pass when the diff agrees.
-- The miss signal depends on the owner or Claude noticing a repeat.
 - The size limits have no measured values behind them.
 - Nothing tells whether Claude looked before it set the next day of a check.

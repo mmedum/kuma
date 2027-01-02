@@ -428,7 +428,8 @@ mod tests {
         command.build();
         let mut page = String::from(
             "# Commands\n\n\
-             This page holds the help of every `kuma` command.\n\
+             This page holds the help of every `kuma` command that a person or Claude runs.\n\
+             It leaves out `kuma hook`, which only git and the plugin call.\n\
              `just commands` writes it from `src/cli.rs`, so change the text there.\n\n",
         );
         let about = sentences(command.get_about());

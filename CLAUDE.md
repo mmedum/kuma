@@ -16,7 +16,7 @@ This repository holds nothing about any user: no names, paths, emails or items.
 - Where the code and one of these three differ, ask the owner which one is right.
 - `docs/decisions.md` holds the decisions, D-01 and on. Add each new one there, and never rewrite the text of an accepted one. Only its status and a note about a newer entry may change.
 - `docs/security.md` holds the never rules, the trust boundaries and the known limits of the protection.
-- `docs/commands.md` holds the help of every command. Write it with `just commands`, never by hand.
+- `docs/commands.md` holds the help of every command that a person or Claude runs. Write it with `just commands`, never by hand.
 - `docs/release.md` holds the steps of a release. Start one only after the owner's yes, and never push a `v*` tag by hand (D-53).
 - `docs/plans/` holds the plans for work that the code does not have, each named with its start date.
 - `CHANGELOG.md` gets a line under "Unreleased" for each change that a user of the program sees.

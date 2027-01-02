@@ -1,6 +1,7 @@
 # Commands
 
-This page holds the help of every `kuma` command.
+This page holds the help of every `kuma` command that a person or Claude runs.
+It leaves out `kuma hook`, which only git and the plugin call.
 `just commands` writes it from `src/cli.rs`, so change the text there.
 
 Stores information as markdown files in git, and finds it again.
