@@ -490,6 +490,23 @@ fn save_refuses_to_delete_the_front_page() {
 }
 
 #[test]
+fn a_store_that_lacks_its_front_page_still_takes_items_and_saves() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    git(&store, &["rm", "--quiet", "index.md"]);
+    git(
+        &store,
+        &["commit", "--quiet", "--no-verify", "-m", "By hand"],
+    );
+    let (code, stdout, stderr) = fixture.kuma(&["check", "hot.md"]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    let person = fixture.new_item("person", "Jane Doe", &[]);
+    let (code, stdout, stderr) = fixture.save(&[&person]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(fixture.committed(), person);
+}
+
+#[test]
 fn save_refuses_to_delete_an_item_that_a_field_names() {
     let fixture = Fixture::new();
     let project = fixture.new_item("project", "Garden", &[]);
