@@ -323,6 +323,8 @@ Git review records an acceptance in the commit, as the `Reviewed-by` trailer doe
 
 Claude withdraws its own duplicate proposal with an event of its own: keeping it makes the owner answer the same thing twice and uses the cap of 7, and counting it as a no records a rejection that the owner never gave.
 
+D-59 changes a part of this: no event records a use or a miss. The answers of the owner stay.
+
 Rejected: one file per session under `log/`; one file per machine and day; answers derived from the diff alone; answered lines named by their text or their line number; a free note on each line; ids on dated lines.
 
 ### D-25: A merge driver joins two versions of an item

@@ -1,5 +1,5 @@
-//! The owner's answers to proposals, which Claude names to `kuma save`, and the record of use;
-//! the save checks each answer against the diff of its item (D-24).
+//! The owner's answers to proposals, which Claude names to `kuma save`; the save checks each answer
+//! against the diff of its item (D-24).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
