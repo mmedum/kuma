@@ -36,6 +36,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` refuses hidden characters on a page, which can carry an instruction that you do not see, and warns of them in a file that you handed over.
 - `kuma save --loosen` is the only way for `kuma save` to take a change that loosens the rules for secrets. The README has the line that makes Claude Code ask you first.
 - `kuma save` and `kuma sync` join saves from several places line by line. When two saves changed one thing, both versions stay, and Claude asks you.
+- A source that one machine deleted and another changed stays together with the file that it keeps.
 
 #### The view
 

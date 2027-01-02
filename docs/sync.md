@@ -42,8 +42,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 5. When only the other side has new commits, it moves the store folder and the branch there. Then it runs the never rules on the files that changed and prints what they find.
 6. When both sides have new commits, it joins the files of both with the shared version as the reference; see [Joining a page](#joining-a-page) and [Joining other files](#joining-other-files).
 7. It checks every file that differs from either side with the checks of a save. A secret or hidden characters stop the join. Any other finding is printed, and a later save corrects it. It formats nothing.
-8. It makes a merge commit with this side as the first parent, and pushes it.
-9. It repeats step 4 for the files that change, and moves the store folder and the branch to the merge.
+8. It makes a merge commit with this side as the first parent, and pushes it.9. It repeats step 4 for the files that change, and moves the store folder and the branch to the merge.
 
 - A stop in step 4 or 7 changes nothing in the store folder and pushes nothing. The saves stay on this machine, and `kuma sync` or the next save tries again. Claude saves an edit in the way only when it is its own, and asks the owner otherwise. Take a secret out on the side that holds it, and save there.
 - A save is not refused for what the last commit already breaks in a file that the save leaves alone, so a page that a join broke stops no other save. A kind file that `kuma` cannot read still does (D-31). A secret and hidden characters in such a file count only when the save changes the rules for secrets.
@@ -69,7 +68,7 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 - A link without a reason, in a list item of its own, moves only within its page. Two pages can each link to one item, so equal links on two pages say nothing about a move (D-67).
 - A side forgot what it took away when its `erased.md` names a new topic.
 - When both sides changed a field, `generated`, `verified` and `x-kuma-created` take the later value. Any other field takes the value of the side that forgot something on the page, or else the value on the remote. `kuma` names the value that lost, but not on a page where something was forgotten.
-- A page that one side deleted and the other changed stays, unless the first side forgot something in that save.
+- A page that one side deleted and the other changed stays, unless the first side forgot something in that save. When a source stays so, its raw file stays too.
 - Two new pages under one name become one page with the text of both. It waits when one of them did.
 - The fields, the sections and the blocks stand in the order of the side that gave them another one. When both did, this side's order stays, and `kuma` names the page only as one that both sides changed.
 - When both sides add text at one place, a new heading or list of one side comes after what the other side added, because it would take that text over. When both sides add a heading or a list there, text of one can land under that of the other. A new block stays below the one that it was written under, also when the other side corrected that one.

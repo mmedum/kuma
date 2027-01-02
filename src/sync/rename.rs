@@ -81,7 +81,7 @@ pub(crate) fn free(
 }
 
 /// The raw file that a source item names.
-fn raw_of(document: &Document) -> Option<PathBuf> {
+pub(crate) fn raw_of(document: &Document) -> Option<PathBuf> {
     let fields = document.front_matter.as_ref().ok()?;
     let is_source = document.kind.as_ref().is_some_and(|kind| kind.is_source());
     let raw = link::in_field(fields.text(RESOURCE).filter(|_| is_source)?)?;

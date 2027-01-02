@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::check::never;
+use crate::page::document::Document;
 use crate::page::files::{self, STORE_FILE, UNSETTLED};
 use crate::page::kinds::{self, Kinds, Lines};
 use crate::page::parts::Page;
@@ -123,11 +124,12 @@ pub(crate) fn join(old: &Tree, this: &Tree, other: &Tree) -> Joined {
         relations: &relations,
         elsewhere: &elsewhere,
     };
-    let [old, this, other] = &pages;
-    let (texts, about_lines) = lines::join(old, [this, other], &facts);
+    let [old_pages, this_pages, other_pages] = &pages;
+    let (texts, about_lines) = lines::join(old_pages, [this_pages, other_pages], &facts);
     for (path, text) in texts {
         files.extend(text.map(|text| (path, File::written(text))));
     }
+    keep_raw_files(&mut files, &kinds, old, [this, other]);
     notes.extend(about_lines);
     both.retain(|path| files.contains_key(path) && !notes.iter().any(|note| note.0 == *path));
     note_down(&mut files, &notes);
@@ -202,6 +204,24 @@ fn whole(
     }
     note(FILE_CHANGED);
     Some(two.clone())
+}
+
+/// Puts back the raw file of each source that stays although one side deleted it. The side that
+/// still holds the source gives the file.
+fn keep_raw_files(files: &mut Tree, kinds: &Kinds, old: &Tree, sides: [&Tree; 2]) {
+    let is_half_deleted = |path: &PathBuf| {
+        old.contains_key(path) && sides.iter().any(|side| !side.contains_key(path))
+    };
+    let sources = files.iter().filter(|(path, _)| is_half_deleted(path));
+    let raw_files = sources.filter_map(|(path, file)| {
+        let source = Document::new(path.clone(), file.text.clone()?, true, kinds);
+        let raw = rename::raw_of(&source)?;
+        let kept = sides.iter().find_map(|side| side.get(&raw))?;
+        Some((raw, kept.clone()))
+    });
+    for (raw, kept) in raw_files.collect::<Vec<_>>() {
+        files.entry(raw).or_insert(kept);
+    }
 }
 
 /// Adds a line for each note to `unsettled.md`.

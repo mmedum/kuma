@@ -1705,6 +1705,40 @@ fn a_line_that_names_a_source_that_the_other_machine_deleted_is_pushed_with_a_fi
     }
 }
 
+#[test]
+fn a_source_that_stays_after_a_join_keeps_its_raw_file() {
+    let (item, raw) = (
+        "sources/2030-01-10-shed-plan.md",
+        "sources/2030-01-10-shed-plan.txt",
+    );
+    // The first machine joins, so each side deletes the source once.
+    for deleter in ["two", "one"] {
+        let m = Machines::with(&[]);
+        m.write(".", "plan.txt", "Four walls.\n");
+        let plan = m.path("plan.txt");
+        let args = ["new", "source", "--title", "Shed plan", "--origin", "owner"];
+        let file = ["--description", "The drawing.", "--file"];
+        let args = [&args[..], &file, &[plan.to_str().unwrap()]].concat();
+        m.kuma("one", &args).is(0);
+        m.kuma("one", &["save", item, raw]).is(0);
+        m.kuma("two", &["sync"]).is(0);
+        let changed = format!("{}\nThe door is red.\n", m.read("one", item).trim_end());
+        for store in ["two", "one"] {
+            let files = if store == deleter {
+                &[(item, ""), (raw, "")][..]
+            } else {
+                &[(item, changed.as_str())]
+            };
+            m.save(store, files, &[]).is(0);
+        }
+        assert!(m.read("one", item).contains("\nThe door is red.\n"));
+        let kept = fs::read_to_string(m.path("one").join(raw)).ok();
+        assert_eq!(kept.as_deref(), Some("Four walls.\n"), "{deleter} deleted");
+        m.joined(&[item]);
+        m.kuma("one", &["check"]).is(0);
+    }
+}
+
 // The look for saves of other machines at the start of a session.
 
 const NEWS: &str = "- Another machine changed ";
