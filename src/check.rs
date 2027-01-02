@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::page::document::{Document, Index, RawFile};
-use crate::page::files::{self, STORE_FILE, normalize};
+use crate::page::files::{self, FRONT_PAGE, STORE_FILE, normalize};
 use crate::page::finding::{Finding, Severity};
 use crate::page::front_matter::FrontMatter;
 use crate::page::hidden;
@@ -133,6 +133,9 @@ impl<'a> Found<'a> {
             selected: selected.map(|paths| with_items_of_kinds(paths, &kinds, &documents)),
         };
         found.read_each(files);
+        if found.is_selected(Path::new(FRONT_PAGE)) {
+            found.findings.extend(rules::missing_front_page(&index));
+        }
         for doc in &documents {
             if found.is_selected(&doc.path) {
                 for rule in rules::DOCUMENT_RULES {

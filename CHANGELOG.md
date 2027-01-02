@@ -37,6 +37,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `kuma save` checks the named files, commits them, and sends them to your private repository when you have connected one.
 - `kuma save` changes or deletes no fact that you stated without your yes, and says how much went away.
 - `kuma save` refuses the keys and tokens of known services. `kuma check` finds them in the whole store.
+- `kuma check` reports a store without its front page `index.md`, and `kuma save` refuses to delete that file.
 - `kuma save` refuses hidden characters on a page, which can carry an instruction that you do not see, and warns of them in a file that you handed over.
 - `kuma save --loosen` is the only way for `kuma save` to take a change that loosens the rules for secrets. The README has the line that makes Claude Code ask you first.
 - `kuma save` and `kuma sync` join saves from several places line by line. When two saves changed one thing, both versions stay, and Claude asks you.

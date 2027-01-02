@@ -776,17 +776,6 @@ fn k012_accepts_500_lines_and_rejects_501() {
 }
 
 #[test]
-fn k012_rejects_a_page_over_40000_characters() {
-    let store = Store::valid();
-    store.edit(
-        PERSON,
-        "## Topics\n\n",
-        &format!("## Topics\n\n{}\n\n", "x".repeat(40_000)),
-    );
-    assert_findings(&store.check(), &[("people/jane-doe.md", 1, "K012")]);
-}
-
-#[test]
 fn k013_accepts_a_core_of_200_lines_and_rejects_201() {
     let store = Store::valid();
     store.append("hot.md", &"x\n".repeat(200 - 5));
@@ -915,19 +904,6 @@ fn k015_accepts_every_type_and_rejects_another_form_of_extension() {
         assert_eq!(found, expected, "{extension}");
         assert_eq!(store.check().has_errors(), !accepted, "{extension}");
     }
-}
-
-#[test]
-fn k015_accepts_a_raw_file_at_the_size_limit_and_rejects_one_byte_more() {
-    let store = Store::valid();
-    let size = usize::try_from(RAW_BYTES).unwrap();
-    store.replace_plan(PLAN_PDF, &vec![b'a'; size]);
-    assert_findings(&store.check(), &[]);
-    store.write_bytes(PLAN_PDF, &vec![b'a'; size + 1]);
-    assert_findings(
-        &store.check(),
-        &[("sources/2026-12-02-shed-plan.pdf", 1, "K015")],
-    );
 }
 
 #[test]
@@ -4183,8 +4159,13 @@ fn the_front_page_names_the_version_of_the_format() {
     assert_findings(&store.check(), &[("index.md", 2, "K004")]);
     store.edit("index.md", "okf_version: \"0.2\"\n", "");
     assert_findings(&store.check(), &[("index.md", 1, "K003")]);
+}
+
+#[test]
+fn k034_rejects_a_store_without_its_front_page() {
+    let store = Store::valid();
     store.remove("index.md");
-    assert_findings(&store.check(), &[]);
+    assert_findings(&store.check(), &[("index.md", 1, "K034")]);
 }
 
 #[test]

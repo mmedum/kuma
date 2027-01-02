@@ -72,6 +72,8 @@ pub enum Rule {
     /// K033: a line under a heading for relations, or the first line of a history item, is not the
     /// link that belongs there.
     InvalidRelation,
+    /// K034: the store has no front page, `index.md` in its root.
+    MissingFrontPage,
 }
 
 impl Rule {
@@ -104,6 +106,7 @@ impl Rule {
             Rule::Replacement => "K030",
             Rule::MissingLink => "K032",
             Rule::InvalidRelation => "K033",
+            Rule::MissingFrontPage => "K034",
         }
     }
 }

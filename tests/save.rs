@@ -474,6 +474,22 @@ fn save_commits_a_deleted_item() {
 }
 
 #[test]
+fn save_refuses_to_delete_the_front_page() {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.store().join("index.md")).unwrap();
+    let head = fixture.head();
+    let (code, stdout, stderr) = fixture.save(&["index.md"]);
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.starts_with("index.md:1: [K034] "), "{stdout}");
+    assert_eq!(fixture.head(), head);
+    // A save of another file leaves the deletion out, so it goes ahead.
+    fixture.write("hot.md", &format!("{CORE}\nA line.\n"));
+    let (code, stdout, stderr) = fixture.save(&["hot.md"]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(fixture.committed(), "hot.md");
+}
+
+#[test]
 fn save_refuses_to_delete_an_item_that_a_field_names() {
     let fixture = Fixture::new();
     let project = fixture.new_item("project", "Garden", &[]);

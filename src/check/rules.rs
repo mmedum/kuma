@@ -17,7 +17,7 @@ use crate::page::body::{Item, Link, LinkForm};
 use crate::page::document::{
     self, Document, EXTENSION_CHARS, Index, RAW_BYTES, RawFile, history_stem, is_raw_extension,
 };
-use crate::page::files::{self, OKF_VERSION, Place, RESERVED_NAMES};
+use crate::page::files::{self, FRONT_PAGE, OKF_VERSION, Place, RESERVED_NAMES};
 use crate::page::finding::{Finding, Rule, finding_at};
 use crate::page::front_matter::{
     self, Field, FrontMatter, GENERATED, SOURCES, USAGE_WINDOW, VERIFIED, Value,
@@ -344,6 +344,21 @@ fn unknown_version(doc: &Document) -> Vec<Finding> {
         })
         .into_iter()
         .collect()
+}
+
+/// K034: the store has no front page.
+pub(crate) fn missing_front_page(index: &Index) -> Option<Finding> {
+    let path = Path::new(FRONT_PAGE);
+    (!index.files.contains(path)).then(|| {
+        finding_at(
+            path,
+            1,
+            Rule::MissingFrontPage,
+            format!(
+                "the store has no front page, which the Open Knowledge Format needs; put `{FRONT_PAGE}` back from the git history, or write one with the fields `title` and `{OKF_KEY}: \"{OKF_VERSION}\"`"
+            ),
+        )
+    })
 }
 
 /// The values of a field for a message, each in backticks, so that no comma joins a value.
