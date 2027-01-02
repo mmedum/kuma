@@ -73,7 +73,7 @@ Git also asks GitHub for the release tags of `kuma`, once a day at the start of 
 - `kuma new source --web-page` leaves out what the page hides with the attribute `hidden` or a style of the element itself, and what a browser shows only in the place of a video or a drawing. It counts the characters of both. Text that a style sheet hides, or that is white, tiny or outside the screen, stays in the copy.
 - `curl` can send content of the store out, so do not allow it without a question. `kuma` opens no address itself.
 - `kuma new source --file` copies any file up to 50 MiB that the user can read into the store, and the next save pushes it. A permission for `kuma new` covers this too.
-- When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file.
+- When `kuma` cannot read `.kuma.toml`, the never rules cannot run, and the error can quote the file. `kuma` refuses a `.kuma.toml` that is a symlink, and the error quotes nothing of its target.
 - A plain `git commit` in a folder that `git worktree add` made runs no hook. `kuma save` checks there as anywhere else.
 - The pre-commit hook is local to a clone, and `git commit --no-verify`, `git merge`, `git cherry-pick` and `git revert` skip it. The next save pushes such a commit unchecked, unless another machine saved too: then `kuma` checks the joined files, but not the older text in the history.
 - The page of `kuma view` holds the whole store and stays in the temporary folder until the next `kuma view`, a save or a pull that adds to `erased.md`, or the system deletes it. A browser tab that is open keeps the forgotten text until somebody closes it. An extension of the browser that may read local files can read the page.

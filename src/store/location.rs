@@ -384,14 +384,22 @@ pub(crate) fn open(flag: Option<&Path>, env: &Env) -> Result<PathBuf, Error> {
 /// Checks that `folder` holds a `.kuma.toml` with a store format that this kuma reads.
 pub(crate) fn check_store(folder: &Path) -> Result<(), Error> {
     let file = folder.join(STORE_FILE);
-    let text = match fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(Error::NotAStore(folder.to_path_buf()));
-        }
-        Err(error) => return Err(Error::Io(file, error)),
-    };
     let bad = |message: String| Error::StoreFile(file.clone(), message);
+    let unread = |error: io::Error| match error.kind() {
+        io::ErrorKind::NotFound => Error::NotAStore(folder.to_path_buf()),
+        _ => Error::Io(file.clone(), error),
+    };
+    // A push to the remote can plant a symlink, and a parse error quotes the text that it reads.
+    let kind = fs::symlink_metadata(&file).map_err(unread)?.file_type();
+    if kind.is_symlink() {
+        return Err(bad(
+            "it is a symlink, which kuma does not follow; put the file itself there".to_owned(),
+        ));
+    }
+    if !kind.is_file() {
+        return Err(bad("it is not a regular file".to_owned()));
+    }
+    let text = fs::read_to_string(&file).map_err(unread)?;
     let table: toml::Table = text
         .parse()
         .map_err(|error: toml::de::Error| bad(error.to_string()))?;
