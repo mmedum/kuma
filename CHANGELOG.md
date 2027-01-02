@@ -12,6 +12,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A store is a private git repository of markdown files on your machine. `kuma init` creates it, and `kuma use` takes one that exists.
 - People, projects, decisions, facts, topics and sources each get a file. You can change these kinds and add your own.
 - The files follow the [Open Knowledge Format](https://okf.md/) 0.3, so other programs can read them.
+- `kuma new` takes a title and a description that start with a dash, such as "-5 degrees is too cold".
+- `kuma new` asks for `--name` when the file name would leave out a letter of the title, such as one of another script.
 - A link between two items holds the reason why they belong together. `kuma links` prints both directions.
 - `kuma new source --file` keeps a file of any type, up to 50 MiB, unchanged beside the notes of Claude.
 - `kuma new source --web-page` keeps the text of a web page that Claude downloaded, without its code.
@@ -22,6 +24,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 
 - A Claude Code plugin gives every session the memory. Claude saves what is worth keeping without being asked, and says so. The README lists the permissions to add.
 - `kuma start` gives a session the core page, the kinds, the pages and what needs attention.
+- A long description or title that is cut keeps at least half of its room, also in a script without spaces.
 - When Claude writes into its own notes, the plugin reminds it to save a decision in them to Kuma too.
 - What Claude guesses waits for your yes, and what an outside text says is marked as a claim. Neither counts as a fact.
 - Claude looks again at what you asked it to watch, such as a price in March, and says at the start of a session when that is due.

@@ -203,7 +203,7 @@ kuma new [OPTIONS] --title <TITLE> --description <DESCRIPTION> --origin <ORIGIN>
 - `--description <DESCRIPTION>`: One line that names what is inside.
 - `--origin <ORIGIN>`: Who supplied it: owner, claude or external.
 - `--field <KEY=VALUE>`: A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`. A section of relations takes paths, as in `rests_on=[facts/size.md, sources/2026-12-20-plan.md]`, and kuma writes a link for each.
-- `--name <NAME>`: The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
+- `--name <NAME>`: The short name of the file, without the date that kuma puts first for a dated kind. It holds lowercase Latin letters, digits and hyphens. By default, made from the title; needed when that would leave out a letter of the title, such as one of another script.
 - `--file <PATH>`: A file that a source keeps unchanged. kuma copies it beside the item and fills `resource` and `x-kuma-sha256`. A markdown file is kept as `.txt`.
 - `--web-page <PATH>`: An HTML file that Claude downloaded, of which a source keeps the text that a person sees. Needs `--field sources=<address>`, and does not go together with `--file`.
 

@@ -150,7 +150,9 @@
       const mark = block.closest("li")?.querySelector("mark.label")?.textContent || "";
       if (text.length <= AROUND) return [text, mark];
       const start = Math.max(0, placeOf(found, text) - AROUND / 2);
-      return [(start > 0 ? "…" : "") + text.slice(start, start + AROUND).trim() + "…", mark];
+      // A character can take two units, and the cuts leave no half of one.
+      const around = text.slice(start, start + AROUND).replace(/^\p{Cs}|\p{Cs}$/gu, "");
+      return [(start > 0 ? "…" : "") + around.trim() + "…", mark];
     }
     return [];
   }

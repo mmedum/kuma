@@ -112,7 +112,12 @@ function readClusters(clusters) {
   });
 }
 
-/** The first words of a text, when it is longer than `most` characters. */
+/** The first words of a text, when it is longer than `most` characters, or its first characters when
+ * the words leave less than half of them. */
 function cut(text, most) {
-  return text.length > most ? text.slice(0, most).replace(/\s+\S*$/, "") + "…" : text;
+  if (text.length <= most) return text;
+  // A character can take two units, and the cut leaves no half of one.
+  const start = text.slice(0, most).replace(/\p{Cs}$/u, "");
+  const words = start.replace(/\s+\S*$/, "");
+  return (words.length * 2 >= most ? words : start) + "…";
 }

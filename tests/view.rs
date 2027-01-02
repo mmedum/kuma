@@ -493,6 +493,27 @@ fn the_list_shows_what_waits_and_finds_words_in_any_script() {
 
 #[test]
 #[ignore = "needs Chromium or Chrome; run `just browser`"]
+fn a_text_that_is_cut_keeps_half_of_its_room_and_no_half_of_a_character() {
+    let place = Place::new();
+    // The cuts around the found word fall into the middle of a tree, which takes two units.
+    let body = format!("{}a자전거{}\n", "🌲".repeat(60), "🌲".repeat(60));
+    let fact = item("fact", "Trees", "status: stable\n", &body);
+    place.commit(&[("facts/trees.md", &fact)]);
+    let script = "await go('#/list?q=자전거');
+const row = document.querySelector('.rows li').textContent;
+const said = ['abcde fghijkl', 'abcd efghijkl', 'Об электрификации', 'abcdefghi🌲🌲'].map((text) => cut(text, 10));
+return [row.match(/….*…/u)[0], ...said].join('; ').toWellFormed();";
+    let expected = format!(
+        "[…{}a자전거{}…; abcde…; abcd efghi…; Об электри…; abcdefghi…]",
+        "🌲".repeat(39),
+        "🌲".repeat(38)
+    );
+    let page = place.view();
+    assert_eq!(place.driven(&page, "1280,720", &[], script), expected);
+}
+
+#[test]
+#[ignore = "needs Chromium or Chrome; run `just browser`"]
 fn the_tabs_of_the_list_count_what_the_search_leaves() {
     let place = Place::new();
     let shed = item("project", "Shed", "status: stable\n", "Oak and larch.\n");
