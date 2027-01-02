@@ -178,7 +178,7 @@ It rejects anything that two YAML readers could read differently, such as `title
 | `usage_window` | The time over which the uses in `sources` were counted, such as `{ from: 2026-11-01, to: 2026-12-01 }`. Kuma counts no uses, so it only keeps the field. |
 
 A kind adds its own fields, and `kuma new --field` takes their names with or without `x-kuma-`.
-A field of another program, such as `x-other-rating`, is accepted and kept. It has the same one-line form as every other field. An entry of `sources` and the map in `usage_window` can hold such a name too. The maps in `generated` and `verified` hold only `by` and `at`, and `kuma check` refuses any other name there.
+A field of another program, such as `x-other-rating`, is accepted and kept. It has the same one-line form as every other field. An entry of `sources` can hold such a name too, and the map in `usage_window` can hold any name beside `from` and `to`. The maps in `generated` and `verified` hold only `by` and `at`, and `kuma check` refuses any other name there.
 The default `source` and `history` kinds are records: they carry no `verified` and no relations, and they do not age. A source that a newer version takes the place of says `status: deprecated` and names it in `superseded_by`; no other status stands on a source.
 
 Dates are written `YYYY-MM-DD`, and a time in UTC as `"YYYY-MM-DDTHH:MM:SSZ"`.
@@ -455,7 +455,7 @@ A save that deletes a file is refused while one of them is left, so the same com
 ## Which parts of the Open Knowledge Format Kuma uses
 
 What Kuma writes keeps to OKF 0.3 as a whole. It leaves four optional parts out, and each has a reason (D-67).
-As a reader, Kuma is stricter than the format. `kuma check` refuses, for example, an unknown field without the prefix `x-`, a `tags` value that is not a list, and an `okf_version` other than 0.3.
+As a reader, Kuma is stricter than the format. `kuma check` refuses, for example, a field that the kind does not name and that lacks the prefix of another program, such as `x-other-`, a `tags` value that is not a list, and an `okf_version` other than 0.3. The format asks a reader to accept all three.
 
 | Part of OKF 0.3 | In a store |
 |---|---|
