@@ -261,10 +261,11 @@ fn kinds_of_save(store: &Path, files: &[PathBuf]) -> Result<Kinds, Error> {
         .into_iter()
         .collect();
     for file in files.iter().filter(|file| files::is_kind_file(file)) {
-        // The save deletes a named file that is gone.
-        match fs::read(store.join(file)) {
-            Ok(content) => held.insert(file.clone(), content),
-            Err(_) => held.remove(file),
+        // The save deletes a named file that is gone, and a symlink holds no kind.
+        let content = is_own_file(store, file).then(|| fs::read(store.join(file)));
+        match content {
+            Some(Ok(content)) => held.insert(file.clone(), content),
+            _ => held.remove(file),
         };
     }
     let texts = held.iter();
