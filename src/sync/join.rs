@@ -207,7 +207,7 @@ fn whole(
 }
 
 /// Puts back the raw file of each source that stays although one side deleted it. The side that
-/// still holds the source gives the file.
+/// still holds the raw file gives it.
 fn keep_raw_files(files: &mut Tree, kinds: &Kinds, old: &Tree, sides: [&Tree; 2]) {
     let is_half_deleted = |path: &PathBuf| {
         old.contains_key(path) && sides.iter().any(|side| !side.contains_key(path))
@@ -215,7 +215,7 @@ fn keep_raw_files(files: &mut Tree, kinds: &Kinds, old: &Tree, sides: [&Tree; 2]
     let sources = files.iter().filter(|(path, _)| is_half_deleted(path));
     let raw_files = sources.filter_map(|(path, file)| {
         let source = Document::new(path.clone(), file.text.clone()?, true, kinds);
-        let raw = rename::raw_of(&source)?;
+        let raw = rename::raw_of(&source).filter(|raw| !files::is_markdown(raw))?;
         let kept = sides.iter().find_map(|side| side.get(&raw))?;
         Some((raw, kept.clone()))
     });

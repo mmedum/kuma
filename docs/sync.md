@@ -42,7 +42,8 @@ A pull joins the saves of this clone with those on the remote in memory, and che
 5. When only the other side has new commits, it moves the store folder and the branch there. Then it runs the never rules on the files that changed and prints what they find.
 6. When both sides have new commits, it joins the files of both with the shared version as the reference; see [Joining a page](#joining-a-page) and [Joining other files](#joining-other-files).
 7. It checks every file that differs from either side with the checks of a save. A secret or hidden characters stop the join. Any other finding is printed, and a later save corrects it. It formats nothing.
-8. It makes a merge commit with this side as the first parent, and pushes it.9. It repeats step 4 for the files that change, and moves the store folder and the branch to the merge.
+8. It makes a merge commit with this side as the first parent, and pushes it.
+9. It repeats step 4 for the files that change, and moves the store folder and the branch to the merge.
 
 - A stop in step 4 or 7 changes nothing in the store folder and pushes nothing. The saves stay on this machine, and `kuma sync` or the next save tries again. Claude saves an edit in the way only when it is its own, and asks the owner otherwise. Take a secret out on the side that holds it, and save there.
 - A save is not refused for what the last commit already breaks in a file that the save leaves alone, so a page that a join broke stops no other save. A kind file that `kuma` cannot read still does (D-31). A secret and hidden characters in such a file count only when the save changes the rules for secrets.
