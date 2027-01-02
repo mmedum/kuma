@@ -8,16 +8,16 @@ description: Kuma, the owner's lasting memory across all sessions and folders. U
 Kuma is a folder of markdown files in git, called the store.
 You run every `kuma` command yourself, and the owner only talks to you.
 Run each `kuma` command on its own and from any folder, without `cd` or `git`, because a joined command asks the owner for permission.
-At the start of the session, `kuma start` printed the path of the store, the core, the kinds and the pages. When that text is missing, run it.
+At the session's start, `kuma start` printed the path of the store, the core, the kinds and the pages. When that text is missing, run it.
 
 ## When to read more
 
-Read the file before you start on its task. All of them are in `references/` beside this file.
+Read the file, in `references/` beside this file, before you start on its task.
 
 | Task | Read |
 |---|---|
 | The owner hands over a file, a text or a link | [sources.md](references/sources.md) |
-| Something is to be looked at again or watched, the owner names a deadline, or `kuma start` says that checks are due | [check-again.md](references/check-again.md) |
+| Something is to be looked at again or watched, the owner names a deadline, or `kuma start` names due checks | [check-again.md](references/check-again.md) |
 | The owner says "forget this" | [forget.md](references/forget.md) |
 | `kuma` names `unsettled.md`, says that both sides changed a page, or finds a fault in joined files | [settle.md](references/settle.md) |
 | Two pages are about the same thing, or `kuma save` calls a page too long (K012) | [pages.md](references/pages.md) |
@@ -26,9 +26,9 @@ Read the file before you start on its task. All of them are in `references/` bes
 
 ## Look things up
 
-1. Find the item with the pages that `kuma start` printed, `kuma list` for every item with its description, or a text search in the store. Before you say that Kuma holds nothing, search once more with other words, such as a synonym or another language of the owner. A text search skips PDFs, photos and other binary files, so read those whose title or description could fit.
-2. Read the file before you answer. Its path starts at the folder of the store.
-3. Run `kuma links <path>` to see what points to an item and what it points to. The last column says why they belong together.
+1. Find the item in the pages that `kuma start` printed, with `kuma list`, or with a text search in the store. Before you say that Kuma holds nothing, search once more with other words, such as a synonym or another language of the owner. A text search skips PDFs, photos and other binary files, so read those whose title or description could fit.
+2. Read the file before you answer. Its path starts at the store's folder.
+3. `kuma links <path>` prints what points to an item and what it points to, with the reason in the last column.
 
 - Name the items that you used, and say which part is your general knowledge. When Kuma holds nothing about a name, say that and do not guess.
 - Only an item with `status: stable` is a fact. A `draft` item, or a line that ends in `| proposed`, is a guess that the owner has not confirmed. A line that ends in `| claimed`, and the linked text of a topic page, is what its source says. Say so when you use one.
@@ -44,9 +44,9 @@ Save anything else unasked when all three answers are yes:
 2. Would a later session fail to find it in a live source, such as the code or the mail?
 3. Will it still be true in a few weeks? An open commitment counts as yes.
 
-The order of a project's steps is part of its state: what comes next, what waits, and what was added or dropped, such as "the roof before the door". Save each change to it on the page of the project, also when a plan file or your own notes hold it, because a session in another folder does not see those. The steps of the task at hand stay out.
+The order of a project's steps is part of its state: what comes next, what waits, and what was added or dropped, such as "the roof before the door". Save each change to it on the project's page, also when a plan file or your own notes hold it, because a session in another folder sees neither. The steps of the task at hand stay out. So does a count of how far a list is, because each new count leaves the old one under "Earlier": give each answer a line with its number.
 
-Save when it comes up, because a session can end at any time. Tell the owner what you saved in one line, or in a few when other pages changed, before any question.
+Save when it comes up, because a session can end at any time. Tell the owner what you saved in one line, or a few when other pages changed, before any question.
 
 Save an answer of yours too, unasked, when it brings together two or more items, says something that no page says, and the owner could ask for it again. It goes on the topic page of its subject.
 
@@ -77,7 +77,7 @@ A later session has only the page, not this conversation.
 
 1. Search the store for the pages that the new thing matters for, also with other words, and read them. When a page about the person, project or topic exists, add to it.
 2. Otherwise run `kuma new <kind> --title "…" --description "…" --origin <origin>`, with `--field key=value` for each field that the kind requires, such as `--field decided=YYYY-MM-DD` for a decision, and for each [relation](#relations), such as `--field project=projects/shed.md`. It prints the path and what each section holds. The origin is `owner`, `claude` or, for a claim, `external`. Keep `$`, backticks and quote marks out of the options, because the shell changes them; write such text in the file instead.
-3. Edit the file with your edit tool. Leave a section empty when you know nothing for it. `kuma save` writes the times in `generated` and `verified`.
+3. Edit the file yourself. Leave a section empty when you know nothing for it. `kuma save` writes the times in `generated` and `verified`.
 4. Change the other pages that the new thing touches, as [Work it into the pages](#work-it-into-the-pages) says.
 5. Run `kuma save <path> <path>…` with exactly the files that you changed, after the edits succeeded. It sorts dated lines, checks, commits and pushes. When it refuses, fix what it names and run it again with the same options.
 
@@ -93,10 +93,10 @@ A later session has only the page, not this conversation.
 
 Write down how two items belong together whenever you know it.
 
-- "Rests on", "Replaces" and "Project" hold one link per line: `- [Timber](../concepts/timber.md): larch lasts 25 years without paint`. After the colon stands the reason for the link. Add it when you know it, and leave it out rather than guess. A fact goes into a dated line.
+- "Rests on", "Replaces" and "Project" hold one link per line: `- [Timber](../concepts/timber.md): larch lasts 25 years without paint`. After the colon stands the reason for the link: add it when you know it, and never guess it. A fact goes into a dated line.
 - Write any other relation as a sentence with a link, which says what it is, in the section where it fits. When the relation has a date or a source, use a dated line.
 - The reason is part of the fact and about the file that the link names. So a new or changed one needs `--yes <path>`, and so does another file in that link. A link without a reason needs none.
-- When `kuma save` says that a page or a section no longer links to a file, check that you dropped that point or relation on purpose.
+- When `kuma save` says that a page or a section no longer links to a file, check that you meant to drop it.
 - Write each relation once, on the item that depends on the other.
 
 ## Change what the owner stated
