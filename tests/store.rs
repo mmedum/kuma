@@ -396,6 +396,63 @@ fn a_store_file_of_another_format_or_a_broken_one_is_refused() {
 }
 
 #[test]
+fn a_store_file_that_is_a_symlink_is_refused_without_its_text() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init", "brain"]).0, Some(0));
+    let store = home.path().join("brain");
+    fs::create_dir(home.path().join("outside")).unwrap();
+    let broken = "store_format = 2\nThe shed key hangs behind the door.\n";
+    fs::write(home.path().join("outside/secret.txt"), broken).unwrap();
+    fs::rename(store.join(".kuma.toml"), store.join("real.toml")).unwrap();
+    let link = store.join(".kuma.toml");
+    let message = format!(
+        "cannot read {}: it is a symlink, which kuma does not follow; put the file itself there\n",
+        link.display()
+    );
+    // The link to a valid file inside the store shows that no symlink is followed at all.
+    for target in ["../outside/secret.txt", "real.toml", "../missing"] {
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        let (code, stdout, stderr) = home.kuma(&["--store", "brain", "start", "core"]);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{target}");
+        assert_eq!(
+            stdout,
+            format!(
+                "Kuma, the owner's memory, cannot be read: {message}Tell the owner once, and go on without it.\n"
+            ),
+            "{target}"
+        );
+        for (name, args) in [
+            ("check", ["--store", "brain", "check"].as_slice()),
+            ("save", &["--store", "brain", "save", "hot.md"]),
+            ("use", &["use", "brain"]),
+        ] {
+            let (code, stdout, stderr) = home.kuma(args);
+            assert_eq!((code, stdout.as_str()), (Some(2), ""), "{name} {target}");
+            assert_eq!(stderr, format!("kuma {name}: {message}"), "{target}");
+        }
+        fs::remove_file(&link).unwrap();
+    }
+}
+
+#[test]
+fn a_folder_in_the_place_of_the_store_file_is_refused() {
+    let home = Home::new();
+    assert_eq!(home.kuma(&["init"]).0, Some(0));
+    let file = home.default_store().join(".kuma.toml");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    let (code, stdout, stderr) = home.kuma(&["check"]);
+    assert_eq!((code, stdout.as_str()), (Some(2), ""));
+    assert_eq!(
+        stderr,
+        format!(
+            "kuma check: cannot read {}: it is not a regular file\n",
+            file.display()
+        )
+    );
+}
+
+#[test]
 fn the_help_shows_the_commands_in_groups_and_examples() {
     let home = Home::new();
     for args in [&["--help"][..], &["-h"], &["help"]] {

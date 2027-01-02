@@ -39,7 +39,7 @@ allowed = []
 - `store_format` is a whole number. `kuma` refuses every command on a store of another format. For a newer format it asks for a newer `kuma`; for an older one it names both formats. It reads this key before the others, because another format can have other keys.
 - Format 2 is the form that this page describes. Format 1 had other names for fields and statuses, and kept relations in fields (D-65, D-66).
 - `[never]` sets the level of the never rules in `secrets`, and `allowed` lists the false alarms that the owner allowed. See [What is too sensitive](security.md#what-is-too-sensitive).
-- When `kuma` cannot parse `.kuma.toml`, every command but `kuma start` stops with exit 2 and names the file.
+- When `kuma` cannot parse `.kuma.toml`, or when that file is a symlink, every command but `kuma start` stops with exit 2 and names the file.
 - When the commit would hold a `[never]` table that `kuma` cannot read, `kuma` refuses the save and names the file and the line. It does not fall back to the defaults, and reading the store still works (D-31).
 
 ## What the store holds

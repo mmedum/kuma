@@ -367,6 +367,33 @@ fn a_newer_store_format_of_the_remote_is_not_pulled() {
 }
 
 #[test]
+fn a_store_file_that_the_remote_turned_into_a_symlink_is_not_pulled() {
+    // With a commit of its own, the first machine would join both sides.
+    for joins in [false, true] {
+        let m = Machines::with(&[]);
+        let store_file = m.read("two", ".kuma.toml");
+        m.write(".", "outside.txt", "The shed key hangs behind the door.\n");
+        let link = m.path("two").join(".kuma.toml");
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("../outside.txt", &link).unwrap();
+        m.git("two", &["add", ".kuma.toml"]);
+        m.git("two", &["commit", "-q", "--no-verify", "-m", "A link"]);
+        m.git("two", &["push", "-q"]);
+        if joins {
+            m.commit("one", &[("hot.md", &m.core("One."))], "By hand");
+        }
+        let head = m.head("one");
+        let run = m.kuma("one", &["sync"]).is(3);
+        let said = run.out + &run.err + &m.start("one");
+        assert!(!said.contains("shed key"), "{said}");
+        assert_eq!(m.head("one"), head);
+        let file = m.path("one").join(".kuma.toml");
+        assert!(!file.is_symlink());
+        assert_eq!(m.read("one", ".kuma.toml"), store_file);
+    }
+}
+
+#[test]
 fn a_remote_with_another_history_is_not_joined() {
     let m = Machines::with(&[]);
     m.git("two", &["checkout", "-q", "--orphan", "new"]);

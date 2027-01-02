@@ -3652,6 +3652,33 @@ fn a_save_changes_no_file_outside_the_store() {
 }
 
 #[test]
+fn a_kind_file_that_is_a_symlink_is_not_read() {
+    let fixture = Fixture::new();
+    let jane = fixture.new_item("person", "Jane Doe", &[]);
+    let (old, new) = (
+        "- 2026-12-01 | Sends a price. | owner\n",
+        "- 2026-12-02 | Builds the shed. | owner\n",
+    );
+    let page = fixture.read(&jane);
+    let lines = format!("## Agreed\n\n{new}{old}");
+    fixture.write(&jane, &page.replace("## Agreed\n", &lines));
+    let kind = "kinds/person.toml";
+    let agreed = "name = \"Agreed\"\n";
+    let text = fixture.read(kind);
+    assert!(text.contains(agreed), "{text}");
+    let outside = fixture.home.path().join("outside.toml");
+    let oldest_first = text.replace(agreed, &format!("{agreed}order = \"oldest-first\"\n"));
+    fs::write(&outside, oldest_first).unwrap();
+    fs::remove_file(fixture.store().join(kind)).unwrap();
+    std::os::unix::fs::symlink(&outside, fixture.store().join(kind)).unwrap();
+    let (code, stdout, stderr) = fixture.save(&[kind, &jane]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    // The kind outside the store would put the older line first.
+    let page = fixture.read(&jane);
+    assert!(page.contains(&lines), "{page}");
+}
+
+#[test]
 fn a_secret_in_a_hidden_file_is_refused() {
     let fixture = Fixture::new();
     let store = fixture.store();

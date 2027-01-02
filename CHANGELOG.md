@@ -15,6 +15,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A link between two items holds the reason why they belong together. `kuma links` prints both directions.
 - `kuma new source --file` keeps a file of any type, up to 50 MiB, unchanged beside the notes of Claude.
 - `kuma new source --web-page` keeps the text of a web page that Claude downloaded, without its code.
+- `kuma` refuses a store whose `.kuma.toml` is a symlink, so an error never shows text from a file outside the store.
 - A line that is no longer true moves to "Earlier" on its page, and a decision names the one that replaced it.
 
 #### Claude
