@@ -148,6 +148,11 @@ mod tests {
                 &format!("{}…", "word ".repeat(32).trim_end()),
                 "",
             ),
+            (
+                &format!("- [Ann](ann.md): Kuma {}", "木".repeat(160)),
+                &format!("Kuma {}…", "木".repeat(155)),
+                "",
+            ),
         ] {
             let page = format!("---\ntitle: Sam\n---\n\n## Notes\n\n{line}\n");
             let page = Document::new("people/sam.md".into(), page, true, &Kinds::default());

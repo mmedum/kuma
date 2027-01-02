@@ -91,6 +91,10 @@ mod tests {
                 "Somebody Sam knows from the market near the harbor",
                 "Somebody Sam knows from the…",
             ),
+            (
+                "Друг достопримечательностейигородов",
+                "Друг достопримечательностейигородо…",
+            ),
             ("渡辺さんの友達", "渡辺さんの友達"),
             ("Husband of Eve — Sam's sister", "Husband of Eve"),
             ("Husband of Eve—Sam's sister", "Husband of Eve"),

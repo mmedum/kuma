@@ -106,10 +106,10 @@ Examples:
         /// The kind, such as `person`. `kuma kinds` prints them.
         kind: String,
         /// The title.
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         title: String,
         /// One line that names what is inside.
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         description: String,
         /// Who supplied it: owner, claude or external.
         #[arg(long)]
@@ -117,7 +117,7 @@ Examples:
         /// A field that the kind adds, as key=value, such as `decided=2026-12-20`. May repeat, with each key once; a list is one value, as in `aliases=[Al, Bo]`. A section of relations takes paths, as in `rests_on=[facts/size.md, sources/2026-12-20-plan.md]`, and kuma writes a link for each.
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
-        /// The short name of the file, without the date that kuma puts first for a dated kind. By default, made from the title.
+        /// The short name of the file, without the date that kuma puts first for a dated kind. It holds lowercase Latin letters, digits and hyphens. By default, made from the title; needed when that would leave out a letter of the title, such as one of another script.
         #[arg(long)]
         name: Option<String>,
         /// A file that a source keeps unchanged. kuma copies it beside the item and fills `resource` and `x-kuma-sha256`. A markdown file is kept as `.txt`.

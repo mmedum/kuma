@@ -43,14 +43,16 @@ pub(crate) fn is_text(content: &[u8]) -> bool {
     !content.contains(&0) || matches!(content, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..])
 }
 
-/// The text, cut at a word and with "…" once it has more characters than `limit`.
+/// The text, cut and with "…" once it has more characters than `limit`. It is cut at a word, unless
+/// that leaves less than half of `limit`, as in a script without spaces.
 pub(crate) fn cut(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_owned();
     }
     let start: String = text.chars().take(limit).collect();
-    let end = start.rfind(' ').unwrap_or(start.len());
-    format!("{}…", start[..end].trim_end())
+    let words = start.rfind(' ').map(|end| start[..end].trim_end());
+    let words = words.filter(|words| words.chars().count() * 2 >= limit);
+    format!("{}…", words.unwrap_or(start.trim_end()))
 }
 
 pub(crate) fn count(number: usize, one: &str, more: &str) -> String {
@@ -73,4 +75,26 @@ pub(crate) const NAMED: usize = 10;
 /// A path on one line, because a file name can hold a line break.
 pub(crate) fn shown(path: &Path) -> String {
     path.display().to_string().replace(char::is_control, " ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cut;
+
+    #[test]
+    fn a_cut_ends_at_a_word_unless_that_loses_more_than_half() {
+        for (text, expected) in [
+            ("ten signs.", "ten signs."),
+            // The last space within the limit, in the second half and in the first.
+            ("abcde fghijkl", "abcde…"),
+            ("abcd efghijkl", "abcd efghi…"),
+            ("Kuma 台所の改装はいつ終わるか", "Kuma 台所の改装…"),
+            ("Об электрификации", "Об электри…"),
+            ("Το ηλεκτρονικό", "Το ηλεκτρο…"),
+            ("في المستشفيات الكبيرة", "في المستشف…"),
+            ("台所の改装はいつ終わるか", "台所の改装はいつ終わ…"),
+        ] {
+            assert_eq!(cut(text, 10), expected, "{text}");
+        }
+    }
 }

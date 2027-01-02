@@ -347,7 +347,8 @@ Claude names what no change shows in options of `kuma save`, and `kuma save` wri
 
 ### File names
 
-Names are lowercase letters, digits and hyphens. A Latin letter with an accent gets its plain form, and so do letters such as `ł`, `đ` and `ø`: Łukasz Škoda gives `lukasz-skoda`.
+Names are lowercase Latin letters, digits and hyphens. A Latin letter with an accent gets its plain form, and so do letters such as `ł`, `đ` and `ø`: Łukasz Škoda gives `lukasz-skoda`.
+When the name would leave out a letter of the title, such as one of another script, `kuma new` creates no file and asks for a name with `--name`.
 When a name is taken, the next file adds `-2`, `-3` and so on.
 A kind states its own rule, such as `YYYY-MM-DD-short-name.md` with the `decided` date for a decision.
 

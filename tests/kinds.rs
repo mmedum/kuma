@@ -803,10 +803,15 @@ fn new_writes_the_letters_of_other_languages_plainly_in_a_file_name() {
         ("Zoe\u{308} Rene\u{301}", "zoe-rene"),
         ("İpek Çelik", "ipek-celik"),
         ("Nguyễn Trần Ơn", "nguyen-tran-on"),
+        ("Nguyễn Thị Hương", "nguyen-thi-huong"),
         ("Ḥasan", "hasan"),
         ("Ŧuomas Ħal", "tuomas-hal"),
         ("Jörg Møller-Œuvre", "joerg-moeller-oeuvre"),
         ("Ju\u{308}rgen A\u{30a}se", "juergen-aase"),
+        // Signs leave nothing out that a name needs, also those that Unicode counts as letters.
+        ("🌲 Timber & co. – “2nd” (draft)!", "timber-co-2nd-draft"),
+        ("ℹ️ Ⓜ️ 🅿️ Parking", "parking"),
+        ("Hawaiʻi Nº 5", "hawai-i-n-5"),
     ] {
         let path = store.new_item(&[
             "person",
@@ -818,6 +823,66 @@ fn new_writes_the_letters_of_other_languages_plainly_in_a_file_name() {
             "owner",
         ]);
         assert_eq!(path, format!("people/{name}.md"), "{title}");
+    }
+}
+
+#[test]
+fn new_refuses_a_title_when_the_file_name_would_leave_out_a_letter() {
+    let store = Store::new();
+    let options = ["--description", "S.", "--origin", "owner"];
+    for title in [
+        "台所の改装 2",
+        "Проект 2027",
+        "田中 Taro",
+        "Index Ευρετήριο",
+        "مشروع 7",
+        "Plan रसोई",
+        "Əli",
+    ] {
+        let args = [&["new", "project", "--title", title][..], &options].concat();
+        let (code, stdout, stderr) = store.kuma(&args);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{title}: {stderr}");
+        assert!(
+            stderr.contains("leave out part of the title") && stderr.contains("`--name`"),
+            "{title}: {stderr}"
+        );
+        assert!(!store.root().join("projects").exists(), "{title}");
+    }
+    let named = ["project", "--title", "Проект 2027", "--name", "proekt-2027"];
+    let path = store.new_item(&[&named[..], &options].concat());
+    assert_eq!(path, "projects/proekt-2027.md");
+
+    // No part of this name can stay, so the message suggests none.
+    let named = ["new", "project", "--title", "Kitchen", "--name", "κουζίνα"];
+    let (code, _, stderr) = store.kuma(&[&named[..], &options].concat());
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("lowercase Latin letters, digits and hyphens") && !stderr.contains("; use"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn new_takes_a_title_and_a_description_that_start_with_a_dash() {
+    let store = Store::new();
+    for (title, description, path) in [
+        ("Cold", "-5 degrees is too cold", "facts/cold.md"),
+        ("-5 degrees", "- or less", "facts/5-degrees.md"),
+        ("--origin", "--title", "facts/origin.md"),
+    ] {
+        let found = store.new_item(&[
+            "fact",
+            "--title",
+            title,
+            "--description",
+            description,
+            "--origin",
+            "owner",
+        ]);
+        assert_eq!(found, path);
+        let (_, list, _) = store.kuma(&["list"]);
+        let line = format!("{path}\tfact\tstable\t{title}\t{description}\n");
+        assert!(list.contains(&line), "{line}{list}");
     }
 }
 
@@ -2260,6 +2325,8 @@ fn start_shortens_the_summaries_and_then_leaves_them_out_before_any_title() {
     // The 200th character is the last one that shows.
     write(1, &format!("{}é", "a".repeat(199)));
     write(2, &format!("{}éb", "a".repeat(199)));
+    // A text with few spaces keeps its characters up to the limit.
+    write(3, &format!("Kuma {}", "台所の改装".repeat(57)));
     commit_all(&store);
     let index = start(&store, "index");
     let shown = format!("{}é", "a".repeat(199));
@@ -2269,6 +2336,11 @@ fn start_shortens_the_summaries_and_then_leaves_them_out_before_any_title() {
     );
     assert!(
         index.contains(&format!("people/p-2.md, no status): {shown}…\n")),
+        "{index}"
+    );
+    let shown = format!("Kuma {}", "台所の改装".repeat(39));
+    assert!(
+        index.contains(&format!("people/p-3.md, no status): {shown}…\n")),
         "{index}"
     );
 
