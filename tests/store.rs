@@ -980,3 +980,54 @@ fn a_store_that_is_itself_a_git_folder_is_refused() {
     let (code, _, stderr) = home.kuma(&["--store", "inner", "sync"]);
     assert_eq!(code, Some(2), "stderr: {stderr}");
 }
+
+#[test]
+fn a_store_that_is_itself_a_git_folder_starts_no_program_when_git_allows_such_folders() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = Home::new();
+    let store = home.path().join("inner");
+    let (code, _, stderr) = home.kuma(&["init", "inner"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    for entry in fs::read_dir(store.join(".git")).unwrap() {
+        let entry = entry.unwrap();
+        fs::rename(entry.path(), store.join(entry.file_name())).unwrap();
+    }
+    fs::remove_dir(store.join(".git")).unwrap();
+    // The folder names a program that git starts when it looks for changed files.
+    let marker = home.path().join("marker");
+    let program = home.path().join("program");
+    let script = format!("#!/bin/sh\necho ran > '{}'\nexit 1\n", marker.display());
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let planted = format!(
+        "[core]\n\trepositoryformatversion = 0\n\tworktree = {}\n\tfsmonitor = {}\n",
+        store.display(),
+        program.display()
+    );
+    fs::write(store.join("config"), planted).unwrap();
+    fs::write(
+        home.path().join(".gitconfig"),
+        "[safe]\n\tbareRepository = all\n",
+    )
+    .unwrap();
+    // Git itself works in the folder and starts the program.
+    let (code, _, stderr) = said(
+        command("git", home.path())
+            .current_dir(&store)
+            .args(["status", "--porcelain"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(text(&marker), "ran\n");
+    fs::remove_file(&marker).unwrap();
+
+    fs::write(store.join("hot.md"), "---\ntitle: Core\n---\n\nTea.\n").unwrap();
+    let (code, stdout, stderr) = home.kuma(&["--store", "inner", "save", "hot.md"]);
+    assert_eq!(
+        (code, marker.exists()),
+        (Some(2), false),
+        "the exit code, and whether the program ran\nstdout: {stdout}\nstderr: {stderr}"
+    );
+}

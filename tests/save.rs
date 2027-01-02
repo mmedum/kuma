@@ -1470,6 +1470,28 @@ fn an_answer_that_agrees_with_the_change_is_saved_as_a_trailer() {
 }
 
 #[test]
+fn a_save_of_several_files_lists_them_before_the_trailers() {
+    let fixture = with_jane(&[SHED]);
+    let john = "people/john-roe.md";
+    fixture.write("hot.md", "---\ntitle: Core\n---\n\nJane builds sheds.\n");
+    fixture.write(JANE, &jane(&[SHED_YES], "stable"));
+    fixture.write(john, &jane(&[], "stable").replace("Jane Doe", "John Roe"));
+    let (code, stdout, stderr) = fixture.kuma(&["save", "hot.md", JANE, john, "--yes", JANE]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        last_message(&fixture.store()),
+        "Save 3 files\n\n- hot.md\n- people/jane-doe.md\n- people/john-roe.md\n\nYes: people/jane-doe.md"
+    );
+    assert_eq!(
+        git(
+            &fixture.store(),
+            &["log", "-1", "--format=%(trailers:only)"]
+        ),
+        "Yes: people/jane-doe.md"
+    );
+}
+
+#[test]
 fn an_answer_that_the_change_does_not_show_is_refused() {
     let cases: [(Lines, Lines, Lines); 8] = [
         (&[SHED], &[SHED_YES], &[]),
