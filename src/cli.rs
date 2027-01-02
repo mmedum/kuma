@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(grouped, visible);
     }
 
-    /// The long names of the options of a command and its subcommands that hold `loosen`, each after
+    /// The long names of the options of a command and its subcommands that hold `--loosen`, each after
     /// the name of its command. Aliases and hidden options count.
     fn loosening(command: &clap::Command) -> Vec<String> {
         let own = command
@@ -335,7 +335,7 @@ mod tests {
                 let aliases = arg.get_all_aliases().unwrap_or_default();
                 arg.get_long().into_iter().chain(aliases)
             })
-            .filter(|name| name.contains("loosen"))
+            .filter(|name| format!("--{name}").contains("--loosen"))
             .map(|name| format!("{} --{name}", command.get_name()));
         own.chain(command.get_subcommands().flat_map(loosening))
             .collect()

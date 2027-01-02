@@ -956,7 +956,8 @@ fn a_store_that_is_itself_a_git_folder_starts_no_program_when_git_allows_such_fo
     .unwrap();
     // Git itself works in the folder and starts the program.
     let (code, _, stderr) = said(
-        command("git", &store)
+        command("git", home.path())
+            .current_dir(&store)
             .args(["status", "--porcelain"])
             .output()
             .unwrap(),
