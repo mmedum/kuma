@@ -803,7 +803,7 @@ fn new_writes_the_letters_of_other_languages_plainly_in_a_file_name() {
         ("Zoe\u{308} Rene\u{301}", "zoe-rene"),
         ("İpek Çelik", "ipek-celik"),
         ("Nguyễn Trần Ơn", "nguyen-tran-on"),
-        ("Nguyễn Thị Hương", "nguyen-thi-huong"),
+        ("Nguyễn Văn Hương", "nguyen-van-huong"),
         ("Ḥasan", "hasan"),
         ("Ŧuomas Ħal", "tuomas-hal"),
         ("Jörg Møller-Œuvre", "joerg-moeller-oeuvre"),
