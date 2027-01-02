@@ -838,6 +838,8 @@ fn new_refuses_a_title_when_the_file_name_would_leave_out_a_letter() {
         "مشروع 7",
         "Plan रसोई",
         "Əli",
+        "Plan ٢٠٢٧",
+        "Room ２",
     ] {
         let args = [&["new", "project", "--title", title][..], &options].concat();
         let (code, stdout, stderr) = store.kuma(&args);
@@ -852,14 +854,17 @@ fn new_refuses_a_title_when_the_file_name_would_leave_out_a_letter() {
     let path = store.new_item(&[&named[..], &options].concat());
     assert_eq!(path, "projects/proekt-2027.md");
 
-    // No part of this name can stay, so the message suggests none.
-    let named = ["new", "project", "--title", "Kitchen", "--name", "κουζίνα"];
-    let (code, _, stderr) = store.kuma(&[&named[..], &options].concat());
-    assert_eq!(code, Some(2), "{stderr}");
-    assert!(
-        stderr.contains("lowercase Latin letters, digits and hyphens") && !stderr.contains("; use"),
-        "{stderr}"
-    );
+    // What could stay of these names leaves out a part, so the message suggests none.
+    for name in ["κουζίνα", "Кухня-2"] {
+        let named = ["new", "project", "--title", "Kitchen", "--name", name];
+        let (code, _, stderr) = store.kuma(&[&named[..], &options].concat());
+        assert_eq!(code, Some(2), "{stderr}");
+        let says = "lowercase Latin letters, digits and hyphens";
+        assert!(
+            stderr.contains(says) && !stderr.contains("; use"),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

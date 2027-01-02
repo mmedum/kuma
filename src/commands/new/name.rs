@@ -19,7 +19,7 @@ pub(crate) fn file_stem(
         Some(name) => {
             let slug = slug(name);
             if slug != name {
-                let instead = if slug.is_empty() {
+                let instead = if slug.is_empty() || leaves_out_a_letter(name) {
                     String::new()
                 } else {
                     format!("; use `{slug}`")
@@ -114,10 +114,11 @@ fn plain_letters(c: char) -> Option<&'static str> {
     })
 }
 
-/// Whether `text` holds a letter of which [`slug`] keeps nothing, such as one of another script.
+/// Whether `text` holds a letter or a digit of which [`slug`] keeps nothing, such as one of another
+/// script.
 fn leaves_out_a_letter(text: &str) -> bool {
     text.to_lowercase().nfd().any(|c| {
-        c.is_alphabetic()
+        (c.is_alphabetic() || c.is_numeric())
             && !c.is_ascii()
             && !is_combining_mark(c)
             && plain_letters(c).is_none()
